@@ -97,10 +97,24 @@ ExecStart=/usr/bin/sleep 60
 				logActivationFields(t, status)
 			}
 			stop, done := context.WithTimeout(ctx, 50*time.Second)
-			_, err := command(stop, ctl, "stop", name)
+			_, err := runBoundedServiceCommand(stop, ctl, "stop", name)
 			done()
 			if err != nil {
 				t.Error("temporary unit stop failed")
+			} else {
+				// Read the temporary unit again before removing its fragment.
+				raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,FragmentPath,ActiveState,SubState,MainPID,ControlPID,Job,NRestarts")
+				if err != nil || !owned() {
+					t.Error("temporary unit stop readback unavailable")
+				} else {
+					for _, field := range []string{"Id=" + name, "FragmentPath=" + path, "ActiveState=inactive", "SubState=dead", "MainPID=0", "ControlPID=0", "Job=", "NRestarts=0"} {
+						if !hasActivationField(raw, field) {
+							logActivationFields(t, raw)
+							t.Error("temporary helper did not settle after stop")
+							break
+						}
+					}
+				}
 			}
 		}
 		if !owned() || os.Remove(path) != nil {
@@ -125,7 +139,8 @@ ExecStart=/usr/bin/sleep 60
 		t.Fatal("temporary unit is not the expected inactive fragment")
 	}
 	if service == nodeUnitName {
-		raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,FragmentPath,ActiveState,Job,"+activePolicyProperties)
+		const properties = "Id,FragmentPath,ActiveState,Job," + activePolicyProperties
+		raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property="+properties)
 		values := make(map[string]string)
 		for line := range strings.SplitSeq(strings.TrimSuffix(string(raw), "\n"), "\n") {
 			key, value, ok := strings.Cut(line, "=")
@@ -134,7 +149,7 @@ ExecStart=/usr/bin/sleep 60
 			}
 			values[key] = value
 		}
-		if err != nil || !owned() || len(values) != 5+strings.Count(activePolicyProperties, ",") || values["Id"] != name || values["FragmentPath"] != path || values["ActiveState"] != "inactive" || !hasActivationField(raw, "Job=") || !activeUnitPolicy(nodeUnitName, values) {
+		if err != nil || !owned() || len(values) != 1+strings.Count(properties, ",") || values["Id"] != name || values["FragmentPath"] != path || values["ActiveState"] != "inactive" || !hasActivationField(raw, "Job=") || !activeUnitPolicy(nodeUnitName, values) {
 			logActivationFields(t, raw)
 			t.Fatal("unexpected systemd node launch policy")
 		}

@@ -40,7 +40,7 @@ jobs:
           sudo groupadd --gid 61002 "$group"
           trap 'rm -rf -- "$tmp"; test "$(getent group 61002 | cut -d: -f1)" = "$group" && sudo groupdel "$group"' EXIT
           sudo env SHAPEBOX_TEST_ACTIVATING=github-hosted-ubuntu-24.04 GITHUB_ACTIONS="$GITHUB_ACTIONS" ImageOS="$ImageOS" \
-            "$tmp/activation" -test.v -test.timeout=150s -test.run '^TestUpgradeActivatingHelperLive$' | tee "$tmp/result"
+            "$tmp/activation" -test.v -test.timeout=220s -test.run '^TestUpgradeActivatingHelperLive$' | tee "$tmp/result"
           for scenario in node_policy helper_activation; do
             grep -Fq -- "--- PASS: TestUpgradeActivatingHelperLive/$scenario (" "$tmp/result"
           done
