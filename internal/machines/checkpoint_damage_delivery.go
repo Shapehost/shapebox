@@ -111,23 +111,35 @@ func (s *Store) authorizeDamageRecovery(ctx context.Context, leaf *x509.Certific
 	if e.Recovery.SHA256() != hash {
 		return zero, ErrConflict
 	}
-	// The certificate may have expired while waiting for other locks.
+	g, err := s.signLockedDamageRecovery(ctx, tx, leaf, e)
+	if err != nil {
+		return zero, err
+	}
+	return confirmedResult(g, tx.Commit())
+}
+
+// Time-based eligibility may have expired while waiting for the operation
+// lock. Recheck the certificate and current inventory before signing.
+func (s *Store) signLockedDamageRecovery(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, e *damageRecoveryEnvelope) (executiongrant.Grant, error) {
+	var zero executiongrant.Grant
+	var err error
 	if err = authenticate(ctx, tx, leaf, e.Machine.NodeID); err != nil {
 		return zero, err
 	}
 	var now time.Time
-	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+	err = tx.QueryRowContext(ctx, `SELECT clock_timestamp() FROM nodes n JOIN node_inventory v ON n.id=v.id
+ WHERE n.id=$1 AND n.reported_generation=$2 AND v.state='Ready' AND v.readiness_scope='linux_microvm'`, e.Machine.NodeID, e.Machine.NodeGeneration).Scan(&now)
+	if errors.Is(err, sql.ErrNoRows) {
+		return zero, ErrNoCapacity
+	}
+	if err != nil {
 		return zero, err
 	}
 	now = now.UTC()
 	if now.Before(e.Recovery.Candidate.IssuedAt) {
 		return zero, ErrConflict
 	}
-	g, err := s.signer.SignCheckpoint(executiongrant.CheckpointDamageRecoveryScope, hash, e.Machine.NodeID, e.Machine.NodeGeneration, operation, now, now.Add(executiongrant.CheckpointMaxLifetime))
-	if err != nil {
-		return zero, err
-	}
-	return confirmedResult(g, tx.Commit())
+	return s.signer.SignCheckpoint(executiongrant.CheckpointDamageRecoveryScope, e.Recovery.SHA256(), e.Machine.NodeID, e.Machine.NodeGeneration, e.Machine.OperationID, now, now.Add(executiongrant.CheckpointMaxLifetime))
 }
 
 func lockedDamageRecovery(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (*damageRecoveryEnvelope, error) {

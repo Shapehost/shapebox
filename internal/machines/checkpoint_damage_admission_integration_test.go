@@ -7,13 +7,13 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"errors"
-	"github.com/shapehost/shapebox/internal/executiongrant"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
@@ -217,6 +217,25 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	for _, committed := range []bool{false, true} {
 		refuse(unconfirmedRelease(t, ctx, s, committed), cert, op, digest, errReleaseCommit)
 	}
+	// Model freshness expiring between the earlier candidate check and
+	// signing without relying on sleeps or the wall clock in the runner.
+	func() {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		locked, err := lockedDamageRecovery(ctx, tx, cert, op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '1 day' WHERE id=$1`, current.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		if g, e := s.signLockedDamageRecovery(ctx, tx, cert, locked); !errors.Is(e, ErrNoCapacity) || g != (executiongrant.Grant{}) {
+			t.Fatal("stale after operation lock", e)
+		}
+	}()
 	g, e := s.authorizeDamageRecovery(ctx, cert, op, digest)
 	if e != nil || g.Payload.ExpiresAt.Sub(g.Payload.IssuedAt) != 30*time.Second || delivered.Recovery.VerifyGrant(s.signer.PublicKey(), current.NodeID, current.NodeGeneration, g, time.Now().UTC()) != nil {
 		t.Fatal("dedicated grant", e)
