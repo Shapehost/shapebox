@@ -44,7 +44,8 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if !ok || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
 		return ErrRecoveryRequired
 	}
-	if _, err = checkpointDamageFenceAdmissible(m.p, resume, g); err != nil {
+	suspended, err := checkpointDamageFenceAdmissible(m.p, resume, g)
+	if err != nil {
 		return err
 	}
 	current, err := observe(call, m.p)
@@ -58,7 +59,7 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if err != nil {
 		return err
 	}
-	if !checkpoint.DamagePreclaimOwnership(fresh) || !checkpoint.SameDamageObservations(fresh, stored.Diagnosis) {
+	if !checkpoint.DamageSourceExitMatches(fresh, resume.Manifest, suspended.SourceExit) || !checkpoint.SameDamageObservations(fresh, stored.Diagnosis) {
 		return ErrRecoveryRequired
 	}
 	return verifyDamageCandidatePair(call, m.p, c)

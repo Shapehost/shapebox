@@ -2,6 +2,8 @@ package checkpoint
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 	"strconv"
@@ -339,4 +341,25 @@ func DamageRecoverySourceForManifest(d DamageDiagnosis, m Manifest) (string, boo
 		}
 	}
 	return source, true
+}
+
+// DamageSourceExitMatches binds the observed canonical ownership journal
+// to the actual suspend receipt even when the publication manifest on disk
+// could not be decoded. Only revision one is eligible for this recovery.
+func DamageSourceExitMatches(d DamageDiagnosis, m Manifest, exit ExitProof) bool {
+	if !d.Valid() || !m.Valid() || !DamagePreclaimOwnership(d) || d.CheckpointID != m.CheckpointID || d.ManifestSHA256 != m.SHA256() {
+		return false
+	}
+	o := Ownership{Version: 1, CheckpointID: m.CheckpointID, ManifestSHA256: d.ManifestSHA256, Revision: 1, Phase: "source_exited", SourceExit: &exit}
+	if !o.valid(m) {
+		return false
+	}
+	raw, err := json.Marshal(o)
+	if err != nil {
+		return false
+	}
+	raw = append(raw, '\n')
+	sum := sha256.Sum256(raw)
+	observed := d.Objects[6].Observed
+	return observed != nil && observed.Bytes == int64(len(raw)) && observed.SHA256 == hex.EncodeToString(sum[:])
 }

@@ -110,9 +110,13 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			if !errors.Is(f.fleet.verifyDamageCandidate(ctx, c, reboot), ErrRecoveryRequired) {
 				t.Fatal("other host boot")
 			}
-			changeIntegrityByte(t, disk)
+			if kind == "legacy" {
+				changeIntegrityByte(t, f.dir()+".ownership.json")
+			} else {
+				changeIntegrityByte(t, disk)
+			}
 			if err = f.fleet.verifyDamageCandidate(ctx, c, f.sameBoot); err == nil {
-				t.Fatal("changed disk")
+				t.Fatal("changed disk or ownership journal")
 			}
 			if f.fleet.checkpointActivities[f.owner] != nil {
 				t.Fatal("leaked owner activity")
