@@ -25,7 +25,7 @@ func (c CheckpointDamageRecoveryCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
-	return checkpointDamageFenceHash("agents-cloud/checkpoint-damage-recovery-command/v1", c)
+	return checkpointDamageFenceHash("shapebox/checkpoint-damage-recovery-command/v1", c)
 }
 
 // VerifyGrant requires the live trusted node and generation, supplied
