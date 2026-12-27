@@ -1120,6 +1120,9 @@ func (o fakeObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, err
 	if e := ctx.Err(); e != nil {
 		return ClockSample{}, e
 	}
+	if o.w.hit("clock_unavailable") {
+		return ClockSample{}, errFake
+	}
 	g := o.w.now.Unix()
 	if o.w.hit("clock_skew") {
 		g += 60
@@ -1469,7 +1472,8 @@ var failureCases = []struct {
 	{"M0-10.resume", map[string]int{"resume_foreign_checkpoint": 1}},
 	{"M0-10.binder_display_ready", map[string]int{"stuck:resume": -1}},
 	{"M0-10.binder_display_ready", map[string]int{"foreign_ready_container": 1}},
-	{"M0-10.same_incarnation", map[string]int{"resume_new_boot": 1}},
+	{"M0-10.binder_display_ready", map[string]int{"resume_new_boot": 1}},
+	{"M0-10.same_incarnation", map[string]int{"resume_agent_changed": 1}},
 	{"M0-10.adb_loopback_only", map[string]int{"exposure_wildcard": 2}},
 	{"M0-10.clock", map[string]int{"clock_skew": 1}},
 	{"M0-10.display", map[string]int{"viewer_geometry": 6}},
@@ -1732,6 +1736,48 @@ func TestIndependentFailuresDoNotSkipCycles(t *testing.T) {
 	r := run(t, map[string]int{"name:fork-delete": -1}, 2)
 	if len(r.Cycles) != 0 || len(r.Skipped) != 1 || !strings.HasPrefix(r.Skipped[0], "checkpoint_cycles") {
 		t.Fatalf("cycles ran with a leftover fork: %v", r.Skipped)
+	}
+}
+
+func TestColdBootMismatchStopsBeforeRelaunch(t *testing.T) {
+	w := newWorld()
+	w.faults["start_same_boot"] = -1
+	r := driver(w, 2).Run(t.Context())
+	if r.Passed || !failedIDs(r)["M0-10.cold_new_boot"] || w.hits["android_launch"] != 1 ||
+		len(r.Cycles) != 0 || r.Teardown["passed"] != true {
+		t.Fatalf("unexpected cold restart outcome: %v hits=%v teardown=%v", r.Failures, w.hits, r.Teardown)
+	}
+}
+
+func TestResumeMismatchStopsBeforeInteractionAndCollection(t *testing.T) {
+	for _, tc := range []struct {
+		fault, check string
+		at           int
+	}{
+		{"foreign_ready_container", "binder_display_ready", 2},
+		{"exposure_wildcard", "adb_loopback_only", 3}, // initial launch, then two resumes
+		{"clock_unavailable", "clock", 2},
+		{"clock_missing", "clock", 2},
+		{"clock_skew", "clock", 2},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[tc.fault] = tc.at
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || len(r.Cycles) != 2 || !r.Cycles[0].Passed || r.Cycles[1].Passed ||
+				len(r.Failures) != 1 || !failedIDs(r)["M0-10."+tc.check] || r.Teardown["passed"] != true {
+				t.Fatalf("unexpected failure or teardown: %v %v", r.Failures, r.Teardown)
+			}
+			var last Assertion
+			for _, a := range r.Assertions {
+				if a.Cycle == 2 {
+					last = a
+				}
+			}
+			if last.ID != "M0-10."+tc.check || last.Passed || w.hits["swipe_at:resume"] != 1 || w.hits["collect_backing_kept"] != 0 {
+				t.Fatalf("continued after failure: last=%+v hits=%v", last, w.hits)
+			}
+		})
 	}
 }
 
