@@ -111,7 +111,11 @@ func (s *Store) authorizeDamageRecovery(ctx context.Context, leaf *x509.Certific
 	if e.Recovery.SHA256() != hash {
 		return zero, ErrConflict
 	}
-	g, err := s.signLockedDamageRecovery(ctx, tx, leaf, e)
+	now, err := damageGrantTime(ctx, tx, leaf, e)
+	if err != nil {
+		return zero, err
+	}
+	g, err := s.signer.SignCheckpoint(executiongrant.CheckpointDamageRecoveryScope, hash, e.Machine.NodeID, e.Machine.NodeGeneration, operation, now, now.Add(executiongrant.CheckpointMaxLifetime))
 	if err != nil {
 		return zero, err
 	}
@@ -120,8 +124,8 @@ func (s *Store) authorizeDamageRecovery(ctx context.Context, leaf *x509.Certific
 
 // Time-based eligibility may have expired while waiting for the operation
 // lock. Recheck the certificate and current inventory before signing.
-func (s *Store) signLockedDamageRecovery(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, e *damageRecoveryEnvelope) (executiongrant.Grant, error) {
-	var zero executiongrant.Grant
+func damageGrantTime(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, e *damageRecoveryEnvelope) (time.Time, error) {
+	var zero time.Time
 	var err error
 	if err = authenticate(ctx, tx, leaf, e.Machine.NodeID); err != nil {
 		return zero, err
@@ -139,7 +143,7 @@ func (s *Store) signLockedDamageRecovery(ctx context.Context, tx *sql.Tx, leaf *
 	if now.Before(e.Recovery.Candidate.IssuedAt) {
 		return zero, ErrConflict
 	}
-	return s.signer.SignCheckpoint(executiongrant.CheckpointDamageRecoveryScope, e.Recovery.SHA256(), e.Machine.NodeID, e.Machine.NodeGeneration, e.Machine.OperationID, now, now.Add(executiongrant.CheckpointMaxLifetime))
+	return now, nil
 }
 
 func lockedDamageRecovery(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (*damageRecoveryEnvelope, error) {

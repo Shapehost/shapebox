@@ -232,7 +232,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		if _, err = tx.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '1 day' WHERE id=$1`, current.NodeID); err != nil {
 			t.Fatal(err)
 		}
-		if g, e := s.signLockedDamageRecovery(ctx, tx, cert, locked); !errors.Is(e, ErrNoCapacity) || g != (executiongrant.Grant{}) {
+		if at, e := damageGrantTime(ctx, tx, cert, locked); !errors.Is(e, ErrNoCapacity) || !at.IsZero() {
 			t.Fatal("stale after operation lock", e)
 		}
 	}()
