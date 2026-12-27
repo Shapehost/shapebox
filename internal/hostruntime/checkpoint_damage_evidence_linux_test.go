@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 func TestCheckpointDamageEvidence(t *testing.T) {
@@ -34,9 +35,23 @@ func TestCheckpointDamageEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := strictDamageTree(t, f.root)
-			history := []checkpoint.DamageDiagnosis{cmd.Observation.Diagnosis}
 			sha := out.Result.SHA256()
-			evidence, err := f.fleet.inspectDamageEvidence(t.Context(), cmd, sha, history, policy, f.sameBoot)
+			now := time.Now().UTC()
+			inspection := CheckpointDamageInspection{Fence: out.Result, History: []CheckpointDamageObservation{cmd.Observation}, Policy: policy, Challenge: strings.Repeat("cd", 16), IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
+			key, err := executiongrant.GenerateKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			signer, err := executiongrant.NewSigner(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			node, gen := f.resume.Manifest.Source.NodeID, f.resume.Identity.NodeGenerationSHA256
+			grant, err := signer.SignCheckpoint(executiongrant.CheckpointDamageEvidenceScope, inspection.SHA256(), node, gen, cmd.OperationID, now, inspection.ExpiresAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence, err := f.fleet.inspectGrantedDamageEvidence(t.Context(), inspection, signer.PublicKey(), node, gen, inspection.Challenge, grant, f.sameBoot)
 			switch tc.class {
 			case checkpoint.DamageD1, checkpoint.DamageD2:
 				if err != nil || evidence.FenceSHA256 != sha || evidence.DiagnosisSHA256 != out.Result.Diagnosis.SHA256() || evidence.ManifestSHA256 != f.resume.ManifestSHA256 {

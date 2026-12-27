@@ -16743,3 +16743,20 @@ original diagnoses in order and suppressed the five inconsistent notices.
 The fixtures use temporary tables for the inconsistent histories. The
 helper request still needs to authenticate the series and policy. No
 installed recovery, disposal or release was exercised.
+
+### 27 December 2026 · CKP-10 inspection grant
+
+At `2af58bc0b` the local reader took diagnoses and policy directly.
+The [private inspection adapter](../../design/checkpoint-damaged-recovery.md#read-only-inspection-grants)
+now verifies a distinct grant over the receipt and full observation
+series. Review added a deadline and cancellation check after the final
+signature verification.
+
+`TestCheckpointDamageInspectionGrant` accepted 64 observations. A changed
+prefix, order, challenge, policy, receipt, assignment or ownership journal
+failed. In PostgreSQL 16 the three accepted observations verified under
+the fixture signer and dropping the oldest invalidated that grant. Both
+cases passed under the race detector. Execution grant tests, the isolated
+caller guard, vet and Linux amd64 cross-builds passed. Native Linux
+inspection and route replay await CI. Issuance and delivery remain
+disabled. No disposal authority was added.

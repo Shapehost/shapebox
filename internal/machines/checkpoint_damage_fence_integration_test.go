@@ -826,8 +826,19 @@ func testDamageHistoryView(t *testing.T, s *Store, db *sql.DB, ctx context.Conte
 			}
 			history, err := checkpointDamageHistory(ctx, tx, f)
 			if kind == "valid" {
-				if err != nil || len(history) != 3 || history[0].SHA256() != old.Diagnosis.SHA256() || history[2].SHA256() != f.Command.Observation.Diagnosis.SHA256() {
+				if err != nil || len(history) != 3 || history[0].SHA256() != old.SHA256() || history[2].SHA256() != f.Command.Observation.SHA256() {
 					t.Fatal("wrong accepted history", err)
+				}
+				now := time.Now().UTC()
+				inspection := hostruntime.CheckpointDamageInspection{Fence: *f.Result, History: history, Policy: s.checkpointDamagePolicy().WithDefaults(), Challenge: strings.Repeat("cd", 16), IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
+				gen := f.Command.Resume().Identity.NodeGenerationSHA256
+				grant, err := s.signer.SignCheckpoint(executiongrant.CheckpointDamageEvidenceScope, inspection.SHA256(), f.NodeID, gen, f.OperationID, now, inspection.ExpiresAt)
+				if err != nil || inspection.VerifyGrant(s.signer.PublicKey(), f.NodeID, gen, inspection.Challenge, grant, now) != nil {
+					t.Fatal("retained inspection", err)
+				}
+				inspection.History = history[1:]
+				if inspection.VerifyGrant(s.signer.PublicKey(), f.NodeID, gen, inspection.Challenge, grant, now) == nil {
+					t.Fatal("accepted truncated inspection")
 				}
 			} else if !errors.Is(err, ErrConflict) || history != nil {
 				t.Fatal("partial or accepted history", err)

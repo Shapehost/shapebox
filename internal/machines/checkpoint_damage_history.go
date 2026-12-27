@@ -13,7 +13,7 @@ import (
 // lock or in a reporting snapshot. Never filter by route, class or time:
 // that could silently discard a journal hold. The helper's receipt rerun
 // is not a recorded diagnosis. Return oldest first for evidence inspection.
-func checkpointDamageHistory(ctx context.Context, tx *sql.Tx, f CheckpointDamageFenceOperation) ([]checkpoint.DamageDiagnosis, error) {
+func checkpointDamageHistory(ctx context.Context, tx *sql.Tx, f CheckpointDamageFenceOperation) ([]hostruntime.CheckpointDamageObservation, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT challenge_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation
  FROM checkpoint_damage_diagnoses WHERE checkpoint_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, f.CheckpointID, checkpointDamageDiagnosisLimit+1)
 	if err != nil {
@@ -21,7 +21,7 @@ func checkpointDamageHistory(ctx context.Context, tx *sql.Tx, f CheckpointDamage
 	}
 	defer rows.Close()
 	resume := f.Command.Resume()
-	var history []checkpoint.DamageDiagnosis
+	var history []hostruntime.CheckpointDamageObservation
 	for rows.Next() {
 		var challenge, machine, project, node, trigger, class, digest string
 		var raw []byte
@@ -39,10 +39,10 @@ func checkpointDamageHistory(ctx context.Context, tx *sql.Tx, f CheckpointDamage
 			if !sameCheckpointJSON(o, f.Command.Observation) {
 				return nil, ErrConflict
 			}
-		} else if !o.Diagnosis.ObservedAt.Before(history[len(history)-1].ObservedAt) {
+		} else if !o.Diagnosis.ObservedAt.Before(history[len(history)-1].Diagnosis.ObservedAt) {
 			return nil, ErrConflict
 		}
-		history = append(history, o.Diagnosis)
+		history = append(history, o)
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err

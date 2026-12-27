@@ -4,7 +4,9 @@ package hostruntime
 
 import (
 	"context"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"path/filepath"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 )
@@ -82,4 +84,36 @@ func (f *PersistentFleet) inspectDamageEvidence(ctx context.Context, cmd Checkpo
 		return zero, err
 	}
 	return evidence, nil
+}
+
+// The caller must own the challenge and supply independently trusted
+// identity. There is no route or product caller for this inspection.
+func (f *PersistentFleet) inspectGrantedDamageEvidence(ctx context.Context, c CheckpointDamageInspection, public, node, generation, challenge string, g executiongrant.Grant, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (checkpoint.DamageEvidence, error) {
+	var zero checkpoint.DamageEvidence
+	if ctx == nil || c.VerifyGrant(public, node, generation, challenge, g, time.Now().UTC()) != nil {
+		return zero, ErrInvalid
+	}
+	call, cancel := context.WithDeadline(ctx, g.Payload.ExpiresAt)
+	defer cancel()
+	history := make([]checkpoint.DamageDiagnosis, len(c.History))
+	for i, o := range c.History {
+		history[i] = o.Diagnosis
+	}
+	out, err := f.inspectDamageEvidence(call, c.Fence.Command, c.Fence.SHA256(), history, c.Policy, observe)
+	if err != nil {
+		return zero, err
+	}
+	if err = call.Err(); err != nil {
+		return zero, err
+	}
+	if err = c.VerifyGrant(public, node, generation, challenge, g, time.Now().UTC()); err != nil {
+		return zero, err
+	}
+	if err = call.Err(); err != nil {
+		return zero, err
+	}
+	if !time.Now().Before(g.Payload.ExpiresAt) {
+		return zero, executiongrant.ErrInvalid
+	}
+	return out, nil
 }

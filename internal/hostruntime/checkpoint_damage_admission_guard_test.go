@@ -29,7 +29,8 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
 		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
-		"inspectDamageEvidence":            {},
+		"inspectDamageEvidence":            {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
+		"inspectGrantedDamageEvidence":     {},
 		"checkpointDamageProbeManager":     {{"inspectPreparedDamage", "PersistentFleet"}, {"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
 		"readDamageFenceLocked":            {{"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
 		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"readDamageFenceLocked", "PersistentManager"}},

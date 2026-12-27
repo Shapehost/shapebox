@@ -1817,6 +1817,28 @@ cannot see an applied recovery as verified on that evidence. The checks
 leave the stop path available. They rely on append-only retention and
 cannot detect removal of an interior row outside those protections.
 
-The reader returns diagnoses in chronological order. Binding them and
-the policy to a helper request remains open. Database validation alone
+The reader returns full observations in chronological order, including
+the original challenge for each diagnosis. Database validation alone
 cannot authorize collection.
+
+### Read-only inspection grants
+
+The private Linux adapter requires a separate
+`linux_checkpoint_damage_evidence` grant. The inspection digest covers
+the receipt, the ordered hashes of all accepted observations, the
+effective policy, the helper challenge and a window of at most 30 seconds.
+Hashing each bounded observation separately keeps the digest input small
+even with 64 observations. The full history still needs transport.
+
+The helper compares its independently trusted node, generation and
+challenge and verifies the grant before inspection and again before
+returning evidence. Expiry or cancellation discards the result. A
+collection command cannot use this scope. The caller guard allows only
+the private adapter into inspection and allows no product caller into
+the adapter.
+
+The PostgreSQL fixture signs the history returned by the reader. A live
+issuer, one-use challenge tracking and bounded delivery are still open.
+Before enabling them, recheck the complete history and effective policy
+under lock. The signature cannot prove that the issuer included every
+row. No grant here permits a launch, collection or quota change.
