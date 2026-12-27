@@ -16263,3 +16263,27 @@ No installed boot, live route, restart adoption or gate closure follows.
 The required checks on `ea8bb8cd2` passed. Seven jobs were pending
 at inspection. The earlier target binding at `287203b59` still had
 22 pending jobs and one skip.
+
+### 27 December 2026 · Retry under the original helper
+
+At `0fd1fb04a` a [held startup retry](../../design/checkpoint-damaged-recovery.md#observing-the-original-held-process)
+requires the original helper, source activity, successful witness pin
+and owned child. Review moved store waits outside the fleet mutex
+and added a final process check. The owner-lock guard caught an
+unfenced source lock. The reader now uses the profile lock with the
+reboot fence. Linux compilation also caught a stale route reference
+after moving those waits. Both checks passed after correction.
+
+`TestDamageAttemptObservation` and `TestDamageAttemptFleetDrain`
+passed 20 runs under the race detector. Repository formatting,
+hostruntime source guards, route classification, Linux amd64 test
+compilation and vet, and docscheck passed.
+
+The hosted Linux job must run all eighteen simulated startup cases.
+Check exact replay after a guest write, missing metadata and late
+cancellation. Require refusal for a replacement helper, changed
+process or network evidence, replaced source witness, claim or
+started record and every failed publication. Earlier revisions
+`287203b59` and `4c960cc5b` each still had 22 pending checks and
+one skip. Live route publication, manager transfer, helper restart
+handling and installed proof remain open.
