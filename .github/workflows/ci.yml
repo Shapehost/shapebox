@@ -727,6 +727,17 @@ jobs:
           for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting TestCheckpointDamageProbeSourcePair{,/matches,/jail_replaced,/jail_missing,/root_replaced_inode,/data_content_differs,/root_mode,/data_owner,/data_group,/data_missing}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+      - name: Verify fenced checkpoint disk candidates without launch
+        env:
+          TMPDIR: /tmp/w
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -count=1 -timeout 4m -v -run '^TestCheckpointDamageCandidate$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestCheckpointDamageCandidate{,/checkpoint,/legacy,/owner_incident}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Verify cold clone file and directory identity
         env:
           TMPDIR: /tmp/w
