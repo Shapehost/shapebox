@@ -63,6 +63,41 @@ func checkDamageCandidate(t *testing.T, ctx context.Context, db *sql.DB, current
 		t.Fatal("proposal", err)
 	}
 	checkDamageRecoveryEnvelope(t, current, c)
+	pu, err := usage(ctx, tx, "project_id", execProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nu, err := usage(ctx, tx, "node_id", current.NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, query string
+		args        []any
+		want        error
+	}{
+		{"project disk short", `UPDATE project_quotas SET disk_mib=$2 WHERE project_id=$1`, []any{execProject, pu.DiskMiB + current.ReservedDiskMiB - 1}, ErrQuotaExceeded},
+		{"node disk short", `UPDATE node_capacities SET disk_mib=$2 WHERE node_id=$1`, []any{current.NodeID, nu.DiskMiB + current.ReservedDiskMiB - 1}, ErrNoCapacity},
+		{"node memory short", `UPDATE node_capacities SET memory_mib=$2 WHERE node_id=$1`, []any{current.NodeID, nu.MemoryMiB + current.ReservedMemoryMiB - 1}, ErrNoCapacity},
+		{"stale heartbeat", `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '1 day' WHERE id=$1`, []any{current.NodeID}, ErrNoCapacity},
+		{"exact disk", `UPDATE node_capacities SET disk_mib=$2 WHERE node_id=$1`, []any{current.NodeID, nu.DiskMiB + current.ReservedDiskMiB}, nil},
+	} {
+		if _, err = tx.ExecContext(ctx, "SAVEPOINT capacity_case"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.ExecContext(ctx, tc.query, tc.args...); err != nil {
+			t.Fatal(tc.name, err)
+		}
+		if _, err = propose(pin, source, true); !errors.Is(err, tc.want) {
+			t.Fatal(tc.name, err)
+		}
+		if _, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT capacity_case"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.ExecContext(ctx, "RELEASE SAVEPOINT capacity_case"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
