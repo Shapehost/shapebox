@@ -60,7 +60,7 @@ func TestPublicationCollectionWorkBudget(t *testing.T) {
 				return backend, func() { closes++ }, nil
 			}
 			c.publicationMu.Lock()
-			err := c.collectPublication(t.Context(), commandTestNode, settings)
+			err := c.collectPublication(t.Context(), commandTestNode, settings, true)
 			c.publicationMu.Unlock()
 			cp.mu.Lock()
 			attempts := cp.attempt

@@ -68,6 +68,7 @@ type publishBackoffFixture struct {
 	backend         *callCountingBackend
 	reads, complete atomic.Int32
 	drained         atomic.Int32
+	collections     atomic.Int32
 	cancel          atomic.Bool
 	helperOverride  atomic.Pointer[hostruntime.ExportStatus]
 	clockMu         sync.Mutex
@@ -122,6 +123,9 @@ func newPublishBackoffFixtureForCommand(t *testing.T, command hostruntime.Export
 	var completion *machines.PublicationCompletion
 	open, dir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/v1/nodes/publications/collection-next":
+			f.collections.Add(1)
+			json.NewEncoder(w).Encode(map[string]any{"collection_page": nil})
 		case "/v1/nodes/publications/cancellation-next":
 			json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
 		case "/v1/nodes/publications/cancellation-get":
@@ -299,7 +303,7 @@ func TestPublicationByteRetryBacksOffPerPublication(t *testing.T) {
 // A deferred head must still check its receipt, but must not consume
 // the only byte attempt. No additional export is admitted by this pass.
 func TestPublicationDeferredHeadAllowsJournalProgress(t *testing.T) {
-	for _, scenario := range []string{"success", "storage_full", "lookup_failure", "budget"} {
+	for _, scenario := range []string{"success", "storage_full", "lookup_failure", "mixed_lookup_failure", "budget"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newPublishBackoffFixture(t)
 			ctx := context.Background()
@@ -340,7 +344,7 @@ func TestPublicationDeferredHeadAllowsJournalProgress(t *testing.T) {
 				if probes > len(sleepers) || cmd.PublicationID != sleepers[probes-1].PublicationID {
 					t.Error("extra publication probed")
 				}
-				if scenario == "lookup_failure" {
+				if scenario == "lookup_failure" || (scenario == "mixed_lookup_failure" && probes == 2) {
 					return hostruntime.ExportStatus{}, false, errors.New("unavailable")
 				}
 				return hostruntime.ExportStatus{}, false, nil
@@ -351,6 +355,15 @@ func TestPublicationDeferredHeadAllowsJournalProgress(t *testing.T) {
 			f.backend.refuseManifest.Store(scenario == "storage_full")
 			f.backend.putError = snapshotstore.ErrStorageFull
 			err, calls, reads := f.pass(ctx)
+			if scenario != "budget" && f.collections.Load() != 0 {
+				t.Fatal("collection ran after a lookup failure or byte attempt")
+			}
+			if scenario == "mixed_lookup_failure" {
+				if !errors.Is(err, errPublicationPublishDeferred) || !strings.Contains(err.Error(), "lookup unavailable") || probes != 2 || calls != 0 || reads != 0 {
+					t.Fatal("lookup failure after deferral lost", err, probes, calls, reads)
+				}
+				return
+			}
 			if scenario == "lookup_failure" {
 				if err == nil || errors.Is(err, errPublicationPublishDeferred) || probes != 1 || calls != 0 || reads != 0 {
 					t.Fatal("lookup failure did not stop the pass", err, probes, calls, reads)
@@ -361,8 +374,11 @@ func TestPublicationDeferredHeadAllowsJournalProgress(t *testing.T) {
 				if !errors.Is(err, errPublicationPublishDeferred) || probes != 3 || calls != 0 || reads != 0 {
 					t.Fatal("unbounded receipt pass", err, probes, calls, reads)
 				}
+				if f.collections.Load() != 1 || !f.c.publicationMultipartSweep.IsZero() {
+					t.Fatal("expected one collection poll without an idle sweep")
+				}
 				err, calls, reads = f.pass(ctx)
-				if err != nil || probes != 3 || calls == 0 || reads == 0 || f.complete.Load() != 1 {
+				if err != nil || f.collections.Load() != 1 || probes != 3 || calls == 0 || reads == 0 || f.complete.Load() != 1 {
 					t.Fatal("did not resume beyond sleeping probes", err, probes, calls, reads)
 				}
 				return
@@ -407,7 +423,7 @@ func TestPublicationByteBackoffNeverDelaysCancellation(t *testing.T) {
 	}
 	f.cancel.Store(true)
 	e, calls, reads := f.pass(ctx)
-	if e == nil || errors.Is(e, errPublicationPublishDeferred) || f.drained.Load() != 1 || calls != 0 || reads != 0 {
+	if e == nil || errors.Is(e, errPublicationPublishDeferred) || f.collections.Load() != 1 || f.drained.Load() != 1 || calls != 0 || reads != 0 {
 		t.Fatalf("cancellation inside the window: err=%v drained=%d calls=%d reads=%d", e, f.drained.Load(), calls, reads)
 	}
 	saved, e := readFileState(filepath.Join(f.dir, "publications", f.command.PublicationID+".json"))
@@ -458,7 +474,7 @@ func TestPublicationByteBackoffNeverDelaysReceiptRecovery(t *testing.T) {
 	manifest := strings.Repeat("a", 64)
 	f.helperOverride.Store(&hostruntime.ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "released", Decision: &hostruntime.ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "verified", ManifestSHA256: manifest}})
 	e, calls, reads := f.pass(ctx)
-	if e != nil || calls != 0 || reads != 0 || f.complete.Load() != 1 {
+	if e != nil || calls != 0 || reads != 0 || f.collections.Load() != 1 || f.complete.Load() != 1 {
 		t.Fatalf("receipt recovery inside the window: err=%v backend calls=%d source reads=%d completions=%d", e, calls, reads, f.complete.Load())
 	}
 	records, e := f.c.readPublications(ctx)

@@ -33,20 +33,17 @@ func samePublicationBackend(a, b machines.PublicationBackend) bool {
 // exceeds the node's 64 KiB bound however many protectors the plan has. The
 // run resumes from durable progress the control plane recorded for that exact
 // plan, and checkpoints its own progress there; a refused checkpoint stops all
-// further deletion. Deletion is idempotent and the target manifest is deleted
-// last, so a lost completion reply is resolved by the next hand-out of the SAME
-// plan. No node journal is needed and no local source is touched. Callers hold
-// publicationMu.
+// further deletion. Idempotent manifest-last deletion allows replay of the
+// same plan after a lost reply. Callers hold publicationMu. Collection
+// needs no journal record or local source. Only idle passes sweep multipart.
 //
 // The run is bounded by machines.PublicationCollectionRunLimit, measured from
 // before the plan is requested. The control plane holds a longer lease from
 // the hand-out, and reassigns a started collection to another node only after
 // that lease expires, so this node's run cannot overlap another collector's.
-// Deletions stop machines.PublicationCollectionReportReserve before that bound,
-// on the monotonic clock and on the wall clock, which, unlike context
-// deadlines, advances while the host is suspended; the reserve is left for the
-// final progress report.
-func (c *Client) collectPublication(ctx context.Context, node string, settings publicationBackendSettings) error {
+// Monotonic and wall clocks both enforce PublicationCollectionReportReserve
+// for the final report. The wall clock advances even while suspended.
+func (c *Client) collectPublication(ctx context.Context, node string, settings publicationBackendSettings, idle bool) error {
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil
 	}
@@ -84,6 +81,9 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 		return e
 	}
 	if reply.Page == nil {
+		if !idle {
+			return nil
+		}
 		return c.sweepPublicationMultipart(ctx, settings)
 	}
 	if reply.Page.NodeID != node || !samePublicationBackend(reply.Page.Backend, settings.Identity) {

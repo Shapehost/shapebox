@@ -378,7 +378,7 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 		if flushed, flushErr := c.flushNextPublication(ctx, records, node, settings, runtime, socket); flushed {
 			return errors.Join(err, refusal, retired, flushErr)
 		}
-		return errors.Join(err, refusal, retired, c.collectPublication(ctx, node, settings))
+		return errors.Join(err, refusal, retired, c.collectPublication(ctx, node, settings, true))
 	} else if err != nil || handled {
 		return errors.Join(retired, err)
 	}
@@ -394,7 +394,7 @@ func (c *Client) admitPublication(ctx context.Context, records map[string]public
 	if len(records) >= publicationInboxLimit {
 		// No further export identity can be journaled. Collection and the
 		// multipart sweep use no journal record, so they still run.
-		return c.collectPublication(ctx, node, settings)
+		return c.collectPublication(ctx, node, settings, true)
 	}
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil
@@ -406,8 +406,8 @@ func (c *Client) admitPublication(ctx context.Context, records map[string]public
 		return e
 	}
 	if reply.Command == nil {
-		// Remote collection runs only when no publication work is pending here.
-		return c.collectPublication(ctx, node, settings)
+		// No pending or newly admitted work, so an idle sweep is allowed.
+		return c.collectPublication(ctx, node, settings, true)
 	}
 	command := *reply.Command
 	if !command.Valid() || command.NodeID != node || !publicationBackendMatches(settings.Identity, command) {

@@ -95,7 +95,7 @@ case "${1:-}" in
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
-      TestPublicationDeferredHeadAllowsJournalProgress{,/success,/storage_full,/lookup_failure,/budget}
+      TestPublicationDeferredHeadAllowsJournalProgress{,/success,/storage_full,/lookup_failure,/mixed_lookup_failure,/budget}
       TestDecoderRuntime{,/success,/wrong_reply,/wrong_seal,/short_write,/missing_ack,/helper_error,/reconciliation_error}
       TestDecoderSessionPinsAndOrdering{,/raw,/range,/negative,/changed,/early,/repeat,/wrong_status,/wrong_digest,/wrong_length,/complete,/caller_mutation}
       TestPublicationDecoderEvidenceContract{,/portable,/portable_lost_seal,/worker,/worker_unix,/worker_unix_missing_index,/worker_unix_bad_reply,/worker_unix_bad_seal,/lost_seal}
@@ -147,6 +147,7 @@ case "${1:-}" in
       TestPublicationCollectionStopsWhenProgressRefused
       TestPublicationCollectionRunsWhenJournalIsFull
       TestPublicationCollectionRunsWhenFullJournalRefusesCancellation
+      TestPublicationCollectionDuringByteBackoff
       TestPublicationFullJournalRefusalKeepsCollectionError
       TestPublicationCollectionStopsFetchingAtFirstGap
       TestPublicationObjectStoreOutageNeverMarksDurableAndResumes{,/before_first_put,/mid_upload,/at_manifest}

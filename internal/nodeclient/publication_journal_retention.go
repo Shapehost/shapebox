@@ -297,6 +297,13 @@ func (c *Client) flushNextPublication(ctx context.Context, records map[string]pu
 	}
 	if deferred == nil {
 		c.publicationProbeAfter = ""
+		return false, nil
 	}
-	return deferred != nil, deferred
+	// Only exact byte deferrals reach here. A mixed pass (even a
+	// successful attempt after a deferral) already returned above.
+	// Keep admission blocked, but let one fenced collection progress.
+	if ctx.Err() != nil {
+		return true, errors.Join(deferred, ctx.Err())
+	}
+	return true, errors.Join(deferred, c.collectPublication(ctx, node, settings, false))
 }
