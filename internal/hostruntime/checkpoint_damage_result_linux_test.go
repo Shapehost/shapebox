@@ -71,7 +71,10 @@ func checkDamageStartupResult(t *testing.T, f *PersistentFleet, claim damageReco
 		},
 		"unreserved_uid": func(r *CheckpointDamageRecoveryResult) { r.Status.Evidence.RuntimeUID = 1 },
 		"runtime":        func(r *CheckpointDamageRecoveryResult) { r.Runtime.StartTicks = 0 },
-		"block_probe":    func(r *CheckpointDamageRecoveryResult) { r.Status.Evidence.BlockProbeVerified = false },
+		"warm_network": func(r *CheckpointDamageRecoveryResult) {
+			r.Status.Evidence.CheckpointNetwork = &CheckpointNetworkEvidence{}
+		},
+		"block_probe": func(r *CheckpointDamageRecoveryResult) { r.Status.Evidence.BlockProbeVerified = false },
 		"early": func(r *CheckpointDamageRecoveryResult) {
 			r.Status.StartedAt = c.Candidate.IssuedAt.Add(-time.Nanosecond)
 		},

@@ -62,7 +62,7 @@ func (r CheckpointDamageRecoveryResult) ValidFor(c CheckpointDamageRecoveryComma
 	s := r.Status
 	if !ColdCompatibilityMatches(m.Compatibility, r.CurrentCompatibility) || s.State != "running" || !s.ValidObservation() ||
 		s.OperationID != id || s.CommandSHA256 != h || s.NetworkMode != m.Source.NetworkMode || s.GuestBootID == m.Source.GuestBootID ||
-		s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Resources.SHA256() || s.Evidence.RuntimeUID < 65536 {
+		s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Resources.SHA256() || s.Evidence.RuntimeUID < 65536 || s.Evidence.CheckpointNetwork != nil {
 		return false
 	}
 	if !checkpointTime(s.StartedAt) || s.StartedAt.Before(c.Candidate.IssuedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(s.StartedAt) {

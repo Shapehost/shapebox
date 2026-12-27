@@ -24,8 +24,19 @@ func (s *Store) recordDamageStartup(ctx context.Context, leaf *x509.Certificate,
 		return false, err
 	}
 	defer tx.Rollback()
-	node := c.Candidate.Fence.Command.Resume().Manifest.Source.NodeID
+	source := c.Candidate.Fence.Command.Resume().Manifest.Source
+	node := source.NodeID
 	if err = authenticate(ctx, tx, leaf, node); err != nil {
+		return false, err
+	}
+	// The reboot guard takes this lock on update. Follow the normal
+	// machine, fence, operation order even on an exact retry.
+	var machine string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 AND project_id=$2 FOR SHARE`, source.MachineID, source.ProjectID).Scan(&machine)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrUnauthorized
+	}
+	if err != nil {
 		return false, err
 	}
 	op, hash := c.Candidate.Identity.OperationID, c.SHA256()
@@ -33,7 +44,7 @@ func (s *Store) recordDamageStartup(ctx context.Context, leaf *x509.Certificate,
 	var authorized sql.NullTime
 	var now time.Time
 	err = tx.QueryRowContext(ctx, `SELECT recovery_command,recovery_result,recovery_authorized_at,clock_timestamp()
- FROM checkpoint_damage_fences WHERE recovery_operation_id=$1 AND recovery_sha256=$2 AND node_id=$3 FOR UPDATE`, op, hash, node).Scan(&command, &prior, &authorized, &now)
+ FROM checkpoint_damage_fences WHERE recovery_operation_id=$1 AND recovery_sha256=$2 AND node_id=$3 AND machine_id=$4 AND project_id=$5 FOR UPDATE`, op, hash, node, machine, source.ProjectID).Scan(&command, &prior, &authorized, &now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrUnauthorized
 	}
@@ -51,17 +62,23 @@ func (s *Store) recordDamageStartup(ctx context.Context, leaf *x509.Certificate,
 		if decodeStrictJSON(prior, &saved) != nil || !sameCheckpointJSON(saved, r) {
 			return false, ErrConflict
 		}
+		if err = authenticate(ctx, tx, leaf, node); err != nil {
+			return false, err
+		}
 		return confirmedResult(true, tx.Commit())
 	}
 	if r.CompletedAt.After(now) {
 		return false, ErrConflict
 	}
 	var pending string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM operations WHERE id=$1 AND action='machine.checkpoint.damage-recover' AND status='pending' FOR UPDATE`, op).Scan(&pending)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM operations WHERE id=$1 AND action='machine.checkpoint.damage-recover' AND status='pending' AND project_id=$2 FOR UPDATE`, op, source.ProjectID).Scan(&pending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrConflict
 	}
 	if err != nil {
+		return false, err
+	}
+	if err = authenticate(ctx, tx, leaf, node); err != nil {
 		return false, err
 	}
 	body, err := json.Marshal(r)
