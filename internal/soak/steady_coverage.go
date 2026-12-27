@@ -27,6 +27,7 @@ func (info RunInfo) steadyCoverage(samples []Sample) ([]SteadyCoverage, string) 
 func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, distinct bool) ([]SteadyCoverage, string) {
 	type cursor struct {
 		last, observed time.Time
+		batch          int
 		coverage       *SteadyCoverage
 	}
 	rows := make([]SteadyCoverage, len(info.Targets))
@@ -40,11 +41,12 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 	}
 	ranks := map[string]int{PhaseBaseline: 1, PhaseSteady: 2, PhaseDrain: 3, PhaseFinal: 4}
 	// scrapeAll chooses one phase for the whole batch and waits for every
-	// write. Targets can finish in either order within a phase, but each
-	// new phase starts at or after the latest scrape of every earlier phase.
-	phase := 0
+	// write. Each batch contains one request per target. The last sampler
+	// batch may be partial on cancellation. It can even have read PhaseFinal
+	// before cancellation, so count the explicit final batch from the end.
+	phase, batch, count := 0, 0, 0
 	previousEnd, latest := info.Started, info.Started
-	for _, s := range samples {
+	for i, s := range samples {
 		c := byName[s.Target]
 		rank := ranks[s.Phase]
 		// Scrape publishes measurements only after successful parsing.
@@ -53,9 +55,19 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 			(!s.OK && (s.Error == "" || len(s.Values) != 0)) {
 			return nil, "invalid scrape target, phase or outcome"
 		}
-		if rank > phase {
+		if rank > phase || count == len(rows) || (s.Phase == PhaseFinal && len(samples)-i == len(rows)) {
+			if rank < phase {
+				return nil, "out-of-order scrape phase"
+			}
 			phase, previousEnd = rank, latest
+			batch++
+			count = 0
 		}
+		if c.batch == batch {
+			return nil, "duplicate target in scrape batch"
+		}
+		c.batch = batch
+		count++
 		if rank < phase || s.Time.Before(previousEnd) || s.Time.Before(c.last) || s.Time.After(info.Finished) {
 			return nil, "out-of-order or out-of-run scrape"
 		}

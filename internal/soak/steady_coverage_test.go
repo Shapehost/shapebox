@@ -138,15 +138,17 @@ func TestSteadyScrapeBoundaryGaps(t *testing.T) {
 	}
 	// Different targets may finish in either order. The empty and
 	// late samples cannot shorten the interval without data.
-	empty := ok("node", 40)
+	empty := ok("node", 51)
 	empty.Values = nil
-	samples := []Sample{ok("cp", 50), ok("node", 11), empty, ok("node", 62)}
+	other := ok("cp", 52)
+	other.Values = nil
+	samples := []Sample{ok("cp", 50), ok("node", 11), empty, other, ok("node", 62)}
 	got, why := info.steadyCoverage(samples)
 	if why != "" || got[0].Longest != 49*time.Minute || got[0].From != at(1) ||
 		got[1].Longest != 50*time.Minute || got[1].To != at(61) || got[1].Samples != 1 {
 		t.Fatalf("unexpected coverage %+v: %s", got, why)
 	}
-	if _, why := info.steadyCoverage(append(samples, ok("cp", 49))); why == "" {
+	if _, why := info.steadyCoverage(append(samples[:2:2], ok("cp", 49))); why == "" {
 		t.Fatal("accepted reversed same-target sample order")
 	}
 	got, why = info.steadyCoverage(samples[:1])
@@ -342,6 +344,16 @@ func TestRecordedCrossTargetPhaseOrder(t *testing.T) {
 				drain, node(drain), final, node(final),
 			}
 			switch scenario {
+			case "duplicate in batch":
+				out[5], out[6] = out[6], out[5]
+			case "later batch starts early", "failed request finishes late":
+				out[5].Time = late.Time
+				out[6].Time = late.Time.Add(-time.Nanosecond)
+				if scenario == "failed request finishes late" {
+					out[5].OK, out[5].Error, out[5].Values = false, "unreachable", nil
+				}
+			case "partial final sampler":
+				return append(out[:10:10], final, final, node(final))
 			case "reversed within phase":
 				out[7].Time = late.Time.Add(-time.Nanosecond)
 			case "baseline after steady":
@@ -366,7 +378,7 @@ func TestRecordedCrossTargetPhaseOrder(t *testing.T) {
 		return dir
 	}
 	peer := record(t, b, "simultaneous")
-	for _, name := range []string{"simultaneous", "reversed within phase", "baseline after steady", "steady after drain", "drain after final", "drain predates steady", "final predates failed drain"} {
+	for _, name := range []string{"simultaneous", "duplicate in batch", "later batch starts early", "failed request finishes late", "partial final sampler", "reversed within phase", "baseline after steady", "steady after drain", "drain after final", "drain predates steady", "final predates failed drain"} {
 		t.Run(name, func(t *testing.T) {
 			dir := record(t, a, name)
 			one, err := BuildReport(dir)
@@ -377,7 +389,7 @@ func TestRecordedCrossTargetPhaseOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := name == "simultaneous" || name == "reversed within phase"
+			want := name == "simultaneous" || name == "reversed within phase" || name == "partial final sampler"
 			for _, rep := range []Report{one, both} {
 				c := check(rep, "recorded_run")
 				if c == nil || c.Target != a.id || c.Status != statusOf(want) || rep.Pass != want || (rep.Observation != nil) != want {
