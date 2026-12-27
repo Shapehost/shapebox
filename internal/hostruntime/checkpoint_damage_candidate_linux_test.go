@@ -590,8 +590,20 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 			t.Fatal("contention", err)
 		}
 	})
-	if err = perform(cmd, grant); err != nil {
-		t.Fatal("claim", err)
+	// A route-only peer already consumes a slot. Allocate it after the
+	// source without caching a manager for the held source.
+	peer := strings.Repeat("da", 16)
+	f.fleet.managers[f.owner] = &PersistentManager{ctx: ctx, p: p}
+	fleetTestRoute(t, f.fleet, peer, peer)
+	delete(f.fleet.managers, f.owner)
+	entries, err = f.fleet.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !t.Run("capacity", func(t *testing.T) {
+		checkDamageCapacity(t, f, peer, missing, func() error { return perform(cmd, grant) }, read)
+	}) {
+		return
 	}
 	// Reopen with no target workspace and no in-memory claim state.
 	after, err := read()
@@ -721,4 +733,65 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		t.Fatal("orphaned claim allowed resume")
 	}
 	refuseIdentity()
+}
+
+// Exact fixture totals: the reserved peer, retained source and successor
+// each cost 768 MiB disk. A checkpoint unit is 576 MiB. Missing metadata
+// holds a third unit and the source compute slot as well.
+func checkDamageCapacity(t *testing.T, f damageFenceFixture, peer string, missing bool, attempt func() error, read func() (checkpointProjection, error)) {
+	fleet := f.fleet
+	exact := fleet.limits
+	exact.VCPUs, exact.MemoryMiB, exact.DiskMiB = 2, 1536, 3456
+	if missing {
+		exact.VCPUs, exact.MemoryMiB, exact.DiskMiB = 3, 2304, 4032
+	}
+	fleet.limits = exact
+	calls := 0
+	hostErr := ErrBusy
+	fleet.qualification = &qualificationLane{
+		done: make(chan struct{}), reserve: QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768},
+		capacity: func(workspace string, memory, disk int64) error {
+			calls++
+			if workspace != f.root || memory != (exact.MemoryMiB+768)/768 || disk != (exact.DiskMiB+768+767)/768 {
+				t.Errorf("wrong host demand %d %d", memory, disk)
+			}
+			return hostErr
+		},
+	}
+	refuse := func(label string, want error) {
+		t.Helper()
+		if err := attempt(); !errors.Is(err, want) {
+			t.Fatal(label, err)
+		}
+		if g, err := read(); err != nil || g.damageClaim != nil {
+			t.Fatal("claim after refusal", label, err)
+		}
+	}
+	fleet.checkpointActivities[peer] = &fleetCheckpointActivity{}
+	refuse("busy peer", ErrBusy)
+	delete(fleet.checkpointActivities, peer)
+	for label, field := range map[string]*int64{"cpu": &fleet.limits.VCPUs, "memory": &fleet.limits.MemoryMiB, "disk": &fleet.limits.DiskMiB} {
+		*field--
+		if !fleet.limits.Valid() {
+			t.Fatal("invalid limit", label)
+		}
+		refuse(label, ErrBusy)
+		*field++
+	}
+	fleet.ancestorMemory = func() (ancestorMemory, error) {
+		return ancestorMemory{Persistent: (uint64(exact.MemoryMiB) << 20) - 1, Smoke: 1 << 40, Helper: 1 << 40, System: 1 << 40}, nil
+	}
+	refuse("ancestor", ErrAncestorCapacity)
+	fleet.ancestorMemory = nil
+	if calls != 0 {
+		t.Fatal("host checked before fleet or ancestor refusal")
+	}
+	refuse("host", ErrBusy)
+	if calls != 1 {
+		t.Fatal("host refusal missing")
+	}
+	hostErr = nil
+	if err := attempt(); err != nil || calls != 2 {
+		t.Fatal("exact capacity", err, calls)
+	}
 }
