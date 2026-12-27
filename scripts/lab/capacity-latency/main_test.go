@@ -245,7 +245,7 @@ func TestRefuseInvalidObservations(t *testing.T) {
 			e[1].Action, e[1].Error = "exec", "timeout"
 		},
 		"cleanup outside drain": func(_ []soak.Sample, e []soak.Event) {
-			e[1].Action, e[1].Phase = "drain_delete", soak.PhaseDrain
+			e[len(e)-1].Time = e[1].Time
 		},
 		"wrong action phase": func(_ []soak.Sample, e []soak.Event) { e[1].Phase = soak.PhaseDrain },
 	} {
