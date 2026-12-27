@@ -1,11 +1,11 @@
 # lab02 QGA payload: the LW9 object-store reads and the A6 chunk tamper
-# (docs/runbooks/object-store-provider-acceptance.md, A6-A8). MODE=observe only
+# (docs/runbooks/object-store-provider-acceptance.md, A6-A8). MODE=observe or MODE=verify only
 # reads. MODE=tamper and MODE=repair are MUTATING (labelled lab fault injection):
 # each writes ONE object, a chunk of one fixture publication, with the test
 # administrator's credential. Prepend:
 #   BOOT_ID=<lowercase boot UUID>          the boot the window runs in
 #   RUN=lw9-<YYYYMMDD>-<1..12 [a-z0-9]>    the window's run ID
-#   MODE=observe|tamper|repair
+#   MODE=observe|verify|tamper|repair
 #   ENDPOINT=https://<host>:<port>         the provider endpoint (OBJ-1), no path
 #   REGION=<region>                        as in the node's publication backend
 #   BUCKET=<PUB>                           the publication bucket
@@ -33,6 +33,8 @@
 #   it also reads <NODE_STATE>/publications/<PUBLICATION>.json (read-only) and
 #   prints result.manifest_sha256 and completion.decision.manifest_sha256: the
 #   source of MANIFEST_SHA256 for the other modes.
+# verify: require the CP pin and NODE_STATE=none. Read both disks' stored
+#   objects and recheck the manifest. Bounded to 512 extents, 600 seconds.
 # tamper (A6): refuses unless the project's publications/ listing holds exactly
 #   PUBLICATION's manifest (chunks are shared within a project), the manifest's
 #   bytes hash to MANIFEST_SHA256, and the chosen chunk (the first stored extent
@@ -45,7 +47,7 @@
 # repair: once per RUN, PUTs the saved bytes back if, and only if, the current
 #   object is exactly the tampered bytes; if it already holds the original bytes
 #   it writes nothing. It never deletes an object or a version.
-# Exit: 0 done; 2 refused (nothing written); 3 observation failed (observe);
+# Exit: 0 done; 2 refused (nothing written); 3 observation failed (observe or verify);
 # 4 a write or its read-back failed, or the object is in a third state (a stop).
 # Output: one JSON document. The credential is never printed, logged or passed
 # on a command line; no request header is printed.
@@ -54,7 +56,7 @@ refuse() { echo "refused: $*"; exit 2; }
 path_ok() { [[ $1 =~ ^/[A-Za-z0-9._/-]{1,255}$ ]] && [[ $1 != *..* ]] && [[ $1 != */ ]]; }
 [[ ${BOOT_ID-} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || refuse 'BOOT_ID must be prepended as the lowercase boot UUID'
 [[ ${RUN-} =~ ^lw9-20[0-9]{6}-[a-z0-9]{1,12}$ ]] || refuse 'RUN must be prepended as lw9-<YYYYMMDD>-<1..12 [a-z0-9]>'
-[[ ${MODE-} =~ ^(observe|tamper|repair)$ ]] || refuse 'MODE must be observe, tamper or repair'
+[[ ${MODE-} =~ ^(observe|verify|tamper|repair)$ ]] || refuse 'MODE must be observe, verify, tamper or repair'
 [[ ${ENDPOINT-} =~ ^https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?:[1-9][0-9]{0,4}$ ]] && [ "${ENDPOINT##*:}" -le 65535 ] || refuse 'ENDPOINT must be https://<host>:<port>'
 [[ ${REGION-} =~ ^[a-z0-9-]{1,63}$ ]] || refuse 'REGION must match the node backend region form'
 [[ ${BUCKET-} =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] && [[ $BUCKET != *..* ]] || refuse 'BUCKET must be an S3 bucket name'
@@ -65,7 +67,11 @@ path_ok "${CRED_FILE-}" || refuse 'CRED_FILE must be an absolute path'
 [[ ${PUBLICATION-} =~ ^[0-9a-f]{32}$ ]] || refuse 'PUBLICATION must be 32 lowercase hex'
 [[ ${MANIFEST_SHA256-} =~ ^([0-9a-f]{64}|none)$ ]] || refuse 'MANIFEST_SHA256 must be 64 lowercase hex or none'
 [ "${NODE_STATE-}" = none ] || path_ok "${NODE_STATE-}" || refuse 'NODE_STATE must be the node state directory (absolute path) or none'
-if [ "$MODE" = observe ]; then
+if [ "$MODE" = observe ] || [ "$MODE" = verify ]; then
+  if [ "$MODE" = verify ]; then
+    [ "$MANIFEST_SHA256" != none ] || refuse 'verify needs the MANIFEST_SHA256 pin'
+    [ "$NODE_STATE" = none ] || refuse 'verify requires NODE_STATE=none'
+  fi
   [ -z "${LAB_CONFIRM+set}" ] || refuse 'LAB_CONFIRM is only for tamper and repair'
 else
   [ "$MANIFEST_SHA256" != none ] || refuse 'tamper and repair need the MANIFEST_SHA256 pin'
@@ -90,13 +96,14 @@ MANIFEST_RE = re.compile(r'^publications/([0-9a-f]{32})/manifest-v1\.json$')
 CHUNK_RE = re.compile(r'^chunks/(raw|gzip)/([0-9a-f]{64})$')
 doc = {'payload': 'lw9-store', 'version': 1, 'run': run_id, 'mode': mode, 'project': project, 'publication': publication,
        'endpoint': endpoint, 'bucket': bucket, 'prefix': prefix, 'utc_start': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
-if mode != 'observe':
+readonly = mode in ('observe', 'verify')
+if not readonly:
     doc['injected_fault'] = 'LW9 A6 lab fault injection: one chunk of publication %s overwritten by the test administrator' % publication
 
 
 def finish(code, verdict):
     doc['exit'] = code
-    if mode == 'observe':
+    if readonly:
         doc['observation'] = verdict
     else:
         doc['verdict'] = verdict
@@ -112,7 +119,7 @@ def refuse(why):
 
 def fail(why):
     doc['failure'] = why
-    finish(3 if mode == 'observe' else 4, 'refused' if mode == 'observe' else 'fault')
+    finish(3 if readonly else 4, 'refused' if readonly else 'fault')
 
 
 def sha(b):
@@ -294,15 +301,31 @@ class S3:
 # --- end s3 client ---
 
 
-def referenced(raw):
+def referenced(raw, disks=None):
     """(version, [(key below the project prefix, digest, stored bytes)]) of a manifest, root disk first (the restore's read order)."""
-    m = json.loads(raw.decode('utf-8'))
+    def unique(pairs):
+        values = dict(pairs)
+        if len(values) != len(pairs):
+            raise ValueError('duplicate manifest field')
+        return values
+    m = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
     version = m.get('version')
-    if version not in (1, 2) or m.get('project_id') != project:
+    if type(version) is not int or version not in (1, 2) or m.get('project_id') != project:
         raise ValueError('manifest version or project differs')
     keys = []
+    if disks is not None:
+        if m['format'] != ('raw-zero-v1' if version == 1 else 'raw-zero-gzip-v2') or m['chunk_bytes'] != CHUNK_MAX:
+            raise ValueError('unsupported manifest format')
+        if sum(len(m[role]['extents']) for role in disks) > 512:
+            raise ValueError('too many extents')
     for disk in ('root', 'data'):
+        offset = 0
         for e in m[disk]['extents']:
+            if disks is not None:
+                if (e['role'] != disk or type(e['offset']) is not int or e['offset'] != offset
+                        or type(e['length']) is not int or not 0 < e['length'] <= CHUNK_MAX):
+                    raise ValueError('invalid extent range')
+                offset += e['length']
             enc = e['encoding']
             if enc == 'zero':
                 continue
@@ -312,10 +335,57 @@ def referenced(raw):
                 digest, size = e['stored_sha256'], e['stored_bytes']
             else:
                 raise ValueError('unknown extent encoding')
-            if not re.fullmatch(r'[0-9a-f]{64}', digest) or not isinstance(size, int) or not 0 < size <= CHUNK_MAX:
+            if not re.fullmatch(r'[0-9a-f]{64}', digest) or type(size) is not int or not 0 < size <= CHUNK_MAX:
                 raise ValueError('extent digest or size has the wrong form')
             keys.append(('chunks/%s/%s' % ('raw' if version == 1 else enc, digest), digest, size))
+            if disks is not None:
+                disks[disk].add(keys[-1][0])
+        if disks is not None and (not disks[disk] or offset != m[disk]['bytes']):
+            raise ValueError('incomplete fixture disk')
     return version, keys
+
+
+def verify(s3):
+    import signal
+
+    def expired(*_):
+        raise S3Error('verification time limit reached')
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(600)
+    try:
+        manifest = s3.get(MANIFEST_KEY, 1 << 20)
+        if manifest is None or sha(manifest[0]) != pin:
+            fail('manifest absent or pin differs')
+        disks = {'root': set(), 'data': set()}
+        try:
+            version, refs = referenced(manifest[0], disks)
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            fail('invalid or oversized verification fixture')
+        objects = {}
+        for key, digest, size in refs:
+            if objects.setdefault(key, (digest, size)) != (digest, size):
+                fail('conflicting stored lengths')
+        verified = set()
+        faults = []
+        for key, (digest, size) in objects.items():
+            got = s3.get(PROJECT_PREFIX + key, CHUNK_MAX)
+            if got is None:
+                faults.append({'key': key, 'status': 404, 'reason': 'store_missing'})
+            elif len(got[0]) != size or sha(got[0]) != digest:
+                faults.append({'key': key, 'status': 200, 'reason': 'integrity_mismatch'})
+            else:
+                verified.add(key)
+        if s3.get(MANIFEST_KEY, 1 << 20) != manifest:
+            fail('manifest or manifest version changed during verification')
+        doc['target'] = {'manifest_sha256': pin, 'version': version, 'unique_objects': len(objects),
+                         'fault_count': len(faults), 'faults': faults[:16],
+                         'disks': {role: {'referenced': len(keys), 'verified': len(keys & verified)}
+                                   for role, keys in disks.items()}}
+        if faults:
+            fail('referenced objects missing or corrupt')
+    finally:
+        signal.alarm(0)
 
 
 def observe(s3):
@@ -494,10 +564,16 @@ try:
     if mode == 'observe':
         observe(client)
         finish(0, 'complete')
-    d = run_dir()
-    (tamper if mode == 'tamper' else repair)(client, d)
+    elif mode == 'verify':
+        verify(client)
+        finish(0, 'verified')
+    elif mode in ('tamper', 'repair'):
+        d = run_dir()
+        (tamper if mode == 'tamper' else repair)(client, d)
+    else:
+        refuse('unknown mode')
 except (S3Error, OSError, ssl.SSLError, ValueError) as e:
-    if mode != 'observe' and 'write' not in doc:
+    if not readonly and 'write' not in doc:
         refuse('before any write: %s: %s' % (type(e).__name__, str(e)[:200]))
     fail('%s: %s' % (type(e).__name__, str(e)[:200]))
 PY

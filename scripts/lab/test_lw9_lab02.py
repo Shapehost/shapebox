@@ -197,6 +197,8 @@ class FakeS3:
             return 403, {}, b'<Error><Code>SignatureDoesNotMatch</Code></Error>'
         if bucket != BUCKET or method not in ('GET', 'HEAD', 'PUT'):
             return 405, {}, b''
+        if (method, kind, key) in self.fail:
+            return self.fail[(method, kind, key)], {}, b''
         if (method, kind) in self.fail:
             return self.fail[(method, kind)], {}, b''
         with self.lock:
@@ -287,7 +289,7 @@ def manifest(version, project, chunks):
             e.update(stored_sha256=sha(body), stored_bytes=len(body))
             stored['chunks/%s/%s' % (enc, sha(body))] = body
         disks[role].append(e)
-    m = {'version': version, 'format': 'raw-zero-v1' if version == 1 else 'v2', 'chunk_bytes': 8 << 20, 'project_id': project,
+    m = {'version': version, 'format': 'raw-zero-v1' if version == 1 else 'raw-zero-gzip-v2', 'chunk_bytes': 8 << 20, 'project_id': project,
          'snapshot_id': 'c' * 32, 'source_manifest_sha256': 'd' * 64}
     for role in ('root', 'data'):
         m[role] = {'bytes': offset[role] or 1, 'sha256': 'e' * 64, 'extents': disks[role]}
@@ -492,7 +494,7 @@ class Store(StoreFixture):
     def store(self, mode, code, pin='none', replace=(), **kw):
         kw.setdefault('NODE_STATE', 'none')
         v = self.values(MODE=mode, MANIFEST_SHA256=pin, **kw)
-        if mode != 'observe' and 'LAB_CONFIRM' not in kw:
+        if mode not in ('observe', 'verify') and 'LAB_CONFIRM' not in kw:
             v['LAB_CONFIRM'] = '--lab-confirm=a6:%s:%s' % (PUB, RUN)
         return self.result(self.run_payload('lw9-store.sh', v, replace), code)
 
@@ -508,6 +510,53 @@ class Store(StoreFixture):
         write(self.root / 'sys/class/dmi/id/product_uuid', LAB02_UUID.replace('c', 'd', 1))
         self.assertIn('SMBIOS UUID', self.run_payload('lw9-store.sh', self.values(MODE='observe', MANIFEST_SHA256='none', NODE_STATE='none')).stdout)
         self.assertEqual(self.s3.requests, [])
+
+    def test_verify_reads_both_disks_once_per_key_and_rechecks_manifest(self):
+        for version in (1, 2):
+            self.s3.requests.clear()
+            pin, stored, base = self.publish(version)
+            doc = self.store('verify', 0, pin=pin)
+            self.assertEqual(doc['observation'], 'verified')
+            self.assertNotIn('injected_fault', doc)
+            self.assertEqual(doc['target'], dict(manifest_sha256=pin, version=version, unique_objects=3,
+                             fault_count=0, faults=[], disks={'root': {'referenced': 1, 'verified': 1},
+                                                             'data': {'referenced': 2, 'verified': 2}}))
+            m = ('GET', 'object', base + 'publications/%s/manifest-v1.json' % PUB)
+            self.assertEqual(self.s3.requests, [m] + [('GET', 'object', base + k) for k in stored] + [m])
+        pin, _, _ = self.publish(chunks=[('root', b'shared', 'raw'), ('data', b'shared', 'raw')])
+        self.assertEqual(self.store('verify', 0, pin=pin)['target']['unique_objects'], 1)
+
+    def test_verify_distinguishes_missing_corrupt_and_denied_reads(self):
+        pin, stored, base = self.publish(2)
+        root, data = list(stored)[:2]
+        self.s3.put_object(base + root, None)
+        self.s3.put_object(base + data, b'x' * len(stored[data]))
+        target = self.store('verify', 3, pin=pin)['target']
+        self.assertEqual(target['faults'], [dict(key=root, status=404, reason='store_missing'),
+                                            dict(key=data, status=200, reason='integrity_mismatch')])
+        self.assertEqual(target['disks']['root']['verified'], 0)
+        self.assertEqual(target['disks']['data']['verified'], 1)
+        for status in (403, 503):
+            self.s3.fail[('GET', 'object', base + data)] = status
+            doc = self.store('verify', 3, pin=pin)
+            self.assertNotIn('target', doc)
+            self.assertIn(str(status), doc['failure'])
+        self.assertEqual(self.puts(), [])
+
+    def test_verify_refuses_unpinned_oversize_or_changing_fixture(self):
+        pin, _, _ = self.publish()
+        self.assertIn('MANIFEST_SHA256', self.store('verify', 2))
+        self.assertIn('NODE_STATE', self.store('verify', 2, pin=pin, NODE_STATE='/state'))
+        self.assertIn('LAB_CONFIRM', self.store('verify', 2, pin=pin, LAB_CONFIRM='yes'))
+        self.assertEqual(self.s3.requests, [])
+        self.assertNotIn('target', self.store('verify', 3, pin='0' * 64))
+        changed = [("if s3.get(MANIFEST_KEY, 1 << 20) != manifest:", "if s3.get(MANIFEST_KEY, 1 << 20) != (manifest[0], 'other'):")]
+        self.assertNotIn('target', self.store('verify', 3, pin=pin, replace=changed))
+        self.s3.requests.clear()
+        pin, _, _ = self.publish(chunks=[('root', b'x', 'raw')] * 512 + [('data', b'y', 'raw')])
+        self.assertNotIn('target', self.store('verify', 3, pin=pin))
+        self.assertEqual(len(self.s3.requests), 1)
+        self.assertEqual(self.puts(), [])
 
     def test_observe_counts_versions_markers_and_the_pin(self):
         pin, stored, base = self.publish(version=2)
