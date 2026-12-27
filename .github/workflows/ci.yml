@@ -735,7 +735,7 @@ jobs:
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
           go test -count=1 -timeout 4m -v -run '^Test(CheckpointDamageCandidate|RebootInventoryFamilyAuditCoversWriters|RebootInventoryRefusesColdRecoveryAndFenceUnderQ6)$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestRebootInventoryFamilyAuditCoversWriters TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6/{target-checkpoint-damage-recovery,damage-claim} TestCheckpointDamageCandidate{,/checkpoint,/legacy,/owner_incident,/claim,/claim_missing_manifest,/after_claim,/after_workspace,/replace_claim,/fake_route} TestCheckpointDamageCandidate/{checkpoint,legacy,owner_incident}/{prepared_restart,successor,retired_successor} TestCheckpointDamageCandidate/{claim,claim_missing_manifest}/{busy_fleet,reopened_fleet,capacity,prepared_fleet,fleet_slots,unrelated_journal,restart_lookup,startup_result}; do
+          for name in TestRebootInventoryFamilyAuditCoversWriters TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6/{target-checkpoint-damage-recovery,damage-claim} TestCheckpointDamageCandidate{,/checkpoint,/legacy,/owner_incident,/claim,/claim_missing_manifest,/after_claim,/after_workspace,/replace_claim,/fake_route} TestCheckpointDamageCandidate/{checkpoint,legacy,owner_incident}/{prepared_restart,successor,retired_successor} TestCheckpointDamageCandidate/{claim,claim_missing_manifest}/{busy_fleet,reopened_fleet,capacity,prepared_fleet,fleet_slots,unrelated_journal,restart_lookup,startup_result,prepared_handoff}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Verify cold clone file and directory identity

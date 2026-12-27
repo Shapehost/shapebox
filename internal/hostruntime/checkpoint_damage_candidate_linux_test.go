@@ -724,6 +724,9 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 			t.Fatal("prepared fleet target", err)
 		}
 	})
+	t.Run("prepared_handoff", func(t *testing.T) {
+		checkDamageHandoff(t, f, cmd, trust, grant, f.fleet.ownerProfile(after.damageClaim.Target))
+	})
 	// Only mutate disposable fixture records after proving the intact hold.
 	claimPath := filepath.Join(f.journal(), id+damageClaimSuffix)
 	saved, err := os.ReadFile(claimPath)
@@ -1007,5 +1010,101 @@ func checkDamageInterruption(t *testing.T, f damageFenceFixture, cmd CheckpointD
 		if _, e := fresh.entries(); !errors.Is(e, ErrRecoveryRequired) {
 			t.Fatal("accepted unexpected family", e)
 		}
+	}
+}
+
+func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, target Profile) {
+	ctx := t.Context()
+	fleet := f.fleet
+	root, err := os.Open(target.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var calls, uses int
+	revoked := false
+	live := func() damageGrantTrust {
+		v := trust()
+		if revoked {
+			v.generation = strings.Repeat("0", 64)
+		}
+		return v
+	}
+	var during func()
+	var borrowed *os.File
+	h := &preparedDamageHandoff{trust: live, request: func(call context.Context, id, hash string) (executiongrant.Grant, error) {
+		calls++
+		g, err := grant(call, id, hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if during != nil {
+			during()
+		}
+		return g, nil
+	}, use: func(action context.Context, p Profile, workspace *os.File, jail int, pins [2]coldDiskPin, check func() error) error {
+		uses++
+		borrowed = pins[0].file
+		if _, ok := action.Deadline(); !ok || profileHash(p) != profileHash(target) || !sameColdDirectory(int(workspace.Fd()), int(root.Fd())) || !pins[0].current(jail) || !pins[1].current(jail) {
+			t.Fatal("unbound handoff")
+		}
+		if lock, e := persistentLockAt(root); !errors.Is(e, ErrBusy) {
+			if lock != nil {
+				lock.Close()
+			}
+			t.Fatal("unlocked target", e)
+		}
+		if err := check(); err != nil {
+			t.Fatal("live recheck", err)
+		}
+		revoked = true
+		if check() == nil {
+			t.Fatal("revocation ignored")
+		}
+		revoked = false
+		return check()
+	}}
+	run := func(call context.Context, change func(), want error, n int) {
+		t.Helper()
+		calls, uses, during = 0, 0, change
+		e := fleet.inspectPreparedDamage(call, cmd, f.sameBoot, h)
+		if !errors.Is(e, want) || calls != n || uses != 0 {
+			t.Fatal("handoff refusal", e, want, calls, uses)
+		}
+	}
+	if err = fleet.inspectPreparedDamage(ctx, cmd, f.sameBoot, h); err != nil || calls != 1 || uses != 1 {
+		t.Fatal("exact handoff", err, calls, uses)
+	}
+	if _, err = borrowed.Stat(); err == nil {
+		t.Fatal("escaped pin")
+	}
+	lock, err := persistentLockAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(ctx, nil, ErrBusy, 0)
+	lock.Close()
+	run(ctx, func() { revoked = true }, executiongrant.ErrInvalid, 1)
+	revoked = false
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	run(canceled, cancel, context.Canceled, 1)
+	run(ctx, func() { fleet.limits.DiskMiB-- }, ErrBusy, 1)
+	fleet.limits.DiskMiB++
+	marker := filepath.Join(target.Workspace, damageAllocationJournal, "prepared.json")
+	raw, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(ctx, func() {
+		if err := os.WriteFile(marker+".new", raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(marker+".new", marker); err != nil {
+			t.Fatal(err)
+		}
+	}, ErrRecoveryRequired, 1)
+	if err = fleet.lookupPreparedDamage(ctx, cmd, f.sameBoot); err != nil {
+		t.Fatal("fresh marker lookup", err)
 	}
 }
