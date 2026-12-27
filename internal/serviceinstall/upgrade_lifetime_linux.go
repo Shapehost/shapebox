@@ -10,10 +10,20 @@ import (
 // retirement and close lost irrevocably on any break. A plan or a local
 // process observation alone cannot supply this grant.
 type upgradeLaunchGrant struct {
-	scope upgradeLaunchScope
-	lost  <-chan struct{}
-	check func(context.Context) error
-	used  atomic.Bool
+	claim func(upgradeLaunchScope) (<-chan struct{}, func(context.Context) error)
+}
+
+// A grant can be copied before launch. Capture the scope, loss signal,
+// owner check and single claim together so no copy can redirect a check
+// or independently admit another lifetime. Failure after claiming is final.
+func newUpgradeLaunchGrant(scope upgradeLaunchScope, lost <-chan struct{}, check func(context.Context) error) *upgradeLaunchGrant {
+	var used atomic.Bool
+	return &upgradeLaunchGrant{claim: func(request upgradeLaunchScope) (<-chan struct{}, func(context.Context) error) {
+		if request != scope || lost == nil || check == nil || !used.CompareAndSwap(false, true) {
+			return nil, nil
+		}
+		return lost, check
+	}}
 }
 
 type installedLifetime struct {
@@ -31,12 +41,16 @@ type installedLifetime struct {
 func newInstalledLifetime(owner context.Context, scope upgradeLaunchScope, grant *upgradeLaunchGrant) (*installedLifetime, error) {
 	end, ok := supervisorDeadline(owner, scope.reviewed, scope.boot)
 	if !ok || end.Before(scope.until) || !scope.until.Equal(scope.forward.Add(upgradeCleanupGrace)) ||
-		grant == nil || grant.scope != scope || grant.check == nil || grant.lost == nil || !grant.used.CompareAndSwap(false, true) {
+		grant == nil || grant.claim == nil {
+		return nil, ErrRecoveryRequired
+	}
+	lost, check := grant.claim(scope)
+	if lost == nil || check == nil {
 		return nil, ErrRecoveryRequired
 	}
 	ctx, cancel := upgradeChildLifetime(owner, scope.forward)
 	forward, stop := context.WithDeadline(ctx, scope.forward)
-	l := &installedLifetime{ctx: ctx, forward: forward, cancel: cancel, stopForward: stop, scope: scope, lost: grant.lost, check: grant.check, done: make(chan struct{})}
+	l := &installedLifetime{ctx: ctx, forward: forward, cancel: cancel, stopForward: stop, scope: scope, lost: lost, check: check, done: make(chan struct{})}
 	// Revocation cannot wait for an observation, an owner check or Wait.
 	go func() {
 		defer close(l.done)

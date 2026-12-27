@@ -69,7 +69,7 @@ func TestInstalledParentTrust(t *testing.T) {
 			owner, cancel := context.WithDeadline(t.Context(), scope.until.Add(time.Minute))
 			defer cancel()
 			checks := 0
-			grant := &upgradeLaunchGrant{scope: scope, lost: make(chan struct{}), check: func(step context.Context) error {
+			grant := newUpgradeLaunchGrant(scope, make(chan struct{}), func(step context.Context) error {
 				checks++
 				if name == "owner_refused" {
 					return ErrRecoveryRequired
@@ -84,7 +84,7 @@ func TestInstalledParentTrust(t *testing.T) {
 				listener.Identity.Certificate[0][0] ^= 1
 				listener.Roots.AddCert(leaf)
 				return step.Err()
-			}}
+			})
 			switch name {
 			case "history":
 				input.rows = nil
@@ -98,19 +98,23 @@ func TestInstalledParentTrust(t *testing.T) {
 				observation += " "
 			}
 			parent, err := newInstalledParent(owner, scope, grant, observation, input, listener)
+			// An early refusal must leave the grant available. An owner
+			// refusal consumes it just like a successful launch.
+			lost, check := grant.claim(scope)
 			if name != "mutate" {
 				wantChecks := 0
 				if name == "owner_refused" {
 					wantChecks = 1
 				}
-				if err != ErrRecoveryRequired || parent != nil || grant.used.Load() != (wantChecks == 1) || checks != wantChecks {
+				if err != ErrRecoveryRequired || parent != nil || checks != wantChecks ||
+					(lost == nil) != (wantChecks == 1) || (check == nil) != (wantChecks == 1) {
 					t.Fatal("unexpected grant use on refusal", checks, err)
 				}
 				return
 			}
 			journalOK(t, err)
 			defer parent.life.Close()
-			if checks != 1 || !grant.used.Load() || parent.input.trustDigest(ca) != want || parent.listener.Listener != socket ||
+			if checks != 1 || lost != nil || check != nil || parent.input.trustDigest(ca) != want || parent.listener.Listener != socket ||
 				!parent.listener.Roots.Equal(roots) || sha256.Sum256(parent.listener.Identity.Certificate[0]) != identity {
 				t.Fatal("owner check redirected parent trust")
 			}

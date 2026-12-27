@@ -82,7 +82,7 @@ func TestInstalledParent(t *testing.T) {
 			lost := make(chan struct{})
 			served := false
 			checks := 0
-			grant := &upgradeLaunchGrant{scope: scope, lost: lost, check: func(ctx context.Context) error {
+			grant := newUpgradeLaunchGrant(scope, lost, func(ctx context.Context) error {
 				if served {
 					checks++
 					if name == "after_wait" && checks == 2 {
@@ -90,7 +90,7 @@ func TestInstalledParent(t *testing.T) {
 					}
 				}
 				return ctx.Err()
-			}}
+			})
 			l, err := newInstalledLifetime(owner, scope, grant)
 			journalOK(t, err)
 			defer l.Close()

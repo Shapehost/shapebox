@@ -100,7 +100,7 @@ func TestInstalledStageTransport(t *testing.T) {
 			journalOK(t, err)
 			forward := time.Now().Add(20 * time.Second)
 			scope := upgradeLaunchScope{forward: forward, until: forward.Add(upgradeCleanupGrace), reviewed: reviewed, boot: boot}
-			grant := &upgradeLaunchGrant{scope: scope, lost: make(chan struct{}), check: func(step context.Context) error { return step.Err() }}
+			grant := newUpgradeLaunchGrant(scope, make(chan struct{}), func(step context.Context) error { return step.Err() })
 			life, err := newInstalledLifetime(ctx, scope, grant)
 			journalOK(t, err)
 			defer life.Close()

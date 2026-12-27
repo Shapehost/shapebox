@@ -72,6 +72,7 @@ require_pass TestInstalledChildAdmission{,/refused,/shared_peer,/unrelated_enrol
 require_pass TestInstalledChild{,/matching,/nil_child,/empty_ticket,/ticket_suffix,/other_ticket,/other_path,/other_node,/other_plan,/other_observation,/other_units,/other_installation,/other_cleanup,/short_deadline,/extended_deadline,/canceled,/missing_image,/missing_control,/missing_stage,/aliased_stage,/preloaded_image,/preloaded_control,/preloaded_stage,/legacy_operator,/retry}
 require_pass TestInstalledResponse{,/valid,/plan,/authorization,/receipt,/outcome,/suffix,/wrong_source,/oversized}
 require_pass TestInstalledLaunchScope TestInstalledObservationLifetime
+require_pass TestUpgradeLaunchGrant{,/copies,/concurrent,/substitution,/refusal,/zero}
 require_pass TestInstalledLifetime{,/one_shot,/lost_before,/lost_blocked,/callback_loss,/short_owner,/owner_cancel,/forward_expiry,/scope_mismatch,/missing_notification}
 require_pass TestInstalledParentForwardReceipt{,/exact,/extra_prior,/changed_time,/changed_install,/replaced_prefix,/unrelated_digest,/marker_agrees_with_wrong_digest,/missing_journal,/newer_attempt,/missing_receipt,/broken_stage_link,/missing_marker,/wrong_marker,/ack_reappeared,/owner_lost,/deadline,/changed_pin,/receipt_replaced,/marker_replaced}
 require_pass TestInstalledStageBegin{,/success,/mismatched_digest,/marker,/replaced_root}

@@ -88,9 +88,9 @@ func TestInstalledPipeProbe(t *testing.T) {
 			journalOK(t, err)
 			owner, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			grant := &upgradeLaunchGrant{scope: scope, lost: make(chan struct{}), check: func(ctx context.Context) error {
+			grant := newUpgradeLaunchGrant(scope, make(chan struct{}), func(ctx context.Context) error {
 				return ctx.Err()
-			}}
+			})
 			life, err := newInstalledLifetime(owner, scope, grant)
 			journalOK(t, err)
 			defer func() { journalOK(t, life.Close()) }()

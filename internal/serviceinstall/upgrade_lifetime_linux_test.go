@@ -32,19 +32,20 @@ func TestInstalledLifetime(t *testing.T) {
 			defer cancel()
 			lost := make(chan struct{})
 			var fail atomic.Bool
-			grant := &upgradeLaunchGrant{scope: scope, lost: lost, check: func(step context.Context) error {
+			if name == "missing_notification" {
+				lost = nil
+			}
+			grant := newUpgradeLaunchGrant(scope, lost, func(step context.Context) error {
 				if fail.Load() {
 					return ErrRecoveryRequired
 				}
 				return step.Err()
-			}}
+			})
 			switch name {
 			case "lost_before":
 				close(lost)
 			case "scope_mismatch":
-				grant.scope.reviewed = hash([]byte("another plan"))
-			case "missing_notification":
-				grant.lost = nil
+				scope.reviewed = hash([]byte("another plan"))
 			}
 			refuse := func() {
 				t.Helper()
@@ -156,5 +157,131 @@ func TestInstalledObservationLifetime(t *testing.T) {
 	}
 	if l.guard(step, ready) == nil || called != 1 {
 		t.Fatal("revived retired observer")
+	}
+}
+
+func TestUpgradeLaunchGrant(t *testing.T) {
+	if os.Geteuid() != 0 || os.Getuid() != 0 {
+		t.Skip("requires root supervisor credentials")
+	}
+	boot, err := smallText("/proc/sys/kernel/random/boot_id")
+	journalOK(t, err)
+	for _, name := range []string{"copies", "concurrent", "substitution", "refusal", "zero"} {
+		t.Run(name, func(t *testing.T) {
+			forward := time.Now().Add(20 * time.Second)
+			scope := upgradeLaunchScope{forward: forward, until: forward.Add(upgradeCleanupGrace), reviewed: hash(nil), boot: boot}
+			owner, cancel := context.WithDeadline(t.Context(), scope.until)
+			defer cancel()
+			lost := make(chan struct{})
+			var checks atomic.Int32
+			grant := newUpgradeLaunchGrant(scope, lost, func(ctx context.Context) error {
+				if checks.Add(1) == 1 && name == "refusal" {
+					return ErrRecoveryRequired
+				}
+				return ctx.Err()
+			})
+			alias := *grant
+			refuse := func(request upgradeLaunchScope, g *upgradeLaunchGrant) {
+				t.Helper()
+				if l, err := newInstalledLifetime(owner, request, g); err != ErrRecoveryRequired || l != nil {
+					t.Fatal("admitted invalid or reused grant", err)
+				}
+			}
+			switch name {
+			case "zero":
+				refuse(scope, nil)
+				refuse(scope, &upgradeLaunchGrant{})
+				refuse(scope, newUpgradeLaunchGrant(scope, lost, nil))
+				if checks.Load() != 0 {
+					t.Fatal("invalid grant reached owner")
+				}
+				return
+			case "refusal":
+				refuse(scope, &alias)
+				refuse(scope, grant)
+				if checks.Load() != 1 {
+					t.Fatal("retried refused grant")
+				}
+				return
+			case "substitution":
+				other := scope
+				other.units[0] = "foreign.service"
+				refuse(other, &alias)
+				other = scope
+				other.dataDir = "/another-installation"
+				refuse(other, grant)
+				if checks.Load() != 0 {
+					t.Fatal("substituted scope reached owner")
+				}
+			case "concurrent":
+				const count = 16
+				type result struct {
+					life *installedLifetime
+					err  error
+				}
+				start := make(chan struct{})
+				results := make(chan result, count)
+				for range count {
+					go func(g upgradeLaunchGrant) {
+						<-start
+						l, err := newInstalledLifetime(owner, scope, &g)
+						results <- result{l, err}
+					}(*grant)
+				}
+				close(start)
+				admitted := 0
+				for range count {
+					r := <-results
+					if r.life == nil {
+						if r.err != ErrRecoveryRequired {
+							t.Error("unexpected refusal", r.err)
+						}
+						continue
+					}
+					admitted++
+					if r.err != nil || r.life.Close() != nil {
+						t.Error("failed winning lifetime", r.err)
+					}
+				}
+				if admitted != 1 || checks.Load() != 1 {
+					t.Fatal("expected a single owner check and lifetime", admitted, checks.Load())
+				}
+				refuse(scope, grant)
+				return
+			}
+			l, err := newInstalledLifetime(owner, scope, &alias)
+			journalOK(t, err)
+			refuse(scope, grant)
+			if name == "substitution" {
+				// Reassign the caller's variables and original grant after
+				// admission. The first loss signal must still revoke the child.
+				old := lost
+				lost = make(chan struct{})
+				*grant = *newUpgradeLaunchGrant(scope, lost, func(context.Context) error {
+					t.Fatal("used replacement check")
+					return nil
+				})
+				journalOK(t, l.intact(l.forward))
+				if checks.Load() != 2 {
+					t.Fatal("did not preserve the owner check")
+				}
+				close(old)
+				select {
+				case <-l.ctx.Done():
+				case <-time.After(3 * time.Second):
+					t.Fatal("lost original revocation signal")
+				}
+				if l.Close() != ErrRecoveryRequired {
+					t.Fatal("retired revoked grant successfully")
+				}
+				return
+			}
+			journalOK(t, l.Close())
+			after := *grant
+			refuse(scope, &after)
+			if checks.Load() != 1 {
+				t.Fatal("copy invoked owner again")
+			}
+		})
 	}
 }
