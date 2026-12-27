@@ -185,6 +185,32 @@ both responses for each route. W1's desktop session deletion also
 does not exercise the A2 membership change. Use a separate administrator
 for membership changes and restore the target roles before the next case.
 
+For A2 use the [browser observer](../../scripts/lab/m3_fm_a2_browser.mjs)
+only in an approved fixture window. Prepare a fresh dashboard page under
+W1 TLS and session checks with `socketObserver` installed before navigation.
+Select the verified project, machine and generation. Open the Terminal
+panel or View desktop panel. Leave New shell or Connect to the observer.
+Call `observeMembershipRemoval(page, request, removeMember)` with the
+HTTPS origin, project_id, machine_id, generation, user_id, surface
+(`terminal` or `desktop`), a fresh 32-character lowercase hex receipt_id
+for this case and clock_error_ms. Measure the error bound between the
+browser host and database, including timestamp precision. The observer
+accepts up to one second and requires the coordinator on the browser host.
+
+The separate administrator callback takes project_id, user_id and
+expected_role. Run the conditional member-remove command once with a
+fresh request key and bounded runtime. Return its decoded receipt.
+Reconcile an uncertain mutation using its original request and receipt.
+Verify membership and restore the original role with expected_role
+`absent` after removal, including after any observation failure. Stop
+on concurrent changes. Keep administrator state outside the browser.
+
+Record invocation-to-close time as an upper bound and the signed
+difference from the database receipt time with the clock error bound.
+The receipt precedes commit, so neither measures exact commit latency.
+Retain the private correlation record and independent restoration proof.
+The synthetic cases grant no installed credit.
+
 For A3, confirm that data reached staging before changing the role and
 that commit had not started. The [loopback demotion test](../../internal/httpapi/file_stream_integration_test.go)
 checks that an idle upload closes with 4401, the next ticket and commit

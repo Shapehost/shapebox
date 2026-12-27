@@ -547,9 +547,14 @@ separate when comparing results. No performance threshold has been set.
   compatibility fingerprint (exact revisions, binary/observer/APK hashes, kernel and
   image pins, host facts) and the reviewer's gate decision. Commit
   `report.json`/screenshots under `docs/reports/evidence/` only after review.
-- The state directory holds the client session files. The driver logs out both
-  identities at the end. Remove the state directory after the run anyway, and
-  never commit or share it.
+- The state directory holds private client sessions. The driver attempts
+  logout for each acquired session before writing reports, including when
+  cancellation interrupts a run. Require both `logout_operator` and
+  `logout_foreign` to pass. Each needs HTTP 204 and local invalidation.
+  On setup failure there may be no report. If login or cleanup is uncertain,
+  preserve the private state, reconcile both sessions with the administrator
+  and confirm revocation or expiry before removing the state directory.
+  Never commit or share it. Deleting a file cannot revoke a remote session.
 - Record every failed run with its report. Do not report only the last passing run
   (template: "do not hide initial failures").
 - Tracker updates (M6-01 to M6-05, M0-10, M0-11) are made by the coordinator from

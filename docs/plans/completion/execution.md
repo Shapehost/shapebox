@@ -14122,3 +14122,32 @@ ambiguous sources, replay, outage and successor change. Static review found
 no increase in expected challenge counts. Hosted verification is pending.
 This provides no installed transport or permission to apply a plan.
 Keep the version 1 refusal and retained installation unchanged.
+
+## Session retirement, observer handoff and issuer review
+
+At `52c5623fa` Android acceptance attempts both logouts before report
+publication. Previously an error during the second login could strand the
+first session and a failed logout could leave a passing report. Independent
+review also identified success on HTTP 202. The TLS fixtures cover nine
+cases including storage failure and both unexpected 2xx responses.
+A lost login reply may require administrator reconciliation.
+
+At `5207d7b61` the 19 forward receipt cases observe actual appends
+before publication and challenge same-byte inode changes. The observer
+runs without installed roots, socket or fleet lease. At `b3d6b0d9b`
+the private paired issuer retains its original context through one
+response attempt. The restart fixture challenges an incorrect purpose
+and a duplicate invocation. No new endpoint is active.
+
+The [A2 observer](../../runbooks/m3-installed-fault-matrix.md) at
+`bf41ef171` binds a fresh creation response to a live stream, checks
+4401 and the next ticket denial, then checks the same login. The prior
+session deletion case alone cannot demonstrate membership removal.
+These changes await hosted execution. Installed acceptance remains held.
+
+GitHub recorded 22 successful checks and one skipped infrastructure
+check on each of `623598dd6`, `2c26fb1a9` and `37cf5a044`. The machines
+PostgreSQL jobs were 160892220640, 160892267100 and 160892324027.
+The required checks on `a470f9297` passed while the Python job
+160895041267 was still queued. This does not resolve its prior cgroup
+fixture failure.
