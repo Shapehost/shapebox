@@ -110,7 +110,7 @@ def rehearse(cfg, pin, run, guest_agent_out=None):
     with tempfile.TemporaryDirectory(prefix='release-extract-', dir=cfg.tools) as scratch:
         dest = Path(scratch) / 'release'
         bad = run(*args, '--destination', dest, '--version', build.WRONG_VERSION, check=False)
-        require(bad.returncode == 1 and not bad.stdout and 'release extract failed: invalid release artifact' in bad.stderr
+        require(bad.returncode == 1 and not bad.stdout and bad.stderr == 'release extract failed: invalid release artifact\n'
                 and not os.listdir(scratch), 'wrong-version extraction did not refuse cleanly')
         result = run(*args, '--destination', dest, '--version', cfg.version)
         build.check_receipt(result.stdout, dict(operation='extract', manifest=manifest), 'unexpected extract receipt')

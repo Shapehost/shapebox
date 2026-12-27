@@ -490,7 +490,7 @@ def release_verify(cfg, run, shapebox, manifest=None):
     bad = run(shapebox, 'release', 'verify', *args, '--version', WRONG_VERSION, check=False)
     if run.dry_run:
         return None
-    require(bad.returncode == 1 and not bad.stdout and 'release verify failed: invalid release artifact' in bad.stderr,
+    require(bad.returncode == 1 and not bad.stdout and bad.stderr == 'release verify failed: invalid release artifact\n',
             'release verify did not refuse a wrong version as expected')
     check_receipt(good.stdout, {'operation': 'verify', 'manifest': manifest},
                   'release verify receipt differs from the manifest')

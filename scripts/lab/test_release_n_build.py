@@ -150,7 +150,7 @@ class FakeHost(tool.Runner):
                     manifest['source_commit'] = self.receipt_rev
                 out = json.dumps({'operation': 'verify', 'manifest': manifest})
             else:
-                rc, err = 1, 'release verify failed: invalid release artifact'
+                rc, err = 1, 'release verify failed: invalid release artifact\n'
         if stdout:
             Path(stdout).write_bytes(b'x')
         if check and rc != 0:
@@ -689,7 +689,8 @@ class BuildTests(unittest.TestCase):
                     self.assertEqual(again.argvs, [])
 
     def test_receipts_require_unambiguous_values_and_clean_refusal(self):
-        for fault in ('verified number', 'duplicate executed', 'float format', 'duplicate size', 'refusal stdout'):
+        for fault in ('verified number', 'duplicate executed', 'float format', 'duplicate size', 'refusal stdout',
+                      'mixed refusal', 'truncated refusal'):
             with self.subTest(fault=fault), setup() as (cfg, host):
                 def altered(*args, **kwargs):
                     result = host(*args, **kwargs)
@@ -701,6 +702,10 @@ class BuildTests(unittest.TestCase):
                     if args[1:3] == ('release', 'verify'):
                         if result.returncode and fault == 'refusal stdout':
                             result.stdout = '{"operation":"verify"}'
+                        elif result.returncode and fault == 'mixed refusal':
+                            result.stderr += 'unexpected read error\n'
+                        elif result.returncode and fault == 'truncated refusal':
+                            result.stderr = result.stderr.rstrip('\n')
                         elif fault == 'float format':
                             result.stdout = result.stdout.replace('"format": 4', '"format": 4.0')
                         elif fault == 'duplicate size':
