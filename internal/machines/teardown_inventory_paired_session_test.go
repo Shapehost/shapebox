@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
@@ -174,5 +175,173 @@ func TestPairedServiceSession(t *testing.T) {
 				t.Fatal("reopened completed session")
 			}
 		})
+	}
+}
+
+func TestPairedServiceDelivery(t *testing.T) {
+	final, signer, _, _ := pairedHTTPFixture(t)
+	history := teardownproof.PairedChallenge{Expected: final.Expected}
+	raw, err := history.Encode([32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"request deadline", "supervisor deadline", "expired request", "unbounded request", "canceled request",
+		"canceled supervisor", "cancel during signing", "wrong key", "wrong client", "wrong expected",
+		"wrong purpose", "wrong observation", "bad signature", "publish failure",
+	} {
+		t.Run(name, func(t *testing.T) {
+			actor := audit.Request{UserID: final.Expected.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: final.Client.ChallengeID}
+			opening, closeSession := context.WithTimeout(audit.WithRequest(t.Context(), actor), time.Minute)
+			defer closeSession()
+			session, err := newPairedServiceSession(opening, final.Expected, final.Client, final.Plan.ResponseKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			foreign := audit.WithRequest(t.Context(), audit.Request{UserID: final.Expected.SecondAdmin})
+			timeout := 15 * time.Second
+			if name == "supervisor deadline" {
+				timeout = 2 * time.Minute
+			} else if name == "expired request" {
+				timeout = -time.Second
+			}
+			request, cancel := context.WithTimeout(foreign, timeout)
+			defer cancel()
+			want, client, key := history, final.Client, final.Plan.ResponseKey
+			switch name {
+			case "unbounded request":
+				request = context.WithoutCancel(foreign)
+			case "canceled request":
+				cancel()
+			case "canceled supervisor":
+				closeSession()
+			case "wrong key":
+				key[0] ^= 1
+			case "wrong client":
+				client.Sequence++
+			case "wrong expected":
+				want.Expected.Successor.Hash[0] ^= 1
+			case "wrong purpose":
+				want = final
+			}
+			calls, publications := 0, 0
+			got, sig, err := session.deliver(request, raw, want, client, key, func(step context.Context, pins serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
+				calls++
+				who, ok := audit.RequestFrom(step)
+				if !ok || who != actor || !pairedCustodyLive(step) || pins != (serviceReviewBinding{}) || !bytes.Equal(msg, raw) {
+					t.Fatal("delivery changed the supervisor identity or history request")
+				}
+				end, _ := request.Deadline()
+				if limit, _ := opening.Deadline(); limit.Before(end) {
+					end = limit
+				}
+				if deadline, ok := step.Deadline(); !ok || !deadline.Equal(end) {
+					t.Fatal("wrong delivery deadline", deadline, end)
+				}
+				observation := final.Expected
+				reply := ed25519.Sign(signer, msg)
+				switch name {
+				case "cancel during signing":
+					cancel()
+					select {
+					case <-step.Done():
+					case <-time.After(3 * time.Second):
+						t.Fatal("request cancellation did not reach issuer")
+					}
+				case "wrong observation":
+					observation.Snapshot++
+				case "bad signature":
+					reply[0] ^= 1
+				}
+				return observation, reply, nil
+			}, func(reply []byte) error {
+				publications++
+				if !ed25519.Verify(key[:], raw, reply) {
+					t.Fatal("published an unverified signature")
+				}
+				if name == "publish failure" {
+					return context.Canceled
+				}
+				return nil
+			})
+			if name == "request deadline" || name == "supervisor deadline" {
+				if err != nil || calls != 1 || publications != 1 || got != history.Expected || !ed25519.Verify(key[:], raw, sig) || session.completed != 1 || session.failed {
+					t.Fatal("missing verified delivery", err, calls)
+				}
+				return
+			}
+			if err != ErrConflict || got != (teardownproof.PairedRevalidation{}) || sig != nil || session.completed != 0 {
+				t.Fatal("released a refused delivery", err, calls)
+			}
+			if name == "publish failure" {
+				if calls != 1 || publications != 1 || !session.failed {
+					t.Fatal("failed publication left session reusable")
+				}
+				return
+			}
+			if publications != 0 {
+				t.Fatal("published a refused delivery")
+			}
+			switch name {
+			case "cancel during signing", "wrong observation", "bad signature":
+				if calls != 1 || !session.failed {
+					t.Fatal("ambiguous response did not retire the session", calls)
+				}
+			case "wrong expected", "wrong purpose":
+				if calls != 0 || !session.failed {
+					t.Fatal("wrong supervisor selection reached issuer or allowed retry")
+				}
+			default:
+				if calls != 0 || session.failed {
+					t.Fatal("invalid request spent a nonce", calls)
+				}
+			}
+		})
+	}
+}
+
+func TestPairedDeliveryAdmissionDuringPublication(t *testing.T) {
+	final, signer, _, _ := pairedHTTPFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	session, err := newPairedServiceSession(ctx, final.Expected, final.Client, final.Plan.ResponseKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := teardownproof.PairedChallenge{Expected: final.Expected}
+	binding := serviceReviewBinding{plan: final.Plan, selector: [32]byte{41}, approved: [32]byte{42}}
+	publications := 0
+	for n := byte(1); n <= 3; n++ {
+		raw, err := history.Encode([32]byte{n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = session.deliver(ctx, raw, history, final.Client, final.Plan.ResponseKey, func(_ context.Context, _ serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
+			return final.Expected, ed25519.Sign(signer, msg), nil
+		}, func(sig []byte) error {
+			publications++
+			if !ed25519.Verify(final.Plan.ResponseKey[:], raw, sig) {
+				t.Fatal("wrong published signature")
+			}
+			if n == 3 {
+				done := make(chan error, 1)
+				go func() { done <- session.admit(teardownproof.QualifiedReview, binding) }()
+				select {
+				case err := <-done:
+					if err != ErrConflict {
+						t.Fatal("admitted review before publication finished")
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("concurrent admission blocked during publication")
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if publications != 3 || session.admit(teardownproof.QualifiedReview, binding) != nil {
+		t.Fatal("review admission after publication failed")
 	}
 }

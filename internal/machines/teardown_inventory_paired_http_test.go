@@ -144,6 +144,49 @@ type pairedHTTPRecorder struct{ *httptest.ResponseRecorder }
 func (pairedHTTPRecorder) SetReadDeadline(time.Time) error  { return nil }
 func (pairedHTTPRecorder) SetWriteDeadline(time.Time) error { return nil }
 
+// Admit each phase through the supervisor API. Reserve nonce 1 for the
+// actual pre-apply request handled by ServeHTTP.
+func pairedHTTPPreApplySession(t *testing.T, ctx context.Context, final teardownproof.PairedChallenge, signer ed25519.PrivateKey, selector [32]byte) *pairedServiceSession {
+	t.Helper()
+	session, err := newPairedServiceSession(ctx, final.Expected, final.Client, final.Plan.ResponseKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := serviceReviewBinding{plan: final.Plan, selector: selector, approved: [32]byte{42}}
+	for n := byte(1); n <= 10; n++ {
+		local := teardownproof.PairedChallenge{Expected: final.Expected}
+		var expected serviceReviewBinding
+		switch n {
+		case 4:
+			if err := session.admit(teardownproof.QualifiedReview, binding); err != nil {
+				t.Fatal(err)
+			}
+		case 7:
+			local = final
+			local.Purpose = teardownproof.QualifiedReview
+			expected = binding
+		case 8:
+			if err := session.admit(teardownproof.QualifiedPreApply, binding); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, err := local.Encode([32]byte{n + 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, sig, err := session.deliver(ctx, raw, local, final.Client, final.Plan.ResponseKey, func(_ context.Context, pins serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
+			if pins != expected {
+				t.Fatal("wrong service binding", n)
+			}
+			return local.Expected, ed25519.Sign(signer, msg), nil
+		}, func([]byte) error { return nil })
+		if err != nil || got != local.Expected || !ed25519.Verify(final.Plan.ResponseKey[:], raw, sig) {
+			t.Fatal("failed service setup", n, err)
+		}
+	}
+	return session
+}
+
 func TestPairedChallengeHandlerRefusals(t *testing.T) {
 	local, signer, pair, _ := pairedHTTPFixture(t)
 	raw, err := local.Encode([32]byte{1})
@@ -218,9 +261,22 @@ func TestPairedChallengeHandlerRefusals(t *testing.T) {
 			rec := pairedHTTPRecorder{httptest.NewRecorder()}
 			calls := 0
 			if name == "missing custody" {
+				restart, _ := restartCustodyFixture(t)
+				pin, err := restart.Current(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.session = pairedHTTPPreApplySession(t, ctx, local, signer, pin)
+				h.selection.selectorPin, h.selection.selector = pin, restart.SelectorPath
+				h.selection.anchor = restart.AnchorPath
+				fetches := 0
+				h.selection.fetch = func(context.Context, [32]byte) (pairedCustodyProof, []byte, error) {
+					fetches++
+					return pairedCustodyProof{}, nil, ErrConflict
+				}
 				h.ServeHTTP(rec, req)
-				if !h.used.Load() {
-					t.Fatal("valid request did not reach issuer")
+				if !h.used.Load() || fetches != 1 || !h.session.failed || h.session.completed != 10 {
+					t.Fatal("missing custody did not retire the pre-apply session", fetches)
 				}
 			} else {
 				h.serve(rec, req, func(_ context.Context, message []byte) (teardownproof.PairedRevalidation, []byte, error) {
@@ -317,9 +373,18 @@ func TestPairedHistoryHandler(t *testing.T) {
 				}
 				rec := pairedHTTPRecorder{httptest.NewRecorder()}
 				if name == "missing database" {
+					session, err := newPairedServiceSession(ctx, local.Expected, local.Client, local.Plan.ResponseKey)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h.session = session
+					h.sign = func(context.Context, []byte) ([]byte, error) {
+						t.Fatal("missing database reached signer")
+						return nil, ErrConflict
+					}
 					h.ServeHTTP(rec, req)
-					if !h.used.Load() {
-						t.Fatal("history request did not reach issuer")
+					if !h.used.Load() || !session.failed || session.completed != 0 || session.seen[0] != nonce {
+						t.Fatal("missing database did not retire the history session")
 					}
 					return rec
 				}
