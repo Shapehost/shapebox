@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"time"
 
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
@@ -37,4 +38,43 @@ func (c CheckpointDamageRecoveryCommand) VerifyGrant(public, node, generation st
 		return executiongrant.ErrInvalid
 	}
 	return executiongrant.VerifyCheckpointFor(public, g, executiongrant.CheckpointDamageRecoveryScope, hash, node, generation, next.OperationID, now)
+}
+
+// CheckpointDamageRecoveryResult is historical proof of a new disk boot.
+// It cannot authorize execution, prove current liveness or release the source.
+type CheckpointDamageRecoveryResult struct {
+	Version              int                             `json:"version"`
+	Command              CheckpointDamageRecoveryCommand `json:"command"`
+	Status               PersistentStatus                `json:"status"`
+	Runtime              checkpoint.RuntimeIdentity      `json:"runtime"`
+	CurrentCompatibility checkpoint.Compatibility        `json:"current_compatibility"`
+	CompletedAt          time.Time                       `json:"completed_at"`
+	ProcessStateLost     bool                            `json:"process_state_lost"`
+}
+
+func (r CheckpointDamageRecoveryResult) ValidFor(c CheckpointDamageRecoveryCommand) bool {
+	h := c.SHA256()
+	if h == "" || r.Version != 1 || !r.ProcessStateLost || r.Command.SHA256() != h || !checkpointDamageFenceBounded(r) {
+		return false
+	}
+	m := c.Candidate.Fence.Command.Resume().Manifest
+	id := c.Candidate.Identity.OperationID
+	s := r.Status
+	if !ColdCompatibilityMatches(m.Compatibility, r.CurrentCompatibility) || s.State != "running" || !s.ValidObservation() ||
+		s.OperationID != id || s.CommandSHA256 != h || s.NetworkMode != m.Source.NetworkMode || s.GuestBootID == m.Source.GuestBootID ||
+		s.RuntimeProfile == nil || *s.RuntimeProfile != m.Resources || s.RuntimeProfileSHA256 != m.Resources.SHA256() || s.Evidence.RuntimeUID < 65536 {
+		return false
+	}
+	if !checkpointTime(s.StartedAt) || s.StartedAt.Before(c.Candidate.IssuedAt) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(s.StartedAt) {
+		return false
+	}
+	return checkpointRuntimeMatches(r.Runtime, id, h, r.CurrentCompatibility.HostBootID)
+}
+
+// The control plane lacks the local workspace path and allocated UID.
+// Match both against the reservation before accepting a local receipt.
+func (f *PersistentFleet) damageResultMatchesClaim(r CheckpointDamageRecoveryResult, claim damageRecoveryClaim) bool {
+	target := claim.Target
+	return claim.valid() && f.validRouteRecord(target, target.OperationID) && r.ValidFor(claim.Command) &&
+		r.Status.Evidence.RuntimeUID == target.RuntimeUID && r.Status.ProfileSHA256 == profileHash(f.ownerProfile(target))
 }
