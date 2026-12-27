@@ -273,8 +273,12 @@ func TestDamageReaderLeavesOrphanTemporaries(t *testing.T) {
 	if e := os.WriteFile(orphan, []byte("partial"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if d := diagnose(t, s, m); d.Class != DamageIntact {
+	d := diagnose(t, s, m)
+	if d.Class != DamageIntact {
 		t.Fatal("class", d.Class)
+	}
+	if e := s.VerifyDamageSourceExit(t.Context(), m, d, sourceProof(m)); e != nil {
+		t.Fatal("journal recheck", e)
 	}
 	if _, e := os.Lstat(orphan); e != nil {
 		t.Fatal("the diagnosis swept an orphan temporary", e)
@@ -407,5 +411,24 @@ func TestDamageRecoverySourceForManifest(t *testing.T) {
 	}
 	if len(cases) != 0 {
 		t.Fatal("missing corpus cases", cases)
+	}
+}
+
+func TestDamageSourceExitRefusesIdenticalJournalReplacement(t *testing.T) {
+	s, root, m := publishedDamageFixture(t)
+	d := diagnose(t, s, m)
+	name := filepath.Join(root, m.CheckpointID+OwnershipObjectName)
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(name, name+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(name, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.VerifyDamageSourceExit(t.Context(), m, d, sourceProof(m)); err != ErrRecoveryRequired {
+		t.Fatal("replaced journal", err)
 	}
 }

@@ -7,9 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/executiongrant"
-
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"golang.org/x/sys/unix"
 )
 
@@ -61,7 +60,10 @@ func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd Chec
 		if err = action.Err(); err != nil {
 			return err
 		}
-		return use(action, dir, pins)
+		if err = use(action, dir, pins); err != nil {
+			return err
+		}
+		return action.Err()
 	})
 }
 
