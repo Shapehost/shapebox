@@ -170,8 +170,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^Test(RecordedCrossTargetPhaseOrder|SteadyScrapeBoundaryGaps|PressureSharedWindow|PressureGapOption)$' ./internal/soak ./cmd/soak-harness 2>&1 | tee "$result"
-          for name in TestRecordedCrossTargetPhaseOrder{,/shared_coverage,/incomplete_final,/partial_final_sampler,/duplicate_in_batch,/later_batch_starts_early,/failed_request_finishes_late} TestSteadyScrapeBoundaryGaps TestPressureSharedWindow{,/exact,/mixed,/mixed_conflict,/tight,/peer_only,/failed,/legacy,/overlap,/bad_duration,/duplicate_time} TestPressureGapOption; do
+          go test -count=1 -timeout 2m -v -run '^Test(RecordedCrossTargetPhaseOrder|SteadyScrapeBoundaryGaps|PressureSharedWindow|PressureGapOption|SharedCheckpointCoverage|CheckpointGapOption)$' ./internal/soak ./cmd/soak-harness 2>&1 | tee "$result"
+          for name in TestRecordedCrossTargetPhaseOrder{,/shared_coverage,/incomplete_final,/partial_final_sampler,/duplicate_in_batch,/later_batch_starts_early,/failed_request_finishes_late} TestSteadyScrapeBoundaryGaps TestPressureSharedWindow{,/exact,/mixed,/mixed_conflict,/tight,/peer_only,/failed,/legacy,/overlap,/bad_duration,/duplicate_time} TestPressureGapOption TestSharedCheckpointCoverage TestCheckpointGapOption; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require Android guest and observer exposure checks
