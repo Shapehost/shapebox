@@ -284,6 +284,9 @@ When all probed uploads are waiting for byte retries, the node may
 request one collection plan under the existing control-plane lease.
 A project with a dispatched or canceling publication remains fenced.
 This poll cannot admit another upload or start a multipart sweep.
+It allows 15 seconds for collection work and keeps the existing one-minute
+report reserve. Pending uploads and cancellations can wait while the
+worker holds its lock. A large plan may need a later idle poll.
 
 At most every 6 h, on an idle poll with no collection, a collector or a node with no named role aborts multipart uploads older than 24 hours whose keys are under
 the destination prefix and have the publication shape

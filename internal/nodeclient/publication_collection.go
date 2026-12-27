@@ -50,9 +50,9 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	// Plan fetch, slot contention and backend setup consume the same work
 	// budget as deletion. Only reports can use the reserved tail of the run.
 	start := time.Now()
-	deleteBound := machines.PublicationCollectionRunLimit - machines.PublicationCollectionReportReserve
+	deleteBound := collectionWorkBudget(idle)
 	wallDeadline := collectionWallClock().Round(0).Add(deleteBound)
-	ctx, cancel := context.WithDeadline(ctx, start.Add(machines.PublicationCollectionRunLimit))
+	ctx, cancel := context.WithDeadline(ctx, start.Add(deleteBound+machines.PublicationCollectionReportReserve))
 	defer cancel()
 	work, stopWork := context.WithDeadline(ctx, start.Add(deleteBound))
 	defer stopWork()
@@ -289,4 +289,15 @@ func (c *Client) sweepPublicationMultipart(ctx context.Context, settings publica
 		return errors.New("publication multipart sweep incomplete")
 	}
 	return nil
+}
+
+// While holding publicationMu with a pending upload, limit new work to
+// one initial byte backoff interval. Retain the normal reporting tail
+// so already completed deletes can still be checkpointed.
+func collectionWorkBudget(idle bool) time.Duration {
+	const normal = machines.PublicationCollectionRunLimit - machines.PublicationCollectionReportReserve
+	if idle {
+		return normal
+	}
+	return min(normal, publicationPublishBackoffBase)
 }

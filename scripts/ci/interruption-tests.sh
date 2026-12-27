@@ -147,7 +147,7 @@ case "${1:-}" in
       TestPublicationCollectionStopsWhenProgressRefused
       TestPublicationCollectionRunsWhenJournalIsFull
       TestPublicationCollectionRunsWhenFullJournalRefusesCancellation
-      TestPublicationCollectionDuringByteBackoff
+      TestPublicationCollectionDuringByteBackoff{,/success,/backend_error}
       TestPublicationFullJournalRefusalKeepsCollectionError
       TestPublicationCollectionStopsFetchingAtFirstGap
       TestPublicationObjectStoreOutageNeverMarksDurableAndResumes{,/before_first_put,/mid_upload,/at_manifest}

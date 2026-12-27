@@ -209,14 +209,15 @@ func TestPublicationCollectionRunsWhenJournalIsFull(t *testing.T) {
 // A cancellation for a command the full journal cannot record is refused, and
 // that refusal does not stop collection from running.
 func TestPublicationCollectionRunsWhenFullJournalRefusesCancellation(t *testing.T) {
-	checkPublicationCollectionDuringRefusal(t, false)
+	checkPublicationCollectionDuringRefusal(t, false, false)
 }
 
 func TestPublicationCollectionDuringByteBackoff(t *testing.T) {
-	checkPublicationCollectionDuringRefusal(t, true)
+	t.Run("success", func(t *testing.T) { checkPublicationCollectionDuringRefusal(t, true, false) })
+	t.Run("backend_error", func(t *testing.T) { checkPublicationCollectionDuringRefusal(t, true, true) })
 }
 
-func checkPublicationCollectionDuringRefusal(t *testing.T, deferred bool) {
+func checkPublicationCollectionDuringRefusal(t *testing.T, deferred, failOpen bool) {
 	t.Helper()
 	backend, identity, collection := fullJournalCollection(t)
 	cp := &fakeCollectionCP{t: t, collection: &collection}
@@ -264,7 +265,18 @@ func checkPublicationCollectionDuringRefusal(t *testing.T, deferred bool) {
 		probes++
 		return hostruntime.ExportStatus{}, false, nil
 	}
-	if e := c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) { return backend, func() {}, nil }); e != nil {
+	if e := c.SetPublicationBackend(identity, func(ctx context.Context) (snapshotpublication.Backend, func(), error) {
+		if deferred {
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) > publicationPublishBackoffBase {
+				t.Fatal("unbounded collection during byte backoff")
+			}
+		}
+		if failOpen {
+			return nil, nil, errors.New("backend down")
+		}
+		return backend, func() {}, nil
+	}); e != nil {
 		t.Fatal(e)
 	}
 	if deferred {
@@ -285,7 +297,11 @@ func checkPublicationCollectionDuringRefusal(t *testing.T, deferred bool) {
 	if !errors.Is(e, errPublicationInboxFull) {
 		t.Fatal("unrecordable cancellation accepted", e)
 	}
-	if completed.Load() != 1 {
+	if failOpen {
+		if completed.Load() != 0 || !strings.Contains(e.Error(), "collection retained") || !c.publicationMultipartSweep.IsZero() {
+			t.Fatal("lost collection failure or unexpected cleanup", e)
+		}
+	} else if completed.Load() != 1 {
 		t.Fatal("collection starved by a refused cancellation", completed.Load())
 	}
 	if records, e := c.readPublications(context.Background()); e != nil || len(records) != publicationInboxLimit {
