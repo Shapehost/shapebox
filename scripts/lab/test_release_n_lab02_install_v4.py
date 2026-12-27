@@ -630,10 +630,7 @@ class ReviewTests(unittest.TestCase):
         bootstraps = self.host.ran('--openssl')
         self.assertEqual([cmd[cmd.index('--openssl') + 1] for cmd in bootstraps], ['/usr/bin/openssl'] * 3)
 
-    def android_registration_replay(self, *profile):
-        import android_persistent_acceptance as candidate
-        import release_n_android as registration
-
+    def android_service_review(self, *profile):
         self.android_services()
         verifier = self.cfg.tools / 'test-verifier'
         pins = dict(file_sha256=write(self.directory / 'service-plan.json', b'plan'),
@@ -648,7 +645,35 @@ class ReviewTests(unittest.TestCase):
         plan = self.review('--plan-verifier', str(verifier), *profile)
         self.assertFalse(plan['applicable'])
         self.assertEqual(plan['record_sha256'], self.approval['record_sha256'])
+        return plan, verifier
 
+    def test_android_release_readback_replays_service_review(self):
+        import android_release_readback as readback
+
+        plan, verifier = self.android_service_review()
+        root = self.directory / 'rootfs'
+        args = SimpleNamespace(fixture=self.directory, approval_sha256=self.pin, tools=self.cfg.tools,
+                               plan_verifier=verifier, openssl=None, linux_go=None, android_archive=None,
+                               android_archive_sha256=None, replay_sha256=plan['review_sha256'],
+                               rev='f' * 40, root=root)
+        root_sha = plan['artifacts']['rootfs']['sha256']
+        agent_sha = plan['guest_agent_sha256']
+        receipt = dict(root_sha256=root_sha, guest_agent_sha256=agent_sha, qualified=False)
+        with patch.object(readback.disk, 'readback', return_value=receipt) as inspect:
+            with self.assertRaises(tool.Refused):
+                readback.review(args, self.host)
+            inspect.assert_not_called()
+            args.rev = self.cfg.rev
+            result = readback.review(args, self.host)
+            inspect.assert_called_once_with(root, root_sha, agent_sha)
+        self.assertIs(result['qualified'], False)
+        self.assertEqual(result['review_sha256'], plan['review_sha256'])
+
+    def android_registration_replay(self, *profile):
+        import android_persistent_acceptance as candidate
+        import release_n_android as registration
+
+        plan, verifier = self.android_service_review(*profile)
         metadata = self.cfg.tools / 'candidate-12345678'
         metadata.mkdir(mode=0o700)
         artifacts = self.approval['artifacts']
