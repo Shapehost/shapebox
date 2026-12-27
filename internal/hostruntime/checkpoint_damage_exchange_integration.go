@@ -1,0 +1,16 @@
+//go:build integration
+
+package hostruntime
+
+import (
+	"context"
+	"io"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
+)
+
+// RequestDamageInspectionFixture exercises the actual challenge and signature
+// checks from the database fixture. It has no fleet or store access.
+func RequestDamageInspectionFixture(ctx context.Context, public, node, generation, id, sha string, fetch func(context.Context, string) (io.ReadCloser, error)) (CheckpointDamageInspection, executiongrant.Grant, error) {
+	return (damageInspectionTarget{public, node, generation, id, sha}).requestDamageInspection(ctx, fetch)
+}

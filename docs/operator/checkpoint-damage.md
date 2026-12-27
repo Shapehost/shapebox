@@ -287,6 +287,17 @@ recovery, reboot registration or qualification. Check both ends of a
 restore before investigating a retained reference. The report shows
 no peer identifiers.
 
+Check earlier checkpoints on the same machine for `resume_retirement`,
+`resume_disposal`, `ordinary_disposal` and `ordinary_cleanup`. A successful
+recovery can leave these operations unfinished. A recorded refusal ends
+the pending retirement. It does not release the checkpoint.
+
+`publication_collection` identifies an active collection of a publication
+from this machine. `stop_pending` and `delete_pending` identify unfinished
+machine operations. `exec_retirement` means the helper has yet to
+acknowledge retirement of an execution. Check the original operation
+records before retrying any work.
+
 An empty list cannot authorize collection. The helper must independently
 check its live work, pinned objects and ownership journal. Preserve every
 operator and forensic hold.

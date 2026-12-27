@@ -2,6 +2,8 @@ package hostruntime
 
 import (
 	"go/ast"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -26,12 +28,18 @@ import (
 // reads under checkpoint.ReadOnlyContext; and the fence additionally requires
 // an intact ownership journal in the pre-claim phase.
 func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
+	const fixture = "checkpoint_damage_exchange_integration.go"
+	source, err := os.ReadFile(fixture)
+	if err != nil || !strings.HasPrefix(string(source), "//go:build integration\n\n") {
+		t.Fatal("inspection fixture must be integration-only", err)
+	}
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
 		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
 		"inspectDamageEvidence":            {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
 		"inspectGrantedDamageEvidence":     {},
-		"requestDamageInspection":          {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
+		"requestDamageInspection":          {{"inspectGrantedDamageEvidence", "PersistentFleet"}, {"RequestDamageInspectionFixture", ""}},
+		"RequestDamageInspectionFixture":   {},
 		"decodeDamageInspection":           {{"requestDamageInspection", "damageInspectionTarget"}},
 		"checkpointDamageProbeManager":     {{"inspectPreparedDamage", "PersistentFleet"}, {"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
 		"readDamageFenceLocked":            {{"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
@@ -56,6 +64,9 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	}
 	seen := map[string]map[site]int{}
 	for _, h := range hostruntimeFuncs(t) {
+		if h.fn.Name.Name == "RequestDamageInspectionFixture" && h.file != fixture {
+			t.Fatal("inspection fixture moved outside the guarded file")
+		}
 		ast.Inspect(h.fn.Body, func(n ast.Node) bool {
 			// A selector's name is an *ast.Ident too, so this sees calls,
 			// method values and type names alike, each once.

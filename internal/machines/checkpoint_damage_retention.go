@@ -47,10 +47,21 @@ func damageReferenceReasons(ctx context.Context, tx *sql.Tx, machine, node, gene
  ('transition', EXISTS(SELECT FROM checkpoint_transition_lifecycle l JOIN checkpoint_resume_attempts a ON a.operation_id=l.resume_operation_id WHERE a.machine_id=$1 AND l.result IS NULL)
  OR EXISTS(SELECT FROM checkpoint_transition_preparations p LEFT JOIN checkpoint_transition_attempts t ON t.preparation_id=p.id WHERE p.machine_id=$1 AND
  ((t.operation_id IS NULL AND p.expires_at>statement_timestamp()) OR (t.operation_id IS NOT NULL AND t.result IS NULL AND NOT EXISTS(SELECT FROM checkpoint_transition_cancellations x WHERE x.resume_operation_id=t.operation_id))))),
+ -- As in rebootCollectionBusyExcept, follow the machine across older
+ -- checkpoints. Recovery, disposal and source cleanup settle separately.
+ ('resume_retirement',EXISTS(SELECT FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL AND x.refusal IS NULL)),
+ ('resume_disposal',EXISTS(SELECT FROM checkpoint_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)),
+ ('ordinary_disposal',EXISTS(SELECT FROM checkpoint_ordinary_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)),
+ ('ordinary_cleanup',EXISTS(SELECT FROM checkpoint_ordinary_resume_cleanups x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)),
  ('ordinary_recovery',EXISTS(SELECT FROM checkpoint_ordinary_resume_recoveries r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=$1 AND
  (r.result IS NULL OR EXISTS(SELECT FROM checkpoint_ordinary_recovery_repairs x WHERE x.recovery_operation_id=r.operation_id AND x.result IS NULL)))),
  ('restore_reference',EXISTS(SELECT FROM snapshot_restore_references r JOIN disk_snapshots d ON d.id=r.snapshot_id WHERE r.released_at IS NULL AND (r.machine_id=$1 OR d.source_machine_id=$1))
  OR EXISTS(SELECT FROM publication_restore_references r JOIN snapshot_publications p ON p.id=r.publication_id JOIN disk_snapshots d ON d.id=p.snapshot_id WHERE r.released_at IS NULL AND (r.machine_id=$1 OR d.source_machine_id=$1))),
+ ('publication_collection',EXISTS(SELECT FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id
+ JOIN disk_snapshots d ON d.id=p.snapshot_id WHERE d.source_machine_id=$1 AND t.revoked_at IS NULL AND t.collection_started_at IS NOT NULL AND t.collected_at IS NULL)),
+ ('stop_pending',EXISTS(SELECT FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL)),
+ ('delete_pending',EXISTS(SELECT FROM machine_deletions WHERE machine_id=$1 AND completed_at IS NULL)),
+ ('exec_retirement',EXISTS(SELECT FROM exec_helper_retirements WHERE machine_id=$1 AND acknowledged IS NOT TRUE)),
  ('snapshot_capture',EXISTS(SELECT FROM disk_snapshots WHERE source_machine_id=$1 AND state='capturing')),
  ('file_transfer',EXISTS(SELECT FROM file_transfers WHERE machine_id=$1 AND COALESCE(body->>'phase','') NOT IN ('released','committed','canceled'))),
  ('terminal_session',EXISTS(SELECT FROM terminal_sessions WHERE machine_id=$1 AND phase<>'closed')),

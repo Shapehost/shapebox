@@ -16779,3 +16779,23 @@ blocked read. The caller guard, Linux amd64 cross-build and machine vet
 checks passed. Native Linux inspection awaits CI. The database and
 delivery fixtures exercised separate boundaries. There is no live
 route, cleanup authority or change to the operator-only journal hold.
+
+### 27 December 2026 · CKP-10 inspection delivery and outstanding work
+
+At `d5d9d8cab` the database and helper fixtures tested separate messages.
+The typed fence test now runs the [one-response exchange](../../design/checkpoint-damaged-recovery.md#one-response-per-inspection)
+with PostgreSQL 16 and the helper verifier. It rejected a replay, a
+different local receipt pin and cancellation after signing. The issuer
+returned no grant after an unconfirmed commit, including a commit that
+took effect. Boundary checks cover expiry without delaying a real commit.
+Project usage and the retained machine state stayed unchanged.
+
+Against the prior query, `TestCheckpointDamageRetentionReasons` returned
+no reason for a pending retirement on an older checkpoint. The updated
+[operator report](../../operator/checkpoint-damage.md#why-disks-remain-held)
+covers eight additional kinds of pending work. Temporary tables exercise
+older checkpoints, terminal outcomes and work on another machine.
+Race tests passed for retention, typed fences, journal holds and recovery
+admission. The isolated caller guard, both vet configurations and Linux
+amd64 cross-build passed. The fixtures use synthetic identities. Native
+inspection and installed recovery remain open. No route was activated.

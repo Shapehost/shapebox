@@ -3,11 +3,13 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -812,14 +814,86 @@ func testDamageInspectionAuthority(t *testing.T, s *Store, db *sql.DB, ctx conte
 	if err := s.SetCheckpointDamagePolicy(policy); err != nil {
 		t.Fatal(err)
 	}
-	inspection, grant, err := s.authorizeDamageInspection(ctx, cert, id, sha, challenge)
 	gen := current.CheckpointResume.Identity.NodeGenerationSHA256
+	before, err := usageFor(ctx, db, "project_id", execProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		c, g, e := fault.authorizeDamageInspection(ctx, cert, id, sha, challenge)
+		if !errors.Is(e, errReleaseCommit) || c.History != nil || g.Signature != "" {
+			t.Fatal("unconfirmed inspection", commit, e)
+		}
+	}
+	var saved []byte
+	var first string
+	exchange := func(ctx context.Context, pin string, fetch func(context.Context, string) (io.ReadCloser, error)) (hostruntime.CheckpointDamageInspection, executiongrant.Grant, error) {
+		return hostruntime.RequestDamageInspectionFixture(ctx, s.signer.PublicKey(), current.NodeID, gen, id, pin, fetch)
+	}
+	issue := func(call context.Context, nonce string) (io.ReadCloser, error) {
+		c, g, e := s.authorizeDamageInspection(call, cert, id, sha, nonce)
+		if e != nil {
+			return nil, e
+		}
+		raw, e := hostruntime.EncodeDamageInspection(c, g)
+		if e != nil {
+			return nil, e
+		}
+		if saved == nil {
+			saved = raw
+			first = nonce
+		}
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
+	inspection, grant, err := exchange(ctx, sha, issue)
 	if err != nil || len(inspection.History) != 3 || inspection.History[0].SHA256() != old.SHA256() || inspection.Fence.SHA256() != sha || inspection.Policy != policy ||
-		inspection.VerifyGrant(s.signer.PublicKey(), current.NodeID, gen, challenge, grant, time.Now().UTC()) != nil {
+		inspection.VerifyGrant(s.signer.PublicKey(), current.NodeID, gen, first, grant, time.Now().UTC()) != nil {
 		t.Fatal("retained inspection", err)
 	}
+	if inspectionGrantCurrent(grant, grant.Payload.ExpiresAt) || inspectionGrantCurrent(grant, grant.Payload.IssuedAt.Add(-time.Nanosecond)) || !inspectionGrantCurrent(grant, grant.Payload.IssuedAt) {
+		t.Fatal("inspection grant time boundary")
+	}
+	for _, kind := range []string{"replay", "other_receipt", "cancel_after_issue"} {
+		t.Run(kind, func(t *testing.T) {
+			call, cancel := context.WithCancel(ctx)
+			defer cancel()
+			pin := sha
+			if kind == "other_receipt" {
+				pin = receipt.CommandSHA256
+			}
+			delivered := false
+			got, g, e := exchange(call, pin, func(inner context.Context, nonce string) (io.ReadCloser, error) {
+				if nonce == first {
+					t.Fatal("reused inspection nonce")
+				}
+				if kind == "replay" {
+					delivered = true
+					return io.NopCloser(bytes.NewReader(saved)), nil
+				}
+				body, e := issue(inner, nonce)
+				if e != nil {
+					t.Fatal(e)
+				}
+				delivered = true
+				if kind == "cancel_after_issue" {
+					cancel()
+				}
+				return body, nil
+			})
+			if !delivered || e == nil || got.History != nil || g.Signature != "" {
+				t.Fatal("accepted inconsistent delivery", kind, e)
+			}
+		})
+	}
+	if after, e := usageFor(ctx, db, "project_id", execProject); e != nil || after != before {
+		t.Fatal("inspection changed project usage", e)
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
+		t.Fatal("changed hold", got)
+	}
 	inspection.History = inspection.History[1:]
-	if inspection.VerifyGrant(s.signer.PublicKey(), current.NodeID, gen, challenge, grant, time.Now().UTC()) == nil {
+	if inspection.VerifyGrant(s.signer.PublicKey(), current.NodeID, gen, first, grant, time.Now().UTC()) == nil {
 		t.Fatal("accepted truncated inspection")
 	}
 }

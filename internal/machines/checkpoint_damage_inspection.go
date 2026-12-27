@@ -12,8 +12,8 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
-// authorizeDamageInspection is private until a helper owns a fresh challenge
-// and the delivery route can enforce the same authority. The caller supplies
+// authorizeDamageInspection signs one response to the helper challenge.
+// It has no production delivery route. The caller supplies
 // no diagnoses, periods, assignment, generation or timestamps.
 func (s *Store) authorizeDamageInspection(ctx context.Context, leaf *x509.Certificate, id, receipt, challenge string) (hostruntime.CheckpointDamageInspection, executiongrant.Grant, error) {
 	var zero hostruntime.CheckpointDamageInspection
@@ -103,5 +103,17 @@ func (s *Store) authorizeDamageInspection(ctx context.Context, leaf *x509.Certif
 	if err = tx.Commit(); err != nil {
 		return zero, none, err
 	}
+	// Waiting for commit can consume the whole grant window.
+	if err = ctx.Err(); err != nil {
+		return zero, none, err
+	}
+	if !inspectionGrantCurrent(g, time.Now()) {
+		return zero, none, ErrConflict
+	}
 	return c, g, nil
+}
+
+// A response may leave the issuer only inside its signed time window.
+func inspectionGrantCurrent(g executiongrant.Grant, now time.Time) bool {
+	return !now.Before(g.Payload.IssuedAt) && now.Before(g.Payload.ExpiresAt)
 }

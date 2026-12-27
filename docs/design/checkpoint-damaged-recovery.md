@@ -1855,7 +1855,12 @@ issuer and the store use the same test for publication identity and D5
 persistence. Neither a valid signature nor a complete series proves the
 files still match. The helper must inspect the original publication.
 
-The exchange runs through a callback in tests. No network route or live
+The PostgreSQL integration test passes the signed bytes to the helper's
+challenge verifier through a callback. It checks project usage and the
+machine hold after delivery. A failed commit returns no grant even if
+the database applied it. The issuer also checks cancellation and expiry
+after commit. The test uses synthetic object identities and cannot
+establish the state of a real publication. No network route or live
 scheduler invokes it. The private issuer handles only the original
 suspended assignment before recovery or a deletion request. Later
 assignments and historical triggers still need their own checks. No
