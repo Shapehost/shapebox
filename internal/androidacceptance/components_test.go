@@ -500,6 +500,8 @@ func TestExternalObserverHostListeners(t *testing.T) {
 	for _, tc := range []struct {
 		name, replacement string
 	}{
+		{"guest_duplicate", field + `,"guest_listeners":""`},
+		{"guest_alias", field + `,"GUEST_LISTENERS":""`},
 		{"missing", ""},
 		{"null", `,"host_listeners":null`},
 		{"wrong_type", `,"host_listeners":[]`},
@@ -554,5 +556,24 @@ func TestHostListenerRows(t *testing.T) {
 		if bad := ExposureVerdict(x); len(bad) != 1 || !strings.Contains(bad[0], "node host listens") {
 			t.Errorf("missed host listener on %d: %v", port, bad)
 		}
+	}
+}
+
+func TestExternalObserverCaptureBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		valid        bool
+	}{
+		{"exact", `printf '{}%524286s' ''`, true},
+		{"overflow", `printf '{}%524287s' ''`, false},
+		{"warning", `printf '{}'; printf private >&2`, false},
+		{"failure", `printf private >&2; exit 1`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := observerScript(t, tc.script).run(t.Context(), &struct{}{}, "exposure")
+			if (err == nil) != tc.valid || (err != nil && strings.Contains(err.Error(), "private")) {
+				t.Fatal("unexpected observer status or disclosed diagnostic")
+			}
+		})
 	}
 }

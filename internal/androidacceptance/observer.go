@@ -345,12 +345,15 @@ func (o ExternalObserver) run(ctx context.Context, out any, verb string, args ..
 	stdout.max, stderr.max = 512<<10, 4<<10
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if e := cmd.Run(); e != nil {
-		return fmt.Errorf("observer %s failed: %v: %s", verb, e, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("observer %s failed: %v", verb, e)
+	}
+	if stderr.over || stderr.buf.Len() != 0 {
+		return fmt.Errorf("observer %s emitted diagnostics", verb)
 	}
 	if stdout.over {
 		return fmt.Errorf("observer %s output exceeds bound", verb)
 	}
-	d := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
+	d := json.NewDecoder(bytes.NewReader(stdout.buf.Bytes()))
 	d.DisallowUnknownFields()
 	if e := d.Decode(out); e != nil {
 		return fmt.Errorf("observer %s output invalid: %v", verb, e)
@@ -361,19 +364,22 @@ func (o ExternalObserver) run(ctx context.Context, out any, verb string, args ..
 	return nil
 }
 
+// Keep ReadFrom off the method set so io.Copy always uses the bounded Write.
 type limited struct {
-	bytes.Buffer
+	buf  bytes.Buffer
 	max  int
 	over bool
 }
 
 func (l *limited) Write(p []byte) (int, error) {
-	if l.Len()+len(p) > l.max {
+	n := len(p)
+	if remaining := l.max - l.buf.Len(); n > remaining {
 		l.over = true
-		p = p[:max(0, l.max-l.Len())]
+		p = p[:remaining]
 	}
-	l.Buffer.Write(p)
-	return len(p), nil
+	l.buf.Write(p)
+	// Drain excess without retaining it or blocking the child.
+	return n, nil
 }
 
 func machineArgs(m MachineRef) []string {
@@ -408,10 +414,10 @@ type exposureListeners struct {
 
 func (l *exposureListeners) UnmarshalJSON(raw []byte) error {
 	if l.seen || len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &l.raw) != nil {
-		return errors.New("invalid host_listeners field")
+		return errors.New("invalid listener field")
 	}
 	if _, ok := androidruntime.ADBListenerAddresses(l.raw); !ok {
-		return errors.New("invalid host listener rows")
+		return errors.New("invalid listener rows")
 	}
 	l.seen = true
 	return nil
@@ -422,15 +428,17 @@ func (o ExternalObserver) Exposure(ctx context.Context, m MachineRef) (Exposure,
 		Exposure
 		Publication exposurePublication `json:"publish_all_ports"`
 		Listeners   exposureListeners   `json:"host_listeners"`
+		Guest       exposureListeners   `json:"guest_listeners"`
 	}
 	if err := o.run(ctx, &r, "exposure", machineArgs(m)...); err != nil {
 		return Exposure{}, err
 	}
-	if r.Version != 1 || r.Verb != "exposure" || r.MachineID != m.ID || !r.matches(m) || !r.Publication.seen || !r.Listeners.seen {
+	if r.Version != 1 || r.Verb != "exposure" || r.MachineID != m.ID || !r.matches(m) || !r.Publication.seen || !r.Listeners.seen || !r.Guest.seen {
 		return Exposure{}, errors.New("observer exposure envelope differs")
 	}
 	r.PublishAllPorts = r.Publication.enabled
 	r.HostListeners = r.Listeners.raw
+	r.GuestListeners = r.Guest.raw
 	return r.Exposure, nil
 }
 
