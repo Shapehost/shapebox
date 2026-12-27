@@ -53,14 +53,18 @@ for the Kotlin app at generations 1 and 2, and 220 and 115 for the JNI app.
 The fixtures' JVM tests, the builder tests and the Go driver tests all assert
 these values.
 
-- `none` is shown only when no record exists: a fresh install, or reset app
-  data.
+- `none` requires an absent durable directory and, for Kotlin, an absent
+  preference. A directory without its record suggests an interrupted write.
 - `ok` is shown only when the stored bytes are exactly the canonical record.
   For Kotlin, SharedPreferences must also hold the same generation.
 - `bad` is shown for anything else: partial writes, mismatches, read errors or
   an oversized file. The app never writes over a `bad` record.
 
-A write goes to a temporary file, then fsync, rename and a directory fsync. The
+The first write must create the directory. Both apps refuse a leftover
+`record.tmp` and create that name exclusively for each write. They sync
+the temporary file, rename it and sync the directory. Read failures also
+set the failure flag. These checks assume a single writer in private app
+storage. The
 Kotlin app then commits SharedPreferences synchronously. Both activities display a failed write as `bad`
 even if a subsequent read succeeds. The failure survives activity recreation
 within the process. Restoring saved activity state also restores a recorded

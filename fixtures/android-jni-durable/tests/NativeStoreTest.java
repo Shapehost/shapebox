@@ -51,6 +51,11 @@ public final class NativeStoreTest {
             check(Native.write(copy.toString(), PKG, bad) < 0, "invalid generation accepted");
             verify(copy, 2, 115);
         }
+        Path link = Files.createLink(root.resolve("linked-record"), record);
+        check(read(copy).state == DurableModel.BAD, "read shared inode");
+        check(Native.write(copy.toString(), PKG, 3) < 0, "advanced shared inode");
+        Files.delete(link);
+        verify(copy, 2, 115);
         Path tmp = copy.resolve("record.tmp");
         Files.writeString(tmp, "interrupted");
         check(read(copy).state == DurableModel.BAD, "accepted interrupted write");
@@ -68,6 +73,7 @@ public final class NativeStoreTest {
             DurableModel m = read(copy);
             check(m.state == DurableModel.BAD && m.next() == -1, "damaged record accepted");
             check(Native.write(copy.toString(), PKG, 1) < 0, "overwrote damaged record");
+            check(Native.write(copy.toString(), PKG, 3) < 0, "advanced damaged record");
             check(Files.readString(record).equals(invalid) && !Files.exists(tmp), "changed damaged state");
         }
         verify(source, 1, 220);

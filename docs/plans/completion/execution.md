@@ -14752,3 +14752,19 @@ The locked teardown review also refuses cancellation during DATA
 validation before the second disclosure or final return. The two
 local cancellation cases use synthetic disclosures. Hosted execution
 is pending. Neither change authorizes installation or marker removal.
+
+## Durable record integrity on 27 December
+
+At `dd08e1a77` release runs selecting M6-04 require the Kotlin and JNI
+packages as durable apps before reading credentials. Ordinary development
+runs may still select one app. The supported set remains an owner decision.
+
+At `177e4c983` and `8b3fffbfc` the fixtures distinguish a missing
+directory from a damaged installation. A leftover temporary record
+invalidates a previously readable generation. Both apps preserve read
+failures across activity recreation and require exclusive temporary file
+creation. JNI also checks the previous generation before replacing it.
+The [hosted job](../../../scripts/ci/android-durable-models.sh) now includes
+a two-process Linux JNI exercise. Results are pending. It cannot verify
+Android filesystem behavior, concurrent pathname changes, power loss
+or the installed fork and resume sequence. L15 remains held.

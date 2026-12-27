@@ -316,6 +316,9 @@ Known limits of the M6-04 evidence:
 The release driver requires the launcher APK digest from the
 [reviewed bundle](../reports/android-acceptance-bundle-feb90b5.md).
 A matching digest in the local configuration alone is insufficient.
+If the run selects M6-04, both Kotlin and JNI packages must be marked
+`durable` before the driver reads credentials. This checks coverage only.
+The owner still reviews the set and each fresh APK pin.
 
 For installed credit use one clean, approved revision for the control
 plane, guest build, driver and observer. Keep the prior candidate
