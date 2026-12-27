@@ -536,7 +536,7 @@ agent (`revocation marker names node …`,
 [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
 A kept `identity.json` stops it earlier, with `node state trust mismatch`,
 because the identity binds the old CA file's hash
-(`internal/nodeclient/client.go:433-434`). The container drill saw both
+(`internal/nodeclient/client.go:468-471`). The container drill saw both
 refusals before it moved the directory.
 `DATA/service-install` must go too: while it exists, apply replays the old
 plan instead of installing (`internal/serviceinstall/apply.go:151-152`).
@@ -618,7 +618,7 @@ file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:75`,
 `internal/installer/nodeinputs.go:92`). **Check that hash before you apply.** A
 plan that still carries the old CA enrolls a node that pins the old CA. Its
 enrollment fails with `node issuer pin mismatch`
-(`internal/nodeclient/client.go:741-744`) after the ticket has been redeemed,
+(`internal/nodeclient/client.go:792-795`) after the ticket has been redeemed,
 and then needs another revoke, teardown and ticket. In the container drill the
 refused enrollment left the reserved node in the inventory, not revoked, with
 one certificate under the new CA. A second `enroll` from the same state
