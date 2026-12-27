@@ -323,8 +323,24 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 		t.Fatal("prepared after startup", e)
 	}
 	checkUsage(t, true)
+	startup := damageStartupReport(t, current, delivered.Recovery, g.Payload.IssuedAt)
+	if got, e := s.damageStartupReceipt(ctx, cert, startup); !errors.Is(e, ErrConflict) || got != (DamageStartupReceipt{}) {
+		t.Fatal("unapplied startup receipt", e)
+	}
 	t.Run("apply_startup", func(t *testing.T) {
 		checkDamageApplication(t, s, db, ctx, current, delivered.Recovery, g.Payload.IssuedAt, lost)
+		ack, e := s.damageStartupReceipt(ctx, cert, startup)
+		if e != nil || ack.ResultSHA256 != startup.SHA256() || !ack.Observation.Applied || ack.Observation.ReportKey != op {
+			t.Fatal("startup receipt", e)
+		}
+		altered := startup
+		altered.Runtime.PID++
+		if got, e := s.damageStartupReceipt(ctx, cert, altered); !errors.Is(e, ErrConflict) || got != (DamageStartupReceipt{}) {
+			t.Fatal("other runtime", e)
+		}
+		if got, e := unconfirmedRelease(t, ctx, s, true).damageStartupReceipt(ctx, cert, startup); !errors.Is(e, errReleaseCommit) || got != (DamageStartupReceipt{}) {
+			t.Fatal("uncertain startup receipt", e)
+		}
 		t.Run("stop", func(t *testing.T) {
 			c := delivered.Recovery
 			running := damageStartupReport(t, current, c, g.Payload.IssuedAt).Status
@@ -413,6 +429,9 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 				t.Fatal("completion replay", e)
 			}
 			stopped = true
+			if got, e := s.damageStartupReceipt(ctx, cert, startup); e != nil || got != ack {
+				t.Fatal("changed startup receipt", e)
+			}
 			if replay, e := s.reconcileDamageStartup(ctx, execProject, op, digest); e != nil || !replay {
 				t.Fatal("historical startup", e)
 			}

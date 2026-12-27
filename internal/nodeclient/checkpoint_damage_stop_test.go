@@ -131,9 +131,9 @@ func TestDamageStopReplay(t *testing.T) {
 	}
 }
 
-func damageStartupAck(r hostruntime.CheckpointDamageRecoveryResult) machines.ObservationReceipt {
+func damageStartupAck(r hostruntime.CheckpointDamageRecoveryResult) machines.DamageStartupReceipt {
 	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
-	return machines.ObservationReceipt{ReportKey: r.Status.OperationID, OperationID: r.Status.OperationID, CommandSHA: r.Status.CommandSHA256, MachineID: source.MachineID, NodeID: source.NodeID, ReceivedAt: r.CompletedAt, Applied: true, ReservationsHeld: true, ReportedState: "running", ObservedState: "running"}
+	return machines.DamageStartupReceipt{ResultSHA256: r.SHA256(), Observation: machines.ObservationReceipt{ReportKey: r.Status.OperationID, OperationID: r.Status.OperationID, CommandSHA: r.Status.CommandSHA256, MachineID: source.MachineID, NodeID: source.NodeID, ReceivedAt: r.CompletedAt, Applied: true, ReservationsHeld: true, ReportedState: "running", ObservedState: "running"}}
 }
 
 func TestDamageStartupJournal(t *testing.T) {
@@ -145,7 +145,7 @@ func TestDamageStartupJournal(t *testing.T) {
 	c.lifecycleMu.Lock()
 	defer c.lifecycleMu.Unlock()
 	bad := a
-	bad.Applied = false
+	bad.Observation.Applied = false
 	if c.saveDamageStartupLocked(r, bad) == nil {
 		t.Fatal("unapplied")
 	}
@@ -182,11 +182,11 @@ func TestDamageStartupJournal(t *testing.T) {
 	}
 	changed := r
 	changed.Runtime.PID++
-	if !changed.ValidFor(changed.Command) || c.saveDamageStartupLocked(changed, a) == nil {
+	if !changed.ValidFor(changed.Command) || c.saveDamageStartupLocked(changed, a) == nil || c.saveDamageStartupLocked(changed, damageStartupAck(changed)) == nil {
 		t.Fatal("replacement")
 	}
 	dir := filepath.Join(root, damageStartupJournal)
-	name := filepath.Join(dir, r.Status.OperationID+".json")
+	name := filepath.Join(dir, r.Status.OperationID+"."+a.ResultSHA256+".json")
 	data, e := os.ReadFile(name)
 	want, _ := json.Marshal(r)
 	if e != nil || !bytes.Equal(data, want) {

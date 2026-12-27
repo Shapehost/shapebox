@@ -90,3 +90,11 @@ func (r CheckpointDamageRecoveryResult) MatchesRuntimeObservation(s PersistentSt
 		s.Evidence.RuntimeUID == first.Evidence.RuntimeUID &&
 		s.RuntimeProfile != nil && first.RuntimeProfile != nil && *s.RuntimeProfile == *first.RuntimeProfile && s.RuntimeProfileSHA256 == first.RuntimeProfileSHA256
 }
+
+// SHA256 distinguishes different runtime proofs for the same recovery command.
+func (r CheckpointDamageRecoveryResult) SHA256() string {
+	if !r.ValidFor(r.Command) {
+		return ""
+	}
+	return checkpointPrelaunchHash("shapebox/checkpoint-damage-recovery-result/v1", r)
+}

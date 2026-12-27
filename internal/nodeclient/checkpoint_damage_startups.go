@@ -60,12 +60,15 @@ func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.Checkpoi
 			continue
 		}
 		var r hostruntime.CheckpointDamageRecoveryResult
-		if decodeCommandFile(raw, &r) != nil || !r.ValidFor(r.Command) || r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID != *local || name != r.Status.OperationID+".json" {
+		if decodeCommandFile(raw, &r) != nil || !r.ValidFor(r.Command) || r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID != *local || name != r.Status.OperationID+"."+r.SHA256()+".json" {
 			return nil, 0, 0, errors.New("invalid accepted recovery")
 		}
 		canonical, err := json.Marshal(r)
 		if err != nil || !bytes.Equal(raw, canonical) {
 			return nil, 0, 0, errors.New("noncanonical accepted recovery")
+		}
+		if _, exists := records[r.Status.OperationID]; exists {
+			return nil, 0, 0, errors.New("duplicate accepted recovery")
 		}
 		records[r.Status.OperationID] = r
 	}
@@ -77,14 +80,15 @@ func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.Checkpoi
 
 // Save only after the control plane confirms the dedicated startup
 // observation. This record never authorizes a launch or a stop.
-func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryResult, a machines.ObservationReceipt) error {
+func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryResult, receipt machines.DamageStartupReceipt) error {
+	a := receipt.Observation
 	local := c.nodeIdentity.Load()
 	if c.lock == nil || local == nil || !r.ValidFor(r.Command) {
 		return errors.New("invalid recovery startup")
 	}
 	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
 	op := r.Status.OperationID
-	if *local != source.NodeID || a.NodeID != *local || a.MachineID != source.MachineID || a.ReportKey != op || a.OperationID != op || a.CommandSHA != r.Status.CommandSHA256 || !a.Applied || !a.ReservationsHeld || a.ReceivedAt.IsZero() || a.ReportedState != "running" || a.ObservedState != "running" {
+	if receipt.ResultSHA256 != r.SHA256() || *local != source.NodeID || a.NodeID != *local || a.MachineID != source.MachineID || a.ReportKey != op || a.OperationID != op || a.CommandSHA != r.Status.CommandSHA256 || !a.Applied || !a.ReservationsHeld || a.ReceivedAt.IsZero() || a.ReportedState != "running" || a.ObservedState != "running" {
 		return errors.New("unconfirmed recovery startup")
 	}
 	raw, err := json.Marshal(r)
@@ -128,7 +132,7 @@ func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryR
 		return err
 	}
 	// Publish only the complete, synced file. Never replace another owner.
-	if err = linkJournalAt(dir, pending, op+".json"); err != nil {
+	if err = linkJournalAt(dir, pending, op+"."+receipt.ResultSHA256+".json"); err != nil {
 		return err
 	}
 	return syncJournal(dir)

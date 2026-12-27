@@ -100,3 +100,51 @@ func (s *Store) recordDamageStartup(ctx context.Context, leaf *x509.Certificate,
 	}
 	return confirmedResult(false, tx.Commit())
 }
+
+// DamageStartupReceipt binds the historical startup observation to the
+// complete runtime proof, including fields outside PersistentStatus.
+type DamageStartupReceipt struct {
+	ResultSHA256 string             `json:"result_sha256"`
+	Observation  ObservationReceipt `json:"observation"`
+}
+
+// Only return a receipt after application, including on historical replay.
+func (s *Store) damageStartupReceipt(ctx context.Context, leaf *x509.Certificate, r hostruntime.CheckpointDamageRecoveryResult) (DamageStartupReceipt, error) {
+	var zero DamageStartupReceipt
+	h := r.SHA256()
+	if h == "" {
+		return zero, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
+	if err = authenticate(ctx, tx, leaf, source.NodeID); err != nil {
+		return zero, err
+	}
+	op := r.Status.OperationID
+	if err = verifyDamageApplication(ctx, tx, source.ProjectID, op, r.Status.CommandSHA256); err != nil {
+		return zero, err
+	}
+	var raw, ack []byte
+	err = tx.QueryRowContext(ctx, `SELECT f.recovery_result,o.receipt FROM checkpoint_damage_fences f
+ JOIN machine_runtime_observations o ON o.operation_id=f.recovery_operation_id AND o.report_key=o.operation_id AND o.node_id=f.node_id
+ WHERE f.node_id=$1 AND f.recovery_operation_id=$2 AND f.recovery_sha256=$3 AND f.project_id=$4`, source.NodeID, op, r.Status.CommandSHA256, source.ProjectID).Scan(&raw, &ack)
+	if errors.Is(err, sql.ErrNoRows) {
+		return zero, ErrConflict
+	}
+	if err != nil {
+		return zero, err
+	}
+	var recorded hostruntime.CheckpointDamageRecoveryResult
+	out := DamageStartupReceipt{ResultSHA256: h}
+	if decodeStrictJSON(raw, &recorded) != nil || recorded.SHA256() != h || decodeStrictJSON(ack, &out.Observation) != nil {
+		return zero, ErrConflict
+	}
+	if err = authenticate(ctx, tx, leaf, source.NodeID); err != nil {
+		return zero, err
+	}
+	return confirmedResult(out, tx.Commit())
+}
