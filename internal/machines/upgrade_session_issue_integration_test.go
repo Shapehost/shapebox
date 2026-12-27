@@ -141,6 +141,83 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		}
 	})
 
+	t.Run("session_ages_during_audit_wait", func(t *testing.T) {
+		before := auditCount(t, ctx, db)
+		operator := session(t)
+		step, cancel := context.WithTimeout(request(operator), 10*time.Second)
+		defer cancel()
+		holder := upgradeMaintenanceTx(t, db, step)
+		defer holder.Rollback()
+		var blocker int
+		if err := holder.QueryRowContext(step, "SELECT pg_backend_pid() FROM audit_chain_head FOR UPDATE").Scan(&blocker); err != nil {
+			t.Fatal(err)
+		}
+		// Commit the shorter authentication window separately. The session,
+		// genesis observation and grant all outlive this two-second wait.
+		var deadline time.Time
+		if err := db.QueryRowContext(step, `UPDATE auth_sessions SET created_at=clock_timestamp()-interval '58 seconds'
+ WHERE id=$1 AND user_id=$2 RETURNING created_at+interval '1 minute'`, operator.SessionID, actor).Scan(&deadline); err != nil {
+			t.Fatal(err)
+		}
+		var raw []byte
+		var issueErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			raw, issueErr = issuer.issue(step, operator, "age-at-audit", req, e)
+		}()
+		defer func() {
+			cancel()
+			holder.Rollback()
+			<-done
+		}()
+
+		// Observe the same issuer backend queued behind this fixture's head
+		// lock on both sides of the database deadline. Use a third connection
+		// so each observation gets a fresh pg_stat_activity snapshot.
+		waiter := 0
+		for {
+			var pid int
+			var live bool
+			err := db.QueryRowContext(step, `SELECT COALESCE((SELECT pid FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND wait_event_type='Lock'
+ AND $1=ANY(pg_blocking_pids(pid))),0),clock_timestamp()<$2::timestamptz`, blocker, deadline).Scan(&pid, &live)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if waiter == 0 {
+				if !live {
+					t.Fatal("issuer did not queue before authentication aged out")
+				}
+				if pid != 0 {
+					waiter = pid
+					if _, err := holder.ExecContext(step, `SELECT pg_sleep(GREATEST(0,extract(epoch FROM $1::timestamptz-clock_timestamp()))+0.01)`, deadline); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+			} else if pid != waiter {
+				t.Fatal("issuer left the audit wait before lock release")
+			} else if !live {
+				break
+			}
+			select {
+			case <-done:
+				t.Fatal("issuer finished before audit lock release", issueErr)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		if err := holder.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if raw != nil || !errors.Is(issueErr, ErrConflict) || step.Err() != nil {
+			t.Fatal("expected expired commit window with no grant", issueErr, step.Err())
+		}
+		noGrant(t)
+		unchanged(t, ctx, db, before, "session aged during audit wait")
+	})
+
 	t.Run("success_and_replay", func(t *testing.T) {
 		// Isolate this assertion from the prior refusal suppression window.
 		issuer := newSessionUpgradeIssuer(s, actor, time.Minute)
