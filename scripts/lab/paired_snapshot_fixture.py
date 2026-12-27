@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -49,11 +50,27 @@ def unique_fields(pairs):
     return record
 
 
+def fork_record(path, uid):
+    # Parse and hash one bounded read. Do not follow a replacement name
+    # or block on a FIFO where the private record should have been.
+    def stamp(info):
+        return (info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink,
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+              and info.st_uid == uid and info.st_nlink == 1 and 0 < info.st_size <= 65536,
+              'Unsafe fork record')
+        raw = stream.read(65537)
+        check(len(raw) == info.st_size and stamp(info) == stamp(os.fstat(stream.fileno()))
+              == stamp(path.lstat()), 'Fork record changed')
+    return json.loads(raw, object_pairs_hook=unique_fields), hashlib.sha256(raw).hexdigest()
+
+
 def read_fork_command(directory, operation):
-    from graceful_shutdown_fixture import private_record
     check(isinstance(operation, str) and re.fullmatch('[0-9a-f]{32}', operation), 'Invalid fork operation')
-    return private_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid,
-                          object_pairs_hook=unique_fields)
+    return fork_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid)[0]
 
 
 def check_initial_restore(restored, machine_id, operation):
