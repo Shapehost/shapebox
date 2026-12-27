@@ -14999,3 +14999,10 @@ The CI results for [49d6beb16](https://github.com/Shapehost/shapebox/actions/run
 and [023e6d94b](https://github.com/Shapehost/shapebox/actions/runs/52060980813)
 each showed 22 successful checks including formatting, vet and docscheck.
 CI infrastructure acceptance was skipped on each revision.
+
+## Scheduling and start authority on 27 December
+
+S14 removed false pool exhaustion and closed a stale pending-state check
+during a start grant. The [PostgreSQL acceptance cases](../../scheduling-capacity-evidence.md#large-pools-and-concurrent-start-grants-on-27-december)
+await hosted execution. The approved hourly host was unavailable in all
+six checked zones. No installed roles or release gates changed.
