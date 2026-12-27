@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -367,6 +368,9 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 			}
 			if d, e := s.Desired(ctx, cert, op, digest); e != nil || d.DesiredState != "stopped" || d.StopOperationID != req.OperationID {
 				t.Fatal("desired stop", e)
+			}
+			if ids, err := s.LifecyclePriority(ctx, cert, ""); err != nil || slices.Contains(ids, op) {
+				t.Fatal("ordinary queue included recovery owner", ids, err)
 			}
 			if _, e := s.AuthorizeStop(ctx, cert, op, c.MachineCommandSHA256); !errors.Is(e, ErrConflict) {
 				t.Fatal("wrong stop digest", e)

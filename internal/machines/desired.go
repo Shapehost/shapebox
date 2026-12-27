@@ -157,7 +157,11 @@ func (s *Store) LifecyclePriority(ctx context.Context, leaf *x509.Certificate, a
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT i.operation_id FROM machines m JOIN machine_incarnations i ON i.operation_id=m.current_operation_id JOIN machine_command_receipts r ON r.operation_id=i.operation_id AND r.node_id=i.node_id AND r.assignment_id=i.assignment_id WHERE i.node_id=$1 AND ((m.desired_state='stopped' AND EXISTS(SELECT 1 FROM machine_stops s WHERE s.create_operation_id=i.operation_id AND s.completed_at IS NULL)) OR (m.desired_state='deleted' AND EXISTS(SELECT 1 FROM machine_deletions d WHERE d.create_operation_id=i.operation_id AND d.completed_at IS NULL))) ORDER BY (i.operation_id <= $2),i.operation_id LIMIT 32`, node, after)
+	// Recovery receipts have no matching ordinary command inbox entry.
+	// Exclude them before pagination so they cannot displace ordinary work.
+	rows, e := tx.QueryContext(ctx, `SELECT i.operation_id FROM machines m JOIN machine_incarnations i ON i.operation_id=m.current_operation_id JOIN machine_command_receipts r ON r.operation_id=i.operation_id AND r.node_id=i.node_id AND r.assignment_id=i.assignment_id WHERE i.node_id=$1
+ AND NOT EXISTS (SELECT 1 FROM checkpoint_damage_fences f WHERE f.recovery_operation_id=i.operation_id)
+ AND ((m.desired_state='stopped' AND EXISTS(SELECT 1 FROM machine_stops s WHERE s.create_operation_id=i.operation_id AND s.completed_at IS NULL)) OR (m.desired_state='deleted' AND EXISTS(SELECT 1 FROM machine_deletions d WHERE d.create_operation_id=i.operation_id AND d.completed_at IS NULL))) ORDER BY (i.operation_id <= $2),i.operation_id LIMIT 32`, node, after)
 	if e != nil {
 		return nil, e
 	}

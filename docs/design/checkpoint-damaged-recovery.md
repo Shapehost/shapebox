@@ -1544,3 +1544,18 @@ Both endpoints require the startup digest and a matching terminal
 observation with shutdown evidence for this stop. A lost reply leaves
 the node intent pending. Registration alone does not dispatch work.
 Restart reconciliation, scheduling and installed proof remain open.
+
+### Retrying saved stop evidence
+
+The ordinary priority query excludes recovery operations before its
+32-row limit. Their receipts have no ordinary command in the inbox.
+A node configured for recovery stop checks its separate startup
+inventory even when the ordinary inbox is empty. Limit the sweep to
+ten seconds or a quarter of the remaining ordinary budget, whichever
+is shorter. Advance its cursor past failures and continue ordinary
+work. Preserve the existing time reserved for recovery probes.
+
+Only an already saved proof can reach reporting through this sweep.
+An intent alone stays pending. The sweep cannot request a guest stop,
+adopt a helper journal or remove a record. Initial shutdown scheduling
+and recovery after an interrupted helper write remain separate work.

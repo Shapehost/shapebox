@@ -16427,3 +16427,17 @@ wrong authority, an unsupported route without fallback, and swapped
 startup digest or stop identity. Scheduling, restart and installed
 qualification remain open. At inspection `2ea056729` had two jobs
 pending after required checks passed.
+
+### 27 December 2026 · Recovery stop replay in lifecycle reconciliation
+
+The [node lifecycle](../../../internal/nodeclient/lifecycle.go) now
+retries saved recovery proof independently of ordinary inbox entries.
+Local PostgreSQL 16 passed `TestCheckpointDamageRecoveryAdmission`
+through `apply_startup/stop` and
+`TestLifecyclePriorityTracksPendingCleanupAndRevocation`. A pending
+recovery stop stays out of ordinary priority results.
+
+Hosted Linux must run `TestDamageStopReplay` through the lifecycle
+entry point with an empty inbox. Require refusal of intent alone,
+unchanged evidence after lost replies, durable completion after
+reopen and no helper calls. This does not qualify installed recovery.

@@ -2,6 +2,7 @@ package nodeclient
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
@@ -37,6 +39,8 @@ func TestDamageStopReplay(t *testing.T) {
 			return
 		}
 		switch q.URL.Path {
+		case "/v1/nodes/commands/next":
+			json.NewEncoder(w).Encode(map[string]any{"command": nil})
 		case "/v1/nodes/commands/desired":
 			var in map[string]string
 			if json.Unmarshal(raw, &in) != nil || in["operation_id"] != v.OperationID || in["command_sha256"] != v.CommandSHA256 {
@@ -80,9 +84,20 @@ func TestDamageStopReplay(t *testing.T) {
 		}
 	}))
 	flush := func(c *Client) error {
-		c.lifecycleMu.Lock()
-		defer c.lifecycleMu.Unlock()
-		return c.retryDamageStopsLocked(t.Context())
+		configureLifecycle(c,
+			func(context.Context, string, string) (*hostruntime.PersistentStatus, error) {
+				panic("unexpected lookup")
+			},
+			func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PersistentStatus, error) {
+				panic("unexpected start")
+			},
+			func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.PersistentStatus, error) {
+				panic("unexpected ordinary stop")
+			})
+		c.SetRuntimeDamageStop(func(context.Context, string, hostruntime.CheckpointDamageRecoveryResult, executiongrant.Grant, string) (hostruntime.PersistentStatus, error) {
+			panic("replay attempted shutdown")
+		})
+		return c.ReconcileLifecycle(t.Context())
 	}
 	func() {
 		c := open()
