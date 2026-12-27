@@ -1183,7 +1183,7 @@ nor a new release.
 
 | Fact | Evidence |
 |---|---|
-| The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:407-413`; `:552-553` |
+| The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:418-424`, `:563-565` |
 | `identity.json` binds the SHA-256 of the exact `node-ca.pem` bytes. Any other bytes stop the agent with `node state trust mismatch` | `internal/nodeclient/client.go:361` at `52e1c54b`, `:376` at `52e1c54b`, `:391-392` at `52e1c54b` |
 | Enrollment and rotation accept a returned `ca_pem` only if its first PEM block equals the first block of the pin. The leaf then verifies under a pool of **every** certificate in the file | `internal/nodeclient/client.go:714-717` at `52e1c54b`, `:728` at `52e1c54b`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`, `:122-126` at `52e1c54b` |
 | Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:1002-1022`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`; `internal/nodeclient/client.go:484` |
