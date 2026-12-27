@@ -72,7 +72,8 @@ engine exec -w /tmp "$cid" ./hostruntime.test -test.run='^TestStopVerificationPu
 if grep -q -- '--- SKIP:' "$tmp/publication-result"; then exit 1; fi
 grep -q '^--- PASS: TestStopVerificationPublish (' "$tmp/publication-result"
 for outcome in exact missing_key other_{grant,approval}_key wrong_{stop,generation} early_{grant,approval} \
-  key_drift closed canceled expired cancel_intent rewrite_{intent,terminal} {intent,terminal}_{create,write,fsync,dirfsync}; do
+  key_drift closed canceled expired cancel_intent {rewrite,displaced}_{intent,terminal} \
+  stale_session lost_lock replace_{intent,prior_intent,terminal} {intent,terminal}_{create,write,fsync,dirfsync}; do
   grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationPublish/$outcome [(]" "$tmp/publication-result" || exit 1
 done
 # Run cancellation tests in a separate process before starting PostgreSQL.

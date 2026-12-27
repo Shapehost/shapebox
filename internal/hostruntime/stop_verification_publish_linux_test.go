@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,8 @@ func TestStopVerificationPublish(t *testing.T) {
 		"exact", "missing_key", "other_grant_key", "other_approval_key", "wrong_stop", "wrong_generation",
 		"early_grant", "early_approval", "key_drift", "closed", "canceled", "expired", "cancel_intent",
 		"rewrite_intent", "rewrite_terminal",
+		"stale_session", "lost_lock", "displaced_intent", "displaced_terminal",
+		"replace_intent", "replace_prior_intent", "replace_terminal",
 		"intent_create", "intent_write", "intent_fsync", "intent_dirfsync",
 		"terminal_create", "terminal_write", "terminal_fsync", "terminal_dirfsync",
 	} {
@@ -82,6 +85,7 @@ func TestStopVerificationPublish(t *testing.T) {
 				defer cancel()
 				previous := durableHook
 				defer func() { durableHook = previous }()
+				var replacement *persistentSession
 				var stage string
 				var injected, workspace, replay bool
 				var completed []string
@@ -143,6 +147,34 @@ func TestStopVerificationPublish(t *testing.T) {
 						cancel()
 					}
 					if op.Kind == "dirfsync" {
+						// Interpose after a successful barrier, while publication
+						// still owns the original session and journal descriptors.
+						switch {
+						case stage == "intent" && name == "stale_session":
+							replacement = &persistentSession{pidfd: -1, jailfd: -1}
+							m.session = replacement
+							injected = true
+						case stage == "intent" && name == "lost_lock":
+							check(unix.Flock(int(lock.Fd()), unix.LOCK_UN))
+							injected = true
+						case name == "displaced_"+stage:
+							dir := filepath.Dir(intent)
+							check(os.Rename(dir, dir+".held"))
+							check(os.Mkdir(dir, 0700))
+							injected = true
+						case name == "replace_"+stage || stage == "terminal" && name == "replace_prior_intent":
+							// Identical bytes under a fresh inode. The earlier intent
+							// must still be checked after the terminal becomes visible.
+							path := intent
+							if name == "replace_terminal" {
+								path = terminal
+							}
+							raw, err := os.ReadFile(path)
+							check(err)
+							check(os.WriteFile(path+".new", raw, 0600))
+							check(os.Rename(path+".new", path))
+							injected = true
+						}
 						stage = ""
 					}
 					return nil
@@ -172,13 +204,39 @@ func TestStopVerificationPublish(t *testing.T) {
 						}
 					}
 				}
-				if name == "rewrite_intent" || name == "rewrite_terminal" {
-					if !injected {
-						t.Fatal("missed record rewrite")
-					}
+				switch name {
+				case "rewrite_intent", "stale_session", "lost_lock", "displaced_intent", "replace_intent":
 					want = 4
-					if name == "rewrite_terminal" {
-						want = 8
+				case "rewrite_terminal", "displaced_terminal", "replace_terminal", "replace_prior_intent":
+					want = 8
+				}
+				if want > 0 && !injected {
+					t.Fatal("missed publication fault")
+				}
+				if name == "stale_session" {
+					if replacement == nil || m.session != replacement {
+						t.Fatal("publication displaced the replacement session")
+					}
+					// Even restoring the original pointer cannot revive the slot.
+					m.session = s
+				}
+				if strings.HasPrefix(name, "displaced_") {
+					dir := filepath.Dir(intent)
+					entries, err := os.ReadDir(dir)
+					check(err)
+					if len(entries) != 0 {
+						t.Fatal("publication followed a replacement directory")
+					}
+					intent = filepath.Join(dir+".held", filepath.Base(intent))
+					terminal = filepath.Join(dir+".held", filepath.Base(terminal))
+					raw, err := os.ReadFile(intent)
+					check(err)
+					if !bytes.Equal(raw, running) {
+						t.Fatal("lost original lifecycle intent")
+					}
+					if want == 8 {
+						_, err = os.Stat(terminal)
+						check(err)
 					}
 				}
 				if success {
@@ -228,6 +286,19 @@ func TestStopVerificationPublish(t *testing.T) {
 				}
 				if workspace {
 					replay = true
+					if !success && injected {
+						// An uncertain lifecycle write cannot lead to another
+						// physical cleanup, even through the manager's close path.
+						if !a.storageVerified || s.Stop() != ErrRecoveryRequired || !errors.Is(m.stopLocked(), ErrRecoveryRequired) {
+							t.Fatal("ambiguous publication allowed generic cleanup")
+						}
+						var st unix.Stat_t
+						check(unix.Fstat(jail, &st))
+						if !inventorySameStat(st, jailStat) || s.jailfd != jail || s.stopped || m.lock != lock ||
+							!m.unfinishedShutdown || m.session != s || !bytes.Equal(encode(m.active), running) {
+							t.Fatal("generic cleanup changed retained ownership")
+						}
+					}
 					public = current.PublicKey()
 					if err := f.verifyAndPublishStopLocked(t.Context(), m, key, approval, grant); err == nil || guest.calls != 1 {
 						t.Fatal("replayed spent verification")
