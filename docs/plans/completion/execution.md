@@ -15656,3 +15656,13 @@ PostgreSQL verification at `dc5675d52` is pending for D4 owner disks,
 D6 checkpoint disks, stale receipts, missing acknowledgement, wrong
 pair and a later deletion request. Incident admission, capacity checks
 and a launch through verified descriptors remain open.
+
+### 27 December 2026 · Incident maintenance history
+
+CKP-10 Q5 at `85a0cc2d7` and `54cec7e91` records the [incident cordon](../../operator/upgrade.md#checkpoint-incident-cordons-0113)
+with the completed fence. The check at `ca9687586` rejects a drain or
+later cordon and requires the original owner pair during the incident.
+The historical 0096 assertion at `38bc7558c` runs before upgrading.
+Hosted upgrade, guard and machine tests remain pending. No schema was
+applied to an installation. No launch, general maintenance exception,
+release or removal of retained data is authorized.

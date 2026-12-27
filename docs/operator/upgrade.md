@@ -1326,3 +1326,19 @@ reports could count them again. Counts and terminal decisions stay intact.
 Verify the backfill before admitting writers. New attempt IDs are unique
 within a restore and history is immutable. The previous binary rejects 0112.
 Rollback requires the matching pre-upgrade database and configuration.
+
+## Checkpoint incident cordons (0113)
+
+[Migration 0113](../../migrations/0113_checkpoint_incident_cordon.sql)
+requires schema 113 for writers that bind an incident to its maintenance
+transition. Quiesce checkpoint writers and verify a restorable backup
+before rollout. Rehearse the table lock, foreign key and unique index on
+representative fence history within the 30 second migration limit.
+The previous binary rejects 0113. Rollback requires the matching database
+backup and configuration.
+
+Existing fences retain a null sequence. Never infer one from a timestamp,
+requester or node name. Only a new D4 or D7 completion that moves an active
+node to cordoned records a sequence. A later maintenance transition ends
+that association for recovery purposes. No migration starts a machine,
+lifts a cordon or releases a disk.
