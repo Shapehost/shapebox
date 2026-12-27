@@ -59,7 +59,7 @@ func TestA1GatewayBrowser(t *testing.T) {
 		t.Fatal("isolated loopback database required")
 	}
 	f, machine, broker := terminalRunningFixture(t)
-	ctx, cancel := context.WithTimeout(f.ctx, 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	must := func(err error) {
 		t.Helper()

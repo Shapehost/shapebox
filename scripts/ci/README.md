@@ -84,8 +84,9 @@ From the repository root, pass the absolute path of the compiled
 a literal loopback address. See the [fixture setup](../../docs/design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026).
 The runner requires explicit passes for the customer preview parent,
 fresh admission and replay. It then enables SHAPEBOX_OPERATION_BROWSER
-and requires both native EventSource and dashboard reconnect tests. Keep the test database separate from
-any installed service.
+and requires both native EventSource and dashboard reconnect tests. It also sets `SHAPEBOX_A1_BROWSER` for the
+[native gateway test](../../internal/httpapi/gateway_browser_integration_test.go).
+Keep the test database separate from any installed service.
 
 ## node-tests.sh
 

@@ -14289,3 +14289,28 @@ and independent qualification receipt before login for release-bound runs.
 Hosted checks are pending. Independent observation of the running target,
 fresh registration and installed cycles remain open. No retained disk,
 installed service or release decision changed.
+
+## Chromium gateway and upgrade handoff on 27 December
+
+At `26be06f30` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52039055426/job/160903282021)
+passed the audit package. The revision finished with 22 successful checks
+and one skipped infrastructure check. At `def140b35` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52039372011/job/160904248380)
+passed Android acceptance, runtime and guest protocol packages.
+At `7856095bf` the [observer exposure job](https://github.com/Shapehost/shapebox/actions/runs/52040087629/job/160906527528)
+passed the complete capture and six refusals covering host ADB, guest
+wildcard, publish-all, partial guest and host output and guest diagnostics.
+These are fixture results. The retained Android candidate is unchanged.
+
+At `f6071ad58` the [activating helper](../../../internal/serviceinstall/upgrade_activating_linux.go)
+retains the systemd job and unit observation across fleet lease release.
+Previously a different job could pass with the same process and invocation.
+The Linux suite requires 18 synthetic target and rollback cases. A stable
+job cannot establish who submitted it or prevent merged jobs.
+
+At `226c08ea5` the private HTTP tests exercise success, missing supervision,
+short writes, write and flush failures and cancellation during flush.
+At `506a763c6` the [native browser test](../../../internal/httpapi/gateway_browser_integration_test.go)
+uses the real handler for six upgrade denials. Review separated the browser
+timeout from the database setup deadline. Hosted execution remains pending.
+The comparator still uses synthetic upgrade rows. A complete installed
+capture, active removal and restoration remain outstanding.
