@@ -16027,3 +16027,9 @@ control query. Hosted verification remains pending for both sources,
 five locked rows, missing compute refusal, zero platform transfer
 and the ordinary dispatch exclusion. The assignment fixture rolls
 back. No live successor or release gate is claimed.
+
+At `699917364` all five required checks passed. Unit job
+`161081859357` confirmed cold boot refusal before relaunch, five
+resume mismatch cases, four cleanup rejection cases and checkpoint
+ordering by ID. These are Android driver fixtures. Installed recovery
+and the 100-cycle run still require matching artifacts and capacity.
