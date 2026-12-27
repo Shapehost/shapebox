@@ -16082,3 +16082,18 @@ identity and withholding receipts on directory sync failure.
 restart, foreign identity and a failed sync. Hosted execution remains
 pending. The reader has no live caller. Neither installation nor
 automated disposal is authorized by this fixture.
+
+### 27 December 2026 · Replaying a recovered stop after a lost response
+
+The ordinary report inbox requires a generic assignment. At `23978154a`
+the [recovery path](../../../internal/nodeclient/checkpoint_damage_stop.go)
+instead derives both requests from one saved stop proof. Static review
+passed at `944df7189`. Hosted checks at `effb5852d` require explicit
+passes for `TestDamageStopJournal` and `TestDamageStopReplay`. The two
+PostgreSQL stop fixtures now lose the observation acknowledgement,
+reject a changed timestamp and replay the observation again after a
+lost completion acknowledgement. Execution is pending. No node loop
+calls the new path yet.
+
+At 13:10 UTC the hourly EM-I220E-NVME offer was empty in both Paris,
+both Amsterdam and both Warsaw zones checked. No server was rented.

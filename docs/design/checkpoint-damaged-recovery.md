@@ -1207,5 +1207,14 @@ accepted startup result before returning saved progress. It opens only
 the requested entry beneath the pinned journal directory. A receipt
 requires a matching stopped status, released compute and retained disk
 reservations. A directory sync failure returns no proof. Reading never
-invokes a helper or sends a report. Live reconciliation still needs a
-durable report path independent of the ordinary command inbox.
+invokes a helper or sends a report. The [private retry path](../../internal/nodeclient/checkpoint_damage_stop.go)
+uses the saved status as its durable outgoing report. The stop ID is
+the report key and the original stop time is the observation time.
+Require an applied stopped receipt with the exact owner and disk holds
+before sending completion. A lost response repeats both requests
+unchanged. Only a durable completion suppresses further requests.
+An intent alone cannot generate either request.
+
+The pending queue omits completed stops. Restart must therefore also
+recover the accepted startup and stop ID independently of that queue.
+Live delivery and reporting of spontaneous exits remain disabled.
