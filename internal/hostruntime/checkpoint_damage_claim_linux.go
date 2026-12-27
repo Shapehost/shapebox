@@ -13,7 +13,7 @@ import (
 // must read a local snapshot without acquiring either lock.
 func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
 	observe func(context.Context, Profile) (checkpoint.Compatibility, error), trust func() damageGrantTrust, request damageGrantRequest) error {
-	return f.withAuthorizedDamagePair(ctx, cmd, observe, trust, request, func(ctx context.Context, _ int, _ [2]coldDiskPin, authorized func() error) error {
+	return f.withAuthorizedDamagePair(ctx, cmd, observe, trust, request, func(ctx context.Context, _ int, _ [2]coldDiskPin, authorized damageAuthority) error {
 		return f.withDamageFleetLock(func() error {
 			if f.closed || ctx.Err() != nil {
 				return ErrRecoveryRequired
@@ -80,7 +80,7 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 			if err = j.sync(); err != nil {
 				return err
 			}
-			if err = authorized(); err != nil {
+			if err = authorized(nil); err != nil {
 				return err
 			}
 			if sameJournalEntry(fleet, source.Owner, j.root) != nil || sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {

@@ -105,7 +105,8 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}
 			dest := t.TempDir()
 			used := false
-			if err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin, authorized func() error) error {
+			if err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin, verify damageAuthority) error {
+				authorized := func() error { return verify(nil) }
 				if _, ok := call.Deadline(); !ok {
 					t.Fatal("missing action deadline")
 				}
@@ -116,7 +117,8 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}
 			t.Run("prepared_restart", func(t *testing.T) { checkDamagePreparedRestart(t, dest, recovery, kind) })
 			if kind == "checkpoint" {
-				err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin, authorized func() error) error {
+				err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin, verify damageAuthority) error {
+					authorized := func() error { return verify(nil) }
 					return interruptedDamageAllocation(t, call, dir, pins, recovery, authorized)
 				})
 				if err != nil {
@@ -173,7 +175,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				err := f.fleet.withAuthorizedDamagePair(call, recovery, f.sameBoot, trust, func(wait context.Context, id, hash string) (executiongrant.Grant, error) {
 					requested = true
 					return request(wait, id, hash)
-				}, func(context.Context, int, [2]coldDiskPin, func() error) error { consumed = true; return nil })
+				}, func(context.Context, int, [2]coldDiskPin, damageAuthority) error { consumed = true; return nil })
 				if err == nil || !requested || consumed {
 					t.Fatal(name, requested, consumed, err)
 				}

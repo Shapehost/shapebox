@@ -23,6 +23,11 @@ func (f *PersistentFleet) VerifyCheckpointDamageCandidate(ctx context.Context, c
 // Public verification never supplies a consumer.
 type pinnedDamagePairConsumer func(context.Context, int, [2]coldDiskPin, func(context.Context) error) error
 
+// The initial check always requires absence. Only the operation that
+// published a claim can supply its exact value for a later recheck.
+type verifiedDamagePairConsumer func(context.Context, int, [2]coldDiskPin, func(context.Context, *damageRecoveryClaim) error) error
+type damageAuthority func(*damageRecoveryClaim) error
+
 // Fetch only after the long read-only verification. The transport must
 // honor cancellation and may not reenter this owner's lifecycle lock.
 type damageGrantRequest func(context.Context, string, string) (executiongrant.Grant, error)
@@ -30,12 +35,12 @@ type damageGrantTrust struct{ public, node, generation string }
 
 func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
 	observe func(context.Context, Profile) (checkpoint.Compatibility, error), trust func() damageGrantTrust, request damageGrantRequest,
-	use func(context.Context, int, [2]coldDiskPin, func() error) error) error {
+	use func(context.Context, int, [2]coldDiskPin, damageAuthority) error) error {
 	hash := cmd.SHA256()
 	if hash == "" || observe == nil || trust == nil || request == nil || use == nil {
 		return ErrInvalid
 	}
-	return f.verifyDamageCandidate(ctx, cmd.Candidate, observe, func(call context.Context, dir int, pins [2]coldDiskPin, current func(context.Context) error) error {
+	return f.verifyDamageCandidate(ctx, cmd.Candidate, observe, func(call context.Context, dir int, pins [2]coldDiskPin, current func(context.Context, *damageRecoveryClaim) error) error {
 		wait, cancel := context.WithTimeout(call, executiongrant.CheckpointMaxLifetime)
 		defer cancel()
 		g, err := request(wait, cmd.Candidate.Identity.OperationID, hash)
@@ -57,11 +62,11 @@ func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd Chec
 		}
 		action, stop := context.WithDeadline(call, g.Payload.ExpiresAt)
 		defer stop()
-		authorized := func() error {
+		authorized := func(expected *damageRecoveryClaim) error {
 			if err := action.Err(); err != nil {
 				return err
 			}
-			if err := current(action); err != nil {
+			if err := current(action, expected); err != nil {
 				return err
 			}
 			if err := verify(); err != nil {
@@ -69,7 +74,7 @@ func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd Chec
 			}
 			return action.Err()
 		}
-		if err = authorized(); err != nil {
+		if err = authorized(nil); err != nil {
 			return err
 		}
 
@@ -80,7 +85,7 @@ func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd Chec
 	})
 }
 
-func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c CheckpointDamageCandidate, observe func(context.Context, Profile) (checkpoint.Compatibility, error), use pinnedDamagePairConsumer) error {
+func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c CheckpointDamageCandidate, observe func(context.Context, Profile) (checkpoint.Compatibility, error), use verifiedDamagePairConsumer) error {
 	if !c.Valid() {
 		return ErrInvalid
 	}
@@ -99,13 +104,16 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if err = m.checkpointAbortLock(call); err != nil {
 		return err
 	}
-	readFence := func(call context.Context) (SuspendResult, error) {
+	readFence := func(call context.Context, expected *damageRecoveryClaim) (SuspendResult, error) {
 		g, err := readCheckpointDamageProjection(call, m.p, resume)
 		if err != nil {
 			return SuspendResult{}, err
 		}
 		stored, ok := g.damageFenced[resume.Identity.OperationID]
-		if !ok || g.damageClaim != nil || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
+		if (g.damageClaim == nil) != (expected == nil) || expected != nil && snapshotHash(*g.damageClaim) != snapshotHash(*expected) {
+			return SuspendResult{}, ErrRecoveryRequired
+		}
+		if !ok || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
 			return SuspendResult{}, ErrRecoveryRequired
 		}
 		latest, err := currentSuspendedCapture(g)
@@ -118,7 +126,7 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 		}
 		return suspended, nil
 	}
-	suspended, err := readFence(call)
+	suspended, err := readFence(call, nil)
 	if err != nil {
 		return err
 	}
@@ -140,8 +148,8 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 		return verifyDamageCandidatePair(call, m.p, c, nil)
 	}
 	return verifyDamageCandidatePair(call, m.p, c, func(ctx context.Context, dir int, pins [2]coldDiskPin, live func(context.Context) error) error {
-		return use(ctx, dir, pins, func(ctx context.Context) error {
-			now, err := readFence(ctx)
+		return use(ctx, dir, pins, func(ctx context.Context, expected *damageRecoveryClaim) error {
+			now, err := readFence(ctx, expected)
 			if err != nil {
 				return err
 			}
