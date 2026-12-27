@@ -389,6 +389,9 @@ require_pass TestUpgradeNodeHealthAck TestUpgradeNodeHealthAck/{stable,missing,t
 require_pass TestRunningUpgradeGroups{,/stable,/node_extra,/supervisor_extra,/helper_extra,/node_child,/supervisor_child,/helper_child,/slice_freezing,/helper_frozen,/node_empty,/supervisor_threaded,/node_link}
 require_pass TestRunningUpgradeUnits/{node_replaced,supervisor_replaced}
 require_pass TestUpgradeActivatingHelper
+require_pass TestHelperPolicyWithoutMemoryLimit{,/continue,/stop,/kill,/missing,/duplicate,/other_pid,/other_group,/unexpected_limit,/truncated}
+require_pass TestVerifyHelperMemoryValues TestHelperUnitRendersOOMPolicyContinueByDefault TestOOMPolicyDefaultKeepsOptedInPlans
+require_pass TestActiveHelperPin/{helper_oom_stop,helper_oom_kill,helper_oom_missing,helper_oom_duplicate}
 require_pass TestRunningUpgradeUnits/{node_stop_timeout,node_stop_missing,node_survivors,node_remain}
 require_pass TestActiveHelperPin/{helper_stop_timeout,helper_stop_missing,helper_survivors,helper_remain}
 require_pass TestRunningUpgradeUnits/{node_success_extra,node_success_empty,node_prevent_missing,node_prevent_wrong,node_force_revoked,node_force_missing}

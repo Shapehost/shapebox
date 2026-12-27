@@ -12,7 +12,7 @@ import (
 )
 
 const lifecyclePolicyFixture = "SendSIGKILL=yes\nRemainAfterExit=no\nRestart=on-failure\nRestartUSec=10s\nKillMode=control-group\nRestartForceExitStatus=\n"
-const helperPolicyFixture = lifecyclePolicyFixture + "TimeoutStopUSec=40s\nSuccessExitStatus=\nRestartPreventExitStatus=\nType=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
+const helperPolicyFixture = lifecyclePolicyFixture + "OOMPolicy=continue\nTimeoutStopUSec=40s\nSuccessExitStatus=\nRestartPreventExitStatus=\nType=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
 const nodePolicyFixture = lifecyclePolicyFixture + "TimeoutStopUSec=30s\nSuccessExitStatus=77\nRestartPreventExitStatus=77\nType=simple\nNotifyAccess=none\nUser=61002\nGroup=61002\nDelegate=no\n"
 
 func TestRunningUpgradeUnits(t *testing.T) {
@@ -245,6 +245,10 @@ func TestActiveHelperPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string][2]string{
+		"helper_oom_stop":         {"OOMPolicy=continue", "OOMPolicy=stop"},
+		"helper_oom_kill":         {"OOMPolicy=continue", "OOMPolicy=kill"},
+		"helper_oom_missing":      {"OOMPolicy=continue\n", ""},
+		"helper_oom_duplicate":    {"OOMPolicy=continue", "OOMPolicy=continue\nOOMPolicy=continue"},
 		"helper_success_extra":    {"SuccessExitStatus=", "SuccessExitStatus=77"},
 		"helper_prevent_extra":    {"RestartPreventExitStatus=", "RestartPreventExitStatus=77"},
 		"helper_force_extra":      {"RestartForceExitStatus=", "RestartForceExitStatus=1"},

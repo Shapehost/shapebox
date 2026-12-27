@@ -31,6 +31,8 @@ func TestUpgradeActivatingHelper(t *testing.T) {
 		{"SuccessExitStatus=", "SuccessExitStatus=77"}, {"RestartPreventExitStatus=", "RestartPreventExitStatus=77"},
 		{"RestartForceExitStatus=", "RestartForceExitStatus=77"}, {"RestartForceExitStatus=\n", ""},
 		{"Restart=on-failure", "Restart=always"}, {"RestartUSec=10s", "RestartUSec=1s"},
+		{"OOMPolicy=continue", "OOMPolicy=kill"}, {"OOMPolicy=continue", "OOMPolicy=stop"},
+		{"OOMPolicy=continue\n", ""}, {"OOMPolicy=continue", "OOMPolicy=continue\nOOMPolicy=continue"},
 		{"SendSIGKILL=yes", "SendSIGKILL=no"}, {"SendSIGKILL=yes\n", ""},
 		{"RemainAfterExit=no", "RemainAfterExit=yes"}, {"TimeoutStopUSec=40s", "TimeoutStopUSec=30s"},
 		{"KillMode=control-group", "KillMode=process"}, {"RestartUSec=10s\n", ""},
