@@ -518,6 +518,10 @@ func TestCheckpointDamageFenceReceiptBindingAndDrainingNode(t *testing.T) {
 	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "true/true/capacity/admin/unconfigured>active/1" {
 		t.Fatal("a draining node was re-moded or its incident lost", got)
 	}
+	var sequence sql.NullInt64
+	if e = db.QueryRowContext(ctx, `SELECT incident_sequence FROM checkpoint_damage_fences WHERE machine_id=$1`, current.MachineID).Scan(&sequence); e != nil || sequence.Valid {
+		t.Fatal("adopted existing drain", e)
+	}
 	var mode string
 	if e = db.QueryRowContext(ctx, `SELECT details->>'node_mode' FROM audit_events WHERE action='checkpoint.damage.incident' AND target_id=$1`, current.MachineID).Scan(&mode); e != nil || mode != NodeModeDraining {
 		t.Fatal("incident node_mode", mode, e)

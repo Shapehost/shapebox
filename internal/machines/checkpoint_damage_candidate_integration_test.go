@@ -89,6 +89,25 @@ func TestCheckpointDamageCandidateIncident(t *testing.T) {
 	}
 	_, receipt := completeDamageFence(t, s, ctx, cert, false)
 	checkDamageCandidate(t, ctx, db, current, receipt, checkpoint.DamageSourceOwnerDisks)
+	var state interface{ SQLState() string }
+	_, err = db.ExecContext(ctx, `UPDATE checkpoint_damage_fences SET incident_sequence=NULL WHERE machine_id=$1`, current.MachineID)
+	if !errors.As(err, &state) || state.SQLState() != "23514" {
+		t.Fatal("changed completed incident binding", err)
+	}
+	for _, mode := range []NodeMaintenanceTransition{{From: NodeModeCordoned, To: NodeModeDraining}, {From: NodeModeDraining, To: NodeModeCordoned}} {
+		if _, err = s.SetNodeMaintenanceMode(ctx, "admin", current.NodeID, mode); err != nil {
+			t.Fatal(err)
+		}
+		probe, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = checkpointDamageCandidate(ctx, probe, execProject, current.MachineID, receipt.SHA256(), checkpoint.DamageSourceOwnerDisks, true)
+		probe.Rollback()
+		if !errors.Is(e, ErrNoCapacity) {
+			t.Fatal("inherited maintenance", mode.To, e)
+		}
+	}
 	if _, _, err = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "delete"); err != nil {
 		t.Fatal(err)
 	}

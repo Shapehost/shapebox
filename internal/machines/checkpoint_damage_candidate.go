@@ -13,7 +13,7 @@ import (
 // checkpointDamageCandidate checks evidence inside a caller-owned transaction.
 // Lock in cold admission order, then read the current fence and capture.
 // This neither grants admission on a cordoned node nor reserves compute.
-// A future admission must check policy and capacity in the same transaction.
+// A future admission must repeat policy and capacity checks in its transaction.
 func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine, fenceHash, source string, acknowledged bool) (hostruntime.CheckpointDamageCandidate, error) {
 	var zero hostruntime.CheckpointDamageCandidate
 	if !acknowledged || fenceHash == "" || source == "" {
@@ -30,7 +30,8 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 	if err := lockAdmissionNode(ctx, tx, node); err != nil {
 		return zero, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&locked); err != nil {
+	var maintenance, drain bool
+	if err := tx.QueryRowContext(ctx, `SELECT maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&maintenance, &drain); err != nil {
 		return zero, err
 	}
 	m, err := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2 FOR UPDATE`, machine, project))
@@ -96,5 +97,34 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 	if !candidate.Valid() {
 		return zero, ErrConflict
 	}
+	if maintenance {
+		if drain || source != checkpoint.DamageSourceOwnerDisks {
+			return zero, ErrNoCapacity
+		}
+		if err = checkpointIncidentCordonCurrent(ctx, tx, f); err != nil {
+			return zero, err
+		}
+	}
 	return candidate, nil
+}
+
+// The caller holds the node, capacity and completed fence locks. Never
+// inherit an unrelated cordon, even for the same requester and node.
+func checkpointIncidentCordonCurrent(ctx context.Context, tx *sql.Tx, f CheckpointDamageFenceOperation) error {
+	var current bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM checkpoint_damage_fences f
+ JOIN node_maintenance_transitions t ON t.node_id=f.node_id AND t.sequence=f.incident_sequence
+ WHERE f.operation_id=$1 AND f.node_id=$2 AND f.checkpoint_id=$3 AND f.receipt IS NOT NULL
+ AND f.deletion_operation_id IS NULL AND f.class IN ($4,$5)
+ AND t.from_mode='active' AND t.to_mode='cordoned' AND t.source=$6 AND t.actor_id=f.requested_by
+ AND NOT EXISTS (SELECT 1 FROM node_maintenance_transitions newer WHERE newer.node_id=t.node_id AND newer.sequence>t.sequence)
+)`, f.OperationID, f.NodeID, f.CheckpointID, checkpoint.DamageD4, checkpoint.DamageD7, maintenanceSourceCheckpointDamage).Scan(&current)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return ErrNoCapacity
+	}
+	return nil
 }
