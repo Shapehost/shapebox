@@ -26,6 +26,7 @@ type pairedServiceSession struct {
 	mu          sync.Mutex
 	self        *pairedServiceSession
 	reservation *pairedPrivateFile
+	provision   *pairedPrivateFile
 	opening     context.Context
 	expected    teardownproof.PairedRevalidation
 	client      teardownproof.QualifiedClient
@@ -52,7 +53,7 @@ func (s *pairedServiceSession) live() bool {
 
 // Checked before creating the permanent marker as well as during service.
 func (s *pairedServiceSession) windowLive() bool {
-	if s == nil || s.self != s || !pairedCustodyLive(s.opening) {
+	if s == nil || s.self != s || !pairedCustodyLive(s.opening) || (s.provision != nil && !s.provision.intact()) {
 		return false
 	}
 	e := s.expected

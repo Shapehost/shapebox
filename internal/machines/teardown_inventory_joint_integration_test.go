@@ -610,10 +610,11 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 			t.Logf("cold pair released with detached approvals for %s", t.Name())
 		}
 		review.Signed = *released
-		var serviceAuthority pairedReservationAuthority
+		var serviceProvision pairedSupervisorProvision
 		if cold && !probeOnly {
 			// Retain the authority independently before disclosing the export.
-			serviceAuthority = provisionPairedReservation(t, refresh.expected)
+			client := jointQualifiedClient(t, ctx, enrolled, savedQualification)
+			serviceProvision = publishPairedProvision(t, ctx, *refresh, qualifiedPlanReview{pin: enrolled.pin, client: client}, [32]byte(refreshKey))
 		}
 		exportSHA = review.ExportSHA256
 		review.PairedRefresh = refresh.expected
@@ -774,18 +775,18 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				// The service wrote a different identity inode. Require three
 				// fresh walks before accepting its separate locked review.
 				// The issuer fixes every field except the fresh nonce.
-				session, reservation, err := serviceAuthority.reserve(ctx, refresh.expected, *review.Qualified, [32]byte(refreshKey))
+				clientReview := qualifiedPlanReview{pin: enrolled.pin, client: *review.Qualified}
+				session, err := serviceProvision.open(ctx, *refresh, clientReview, [32]byte(refreshKey))
 				if err != nil {
 					t.Fatal("opening service comparison", err)
 				}
-				defer reservation.close()
+				defer session.closeProvision()
 				requireReservation := func() {
 					t.Helper()
-					if !reservation.intact() {
+					if !session.reserved() {
 						t.Fatal("lost service export reservation")
 					}
 				}
-				clientReview := qualifiedPlanReview{pin: enrolled.pin, client: *review.Qualified}
 				var selected restartInput
 				direct := login != nil
 				send(jointtest.ServiceTransport{Direct: direct})
@@ -800,7 +801,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 					var message []byte
 					signed := false
 					signOnce := func(call context.Context, b []byte) ([]byte, error) {
-						if signed || message == nil || !bytes.Equal(b, message) || !pairedCustodyLive(call) || !reservation.intact() {
+						if signed || message == nil || !bytes.Equal(b, message) || !pairedCustodyLive(call) || !session.reserved() {
 							return nil, ErrConflict
 						}
 						signed = true
@@ -992,7 +993,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 					t.Log("verified supervisor approval across separate review and pre-apply issuer restarts")
 				}
 				requireReservation()
-				if reopened, held, err := serviceAuthority.reserve(ctx, refresh.expected, *review.Qualified, [32]byte(refreshKey)); err != ErrConflict || reopened != nil || held != nil {
+				if reopened, err := serviceProvision.open(ctx, *refresh, clientReview, [32]byte(refreshKey)); err != ErrConflict || reopened != nil {
 					t.Fatal("reopened spent service export")
 				}
 				t.Log("matched nine canonical history requests and two purpose-bound service requests")

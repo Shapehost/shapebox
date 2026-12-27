@@ -36,10 +36,15 @@ func pinPairedReservation(path string, e teardownproof.PairedRevalidation) (pair
 // request bytes, phase, client identity nor response key select the slot.
 // The retained marker is never unlinked, even after an uncertain flush.
 func (a pairedReservationAuthority) reserve(ctx context.Context, e teardownproof.PairedRevalidation, client teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, *pairedPrivateFile, error) {
+	return a.reserveProvision(ctx, e, client, key, nil)
+}
+
+func (a pairedReservationAuthority) reserveProvision(ctx context.Context, e teardownproof.PairedRevalidation, client teardownproof.QualifiedClient, key [32]byte, provision *pairedPrivateFile) (*pairedServiceSession, *pairedPrivateFile, error) {
 	s, err := newPairedServiceSession(ctx, e, client, key)
 	if err != nil {
 		return nil, nil, ErrConflict
 	}
+	s.provision = provision
 	pin, err := pinPairedReservation(a.Path, e)
 	if err != nil || pin != a {
 		return nil, nil, ErrConflict
