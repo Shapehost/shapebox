@@ -5,6 +5,9 @@ package hostruntime
 import (
 	"context"
 	"path/filepath"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"golang.org/x/sys/unix"
@@ -19,7 +22,48 @@ func (f *PersistentFleet) VerifyCheckpointDamageCandidate(ctx context.Context, c
 
 // A consumer must finish before the lifecycle lock and pins are released.
 // Public verification never supplies a consumer.
-type pinnedDamagePairConsumer func(context.Context, int, [2]coldDiskPin) error
+type pinnedDamagePairConsumer func(context.Context, int, [2]coldDiskPin, func() error) error
+
+// Fetch only after the long read-only verification. The transport must
+// honor cancellation and may not reenter this owner's lifecycle lock.
+type damageGrantRequest func(context.Context, string, string) (executiongrant.Grant, error)
+type damageGrantTrust struct{ public, node, generation string }
+
+func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
+	observe func(context.Context, Profile) (checkpoint.Compatibility, error), trust func() damageGrantTrust, request damageGrantRequest,
+	use func(context.Context, int, [2]coldDiskPin) error) error {
+	hash := cmd.SHA256()
+	if hash == "" || observe == nil || trust == nil || request == nil || use == nil {
+		return ErrInvalid
+	}
+	return f.verifyDamageCandidate(ctx, cmd.Candidate, observe, func(call context.Context, dir int, pins [2]coldDiskPin, current func() error) error {
+		wait, cancel := context.WithTimeout(call, executiongrant.CheckpointMaxLifetime)
+		defer cancel()
+		g, err := request(wait, cmd.Candidate.Identity.OperationID, hash)
+		if err != nil {
+			return err
+		}
+		if err = wait.Err(); err != nil {
+			return err
+		}
+		if err = current(); err != nil {
+			return err
+		}
+		live := trust()
+		if cmd.SHA256() != hash {
+			return ErrRecoveryRequired
+		}
+		if err = cmd.VerifyGrant(live.public, live.node, live.generation, g, time.Now().UTC()); err != nil {
+			return err
+		}
+		action, stop := context.WithDeadline(call, g.Payload.ExpiresAt)
+		defer stop()
+		if err = action.Err(); err != nil {
+			return err
+		}
+		return use(action, dir, pins)
+	})
+}
 
 func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c CheckpointDamageCandidate, observe func(context.Context, Profile) (checkpoint.Compatibility, error), use pinnedDamagePairConsumer) error {
 	if !c.Valid() {
@@ -40,19 +84,26 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if err = m.checkpointAbortLock(call); err != nil {
 		return err
 	}
-	g, err := readCheckpointDamageProjection(call, m.p, resume)
-	if err != nil {
-		return err
+	readFence := func() (SuspendResult, error) {
+		g, err := readCheckpointDamageProjection(call, m.p, resume)
+		if err != nil {
+			return SuspendResult{}, err
+		}
+		stored, ok := g.damageFenced[resume.Identity.OperationID]
+		if !ok || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
+			return SuspendResult{}, ErrRecoveryRequired
+		}
+		latest, err := currentSuspendedCapture(g)
+		if err != nil || latest == nil || latest.Manifest.SHA256() != resume.ManifestSHA256 {
+			return SuspendResult{}, ErrRecoveryRequired
+		}
+		suspended, err := checkpointDamageFenceAdmissible(m.p, resume, g)
+		if err != nil {
+			return SuspendResult{}, err
+		}
+		return suspended, nil
 	}
-	stored, ok := g.damageFenced[resume.Identity.OperationID]
-	if !ok || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
-		return ErrRecoveryRequired
-	}
-	latest, err := currentSuspendedCapture(g)
-	if err != nil || latest == nil || latest.Manifest.SHA256() != resume.ManifestSHA256 {
-		return ErrRecoveryRequired
-	}
-	suspended, err := checkpointDamageFenceAdmissible(m.p, resume, g)
+	suspended, err := readFence()
 	if err != nil {
 		return err
 	}
@@ -67,10 +118,32 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if err != nil {
 		return err
 	}
-	if !checkpoint.DamageSourceExitMatches(fresh, resume.Manifest, suspended.SourceExit) || !checkpoint.SameDamageObservations(fresh, stored.Diagnosis) {
+	if !checkpoint.DamageSourceExitMatches(fresh, resume.Manifest, suspended.SourceExit) || !checkpoint.SameDamageObservations(fresh, c.Fence.Diagnosis) {
 		return ErrRecoveryRequired
 	}
-	return verifyDamageCandidatePair(call, m.p, c, use)
+	if use == nil {
+		return verifyDamageCandidatePair(call, m.p, c, nil)
+	}
+	return verifyDamageCandidatePair(call, m.p, c, func(ctx context.Context, dir int, pins [2]coldDiskPin, live func() error) error {
+		return use(ctx, dir, pins, func() error {
+			now, err := readFence()
+			if err != nil {
+				return err
+			}
+			if now.SourceExit != suspended.SourceExit {
+				return ErrRecoveryRequired
+			}
+			store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+			if err != nil {
+				return err
+			}
+			defer store.Close()
+			if err = store.VerifyDamageSourceExit(checkpoint.ReadOnlyContext(ctx), resume.Manifest, fresh, now.SourceExit); err != nil {
+				return err
+			}
+			return live()
+		})
+	})
 }
 
 // Never combine disks from different pairs or substitute another source
@@ -149,7 +222,7 @@ func verifyDamageCandidatePair(ctx context.Context, p Profile, c CheckpointDamag
 	if err = current(); err != nil || use == nil {
 		return err
 	}
-	if err = use(ctx, dir, pins); err != nil {
+	if err = use(ctx, dir, pins, current); err != nil {
 		return err
 	}
 	return current()

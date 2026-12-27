@@ -385,3 +385,26 @@ func observeDamageOwnership(ctx context.Context, root int, m Manifest) (ObjectOb
 	o.State = ObjectIntact
 	return o, &owner, nil
 }
+
+// VerifyDamageSourceExit reopens the ownership journal after a grant wait.
+// The damaged publication itself may be unreadable. Compare the journal
+// against the pinned manifest, original observation and exact source exit
+// without running a sweep or rereading the large publication objects.
+func (s *Reader) VerifyDamageSourceExit(ctx context.Context, m Manifest, d DamageDiagnosis, exit ExitProof) error {
+	if !DamageSourceExitMatches(d, m, exit) {
+		return ErrInvalid
+	}
+	return s.withLockedNoSweep(ctx, func(fd int) error {
+		if err := requireNoExportHold(fd, m.CheckpointID); err != nil {
+			return err
+		}
+		o, owner, err := observeDamageOwnership(ctx, fd, m)
+		if err != nil {
+			return err
+		}
+		if owner == nil || owner.SourceExit == nil || *owner.SourceExit != exit || o.State != ObjectIntact || o.Observed == nil || *o.Observed != *d.Objects[6].Observed {
+			return ErrRecoveryRequired
+		}
+		return ctx.Err()
+	})
+}
