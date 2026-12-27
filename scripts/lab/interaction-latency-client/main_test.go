@@ -1105,3 +1105,21 @@ func TestTerminalReplyIdentity(t *testing.T) {
 		})
 	}
 }
+
+type failedReceipt struct{ received Receipt }
+
+func (f *failedReceipt) Write(b []byte) (int, error) {
+	if err := json.Unmarshal(b, &f.received); err != nil {
+		return 0, err
+	}
+	return 0, io.ErrClosedPipe
+}
+
+func TestReceiptWriteFailure(t *testing.T) {
+	g, ca := newGateway(t)
+	line := cfgLine(map[string]any{"origin": g.srv.URL, "ca": ca, "password": "pw-secret", "warmup": 0, "samples": 1, "interval_ms": 20})
+	var out failedReceipt
+	if code := run(bytes.NewReader(line), &out); code != 1 || !out.received.Completed || out.received.Summary.Count != 1 {
+		t.Fatalf("exit %d stage %s", code, out.received.Stage)
+	}
+}

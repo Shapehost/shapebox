@@ -151,6 +151,18 @@ func TestReviewDesktopTraffic(t *testing.T) {
 		}
 		return reviewDesktop(bytes.NewReader(data), 100)
 	}
+	// Increase the run-wide count too so only the per-update bound
+	// distinguishes a full rectangle set from one extra aligned pixel.
+	for _, extra := range []int64{0, 2} {
+		r := fixture()
+		c := r.Samples[2].Cycle
+		maximum := int64(4) + 65535*(12+int64(640)*480*2)
+		r.Display["bytes_read"] = int64(r.Display["bytes_read"].(int)) + maximum + extra - c.Bytes
+		c.Bytes = maximum + extra
+		if _, ok := review(r); ok != (extra == 0) {
+			t.Fatalf("extra bytes %d accepted=%v", extra, ok)
+		}
+	}
 	got, ok := review(fixture())
 	if !ok || got.Traffic == nil || *got.Traffic != (rfbRates{rfbCycle{18e9, 101, 1804}, 101.0 / 18, 1804.0 / 18}) {
 		t.Fatal(got.Traffic, ok)
