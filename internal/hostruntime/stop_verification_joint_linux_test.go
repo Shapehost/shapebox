@@ -49,12 +49,21 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	if start.Public == "" {
 		t.Fatal("missing pinned approval key")
 	}
+	var stopID string
+	start.admit = func(active PersistentStatus) string {
+		data, err := json.Marshal(active)
+		ownershipMust(t, err)
+		_, err = fmt.Printf("RUNNING %s\n", data)
+		ownershipMust(t, err)
+		read(&stopID)
+		return stopID
+	}
 	f, a, guest := stopFleetBindingWithIDs(t, true, &start.stopBindingIDs)
 	m, s := a.manager, a.session
 	request := a.request
 	if a.spent || a.route == nil || guest.calls != 1 || request.NodeID != start.Node ||
 		request.NodeGenerationSHA256 != start.Generation || request.OperationID != start.Start ||
-		request.CommandSHA256 != start.Command || request.StopOperationID != start.Stop ||
+		request.CommandSHA256 != start.Command || request.StopOperationID != stopID ||
 		request.ShutdownRequestSHA256 != a.proof.RequestSHA256 || a.proof.GuestBootID != start.Boot {
 		t.Fatal("challenge does not bind the pending stop")
 	}
@@ -62,7 +71,7 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	ownershipMust(t, err)
 	_, err = fmt.Printf("CHALLENGE %s %s\n", a.created.UTC().Format(time.RFC3339Nano), data)
 	ownershipMust(t, err)
-	publish := start.Scenario == "published"
+	publish := start.Scenario == "published" || start.Scenario == "completed"
 	var grant executiongrant.Grant
 	wantRouteReads := 2
 	if publish {
@@ -258,7 +267,7 @@ func TestStopVerificationJointFixture(t *testing.T) {
 			t.Fatal("wrong final route sync failure", err, completed, routeReads, routeSyncs, injected)
 		}
 		marker = "FAILED_ROUTE_SYNC"
-	case "published":
+	case "published", "completed":
 		if err != nil || completed != len(barriers) || routeReads != wantRouteReads || routeSyncs != wantRouteReads {
 			t.Fatal("incomplete publication", err, completed, routeReads, routeSyncs)
 		}
@@ -285,7 +294,7 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	ownershipMust(t, t.Context().Err())
 	ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
 	if publish {
-		ownershipMust(t, executiongrant.VerifyStopFor(start.Public, grant, start.Command, start.Node, start.Generation, start.Start, start.Stop, time.Now()))
+		ownershipMust(t, executiongrant.VerifyStopFor(start.Public, grant, start.Command, start.Node, start.Generation, start.Start, stopID, time.Now()))
 	}
 	if !a.spent || verify(t.Context(), approval) != ErrRecoveryRequired {
 		t.Fatal("unspent challenge or replayed approval")
@@ -313,13 +322,13 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		// Model a lost response. An empty manager must recover the exact
 		// timestamp and proof through ordinary history without another write.
 		fresh := &PersistentManager{p: m.p}
-		replay, err := fresh.StopAuthorized(t.Context(), start.Start, start.Command, start.Stop)
+		replay, err := fresh.StopAuthorized(t.Context(), start.Start, start.Command, stopID)
 		ownershipMust(t, err)
 		if !bytes.Equal(encode(replay), terminal) || guest.calls != 1 {
 			t.Fatal("lost response changed terminal")
 		}
 		other := strings.Repeat("0", 32)
-		for i := 1; other == start.Start || other == start.Stop; i++ {
+		for i := 1; other == start.Start || other == stopID; i++ {
 			other = strings.Repeat(fmt.Sprint(i), 32)
 		}
 		if _, err := fresh.StopAuthorized(t.Context(), start.Start, start.Command, other); err != ErrProfileConflict {
@@ -333,6 +342,10 @@ func TestStopVerificationJointFixture(t *testing.T) {
 			}
 		}
 		requirePublishedStopInventory(t, f, s.id, intent, terminal)
+		if start.Scenario == "completed" {
+			_, err = fmt.Printf("TERMINAL %s\n", terminal)
+			ownershipMust(t, err)
+		}
 	} else {
 		requireSourcesAndFence()
 	}

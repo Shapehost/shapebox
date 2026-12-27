@@ -19,6 +19,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/guestprotocol"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Only the test supervisor can launch this fixture. PostgreSQL, the enrolled
@@ -31,7 +32,7 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute fixture path")
 	}
-	for _, scenario := range []string{"verified", "published", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack", "exit_after_work"} {
+	for _, scenario := range []string{"verified", "published", "completed", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack", "exit_after_work"} {
 		t.Run(scenario, func(t *testing.T) { runStopVerificationJoint(t, child, scenario) })
 	}
 }
@@ -44,19 +45,14 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 		childScenario = "verified"
 	}
 	want := strings.ToUpper(childScenario)
+	if scenario == "completed" {
+		want = "PUBLISHED"
+	}
 	store, db, parent, cert, c := observationFixture(t)
 	auditSigner(t, store)
 	running := runtimeReport(c, "running", true)
-	if result, replay, err := store.ObserveRuntime(parent, cert, running); err != nil || replay || !result.Applied {
-		t.Fatal("running observation", err)
-	}
-	stop, replay, err := store.Stop(parent, "operator", "project", c.MachineID, "joint-stop")
-	if err != nil || replay {
-		t.Fatal("stop admission", err)
-	}
-	if auth, err := store.AuthorizeStop(parent, cert, c.OperationID, c.SHA256()); err != nil || auth.StopOperationID != stop.OperationID {
-		t.Fatal("initial authorization", err)
-	}
+	var stop StopRequest
+	var terminal hostruntime.PersistentStatus
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, child)
@@ -87,17 +83,17 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 	send := json.NewEncoder(in)
 	public := store.signer.PublicKey()
 	if err = send.Encode(struct {
-		Node, Generation, Start, Command, Stop, Boot, Public string
-		Scenario                                             string
+		Node, Generation, Start, Command, Boot, Public string
+		Scenario                                       string
 	}{
-		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public, childScenario,
+		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), running.Status.GuestBootID, public, childScenario,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	// The guest fixture assigns its own epoch. Recompute the request digest
 	// independently instead of trusting a value echoed by the helper.
 	shutdown := guestprotocol.ShutdownRequest{Version: 1, StartOperationID: c.OperationID, StartCommandSHA256: c.SHA256(),
-		StopOperationID: stop.OperationID, GuestBootID: running.Status.GuestBootID, AgentEpoch: strings.Repeat("e", 32)}
+		GuestBootID: running.Status.GuestBootID, AgentEpoch: strings.Repeat("e", 32)}
 	limited := &io.LimitedReader{R: out, N: 64 << 10}
 	lines := bufio.NewScanner(limited)
 	approved, observed, passed := false, false, false
@@ -105,7 +101,52 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 	for lines.Scan() {
 		line := lines.Text()
 		switch {
+		case strings.HasPrefix(line, "RUNNING "):
+			// Admit only the original status emitted by the isolated manager.
+			if stop.OperationID != "" || approved {
+				t.Fatal("duplicate running observation")
+			}
+			var status hostruntime.PersistentStatus
+			if json.Unmarshal([]byte(strings.TrimPrefix(line, "RUNNING ")), &status) != nil || status.State != "running" || status.GuestBootID != shutdown.GuestBootID || !status.ValidObservation() {
+				t.Fatal("invalid running status")
+			}
+			running.Status = status
+			running.ObservedAt = time.Now().UTC()
+			var replay bool
+			if result, replay, err := store.ObserveRuntime(ctx, cert, running); err != nil || replay || !result.Applied {
+				t.Fatal("running observation", err)
+			}
+			stop, replay, err = store.Stop(ctx, "operator", "project", c.MachineID, "joint-stop")
+			if err != nil || replay {
+				t.Fatal("stop admission", err)
+			}
+			if auth, err := store.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256()); err != nil || auth.StopOperationID != stop.OperationID {
+				t.Fatal("initial authorization", err)
+			}
+
+			shutdown.StopOperationID = stop.OperationID
+			if err := send.Encode(stop.OperationID); err != nil {
+				t.Fatal(err)
+			}
+		case strings.HasPrefix(line, "TERMINAL "):
+			if scenario != "completed" || !approved || observed || terminal.Shutdown != nil {
+				t.Fatal("unexpected terminal")
+			}
+			raw := []byte(strings.TrimPrefix(line, "TERMINAL "))
+			if json.Unmarshal(raw, &terminal) != nil || terminal.State != "stopped" || !terminal.ValidObservation() || terminal.Shutdown == nil || terminal.Shutdown.RequestSHA256 != shutdown.SHA256() || terminal.Shutdown.Outcome != "guest_shutdown_observed" {
+				t.Fatal("invalid terminal")
+			}
+			expected := running.Status
+			expected.State, expected.Shutdown, expected.StoppedAt = "stopped", terminal.Shutdown, terminal.StoppedAt
+			expected.Evidence.CleanupVerified = true
+			canonical, err := json.Marshal(expected)
+			if err != nil || !bytes.Equal(canonical, raw) {
+				t.Fatal("changed original observation")
+			}
 		case strings.HasPrefix(line, "CHALLENGE "):
+			if stop.OperationID == "" {
+				t.Fatal("challenge before admission")
+			}
 			stamp, payload, ok := strings.Cut(strings.TrimPrefix(line, "CHALLENGE "), " ")
 			created, err := time.Parse(time.RFC3339Nano, stamp)
 			if !ok || err != nil || time.Until(created) > time.Second {
@@ -139,7 +180,7 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 				}
 				requirePendingStopHeld(t, ctx, db, c, stop)
 			}
-			if scenario == "published" {
+			if scenario == "published" || scenario == "completed" {
 				// Publication needs a fresh grant issued after the challenge.
 				requirePendingStopHeld(t, ctx, db, c, stop)
 				auth, err := store.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256())
@@ -197,6 +238,49 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 		t.Fatal("missing expected fixture pass", err)
 	}
 	requirePendingStopHeld(t, ctx, db, c, stop)
+	if scenario != "completed" {
+		return
+	}
+	if terminal.Shutdown == nil {
+		t.Fatal("missing terminal")
+	}
+	report := running
+	report.Status = terminal
+	report.ObservedAt = *terminal.StoppedAt
+	report.ReportKey = strings.Repeat("4", 32)
+	receipt, replayed, err := store.ObserveRuntime(ctx, cert, report)
+	if err != nil || replayed || !receipt.Applied || !receipt.ReservationsHeld {
+		t.Fatal("terminal observation", err)
+	}
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: terminal}
+	done, replayed, err := store.CompleteStop(ctx, cert, input)
+	if err != nil || replayed || !done.ComputeReleased || !done.ReservationsHeld {
+		t.Fatal("terminal completion", err)
+	}
+	if got, replayed, err := store.ObserveRuntime(ctx, cert, report); err != nil || !replayed || got != receipt {
+		t.Fatal("changed observation receipt", err)
+	}
+	if got, replayed, err := store.CompleteStop(ctx, cert, input); err != nil || !replayed || got != done {
+		t.Fatal("changed completion receipt", err)
+	}
+	var exact bool
+	proof, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.QueryRowContext(ctx, `SELECT s.runtime_receipt::jsonb=$3::jsonb
+ AND r.released_at IS NULL AND r.disk_released_at IS NULL AND r.compute_released_at=s.completed_at
+ AND op.status='succeeded' AND op.revision=2
+ AND (SELECT count(*) FROM operation_transitions WHERE operation_id=$1)=2
+ AND (SELECT count(*) FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned')=2
+ AND (SELECT count(*) FROM machine_runtime_observations WHERE operation_id=$2)=2
+ AND (SELECT count(*) FROM outbox_events WHERE operation_id=$2 AND event_type='machine.runtime_observed')=2
+ FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id AND r.node_id=s.node_id
+ JOIN operations op ON op.id=s.operation_id WHERE s.operation_id=$1`, stop.OperationID, c.OperationID, string(proof)).Scan(&exact)
+	if err != nil || !exact {
+		t.Fatal("unexpected persisted terminal, transitions or reservation release", err)
+	}
+	wantCompletion(t, ctx, db, "machine.stop", c.MachineID, stop.OperationID, c.NodeID)
 }
 
 func requirePendingStopHeld(t *testing.T, ctx context.Context, db *sql.DB, c Command, stop StopRequest) {

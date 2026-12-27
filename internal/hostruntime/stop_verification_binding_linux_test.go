@@ -25,7 +25,8 @@ func stopFleetBindingFixture(t *testing.T, commandAtChallenge bool) (*Persistent
 }
 
 type stopBindingIDs struct {
-	Node, Generation, Start, Command, Stop, Boot string
+	Node, Generation, Start, Command, Boot string
+	admit                                  func(PersistentStatus) string
 }
 
 // Hold the fleet lock before the manager lock through the last comparison.
@@ -60,12 +61,11 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	node, generation, stop := "node", strings.Repeat("f", 64), strings.Repeat("d", 32)
 	commandHash := strings.Repeat("a", 64)
 	if ids != nil {
-		if f == nil || !operationPattern.MatchString(ids.Start) || !operationPattern.MatchString(ids.Stop) ||
-			ids.Start == ids.Stop || !digestPattern.MatchString(ids.Command) || !digestPattern.MatchString(ids.Generation) ||
+		if f == nil || !operationPattern.MatchString(ids.Start) || ids.admit == nil || !digestPattern.MatchString(ids.Command) || !digestPattern.MatchString(ids.Generation) ||
 			!bootIDPattern.MatchString(ids.Boot) {
 			t.Fatal("invalid stop fixture binding")
 		}
-		node, generation, stop, commandHash = ids.Node, ids.Generation, ids.Stop, ids.Command
+		node, generation, commandHash = ids.Node, ids.Generation, ids.Command
 		s.id, m.active.OperationID, o.OperationID = ids.Start, ids.Start, ids.Start
 		m.active.GuestBootID, m.active.Evidence.GuestBootID = ids.Boot, ids.Boot
 	}
@@ -139,6 +139,12 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	intent.State, intent.GuestBootID, intent.Evidence = "starting", "", Evidence{}
 	check(writeExclusive(start, s.id+".intent.json", intent))
 	check(writeExclusive(start, s.id+".started.json", m.active))
+	if ids != nil {
+		stop = ids.admit(m.active)
+		if !operationPattern.MatchString(stop) || stop == s.id {
+			t.Fatal("invalid admitted stop")
+		}
+	}
 	e := ShutdownEvidence{Version: 1, StartOperationID: s.id, StartCommandSHA256: m.active.CommandSHA256, GuestBootID: m.active.GuestBootID, StopOperationID: stop}
 	check(m.recordShutdown("intent", e))
 	backend := &postExitStopBackend{}

@@ -118,6 +118,6 @@ export SHAPEBOX_TEST_STOP_CHILD="$tmp/child"
   tee "$tmp/result"
 if grep -q -- '--- SKIP:' "$tmp/result"; then exit 1; fi
 grep -q '^--- PASS: TestStopVerificationJointApproval (' "$tmp/result"
-for outcome in verified published interrupted_work exit_after_work failed_route_sync rollback_before_ack lost_commit_ack; do
+for outcome in verified published completed interrupted_work exit_after_work failed_route_sync rollback_before_ack lost_commit_ack; do
   grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationJointApproval/$outcome [(]" "$tmp/result"
 done
