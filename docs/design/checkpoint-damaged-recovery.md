@@ -79,7 +79,7 @@ strict `Verify` through `checkpointPreclaimProof`, which then fails as well
 refusal observation is produced. The node only sends refusal evidence after it has seen an
 actual failed helper inspection (`internal/nodeclient/checkpoint_refusal_probe.go:20-22`,
 `:70-76`). Without an observation, the CP cannot admit an abort
-(`internal/machines/checkpoint_prelaunch.go:209`).
+(`internal/machines/checkpoint_prelaunch.go:216`).
 
 Integrity authority reaches cleanup **only through an abort**
 (`internal/hostruntime/checkpoint_integrity.go:7-15`). The cleanup executor therefore uses
@@ -117,13 +117,13 @@ This design must not weaken any of them.
 | Layer | Retained (evidence) |
 |---|---|
 | Host files | The checkpoint directory `checkpoint-artifacts/<id>/` with its five objects, `.ownership.json` and `.provenance.json` (when present). The byte copy in `checkpoint-captures/<id>/`, which Publish copies from and only cleanup removes (`internal/hostruntime/checkpoint_backend_linux.go:144-156`; `internal/hostruntime/checkpoint_cleanup_files_linux.go:206-208`). The source owner's writable disks under `persistent-disks/<start-op>/`, whose device and inode are sealed in the persistent ownership record (`internal/hostruntime/persistent_ownership.go:58-59`; checked at capture, `checkpoint_backend_linux.go:212`). The node's durable resume intent. Quarantine copies of retired attempts, if any (CKP-20) |
-| CP rows | `machine_checkpoints` row in state `resuming` (or `cleaning`/`collecting` for D8). `checkpoint_resume_attempts` row without a receipt. `machine_reservations` with compute and disk unreleased, which `checkpointPrelaunchCurrent` requires (`internal/machines/checkpoint_prelaunch.go:32-38`). `machine_checkpoint_reservations` with the three-copy budget. Retry-copy holds, if any. The latest `checkpoint_resume_failures` cause (30-day retention, `internal/machines/checkpoint_resume_failure.go:15-24`) |
+| CP rows | `machine_checkpoints` row in state `resuming` (or `cleaning`/`collecting` for D8). `checkpoint_resume_attempts` row without a receipt. `machine_reservations` with compute and disk unreleased, which `checkpointPrelaunchCurrent` requires (`internal/machines/checkpoint_prelaunch.go:39-45`). `machine_checkpoint_reservations` with the three-copy budget. Retry-copy holds, if any. The latest `checkpoint_resume_failures` cause (30-day retention, `internal/machines/checkpoint_resume_failure.go:15-24`) |
 | Reservations | None is released. Expiry never releases ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md) §Remaining gates) |
 
 ### 1.4 What the tenant and the operator see today
 
 - **Tenant.** The machine shows desired `running` and observed `resuming`, which the CP
-  only allows while it waits (`internal/machines/checkpoint_prelaunch.go:28`). The web UI
+  only allows while it waits (`internal/machines/checkpoint_prelaunch.go:35`). The web UI
   falls through to "Waiting for a current running observation or confirmed clean stop.
   Lifecycle actions are unavailable while state is pending or uncertain."
   (`internal/httpapi/assets.go:114`). Delete is refused: `DeleteCheckpointMachine` accepts

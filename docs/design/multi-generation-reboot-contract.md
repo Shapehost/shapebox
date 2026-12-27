@@ -192,7 +192,7 @@ execution grant that the CP records first.**
   route `fleet/<op>.json` (`:308`), the v3 claim (`:395`), the resume intent (`:403`) and
   the resumed record (`:468`).
 - On the CP, `authorizeTransitionResume` locks the machine through `checkpointNode`
-  (`internal/machines/checkpoint_delivery.go:43`). It inserts the
+  (`internal/machines/checkpoint_delivery.go:44`). It inserts the
   `checkpoint_transition_execution_grants` row (`internal/machines/checkpoint_transition_delivery.go:180-197`)
   and the `machine_command_receipts` row (`:206-215`) before it signs (`:216`). All of it
   happens in one transaction (`:220`).
@@ -218,8 +218,8 @@ execution grant that the CP records first.**
 Both reach the row through `checkpointNode`. That takes `project_quotas … FOR UPDATE`,
 then the **node row** `nodes … FOR UPDATE` (through `authenticate` →
 `enrollment.LockIdentity`, `internal/enrollment/rotation.go:41`), then `machines … FOR UPDATE`
-(`internal/machines/checkpoint_delivery.go:43`), and only then `rebootUnfenced`
-(`internal/machines/checkpoint_delivery.go:46`), so a fenced machine gets neither. Every
+(`internal/machines/checkpoint_delivery.go:44`), and only then `rebootUnfenced`
+(`internal/machines/checkpoint_delivery.go:47`), so a fenced machine gets neither. Every
 lifecycle signer reaches `checkpointNode` through its `transition*Node` prologue. The node
 row, not the machine row, is the lock that serializes grant issuance against the fence
 (§4.5 step 1; pinned by #459).
@@ -283,7 +283,7 @@ only because the host writes nothing before it holds a grant, and a grant implie
 **F7. The CP fence is machine-scoped, so it already covers both generations.**
 
 - `rebootUnfenced` (`internal/machines/reboot_retirement.go:51-65`) is reached by every
-  grant path. `checkpointNode` calls it (`internal/machines/checkpoint_delivery.go:46`),
+  grant path. `checkpointNode` calls it (`internal/machines/checkpoint_delivery.go:47`),
   and `TestEveryMachineGrantChecksRebootFence` enforces it
   (`internal/machines/reboot_fence_coverage_test.go:21-25`).
 - 0062 resolves every transition table row to its machine and refuses writes for a fenced
@@ -571,7 +571,7 @@ set must keep `FOR UPDATE OF m,r`.
      - grant issuance: `checkpointNode` takes `project_quotas … FOR UPDATE`, then
        `authenticate` → `enrollment.LockIdentity` takes `nodes … FOR UPDATE`
        (`internal/enrollment/rotation.go:41`), then `machines … FOR UPDATE`
-       (`internal/machines/checkpoint_delivery.go:43`), then `rebootUnfenced`. Both signers
+       (`internal/machines/checkpoint_delivery.go:44`), then `rebootUnfenced`. Both signers
        of the resume scope and every lifecycle signer (through its `transition*Node`
        prologue) run it first (F5);
      - the fence: `AdmitRebootRetirement` takes `nodes … FOR UPDATE`

@@ -15059,7 +15059,9 @@ and an independent qualified provider remain open.
 CKP-10 at `c8e4799cb` exercises a one-row admin page after later D1 and D4
 observations. The original journal damage must still block recovery and
 remain visible to the operator. Tenant access must fail. This check grants
-no authority to alter records. Execution is pending.
+no authority to alter records. The [named PostgreSQL step](https://github.com/Shapehost/shapebox/actions/runs/52084377929/job/161048346550)
+passed on 27 December at 09:44 UTC for `4acf6415e`. It required a pass
+for `TestCheckpointDamageJournalHoldSurvivesLaterDiagnoses`.
 
 ### 27 December 2026 · Android interruption and service policy
 
@@ -15550,3 +15552,16 @@ for `a85062765` passed the audit and machines packages on test merge
 At `6f1121c48` the hosted soak step requires named passes for
 `TestSharedCheckpointCoverage` and `TestCheckpointGapOption`.
 The updated checks await execution.
+
+### 27 December 2026 · Journal hold during resume
+
+CKP-10 at `7c35155c3` checks the entire checkpoint history before a
+new resume grant or refusal probe and before accepting a late receipt.
+The queue skips held resumes. The [operator guide](../../operator/checkpoint-damage.md#fence)
+covers outstanding grants and read-only diagnosis. Hosted verification
+of `TestCheckpointJournalHoldBlocksDelayedResume` is pending. No cold
+launch, release of reservations or automated disposal is authorized.
+
+The [unit failure](https://github.com/Shapehost/shapebox/actions/runs/52087106484/job/161056995856)
+at `3ad5f765b` cited a blank fixture line. The correction at `b6285b1e2`
+points R21 to the owner route read. Replacement CI is pending.

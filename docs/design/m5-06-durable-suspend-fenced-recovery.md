@@ -986,11 +986,11 @@ the same reason:
 `transfer_fenced`, then `transferred`, and never `resuming`:
 
 - S's delivery selector lists only `discovering`, `suspending`, `resuming`, `cleaning`,
-  `aborting`, `collecting` and `resume_retiring` (`internal/machines/checkpoint_delivery.go:410`),
+  `aborting`, `collecting` `resume_retiring` and `suspend_aborting` (`internal/machines/checkpoint_delivery.go:426`),
   so it never serves K to S;
-- `AuthorizeResume` refuses any state but `resuming` (`internal/machines/checkpoint_delivery.go:259`);
+- `AuthorizeResume` refuses any state but `resuming` (`internal/machines/checkpoint_delivery.go:266`);
 - `AuthorizeResume` refuses unless M's current operation is the resume and M is desired
-  `running` (`:273`). Neither holds for a fenced M.
+  `running` (`:280`). Neither holds for a fenced M.
 
 The cross-host command, grants and results name M′ and T only, through new routes. No row that
 any S-side path reads ever names T or M′.

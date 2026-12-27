@@ -76,7 +76,11 @@ hold (Q10). The admin summary shows `journal_hold` for a listed checkpoint
 even after later diagnoses. Preserve records and reservations. Do not repair
 or dispose of objects automatically. No release procedure is authorized.
 The hold suppresses the recovery offer and prevents new damage fences.
-It does not revoke a command already issued.
+Once the diagnosis commits, the control plane skips the held resume on
+delivery and rejects new resume grants, refusal probes and late resume
+or refusal results. A grant already signed can remain valid until expiry.
+The read-only damage endpoint still accepts valid observations. Normal
+delivery no longer triggers automatic probes for this checkpoint.
 
 When there is no journal hold and the latest recorded diagnosis of a held resume has a damage class (D1–D7; never
 `intact`, never `unclassified`), a project writer (owner, admin or operator) may fence
