@@ -82,7 +82,7 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 				return ErrRecoveryRequired
 			}
 			for name, want := range records {
-				raw, e := readJournalAt(journal, name, false)
+				raw, e := readJournalAt(journal, name, true)
 				if e != nil || !bytes.Equal(raw, want.raw) {
 					return ErrRecoveryRequired
 				}
@@ -90,6 +90,10 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 				if e != nil || named.Ino != want.stamp.Ino || named.Dev != want.stamp.Dev || named.Nlink != 1 || named.Ctim != want.stamp.Ctim || named.Mtim != want.stamp.Mtim {
 					return ErrRecoveryRequired
 				}
+			}
+			// Commit the scanned names before relying on the pinned records.
+			if e := syncJournalDir(journal); e != nil {
+				return e
 			}
 		}
 		return ctx.Err()
