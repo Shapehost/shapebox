@@ -15027,11 +15027,11 @@ and checkpoint rebind review. A session must still refuse an allow retry.
 The named host and PostgreSQL cases at `9a7bb8090` await hosted execution.
 
 The [format 4 observer](../../runbooks/lw-format4-observer-pins.md) at
-`9aca0cf32` checks links and limits against synthetic fixtures. It remains
+`9aca0cf32` adds link and limit checks with synthetic fixtures. It remains
 on hold. Acceptance still needs measured per-guest enforcement, the
 second tenant and cleanup under L06. N2 and L18 are unchanged.
 
-The [source guard job](https://github.com/Shapehost/shapebox/actions/runs/52065338157/job/160987540360)
+The [source guard job](https://github.com/Shapehost/shapebox/actions/runs/52065335673/job/160987540360)
 at `6c0589f7b` passed the journal path guards and their negative cases.
 The [restore job](https://github.com/Shapehost/shapebox/actions/runs/52067409506/job/160994228308)
 at `f7feab4ed` received HTTP 502 during image acquisition. Its rerun is
