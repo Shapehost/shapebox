@@ -12,7 +12,7 @@ SEC-10,medium,fixed,G7,,G7,../../security/findings-register.md#sec-10,verify on 
 SEC-11,medium,fixed,G7,,G7,../../security/findings-register.md#sec-11,verify on impact,
 SEC-12,medium,open,S16,L07,G7,../../security/findings-register.md#sec-12,pending,
 SEC-13,medium,open,S37,L06,G7,../../security/findings-register.md#sec-13,pending,
-SEC-15,medium,open,S33,L13,G7,../../security/findings-register.md#sec-15,pending,
+SEC-15,medium,open,S33,L13,G7,../../security/findings-register.md#sec-15,Modeled helper restart tests passed. Real reboot expiry and checkpoint refusal remain open.,../../reports/sec-15-grant-replay-restart-2026-11-27.md
 SEC-16,medium,fixed,G7,,G7,../../security/findings-register.md#sec-16,verify on impact,
 SEC-65,low,fixed,G7,,G7,../../security/findings-register.md#sec-65,verify on impact,
 SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,Direct reads and repair tested. Policy reached workspace lock. Post-lock checks remain open.,../../reports/sec82-route-suspend-2026-12-15.md
@@ -34,9 +34,9 @@ SEC-59,low,fixed,G7,,G7,../../security/findings-register.md#sec-59,verify on imp
 SEC-58,low,fixed,G7,,G7,../../security/findings-register.md#sec-58,verify on impact,
 SEC-02,blocker,needs-lab-evidence,S15,L06,G7,../../security/findings-register.md#sec-02,Collector rejected eight malformed observations at c60f17c1f. The 59 payload and pin cases and ten inventory cases do not measure installed guest bandwidth or connection limits. L06 remains open.,execution.md#integrated-build-and-interruption-tests
 SEC-25,blocker,needs-lab-evidence,S15,L06,G7,../../security/findings-register.md#sec-25,Collector rejected eight malformed observations at c60f17c1f. The d59f16339 drill passed ten network checks including IPv6 denial. Full hostile guest isolation still needs L06.,../../reports/r8-fresh-install-drill-2026-12-14-third.md#qualification-failure
-SEC-26,high,needs-lab-evidence,S31,L15,G7,../../security/findings-register.md#sec-26,pending,
-SEC-84,high,needs-lab-evidence,S31,L15,G7,../../security/findings-register.md#sec-84,pending,
-SEC-27,high,needs-lab-evidence,S33,L10 L12,G7,../../security/findings-register.md#sec-27,pending,
+SEC-26,high,needs-lab-evidence,S31,L15,G7,../../security/findings-register.md#sec-26,The 26 December installation qualified Linux smoke only. Installed raw denials and loopback and external ADB checks remain open.,../../reports/android-qualification-2026-12-26.md
+SEC-84,high,needs-lab-evidence,S31,L15,G7,../../security/findings-register.md#sec-84,Observer fixtures only. Installed guest privilege and VMM thread confinement and host process checks remain open.,execution.md#android-exposure-evidence-on-27-december
+SEC-27,high,needs-lab-evidence,S33,L10 L12,G7,../../security/findings-register.md#sec-27,Disposable retained and compromised signer restores passed. Installed helper rotation and independent recovery remain open.,../../reports/scheduled-fenced-2026-12-16.md#source-signer-disposition-on-26-december
 SEC-28,medium,needs-lab-evidence,S21,L03,G7,../../security/findings-register.md#sec-28,pending,
 SEC-29,medium,accepted-risk,S43,,G7,../../security/findings-register.md#sec-29,check scope,
 SEC-30,medium,accepted-risk,S43,,G7,../../security/findings-register.md#sec-30,check scope,
@@ -437,10 +437,10 @@ CKP-118,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-118,verify o
 CKP-119,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-119,verify on impact,
 CKP-120,high,fixed,G5,,G5,../../security/findings-register.md#ckp-120,R8 step 10 passed on 9545c0926 after an ordinary workload delete. Mixed histories remain under INS-46.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md
 CKP-121,low,fixed,G5,,G5,../../security/findings-register.md#ckp-121,verify on impact,
-AND-01,high,open,S30,L15,G6,../../security/findings-register.md#and-01,pending,
-AND-02,medium,open,S30,L15,G6,../../security/findings-register.md#and-02,pending,
-AND-03,high,needs-lab-evidence,S31,L15,G6,../../security/findings-register.md#and-03,pending,
-AND-04,medium,needs-lab-evidence,S30,L15,G6,../../security/findings-register.md#and-04,pending,
+AND-01,high,open,S30,L15,G6,../../security/findings-register.md#and-01,Retained disks passed offline comparison. No 100-cycle run.,../../reports/android-builder-2026-12-26.md
+AND-02,medium,open,S30,L15,G6,../../security/findings-register.md#and-02,The Amsterdam installation accepted a Linux smoke receipt only. No Android registration or lifecycle cycles.,execution.md#installed-android-qualification-on-26-december
+AND-03,high,needs-lab-evidence,S31,L15,G6,../../security/findings-register.md#and-03,The retained driver predates per-swipe windows. Installed APK and viewer and fork acceptance remain open.,../../reports/android-builder-2026-12-26.md#viewer-measurement-scope
+AND-04,medium,needs-lab-evidence,S30,L15,G6,../../security/findings-register.md#and-04,Offline disk checks passed at 24de56d5d. Fresh managed cold boot remains open.,../../reports/android-builder-2026-12-26.md
 AND-05,low,accepted-risk,S43,,G6,../../security/findings-register.md#and-05,check scope,
 AND-06,high,fixed,G6,,G6,../../security/findings-register.md#and-06,verify on impact,
 AND-07,low,fixed,G6,,G6,../../security/findings-register.md#and-07,verify on impact,

@@ -13835,3 +13835,19 @@ checks assignment and start continuity through fork readback. Its lab
 pins await merge. The [journal reader](../../reports/s26-journal-compare-2026-12-14.md#descriptor-capture-on-27-december)
 collects only from a separately pinned tree with caller-supplied identity.
 Both sets of Python fixtures await CI. Installed evidence remains open.
+
+## Android exposure evidence on 27 December
+
+The [managed driver](../../../internal/androidacceptance/driver.go)
+at `85efdaab3` requires paired ADB ports on IPv4 and IPv6 addresses
+before machine creation. A canceled or inconclusive connection check
+cannot pass. The [observer](../../../scripts/lab/android_acceptance_observer.py)
+at `fe87d0264` refuses incomplete process reads and reports host matches
+by PID. A deleted runtime still counts as a host match. A deleted VMM
+cannot satisfy executable identity. Hosted tests are pending.
+
+The [26 December package](../../reports/android-builder-2026-12-26.md)
+predates these checks. Preserve that build and its original pins.
+Stage the new observer with a matching driver and fresh hashes before
+attempting L15. Independent verification of the vantage point, the
+node's routes and the managed guest boundary remains required.
