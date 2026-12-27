@@ -598,18 +598,19 @@ func TestDesktopMeasureFailures(t *testing.T) {
 // ---- end to end through a fake gateway ----
 
 type gateway struct {
-	firstEcho string // replace the first measured read reply
-	t         *testing.T
-	srv       *httptest.Server
-	rfb       *rfbServer
-	creates   []map[string]any
-	tickets   []map[string]any
-	mu        sync.Mutex
-	loginErr  bool
-	noProto   bool // attach negotiates no subprotocol
-	revoked   []string
-	noRevoke  bool // DELETE of a desktop fails
-	badClose  bool // the terminal does not confirm close
+	firstEcho   string // replace the first measured read reply
+	badIdentity string
+	t           *testing.T
+	srv         *httptest.Server
+	rfb         *rfbServer
+	creates     []map[string]any
+	tickets     []map[string]any
+	mu          sync.Mutex
+	loginErr    bool
+	noProto     bool // attach negotiates no subprotocol
+	revoked     []string
+	noRevoke    bool // DELETE of a desktop fails
+	badClose    bool // the terminal does not confirm close
 }
 
 func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
@@ -674,7 +675,18 @@ func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		sh := &fakeShell{seq: 1, badClose: g.badClose}
 		firstEcho := g.firstEcho
-		ob, _ := json.Marshal(map[string]any{"status": "running", "next_sequence": 1})
+		identify := func(r *terminalReply) {
+			r.Version = 1
+			r.Session = "t1"
+			r.Epoch = strings.Repeat("a", 32)
+			r.Request = strings.Repeat("b", 64)
+		}
+		opened := terminalReply{Status: "running", NextSequence: 1}
+		identify(&opened)
+		if g.badIdentity == "open" {
+			opened.Session = "other"
+		}
+		ob, _ := json.Marshal(opened)
 		c.Write(ctx, websocket.MessageText, ob)
 		for {
 			_, b, e := c.Read(ctx)
@@ -689,12 +701,30 @@ func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
 			}
 			json.Unmarshal(b, &fr)
 			res, _ := sh.exchange(ctx, map[string]any{"op": fr.Op, "cursor": fr.Cursor, "sequence": fr.Sequence, "data": fr.Data})
+			identify(res)
+			kind := websocket.MessageText
+			if fr.Op == "read" && len(sh.inputs) == 2 {
+				switch g.badIdentity {
+				case "session":
+					res.Session = "other"
+				case "epoch":
+					res.Epoch = strings.Repeat("e", 32)
+				case "binary":
+					kind = websocket.MessageBinary
+				case "version":
+					res.Version = 2
+				case "digest":
+					res.Request = ""
+				case "lease":
+					res.WriterLease = "private-lease"
+				}
+			}
 			rb, _ := json.Marshal(res)
 			if firstEcho != "" && fr.Op == "read" && len(sh.inputs) == 2 {
 				rb = []byte(firstEcho)
 				firstEcho = ""
 			}
-			c.Write(ctx, websocket.MessageText, rb)
+			c.Write(ctx, kind, rb)
 		}
 	case r.URL.Path == base+"desktops/d1/attach":
 		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{DesktopProtocol}})
@@ -1024,7 +1054,7 @@ func TestTerminalRefusesDiscontinuousEcho(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, ca := newGateway(t)
-			g.firstEcho = response
+			g.firstEcho = `{"version":1,"session_id":"t1","agent_epoch":"` + strings.Repeat("a", 32) + `","request_sha256":"` + strings.Repeat("b", 64) + `",` + response[1:]
 			code, r, raw := runWith(t, g, ca, map[string]any{"warmup": 0, "samples": 1})
 			if code != 1 || r.Completed || r.Stage != "measure" || len(r.Samples) != 0 || r.Summary.Count != 0 || strings.Contains(raw, "YQ==") {
 				t.Fatalf("unexpected receipt: exit=%d completed=%v stage=%s count=%d", code, r.Completed, r.Stage, r.Summary.Count)
@@ -1057,4 +1087,21 @@ func (s retainedShell) exchange(ctx context.Context, frame map[string]any) (*ter
 		reply.FirstOffset = new(uint64(1))
 	}
 	return reply, err
+}
+
+func TestTerminalReplyIdentity(t *testing.T) {
+	for _, name := range []string{"open", "session", "epoch", "binary", "version", "digest", "lease"} {
+		t.Run(name, func(t *testing.T) {
+			g, ca := newGateway(t)
+			g.badIdentity = name
+			code, r, raw := runWith(t, g, ca, map[string]any{"warmup": 0, "samples": 1})
+			stage := "measure"
+			if name == "open" {
+				stage = "attach"
+			}
+			if code != 1 || r.Completed || r.Stage != stage || len(r.Samples) != 0 || r.Summary.Count != 0 || strings.Contains(raw, "private-lease") {
+				t.Fatalf("exit %d stage %s count %d", code, r.Stage, r.Summary.Count)
+			}
+		})
+	}
 }
