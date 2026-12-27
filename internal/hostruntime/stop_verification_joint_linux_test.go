@@ -332,9 +332,76 @@ func TestStopVerificationJointFixture(t *testing.T) {
 				t.Fatal("wrong durable publication", suffix)
 			}
 		}
+		requirePublishedStopInventory(t, f, s.id, intent, terminal)
 	} else {
 		requireSourcesAndFence()
 	}
 	_, err = fmt.Println(marker)
 	ownershipMust(t, err)
+}
+
+// Exercise the inventory reader for the two journal families only. The
+// simulated session lacks the pinned runtime binaries required for a full
+// reboot graph. Walk the fleet under its original lock after owner release.
+func requirePublishedStopInventory(t *testing.T, f *PersistentFleet, id string, running, terminal []byte) {
+	t.Helper()
+	snapshot := recoveryInventorySnapshot{root: f.p.Workspace, files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{}}
+	defer snapshot.close()
+	fd := int(f.lock.Fd())
+	directory, _, err := ownershipObjectFD(fd)
+	ownershipMust(t, err)
+	ownershipMust(t, snapshot.walk(t.Context(), fd, "fleet", directory.Device))
+	var route RecoveryFleetRoute
+	ownershipMust(t, snapshot.consume(snapshot.routePath(id), "fleet", id, &route))
+	if route.Version != 1 || route.OperationID != id || route.Owner != id || route.ProfileSHA256 != profileHash(f.p) {
+		t.Fatal("wrong inventory route")
+	}
+
+	base := "fleet/" + id + "/"
+	prefix := base + persistentJournalName + "/"
+	read := func(phase string) PersistentStatus {
+		t.Helper()
+		var status PersistentStatus
+		ownershipMust(t, snapshot.consume(prefix+id+"."+phase+".json", "result", id, &status))
+		if status.OperationID != id || status.CommandSHA256 != route.CommandSHA256 || status.NetworkMode != route.NetworkMode ||
+			status.ProfileSHA256 != profileHash(f.ownerProfile(fleetEntry(route))) || !sameRuntimeProfile(status.RuntimeProfile, route.RuntimeProfile) {
+			t.Fatal("inventory lifecycle identity mismatch", phase)
+		}
+		return status
+	}
+	intent, started := read("intent"), read("started")
+	stopIntent, stopped := read("stop-intent"), read("stopped")
+	expected := started
+	expected.State, expected.GuestBootID, expected.Evidence = "starting", "", Evidence{}
+	if snapshotHash(intent) != snapshotHash(expected) || !started.ValidObservation() || started.State != "running" ||
+		snapshotHash(started) != snapshotHash(stopIntent) || !stopped.ValidObservation() || stopped.State != "stopped" ||
+		stopped.Shutdown == nil || !started.StartedAt.Equal(stopped.StartedAt) ||
+		!bytes.Equal(snapshot.files[prefix+id+".started.json"].raw, running) || !bytes.Equal(snapshot.files[prefix+id+".stopped.json"].raw, terminal) {
+		t.Fatal("inventory lifecycle differs from publication")
+	}
+	for name, file := range snapshot.files {
+		if strings.HasPrefix(name, prefix) && !file.used {
+			t.Fatal("unexpected inventory lifecycle record", name)
+		}
+	}
+
+	owner := RecoveryOwnerProfile{OwnerOperationID: route.Owner}
+	// The same shutdown records without a terminal must be refused.
+	refusal, ok := snapshot.inspectShutdownHistory(owner, nil).(*RecoveryInventoryRefusal)
+	if !ok || refusal.Reason != RecoveryRefusalUnfinishedShutdown {
+		t.Fatal("inventory accepted shutdown without terminal", refusal)
+	}
+	ownershipMust(t, snapshot.inspectShutdownHistory(owner, map[string]PersistentStatus{id: stopped}))
+	want := map[string]bool{"intent": true, "request": true}
+	for _, edge := range snapshot.edges {
+		for phase := range want {
+			if edge.Kind == "command_parent" && edge.From == base+persistentShutdownFamily+"/"+id+"."+phase+".json" && edge.To == snapshot.routePath(id) {
+				delete(want, phase)
+			}
+		}
+	}
+	if len(snapshot.edges) != 2 || len(want) != 0 {
+		t.Fatal("shutdown provenance does not bind both phases to the original route")
+	}
+	ownershipMust(t, snapshot.revalidateMetadata(t.Context()))
 }
