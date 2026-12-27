@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
@@ -53,8 +54,8 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 
 // retryContendedPlacement runs one whole admission transaction per attempt.
 // An attempt that returns errPlacementContended has rolled back and released
-// every lock; it is retried after a short jittered pause. Any other result,
-// including a genuine ErrNoCapacity, is returned unchanged. The budget limits
+// every lock; it is retried after a short jittered pause. No other error
+// triggers a retry, including a genuine ErrNoCapacity. The budget limits
 // the start of retries, even when a pause wakes late. The initial attempt and
 // in-flight transactions use the caller's context.
 func retryContendedPlacement(ctx context.Context, budget time.Duration, once func() (Machine, bool, error)) (Machine, bool, error) {
@@ -68,6 +69,12 @@ func retryContendedPlacement(ctx context.Context, budget time.Duration, once fun
 		}
 		m, replayed, e := once()
 		if !errors.Is(e, errPlacementContended) {
+			// A canceled query can discard its connection before database/sql
+			// reports the caller's deadline. Retain both causes without
+			// retrying the transaction or changing a successful response.
+			if cause := ctx.Err(); cause != nil && errors.Is(e, driver.ErrBadConn) && !errors.Is(e, cause) {
+				e = errors.Join(e, cause)
+			}
 			return m, replayed, e
 		}
 		remaining := time.Until(deadline)
