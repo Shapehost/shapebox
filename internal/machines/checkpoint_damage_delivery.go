@@ -34,6 +34,14 @@ func (s *Store) pendingDamageIDs(ctx context.Context, leaf *x509.Certificate, af
 	if err = authenticate(ctx, tx, leaf, node); err != nil {
 		return nil, err
 	}
+	ids, err := damageIDPage(ctx, tx, node, after)
+	if err != nil {
+		return nil, err
+	}
+	return confirmedResult(ids, tx.Commit())
+}
+
+func damageIDPage(ctx context.Context, tx *sql.Tx, node, after string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT f.recovery_operation_id FROM checkpoint_damage_fences f
  JOIN operations o ON o.id=f.recovery_operation_id AND o.project_id=f.project_id
  WHERE f.node_id=$1 AND f.recovery_operation_id>$2 AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
@@ -54,9 +62,6 @@ func (s *Store) pendingDamageIDs(ctx context.Context, leaf *x509.Certificate, af
 		ids = append(ids, id)
 	}
 	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
 	return ids, nil
