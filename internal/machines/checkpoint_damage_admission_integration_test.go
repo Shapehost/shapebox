@@ -325,21 +325,21 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	}
 	checkUsage(t, true)
 	startup := damageStartupReport(t, current, delivered.Recovery, g.Payload.IssuedAt)
-	if got, e := s.damageStartupReceipt(ctx, cert, startup); !errors.Is(e, ErrConflict) || got != (DamageStartupReceipt{}) {
+	if got, e := s.LookupDamageStartup(ctx, cert, startup.Status.OperationID, startup.SHA256()); !errors.Is(e, ErrConflict) || got != (DamageStartupReceipt{}) {
 		t.Fatal("unapplied startup receipt", e)
 	}
 	t.Run("apply_startup", func(t *testing.T) {
 		checkDamageApplication(t, s, db, ctx, current, delivered.Recovery, g.Payload.IssuedAt, lost)
-		ack, e := s.damageStartupReceipt(ctx, cert, startup)
+		ack, e := s.LookupDamageStartup(ctx, cert, startup.Status.OperationID, startup.SHA256())
 		if e != nil || ack.ResultSHA256 != startup.SHA256() || !ack.Observation.Applied || ack.Observation.ReportKey != op {
 			t.Fatal("startup receipt", e)
 		}
 		altered := startup
 		altered.Runtime.PID++
-		if got, e := s.damageStartupReceipt(ctx, cert, altered); !errors.Is(e, ErrConflict) || got != (DamageStartupReceipt{}) {
+		if got, e := s.LookupDamageStartup(ctx, cert, altered.Status.OperationID, altered.SHA256()); !errors.Is(e, ErrConflict) || got != (DamageStartupReceipt{}) {
 			t.Fatal("other runtime", e)
 		}
-		if got, e := unconfirmedRelease(t, ctx, s, true).damageStartupReceipt(ctx, cert, startup); !errors.Is(e, errReleaseCommit) || got != (DamageStartupReceipt{}) {
+		if got, e := unconfirmedRelease(t, ctx, s, true).LookupDamageStartup(ctx, cert, startup.Status.OperationID, startup.SHA256()); !errors.Is(e, errReleaseCommit) || got != (DamageStartupReceipt{}) {
 			t.Fatal("uncertain startup receipt", e)
 		}
 		t.Run("stop", func(t *testing.T) {
@@ -433,7 +433,7 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 				t.Fatal("completion replay", e)
 			}
 			stopped = true
-			if got, e := s.damageStartupReceipt(ctx, cert, startup); e != nil || got != ack {
+			if got, e := s.LookupDamageStartup(ctx, cert, startup.Status.OperationID, startup.SHA256()); e != nil || got != ack {
 				t.Fatal("changed startup receipt", e)
 			}
 			if replay, e := s.reconcileDamageStartup(ctx, execProject, op, digest); e != nil || !replay {

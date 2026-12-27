@@ -2,6 +2,7 @@ package nodeclient
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -76,6 +77,28 @@ func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.Checkpoi
 		return nil, 0, 0, err
 	}
 	return records, total, len(entries), nil
+}
+
+// confirmDamageStartup looks up an already applied result. It cannot
+// submit startup evidence, apply an assignment or request a new boot.
+func (c *Client) confirmDamageStartup(ctx context.Context, r hostruntime.CheckpointDamageRecoveryResult) error {
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	local := c.nodeIdentity.Load()
+	h := r.SHA256()
+	if c.lock == nil || local == nil || h == "" || *local != r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID {
+		return errors.New("invalid local recovery startup")
+	}
+	var out struct {
+		Receipt machines.DamageStartupReceipt `json:"receipt"`
+	}
+	if err := c.post(ctx, "/v1/nodes/checkpoints/damage-startup-receipt", map[string]string{"operation_id": r.Status.OperationID, "result_sha256": h}, &out, true); err != nil {
+		return err
+	}
+	if out.Receipt.ResultSHA256 != h {
+		return errors.New("wrong startup receipt")
+	}
+	return c.saveDamageStartupLocked(r, out.Receipt)
 }
 
 // Save only after the control plane confirms the dedicated startup

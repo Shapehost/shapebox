@@ -239,3 +239,49 @@ func TestDamageStartupJournal(t *testing.T) {
 		t.Fatal("unsafe inventory")
 	}
 }
+
+func TestDamageStartupReceipt(t *testing.T) {
+	r := damageStopFixture(t)
+	h := r.SHA256()
+	var calls atomic.Int32
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		var in map[string]string
+		if q.Method != "POST" || q.URL.Path != "/v1/nodes/checkpoints/damage-startup-receipt" || json.NewDecoder(q.Body).Decode(&in) != nil || len(in) != 2 || in["operation_id"] != r.Status.OperationID || in["result_sha256"] != h {
+			t.Error("unexpected startup request")
+			w.WriteHeader(400)
+			return
+		}
+		a := damageStartupAck(r)
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(404)
+			return
+		case 2:
+			w.WriteHeader(409)
+			return
+		case 3:
+			a.ResultSHA256 = r.Status.CommandSHA256
+		case 4:
+			a.Observation.Applied = false
+		case 5:
+			a.Observation.ReservationsHeld = false
+		}
+		json.NewEncoder(w).Encode(map[string]any{"receipt": a})
+	}))
+	for i := 1; i <= 7; i++ {
+		func() {
+			c := open()
+			defer c.Close()
+			err := c.confirmDamageStartup(t.Context(), r)
+			if int(calls.Load()) != i || (err == nil) != (i >= 6) {
+				t.Fatal(i, err)
+			}
+			c.lifecycleMu.Lock()
+			defer c.lifecycleMu.Unlock()
+			records, e := c.readDamageStartupsLocked()
+			if e != nil || i < 6 && len(records) != 0 || i >= 6 && (len(records) != 1 || records[r.Status.OperationID].SHA256() != h) {
+				t.Fatal("startup inventory", i, e)
+			}
+		}()
+	}
+}

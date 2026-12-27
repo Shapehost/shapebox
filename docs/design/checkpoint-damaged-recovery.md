@@ -1148,7 +1148,7 @@ After storage, omit the operation from discovery and refuse preparation
 and new grants, including a lookup waiting on the fence. The source
 assignment remains suspended, the operation pending and all resources
 charged. A separate reconciliation step must establish the successor
-incarnation and runtime state. No public receipt route is enabled.
+incarnation and runtime state. The node can look up an applied receipt. No submission route is enabled.
 
 ### Verifying the successor assignment
 
@@ -1239,8 +1239,7 @@ The private retry sweep rotates through up to 32 entries per pass,
 even with no ordinary assignments. It asks for desired state and
 requires the exact assignment and current operation before replaying
 a saved stop. It supplies no helper authority. The caller must bound
-the pass and separately handle missing proof. Production scheduling,
-initial startup delivery and admission capacity checks remain open.
+the pass and separately handle missing proof. Initial startup delivery and admission capacity checks remain open.
 
 ### Rechecking prepared disks during authorization
 
@@ -1576,6 +1575,22 @@ proof is still absent, a new stop grant. Bound the attempt to 140
 seconds. After restart the lifecycle sweep rebuilds hints from durable
 evidence. Only the original helper can confirm its managed session.
 
-The startup receipt still needs production delivery before a fresh
+The startup worker still needs to supply a local result before a fresh
 installation can populate the accepted inventory. Keep helper restart
 and installed recovery on hold.
+
+### Retrieving applied startup history
+
+A node posts only `operation_id` and `result_sha256` to
+`/v1/nodes/checkpoints/damage-startup-receipt`. The latter covers the
+entire startup including the process identity. The [store](../../internal/machines/checkpoint_damage_result.go)
+authenticates the node and checks ownership, the stored result and the
+applied observation history. A pending operation has no receipt. An
+exact lookup after shutdown returns the historical running receipt
+without changing current state.
+
+The [node](../../internal/nodeclient/checkpoint_damage_startups.go)
+checks the local identity, full digest, assignment evidence and
+retained charges before publishing the accepted startup. Missing or
+conflicting responses leave the inventory unchanged. The lookup
+cannot submit evidence, apply an assignment or launch a process.

@@ -322,6 +322,8 @@ var authzNodeRoutes = []authzNodeRoute{
 	// reaches the record and is refused there (409: not a pre-claim resume,
 	// or no pending probe).
 	{Path: "/v1/nodes/checkpoints/damage-probe", Body: bodyOp, Resource: "transition-resume"},
+	// An ordinary start has an owner but no applied recovery receipt.
+	{Path: "/v1/nodes/checkpoints/damage-startup-receipt", Body: `{"operation_id":"{id}","result_sha256":"{sha}"}`, Resource: "start"},
 	{Path: "/v1/nodes/checkpoints/damage-observed", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-observation"},
 	// CKP-10 S2: the damage fence queue of the node, the fence grant of the
 	// victim's checkpoint and a fence receipt of the resume retirement's

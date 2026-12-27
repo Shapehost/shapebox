@@ -1368,3 +1368,12 @@ configuration and binary.
 Never backfill an authorization from a request, fence or heartbeat.
 An authorization can commit before the node receives a reply. Preserve
 all holds until the outcome is independently established.
+
+### Recovery startup receipt lookup
+
+Upgrade the control plane before using the node-only
+`/v1/nodes/checkpoints/damage-startup-receipt` lookup. An older
+control plane returns 404. A pending recovery can return 409.
+Preserve the local startup result and retry the exact lookup after
+the upgrade or application. Neither response permits a second boot,
+release of a reservation or removal of retained evidence.

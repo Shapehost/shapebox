@@ -16455,3 +16455,17 @@ Check refusal of duplicate status fields without changing the file,
 a separate shutdown deadline, fresh grants after reopening and no
 dispatch for a saved proof. Startup receipt delivery, helper restart
 and installed qualification remain open.
+
+### 27 December 2026 · Applied startup receipt lookup
+
+The authenticated [lookup](../../../internal/httpapi/checkpoints.go)
+takes an operation and full result digest. Local route coverage,
+request boundary checks, the PostgreSQL 16 cross-node authorization
+matrix, recovery admission through stop and ordinary lifecycle
+priority passed. The store refused a pending application and a changed
+process and returned the original receipt after shutdown.
+
+Hosted Linux must run `TestDamageStartupReceipt` across reopen. Require
+no accepted entry on 404, 409, a command digest, unapplied evidence or
+missing retention. Require one entry after valid delivery and retry.
+The startup worker, evidence submission and installed proof remain open.

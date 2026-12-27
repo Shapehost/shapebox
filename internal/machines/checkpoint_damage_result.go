@@ -108,11 +108,11 @@ type DamageStartupReceipt struct {
 	Observation  ObservationReceipt `json:"observation"`
 }
 
-// Only return a receipt after application, including on historical replay.
-func (s *Store) damageStartupReceipt(ctx context.Context, leaf *x509.Certificate, r hostruntime.CheckpointDamageRecoveryResult) (DamageStartupReceipt, error) {
+// LookupDamageStartup returns only applied historical evidence. The node
+// supplies the digest of its complete local result, never a new observation.
+func (s *Store) LookupDamageStartup(ctx context.Context, leaf *x509.Certificate, op, h string) (DamageStartupReceipt, error) {
 	var zero DamageStartupReceipt
-	h := r.SHA256()
-	if h == "" {
+	if !commandID.MatchString(op) || !commandHash.MatchString(h) {
 		return zero, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -120,18 +120,29 @@ func (s *Store) damageStartupReceipt(ctx context.Context, leaf *x509.Certificate
 		return zero, err
 	}
 	defer tx.Rollback()
-	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
-	if err = authenticate(ctx, tx, leaf, source.NodeID); err != nil {
+	node, err := resolveNode(ctx, tx, leaf)
+	if err != nil {
 		return zero, err
 	}
-	op := r.Status.OperationID
-	if err = verifyDamageApplication(ctx, tx, source.ProjectID, op, r.Status.CommandSHA256); err != nil {
+	if err = authenticate(ctx, tx, leaf, node); err != nil {
 		return zero, err
+	}
+	// Before application only the fence identifies the successor. A
+	// foreign or unknown operation must give the same answer in either phase.
+	var owned bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_incarnations WHERE operation_id=$1 AND node_id=$2)
+ OR EXISTS(SELECT 1 FROM checkpoint_damage_fences WHERE recovery_operation_id=$1 AND node_id=$2)`, op, node).Scan(&owned)
+	if err != nil {
+		return zero, err
+	}
+	if !owned {
+		return zero, ErrUnauthorized
 	}
 	var raw, ack []byte
-	err = tx.QueryRowContext(ctx, `SELECT f.recovery_result,o.receipt FROM checkpoint_damage_fences f
+	var project, digest string
+	err = tx.QueryRowContext(ctx, `SELECT f.recovery_result,o.receipt,f.project_id,f.recovery_sha256 FROM checkpoint_damage_fences f
  JOIN machine_runtime_observations o ON o.operation_id=f.recovery_operation_id AND o.report_key=o.operation_id AND o.node_id=f.node_id
- WHERE f.node_id=$1 AND f.recovery_operation_id=$2 AND f.recovery_sha256=$3 AND f.project_id=$4`, source.NodeID, op, r.Status.CommandSHA256, source.ProjectID).Scan(&raw, &ack)
+ WHERE f.node_id=$1 AND f.recovery_operation_id=$2`, node, op).Scan(&raw, &ack, &project, &digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return zero, ErrConflict
 	}
@@ -140,10 +151,17 @@ func (s *Store) damageStartupReceipt(ctx context.Context, leaf *x509.Certificate
 	}
 	var recorded hostruntime.CheckpointDamageRecoveryResult
 	out := DamageStartupReceipt{ResultSHA256: h}
-	if decodeStrictJSON(raw, &recorded) != nil || recorded.SHA256() != h || decodeStrictJSON(ack, &out.Observation) != nil {
+	if decodeStrictJSON(raw, &recorded) != nil || recorded.SHA256() != h || recorded.Status.OperationID != op || recorded.Status.CommandSHA256 != digest || decodeStrictJSON(ack, &out.Observation) != nil {
 		return zero, ErrConflict
 	}
-	if err = authenticate(ctx, tx, leaf, source.NodeID); err != nil {
+	source := recorded.Command.Candidate.Fence.Command.Resume().Manifest.Source
+	if source.ProjectID != project || source.NodeID != node {
+		return zero, ErrConflict
+	}
+	if err = verifyDamageApplication(ctx, tx, project, op, digest); err != nil {
+		return zero, err
+	}
+	if err = authenticate(ctx, tx, leaf, node); err != nil {
 		return zero, err
 	}
 	return confirmedResult(out, tx.Commit())
