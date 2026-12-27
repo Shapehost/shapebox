@@ -14824,3 +14824,28 @@ metadata cannot establish ownership or link count. Regenerate the staged
 source inventory at the selected revision. M0-09 still needs witnessed
 network and independent host evidence. Static review covered the changes.
 Hosted regression tests are pending.
+
+### 27 December · Snapshot and stop verification
+
+At `d849acb74` the [HTTP job](https://github.com/Shapehost/shapebox/actions/runs/52054116857/job/160951781214)
+passed Linux and Android fork admission. The [restore job](https://github.com/Shapehost/shapebox/actions/runs/52054116901/job/160951780176)
+passed the control, missing store and integrity mismatch cases before
+release, terminal cleanup through abort and the fifth counted failure
+for both typed failure classes. These PostgreSQL fixtures leave the
+[two-host exercise](../../runbooks/lw18-two-host-lab.md) open. M4-02
+still requires an independent target with the source off.
+
+Through `03091bd79` the same-host fixtures compare synced markers on
+distinct disks, check early and tenant identity against the original
+restore command and require the verified publication digest for a
+managed restore or import abort. Cancellation replays must retain the
+same source, backend, operation and cleanup debt. Static review covered
+the fixture changes. Hosted tests and installed runs remain pending.
+M4-03 and M4-04 remain open.
+
+The [source guard](https://github.com/Shapehost/shapebox/actions/runs/52061093802/job/160974049350)
+caught a missing directory sync after reading back stop records. At
+`6c0589f7b` the publisher syncs the journal directory before rechecking
+names. The joint test requires retained ownership on either readback
+sync failure. The replacement guard job 160987540360
+was queued at review time.
