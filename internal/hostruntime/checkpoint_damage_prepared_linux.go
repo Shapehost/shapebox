@@ -162,7 +162,8 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 		expected[name+".create.json"] = receipt
 		receipt.Object = obj
 		expected[name+".created.json"] = receipt
-	} // Only this call can acquire the eighth record. Never populate its
+	}
+	// Only this call can acquire the eighth record. Never populate its
 	// pin from a record left by an interrupted predecessor.
 	var launch damageRecordPin
 	check := func() error {

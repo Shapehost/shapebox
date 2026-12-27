@@ -19,7 +19,7 @@ import (
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
-	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
+	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			f := newDamageFenceFixture(t, false)
@@ -46,7 +46,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				if err := os.WriteFile(f.dir()+".provenance.json", []byte("{}"), 0600); err != nil {
 					t.Fatal(err)
 				}
-			} else if kind == "claim_missing_manifest" {
+			} else if kind == "claim_missing_manifest" || kind == "launch_missing_manifest" {
 				if err := os.Remove(filepath.Join(f.dir(), "manifest.json")); err != nil {
 					t.Fatal(err)
 				}
@@ -104,8 +104,8 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				checkDamageInterruption(t, f, recovery, trust, grant, kind)
 				return
 			}
-			if kind == "claim" || kind == "claim_missing_manifest" {
-				checkDamageClaim(t, f, recovery, trust, grant, kind == "claim_missing_manifest")
+			if kind == "claim" || kind == "claim_missing_manifest" || strings.HasPrefix(kind, "launch") {
+				checkDamageClaim(t, f, recovery, trust, grant, kind)
 				return
 			}
 			dest := t.TempDir()
@@ -578,7 +578,8 @@ func checkDamageSuccessor(t *testing.T, f *PersistentFleet, cmd CheckpointDamage
 	refuse()
 }
 
-func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, missing bool) {
+func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, kind string) {
+	missing := strings.HasSuffix(kind, "missing_manifest")
 	ctx := t.Context()
 	entries, err := f.fleet.entries()
 	if err != nil {
@@ -724,8 +725,16 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 			t.Fatal("prepared fleet target", err)
 		}
 	})
+	if strings.HasPrefix(kind, "launch") {
+		checkDamageHandoff(t, f, cmd, trust, grant, f.fleet.ownerProfile(after.damageClaim.Target), kind)
+		now, e := read()
+		if e != nil || !now.active || now.diskMiB != after.diskMiB || now.damageClaim == nil || snapshotHash(*now.damageClaim) != snapshotHash(*after.damageClaim) {
+			t.Fatal("launch released hold", e)
+		}
+		return
+	}
 	t.Run("prepared_handoff", func(t *testing.T) {
-		checkDamageHandoff(t, f, cmd, trust, grant, f.fleet.ownerProfile(after.damageClaim.Target))
+		checkDamageHandoff(t, f, cmd, trust, grant, f.fleet.ownerProfile(after.damageClaim.Target), "")
 	})
 	// Only mutate disposable fixture records after proving the intact hold.
 	claimPath := filepath.Join(f.journal(), id+damageClaimSuffix)
@@ -1013,7 +1022,7 @@ func checkDamageInterruption(t *testing.T, f damageFenceFixture, cmd CheckpointD
 	}
 }
 
-func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, target Profile) {
+func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, target Profile, kind string) {
 	ctx := t.Context()
 	fleet := f.fleet
 	root, err := os.Open(target.Workspace)
@@ -1032,6 +1041,7 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 	}
 	var during func()
 	var borrowed *os.File
+	launchPath := filepath.Join(target.Workspace, damageAllocationJournal, "launch.json")
 	h := &preparedDamageHandoff{trust: live, request: func(call context.Context, id, hash string) (executiongrant.Grant, error) {
 		calls++
 		g, err := grant(call, id, hash)
@@ -1045,6 +1055,20 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 	}, use: func(action context.Context, p Profile, workspace *os.File, jail int, pins [2]coldDiskPin, check func() error) error {
 		uses++
 		borrowed = pins[0].file
+		raw, e := os.ReadFile(launchPath)
+		var intent damageLaunchIntent
+		if e != nil || decode(raw, &intent) != nil || intent.Version != 1 || intent.OperationID != cmd.Candidate.Identity.OperationID || intent.CommandSHA256 != cmd.SHA256() || intent.ProfileSHA256 != profileHash(target) || intent.HostBootID != f.resume.Manifest.Compatibility.HostBootID || !intent.Prepared.valid() || !intent.ExpiresAt.After(intent.IssuedAt) {
+			t.Fatal("unbound launch", e)
+		}
+		if kind == "launch_replaced" {
+			if e = os.WriteFile(launchPath+".new", raw, 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e = os.Rename(launchPath+".new", launchPath); e != nil {
+				t.Fatal(e)
+			}
+			return check()
+		}
 		if _, ok := action.Deadline(); !ok || profileHash(p) != profileHash(target) || !sameColdDirectory(int(workspace.Fd()), int(root.Fd())) || !pins[0].current(jail) || !pins[1].current(jail) {
 			t.Fatal("unbound handoff")
 		}
@@ -1072,11 +1096,68 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 			t.Fatal("handoff refusal", e, want, calls, uses)
 		}
 	}
-	if err = fleet.inspectPreparedDamage(ctx, cmd, f.sameBoot, h); err != nil || calls != 1 || uses != 1 {
-		t.Fatal("exact handoff", err, calls, uses)
-	}
-	if _, err = borrowed.Stat(); err == nil {
-		t.Fatal("escaped pin")
+	if kind != "" {
+		fault := errors.New("interrupted launch")
+		armed := false
+		func() {
+			prior := durableHook
+			defer func() { durableHook = prior }()
+			durableHook = func(op durableOp) error {
+				if !op.Done || op.Err != nil {
+					return nil
+				}
+				if op.Kind == "fsync" && op.Label == "exclusive:launch.json" {
+					armed = true
+					if kind == "launch_file" {
+						return fault
+					}
+				}
+				if armed && kind == "launch_directory" && op.Kind == "dirfsync" && op.Label == "dir:"+damageAllocationJournal {
+					return fault
+				}
+				return nil
+			}
+			err = fleet.inspectPreparedDamage(ctx, cmd, f.sameBoot, h)
+		}()
+		wantUses := 1
+		var want error
+		switch kind {
+		case "launch_file", "launch_directory":
+			wantUses = 0
+			want = fault
+		case "launch_replaced":
+			want = ErrRecoveryRequired
+		}
+		if !armed || !errors.Is(err, want) || calls != 1 || uses != wantUses {
+			t.Fatal("launch", kind, err, calls, uses, armed)
+		}
+		if borrowed != nil {
+			if _, e := borrowed.Stat(); e == nil {
+				t.Fatal("escaped pin")
+			}
+		}
+		raw, e := os.ReadFile(launchPath)
+		if e != nil || (len(raw) == 0) != (kind == "launch_file") {
+			t.Fatal("lost launch boundary", e)
+		}
+		fresh := &PersistentFleet{p: fleet.p, limits: fleet.limits, dir: fleet.dir, ctx: ctx, managers: map[string]*PersistentManager{}, qualification: fleet.qualification}
+		if e = fresh.lookupPreparedDamage(ctx, cmd, f.sameBoot); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("lookup after intent", e)
+		}
+		if e = fresh.inspectPreparedDamage(ctx, cmd, f.sameBoot, h); !errors.Is(e, ErrRecoveryRequired) || calls != 1 || uses != wantUses {
+			t.Fatal("retried launch", e, calls, uses)
+		}
+		routes, e := fresh.entries()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, ok := routes[cmd.Candidate.Identity.OperationID]; ok {
+			t.Fatal("intent became a live route")
+		}
+		if now, e := os.ReadFile(launchPath); e != nil || !bytes.Equal(now, raw) {
+			t.Fatal("changed launch evidence", e)
+		}
+		return
 	}
 	lock, err := persistentLockAt(root)
 	if err != nil {
