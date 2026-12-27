@@ -16133,3 +16133,30 @@ busy target, cancellation, lost generation trust, reduced disk capacity,
 changed disk timestamp, replaced marker and descriptor closure.
 The earlier read-only lookup still grants no authority. Launch, route
 publication and installed verification remain open.
+
+### 27 December 2026 · Recovery queue and launch attempt
+
+At `410671bfd` both prepared route reads are classified under
+`inspectPreparedDamage`. The placement, route reader and writer,
+damage admission, commit result and citation checks passed locally.
+The security packet and threat model now point to the current
+authorization tests and reboot sections. The affected citations were
+also corrected on branches 581 through 603. Replacement unit job
+`161146085415` for #1626 was still queued at inspection.
+
+PostgreSQL 16.16 exposed SQLSTATE 42703 in
+`TestCheckpointDamageRecoveryPage` at `e2962c408`. The temporary fence
+table lacked the result column. At `abdff4575` all 20 top-level
+`^TestCheckpointDamage` tests passed with the race detector on a
+disposable local cluster, including both admission and manifest fallback
+startup and stop paths. The second queue page excludes a pending row
+with a stored result. Branches 597 through 604 received the same fixture
+correction after independent review. The production query is unchanged.
+
+The [launch attempt](../../design/checkpoint-damaged-recovery.md#recording-the-launch-attempt)
+passed Linux amd64 compilation for hostruntime and static vet checks
+for hostruntime, nodeclient and machines, including machines integration
+vet. Hosted Linux must run the launch, missing manifest, file sync,
+directory sync and replacement cases. Two broader nodeclient exit
+reporting tests require Linux openat2 and failed on macOS. No installed
+boot, live recovery delivery, route transition or gate closure is claimed.

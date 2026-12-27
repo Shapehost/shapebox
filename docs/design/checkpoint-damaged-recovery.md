@@ -1262,3 +1262,20 @@ This callback is valid only for the unchanged prepared layout. A launch
 needs separate checks for the additional files, a durable interruption
 record and a route that accounts for the held workspace. No descriptor
 or grant remains usable through this interface after the callback.
+
+### Recording the launch attempt
+
+Before handing over the disks, the [preparation guard](../../internal/hostruntime/checkpoint_damage_prepared_linux.go)
+exclusively creates and syncs `launch.json` and syncs its directory.
+The record binds the prepared marker, recovery operation and command
+digest, profile, boot and grant interval. It contains no signing material.
+Only the publishing call can continue, using its in-memory file identity,
+change time and digest. Recheck authorization after publication.
+An empty, replaced or fully written record on reopen blocks another
+attempt. Preserve the workspace for operator review even if the caller
+never reached process creation.
+
+The consumer still requires the prepared layout. Starting a contained
+process needs separate checks for staged files and ownership records,
+including the case where containment was recorded but spawn failed.
+The launch record proves neither startup nor permission to dispose.
