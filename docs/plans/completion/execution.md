@@ -13780,6 +13780,6 @@ and authenticated provisioning of each recipient remain open.
 
 For M4-03 the [Android admission fixture](../../../internal/httpapi/snapshot_fork_integration_test.go)
 at `24866cbe6` checks the queued runtime profile, kernel and initrd and
-the copied Android identifiers, keys and app data. It supplies synthetic
+the disclosure of copied Android identifiers, keys and app data. It supplies synthetic
 disk observations. Hosted results for these new cases are pending.
 First boot and independent inspection of the restored disks remain open.
