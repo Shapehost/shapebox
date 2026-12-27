@@ -14920,3 +14920,16 @@ found a stale network witness citation. The four affected branches
 now cite the tracked empty-file policy. Provider and Android citations
 were also checked against their current source locations. No finding
 changed severity or disposition.
+
+### Soak PID and latency evidence on 27 December
+
+S35 and S34 reviewed two ways a [soak report](../../runbooks/soak.md)
+could understate risk. At `2b60c0a6d` a missing final helper PID reading
+cannot stand in for zero on an identified node. Single and combined
+fixtures cover missing observations and invalid input. At `39989486e`
+a rank in the infinite bucket carries an explicit overflow flag.
+At `6f4353b95` and `55e3b8bc0` the report checks retained histogram
+endpoints, including the elapsed sum against the bucket deltas.
+A reset between endpoints can remain invisible. Hosted tests are pending.
+OPS-01 and OPS-02 still require measured reference capacity, the reviewed
+smoke and an uninterrupted installed soak with drain evidence.

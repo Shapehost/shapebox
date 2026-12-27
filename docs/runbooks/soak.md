@@ -734,6 +734,10 @@ integer on every successful scrape. Zero means the control plane has
 never completed a database snapshot. Check the
 [database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
 separately. A positive timestamp alone does not establish freshness.
+A node-agent build identity or helper cgroup metric identifies a node
+target for PID checks. A missing PID count cannot establish an idle
+helper. Confirm target identity independently when both signals are absent.
+
 See [accounting evidence](#accounting-evidence) for hold gauges,
 malformed scrapes and older recordings.
 
@@ -750,6 +754,8 @@ malformed scrapes and older recordings.
 | `resident_growth_ratio` | `shapebox_process_resident_memory_bytes` (Linux) | final/baseline − 1 > tolerance |
 | `gc_pause_p99` | `shapebox_go_gc_pause_p99_seconds` | final > tolerance |
 | `series_refused` | `shapebox_metrics_series_refused_total` | any new refusal |
+| `helper_pid_evidence` | Helper cgroup PID count | A successful node scrape lacks one unlabelled nonnegative integer count, or the collector flagged duplicate or nonfinite counts |
+| `latency_evidence` | Retained server histogram endpoints | Inconsistent bucket counts, shape or elapsed time. The report omits affected targets from the latency table |
 | `helper_processes` | `shapebox_node_helper_cgroup_pids` | final > baseline + tolerance (VMM/jailer process leak) |
 | `helper_oom_kills`, `host_oom_kills` | node cgroup and `/proc/vmstat` OOM-kill counters | any OOM kill during the run |
 | `disk_free_<volume>` | `shapebox_node_filesystem_free_bytes{volume}` | final < baseline − tolerance (disk leak) |
@@ -781,9 +787,15 @@ The report also contains:
   that `count` exceeds `failures` before using the numeric ranks.
 - **Server-side latency** uses histogram bucket deltas between the first
   successful baseline and the last successful scrape. This covers operation
-  steps, HTTP route classes, helper calls and VM readiness stages. A result
-  at the last finite bucket can indicate overflow. The [private latency check](lab-load-test.md#private-latency-check)
-  reports HTTP upper bounds and overflows.
+  steps, HTTP route classes, helper calls and VM readiness stages. For
+  each rank, check the matching `p50_overflow`, `p90_overflow` or
+  `p99_overflow` flag. When true, the numeric seconds field is a strict
+  lower bound. For example, `>30.000` means the rank exceeded 30 seconds.
+  Otherwise the new report gives a bucket upper bound. Recompute older
+  reports from the original records before interpreting last-bucket ranks.
+  Preserve the originals. Endpoint checks cannot detect a reset hidden
+  between samples. The [private latency check](lab-load-test.md#private-latency-check)
+  also verifies adjacent HTTP observations.
 - **Capacity** pairs the peak machine count with resources from that scrape.
   The last tie wins. Missing values stay absent. Independent maxima in
   `max_reserved_by_resource` may come from different times. The report
