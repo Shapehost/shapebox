@@ -101,7 +101,7 @@ func validateDamageCandidate(ctx context.Context, tx *sql.Tx, project string, re
 	if m.NodeID != node || m.DesiredState != "suspended" || m.ObservedState != "checkpoint_damaged" || m.Generation >= 1024 {
 		return zero, ErrConflict
 	}
-	f, err := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE machine_id=$1 AND resume_operation_id=$2 FOR UPDATE`, m.ID, m.CurrentOperationID))
+	f, err := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE machine_id=$1 AND resume_operation_id=$2 AND recovery_result IS NULL FOR UPDATE`, m.ID, m.CurrentOperationID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return zero, ErrConflict
 	}

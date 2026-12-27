@@ -47,7 +47,7 @@ func (s *Store) pendingDamageIDs(ctx context.Context, leaf *x509.Certificate, af
 func damageIDPage(ctx context.Context, tx *sql.Tx, node, after string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT f.recovery_operation_id FROM checkpoint_damage_fences f
  JOIN operations o ON o.id=f.recovery_operation_id AND o.project_id=f.project_id
- WHERE f.node_id=$1 AND f.recovery_operation_id>$2 AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
+ WHERE f.node_id=$1 AND f.recovery_result IS NULL AND f.recovery_operation_id>$2 AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
  ORDER BY f.recovery_operation_id LIMIT 32`, node, after)
 	if err != nil {
 		return nil, err
@@ -189,7 +189,7 @@ func lockedDamageRecovery(ctx context.Context, tx *sql.Tx, leaf *x509.Certificat
 	err = tx.QueryRowContext(ctx, `SELECT f.recovery_operation_id,f.project_id,f.recovery_requested_by,f.machine_id,f.operation_id,
  f.recovery_command,f.recovery_sha256,f.recovery_source_disk_mib,o.desired_state
  FROM checkpoint_damage_fences f JOIN operations o ON o.id=f.recovery_operation_id AND o.project_id=f.project_id
- WHERE f.node_id=$1 AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
+ WHERE f.node_id=$1 AND f.recovery_result IS NULL AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
  AND f.recovery_operation_id=$2`, node, operation).Scan(&op, &project, &actor, &machine, &fence, &raw, &digest, &held, &desired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUnauthorized
