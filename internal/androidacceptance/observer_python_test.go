@@ -1,6 +1,7 @@
 package androidacceptance
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os/exec"
 	"strings"
@@ -154,6 +155,90 @@ func TestExternalObserverExposurePublication(t *testing.T) {
 			}
 			if bad := strings.Join(ExposureVerdict(got), ";"); bad != want {
 				t.Fatalf("verdict %q, want %q", bad, want)
+			}
+		})
+	}
+}
+
+// Invoke the observer CLI with simulated command output, leaving the
+// Python collection code and the Go decision and envelope checks intact.
+func TestPythonObserverExposure(t *testing.T) {
+	t.Setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("Python 3 required for the observer contract")
+	}
+	ref := MachineRef{ID: "m1", OperationID: strings.Repeat("a", 32), CurrentOperationID: strings.Repeat("b", 32)}
+	for _, tc := range []struct {
+		name, violation string
+		refusal         bool
+	}{
+		{"complete", "", false},
+		{"host_adb", "node host listens", false},
+		{"guest_wildcard", "guest ADB listeners", false},
+		{"publish_all", "PublishAllPorts", false},
+		{"guest_partial", "", true},
+		{"host_partial", "", true},
+		{"guest_warning", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := goodExposure(ref.ID)
+			switch tc.name {
+			case "host_adb":
+				x.HostListeners = x.GuestListeners
+			case "guest_wildcard":
+				x.GuestListeners = strings.Replace(x.GuestListeners, "127.0.0.1:", "*:", 1)
+			case "publish_all":
+				x.PublishAllPorts = true
+			case "guest_partial":
+				x.GuestListeners += "\nLISTEN 0 1 *:22"
+			case "host_partial":
+				x.HostListeners += "\nLISTEN 0 1 *:22"
+			}
+			raw, err := json.Marshal(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := observerScript(t, `exec python3 -IB - "$@" <<'PY'
+import base64, json, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, str(Path('../../scripts/lab').resolve()))
+from test_android_acceptance_observer import FakeRuntime, observer
+x = json.loads(base64.b64decode('`+base64.StdEncoding.EncodeToString(raw)+`'))
+ss = ('/usr/bin/ss', '-H', '-ltn')
+commands = {
+    ss: x['guest_listeners'],
+    ('/usr/sbin/iptables', '-S', 'INPUT'): x['firewall_input_v4'],
+    ('/usr/sbin/ip6tables', '-S', 'INPUT'): x['firewall_input_v6'],
+    ('/usr/sbin/iptables', '-S', 'DOCKER-USER'): x['firewall_docker_user'],
+    ('/usr/bin/ls', '/sys/class/net'): ' '.join(x['guest_interfaces']),
+}
+for template, key in [('NetworkSettings.Ports', 'container_ports'), ('HostConfig.PortBindings', 'port_bindings'),
+                      ('HostConfig.PublishAllPorts', 'publish_all_ports'), ('HostConfig.NetworkMode', 'network_mode')]:
+    commands[('/usr/bin/docker', 'inspect', '--format', '{{json .' + template + '}}', observer.CONTAINER)] = json.dumps(x[key])
+class Runtime(FakeRuntime):
+    def command(self, *args, **kwargs):
+        result = super().command(*args, **kwargs)
+        if args == ss and '`+tc.name+`' == 'guest_warning':
+            result['stderr'] = 'partial socket dump'
+        return result
+proof = {'prepared': {'network_mode': x['runtime_network_mode']}}
+with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(Runtime(commands), proof)), patch.object(observer, 'host_listeners', return_value=x['host_listeners']):
+    observer.main(['--workspace', '/workspace', *sys.argv[1:]])
+PY`)
+			got, err := o.Exposure(t.Context(), ref)
+			if tc.refusal {
+				if err == nil || !strings.Contains(err.Error(), "observer exposure failed: exit status 1") {
+					t.Fatal("expected producer refusal", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			bad := ExposureVerdict(got)
+			if tc.violation == "" && len(bad) != 0 || tc.violation != "" && (len(bad) != 1 || !strings.HasPrefix(bad[0], tc.violation)) {
+				t.Fatal("unexpected exposure verdict", bad)
 			}
 		})
 	}
