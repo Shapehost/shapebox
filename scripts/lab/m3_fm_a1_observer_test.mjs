@@ -130,3 +130,12 @@ test('A1 brackets every capture with the same foreign login and releases handles
     assert.equal(closed, count);
   }
 });
+
+test('A1 validates route inputs before touching a profile', async () => {
+  const {scope} = fixture();
+  scope.known.machine = '../invalid';
+  let touched = false;
+  await assert.rejects(observeA1Denials({evaluateHandle() { touched = true; }}, scope, () => {}),
+    {message: 'A1 denial comparison failed'});
+  assert.equal(touched, false);
+});

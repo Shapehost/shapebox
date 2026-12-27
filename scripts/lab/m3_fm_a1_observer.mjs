@@ -39,7 +39,7 @@ function routes(project, known, unknown) {
   return expected;
 }
 
-function compare(scope, captures) {
+function validateScope(scope) {
   const {origin, project_id, foreign_project_id, user_id, foreign_user_id,
     receipt_id, generation, known, unknown} = scope;
   const url = new URL(origin);
@@ -49,7 +49,12 @@ function compare(scope, captures) {
   for (const key of ['machine', 'terminal', 'desktop', 'file', 'preview', 'exec', 'job']) ids.push(known[key], unknown[key]);
   requireMatch(ids.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)));
   requireMatch(new Set(ids).size === ids.length);
-  const expected = routes(project_id, known, unknown);
+  return {ids, expected: routes(project_id, known, unknown)};
+}
+
+function compare(scope, captures) {
+  const {origin, user_id, foreign_project_id, foreign_user_id, receipt_id, generation} = scope;
+  const {ids, expected} = validateScope(scope);
   requireMatch(Array.isArray(captures) && captures.length === expected.length * 2);
   const statuses = {};
   for (const route of expected) {
@@ -121,7 +126,7 @@ async function bindLogin({origin, foreign_user_id, foreign_project_id, project_i
 export async function observeA1Denials(page, scope, capture) {
   try {
     scope = structuredClone(scope);
-    const expected = routes(scope.project_id, scope.known, scope.unknown);
+    const {expected} = validateScope(scope);
     const rows = [];
     for (const route of expected) {
       for (const side of ['foreign', 'unknown']) {
