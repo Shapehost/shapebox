@@ -532,7 +532,10 @@ func TestPublicationRestoreDelayedFailures(t *testing.T) {
 		t.Fatal("attempt history or fallback", err)
 	}
 	releaseRestoreAbort(t, s, cert, c)
-	if restoreHoldsHeld(t, db, m.ID) {
-		t.Fatal("release missing")
+	if err := db.QueryRowContext(ctx, `SELECT r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL
+ AND f.released_at IS NOT NULL AND o.status='failed'
+ FROM machine_reservations r JOIN publication_restore_references f USING(machine_id)
+ JOIN operations o ON o.id=f.operation_id WHERE r.machine_id=$1 AND f.operation_id=$2`, m.ID, c.OperationID).Scan(&exact); err != nil || !exact {
+		t.Fatal("release missing", err)
 	}
 }

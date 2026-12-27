@@ -123,7 +123,7 @@ func damageFleetCases() []struct {
 		{"corrupt-provenance", checkpoint.DamageD7, true, func(t *testing.T, f damageFleetFixture) {
 			write(f.dir()+".provenance.json", []byte("{}\n"))(t, f)
 		}},
-		// §6 Q10: a damaged ownership journal has no class yet; the probe
+		// §6 Q10: journal damage stays on operator hold; the probe
 		// still reaches the diagnosis, which reports it.
 		{"ownership-damaged", checkpoint.DamageUnclassified, false, func(t *testing.T, f damageFleetFixture) {
 			write(f.dir()+".ownership.json", []byte("{}\n"))(t, f)

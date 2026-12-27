@@ -429,6 +429,26 @@ jobs:
           for name in TestSchedulingLargePoolStalePrefix{,/create,/restore} TestStartGrantWaitsForRunningObservation; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+      - name: Require restore history evidence in machines
+        if: matrix.suite == 'machines'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(PublicationRestoreDelayedFailures|PublicationRestoreAbortExactCharges|PublicationRestoreAbortOverlapExpiry|CheckpointDamageJournalHoldSurvivesLaterDiagnoses)$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestPublicationRestoreDelayedFailures TestPublicationRestoreAbortExactCharges{,/cpu,/memory,/disk,/staging_project} TestPublicationRestoreAbortOverlapExpiry{,/machine,/operation} TestCheckpointDamageJournalHoldSurvivesLaterDiagnoses; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
+      - name: Require restore history evidence in migrations
+        if: matrix.suite == 'migrations'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradePublicationRestoreAttemptsFrom111)$' ./migrations 2>&1 | tee "$result"
+          for name in TestUpgradePublicationRestoreAttemptsFrom111; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require checkpoint ownership refusal and recovery
         if: matrix.suite == 'machines'
         run: |
