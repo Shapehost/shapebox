@@ -7,9 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
+
+// Keep a missing matching row distinct from other maintenance conflicts.
+var errUpgradeTargetPolicy = fmt.Errorf("target policy: %w", ErrConflict)
 
 // lockTargetPolicy checks the exact target in the locked node's pool. Use it
 // only for new requests, before assessNew rechecks time after lock waits.
@@ -32,7 +36,7 @@ func (l upgradeMaintenanceLock) lockTargetPolicy(ctx context.Context, policy str
 		AND p.manifest=$3::jsonb AND p.manifest_sha256=$4
 		FOR SHARE OF p`, l.node, policy, string(raw), hex.EncodeToString(sum[:])).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrConflict
+		return errUpgradeTargetPolicy
 	}
 	return err
 }

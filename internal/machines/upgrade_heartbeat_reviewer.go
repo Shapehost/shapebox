@@ -73,28 +73,38 @@ func (r UpgradeHeartbeatReviewer) live(ctx context.Context) error {
 // wait. Lock the administrator first, as in the grant issuer. Session
 // expiry and step-up freshness can lapse even under shared row locks.
 func heartbeatOperator(ctx context.Context, tx *sql.Tx, p auth.Principal, maxAge time.Duration) error {
+	_, err := lockUpgradeOperator(ctx, tx, p, maxAge)
+	return err
+}
+
+// Return the earlier of session expiry and the authentication age limit
+// so later database waits cannot extend the authority to commit.
+func lockUpgradeOperator(ctx context.Context, tx *sql.Tx, p auth.Principal, maxAge time.Duration) (time.Time, error) {
 	if !p.User.PlatformAdmin || !commandID.MatchString(p.User.ID) || !commandID.MatchString(p.SessionID) || p.ExpiresAt.IsZero() || maxAge < 0 {
-		return ErrUnauthorized
+		return time.Time{}, ErrUnauthorized
 	}
 	if err := admin(ctx, tx, p.User.ID); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	var created, expires, now time.Time
 	err := tx.QueryRowContext(ctx, `SELECT created_at,expires_at FROM auth_sessions
  WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE`, p.SessionID, p.User.ID).Scan(&created, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrUnauthorized
+		return time.Time{}, ErrUnauthorized
 	}
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	if !p.ExpiresAt.Equal(expires) || !now.Before(expires) || created.After(now) || maxAge > 0 && !created.After(now.Add(-maxAge)) {
-		return ErrUnauthorized
+		return time.Time{}, ErrUnauthorized
 	}
-	return nil
+	if maxAge > 0 && created.Add(maxAge).Before(expires) {
+		expires = created.Add(maxAge)
+	}
+	return expires, nil
 }
 
 // Register compares a proposal to the direction and pins of the trusted
