@@ -14704,3 +14704,25 @@ adds original running admission, terminal submission and receipt replay.
 At `84bc8a033` the upgrade parent refuses a missing wait observation or
 completion beyond it. These cases await hosted execution. Full reboot
 inventory, installed interruption and upgrade continuity remain open.
+
+## Hosted checks and acceptance scope on 27 December
+
+The five required checks passed at `7dc251a2c` and `d849acb74`.
+The [first unit job](https://github.com/Shapehost/shapebox/actions/runs/52054115061/job/160951774653)
+passed the HTTP API package. Its summary gives no individual browser
+result. The [second unit job](https://github.com/Shapehost/shapebox/actions/runs/52054116857/job/160951781394)
+passed the parent lease downgrade case alongside success, blocked child,
+post-wait and wrong-reply cases. These are isolated service tests.
+
+At `29f6f00ca` M0-04 and M2-04 reference the same [Amsterdam receipt](../../reports/android-qualification-2026-12-26.md#accepted-linux-smoke-receipt).
+It verified Linux smoke and cleanup only. M6-04 refuses four historical
+signed durable hashes. Re-signing changes the digest, so review fresh
+source and build receipts before accepting a new sample. The archived
+ARM-only control retains its previous scope.
+
+At `7f4cb8b37` only a pass with all probes deferred for byte retry can
+request collection while pending work remains. It examines at most three
+pending uploads. A mixed pass returns immediately. The full journal case
+combines cancellation refusal with another project's collection.
+The multipart sweep still requires an idle poll. Hosted tests are pending.
+Installed fairness and independent provider evidence remain outstanding.

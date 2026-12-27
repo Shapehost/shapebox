@@ -34,7 +34,7 @@ credential must be allowed to delete.
 | --- | --- | --- |
 | `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:280`; callers `internal/snapshotpublication/engine.go:97`, `:118`, `versioned.go:63`, `:82` |
 | `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:306`, `:342` |
-| `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; collectors and nodes without a named role, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:338`; caller `internal/nodeclient/publication_collection.go:283-286`, cadence and age `:21-24`, `:257` |
+| `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; collectors and nodes without a named role, at most every 6 h on idle polls with no collection | `internal/snapshotstore/maintenance.go:338`; caller `internal/nodeclient/publication_collection.go:283-286`, cadence and age `:21-24`, `:257` |
 
 The product itself never overwrites an object. The only deletions are
 collections, which the control plane plans and pins.
@@ -280,7 +280,12 @@ and lifecycle expiration is performed by the provider, not by a principal.
 
 ## Stale multipart sweep
 
-At most every 6 h, when it has no collection, a collector or a node with no named role aborts multipart uploads older than 24 hours whose keys are under
+When all probed uploads are waiting for byte retries, the node may
+request one collection plan under the existing control-plane lease.
+A project with a dispatched or canceling publication remains fenced.
+This poll cannot admit another upload or start a multipart sweep.
+
+At most every 6 h, on an idle poll with no collection, a collector or a node with no named role aborts multipart uploads older than 24 hours whose keys are under
 the destination prefix and have the publication shape
 (`internal/snapshotstore/maintenance.go:156`; cadence and age `internal/nodeclient/publication_collection.go:21-24`, `:246-250`; the store itself refuses an age under one hour). The product never makes
 multipart uploads itself, so this only reclaims space left by interrupted

@@ -3,7 +3,7 @@
 
 Run python3 -IB scripts/lab/android_build_inputs.py --help. Each omitted input
 is reported, so partial inventories work before allocating a host. Add
---sample-dir to include the three proposed M6-04 signed APKs. Exit 0 means
+--sample-dir to check the historical November build-a APKs only. Exit 0 means
 only that all file hashes matched. Supply a trusted B.1 build directory. This
 does not authenticate its receipt, admit a host, check builder downloads,
 validate a candidate or run acceptance. No input is executed or unpacked.
@@ -98,7 +98,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release-dir', type=Path, help='trusted B.1 directory with release-n-build.json')
     parser.add_argument('--guest-agent', type=Path, help='standalone binary instead of the build-a archive member')
-    parser.add_argument('--sample-dir', type=Path, help='include proposed M6-04 build-a APKs')
+    parser.add_argument('--sample-dir', type=Path, help='check historical November build-a APKs only')
     for flag in ('kernel', 'archive', 'text-ime', 'busybox', 'probe'):
         parser.add_argument('--' + flag, type=Path, help='ReDroid Docker archive' if flag == 'archive' else None)
     args = parser.parse_args(argv)
