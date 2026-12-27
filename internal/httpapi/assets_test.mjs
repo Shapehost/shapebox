@@ -1065,3 +1065,46 @@ test('refused resume cancellation keeps its key and follows abort on a later cle
  assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/abort');
  assert.equal(a.run('machineRequest'),null);
 });
+
+test('current stopped evidence keeps holds and stop visible but retires Android actions',async()=>{
+ const a=await machineApp();
+ a.run('fileStreamEnabled=true;window.AgentsAndroidUI=class{dispose(){this.disposed=true}}');
+ const refresh=async (row,enabled=true)=>{
+  a.responses.push(ok({templates:[{...template,android_actions:enabled}],can_manage:true}),ok({machines:[row]}));
+  await a.run('refreshMachines()');
+  return a.get('machine-list').children[0];
+ };
+ const button=row=>row.children.find(b=>b.textContent==='Android applications');
+ const running={...machine,observed_state:'running',runtime_current:true};
+ const launch=button(await refresh(running));
+ launch.onclick();
+ const panel=a.run('androidPanel');
+ assert.ok(panel);
+ const stopped=await refresh({...machine,runtime_current:true,runtime_stopped_at:'2026-11-11T10:00:00Z',checkpoint_held:true});
+ assert.equal(panel.disposed,true);
+ assert.equal(button(stopped),undefined);
+ assert.match(allText(stopped),/Observed stopped.*Runtime evidence Current.*Checkpoint reservation Held/);
+ assert.equal(stopped.children.find(b=>b.textContent==='Stop machine').disabled,false);
+ launch.onclick();
+ assert.equal(a.run('androidPanel'),null);
+ const stale=await refresh({...running,runtime_current:'false'});
+ assert.match(allText(stale),/Not current/);
+ assert.equal(button(stale),undefined);
+ button(await refresh(running)).onclick();
+ const reopened=a.run('androidPanel');
+ assert.equal(button(await refresh(running,false)),undefined);
+ assert.equal(reopened.disposed,true);
+});
+
+test('null and conflicting operation fields cannot finish a legacy watch',async()=>{
+ for(const bad of [{Revision:null},{revision:null},{Revision:null,revision:1},{Revision:1,revision:1},{status:'failed'},{id:'other'},{project_id:'other'}]){
+  const {a,m}=await watchedApp();
+  a.responses.push(ok({templates:[template],can_manage:true}),ok({machines:[m]}),
+   ok({ProjectID:'p1',ID:'op1',Status:'succeeded',ObservedState:{marker:'unverified'},...bad}));
+  notify(a.streams[0]);
+  await settle();
+  assert.equal(a.run('operationDone'),false);
+  assert.match(a.get('machine-operation').textContent,/could not be verified/);
+  assert.doesNotMatch(a.get('machine-operation').textContent,/succeeded|unverified/);
+ }
+});
