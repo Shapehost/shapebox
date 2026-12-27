@@ -8,6 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -19,17 +20,7 @@ func fleetHostResourceCapacity(workspace string, memoryMiB, diskMiB int64) error
 	if e != nil {
 		return e
 	}
-	var available int64
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(line, "MemAvailable:") {
-			if _, e = fmt.Sscanf(line, "MemAvailable: %d kB", &available); e != nil {
-				return e
-			}
-		}
-	}
-	// Conservatively cover all reservations even when existing resident pages are
-	// already subtracted from MemAvailable; guest lazy allocation cannot overcommit.
-	if available < (memoryMiB+256)*1024 {
+	if !hostMemoryAvailable(b, memoryMiB) {
 		return ErrBusy
 	}
 	var st unix.Statfs_t
@@ -37,6 +28,29 @@ func fleetHostResourceCapacity(workspace string, memoryMiB, diskMiB int64) error
 		return e
 	}
 	return fleetDiskCapacity(st, diskMiB)
+}
+
+// Cover all reservations even when existing resident pages are already
+// subtracted from MemAvailable. Compare whole MiB to avoid rounding up
+// partial headroom or overflowing a reservation converted to KiB.
+func hostMemoryAvailable(raw []byte, reservedMiB int64) bool {
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "MemAvailable:") {
+			continue
+		}
+		f := strings.Fields(line)
+		if found || len(f) != 3 || f[0] != "MemAvailable:" || f[2] != "kB" {
+			return false
+		}
+		kib, err := strconv.ParseUint(f[1], 10, 63)
+		if err != nil || kib > ((1<<63)-1)/1024 || int64(kib/1024)-256 < reservedMiB {
+			return false
+		}
+		found = true
+	}
+	return found && reservedMiB >= 0
 }
 
 func fleetDiskCapacity(st unix.Statfs_t, diskMiB int64) error {

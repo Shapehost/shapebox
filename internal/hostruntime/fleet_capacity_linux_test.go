@@ -67,3 +67,33 @@ func TestFleetAdmissionAfterStopRechecksHostAndAncestors(t *testing.T) {
 	hostErr = nil
 	check(nil, 4)
 }
+
+func TestHostMemoryAvailable(t *testing.T) {
+	const enough = "MemAvailable:     1048576 kB\n"
+	for _, c := range []struct {
+		name, raw string
+		reserved  int64
+		want      bool
+	}{
+		{"exact", "MemTotal: 2097152 kB\n" + enough + "Cached: 512 kB\n", 768, true},
+		{"above", "MemAvailable:\t1048577 kB\n", 768, true},
+		{"below", "MemAvailable: 1048575 kB\n", 768, false},
+		{"zero", "MemAvailable: 0 kB\n", 0, false},
+		{"missing", "MemFree: 2097152 kB\n", 768, false},
+		{"duplicate", enough + enough, 768, false},
+		{"contradiction", "MemAvailable: 1 kB\n" + enough, 768, false},
+		{"suffix", enough + "MemAvailable:9999999 kB\n", 768, false},
+		{"garbage", "MemAvailable: 1048576 kB extra\n", 768, false},
+		{"unit", "MemAvailable: 1048576 MB\n", 768, false},
+		{"negative", "MemAvailable: -1 kB\n", 768, false},
+		{"overflow", "MemAvailable: 9223372036854775807 kB\n", 768, false},
+		{"invalid_reservation", enough, -1, false},
+		{"oversized_reservation", enough, 1<<63 - 1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := hostMemoryAvailable([]byte(c.raw), c.reserved); got != c.want {
+				t.Fatalf("available = %t, want %t", got, c.want)
+			}
+		})
+	}
+}
