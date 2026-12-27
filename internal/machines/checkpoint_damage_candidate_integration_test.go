@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -130,6 +131,7 @@ func checkDamageCandidate(t *testing.T, s *Store, ctx context.Context, db *sql.D
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	checkDamageProposalLocks(t, ctx, db, request, receipt)
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
 		t.Fatal("changed holds", got)
 	}
@@ -212,4 +214,46 @@ func checkDamageRecoveryEnvelope(t *testing.T, old Command, c hostruntime.Checkp
 			t.Fatal("accepted rebound", name)
 		}
 	}
+}
+
+// Check one successful proposal in a fresh transaction. Earlier refusal
+// probes must not supply any of the locks under test.
+func checkDamageProposalLocks(t *testing.T, parent context.Context, db *sql.DB, request damageRecoveryRequest, receipt hostruntime.CheckpointDamageFenceResult) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = checkpointDamageCandidate(ctx, tx, "operator", execProject, request); err != nil {
+		t.Fatal(err)
+	}
+	probe := func(held bool) {
+		t.Helper()
+		for _, row := range []struct{ query, id string }{
+			{`SELECT 1 FROM project_memberships WHERE project_id=$1 AND user_id='operator' FOR NO KEY UPDATE NOWAIT`, execProject},
+			{`SELECT 1 FROM machine_reservations WHERE machine_id=$1 FOR NO KEY UPDATE NOWAIT`, request.MachineID},
+			{`SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$1 FOR NO KEY UPDATE NOWAIT`, receipt.Command.Resume().Manifest.CheckpointID},
+			{`SELECT 1 FROM checkpoint_damage_fences WHERE operation_id=$1 FOR NO KEY UPDATE NOWAIT`, request.FenceOperationID},
+			{`SELECT 1 FROM node_capacities WHERE node_id=$1 FOR NO KEY UPDATE NOWAIT`, receipt.Command.Resume().Manifest.Source.NodeID},
+		} {
+			var n int
+			e := db.QueryRowContext(ctx, row.query, row.id).Scan(&n)
+			var state interface{ SQLState() string }
+			if held {
+				if !errors.As(e, &state) || state.SQLState() != "55P03" {
+					t.Fatal("proposal did not hold row", row.query, e)
+				}
+			} else if e != nil || n != 1 {
+				t.Fatal("row unavailable after rollback", row.query, e)
+			}
+		}
+	}
+	probe(true)
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	probe(false)
 }
