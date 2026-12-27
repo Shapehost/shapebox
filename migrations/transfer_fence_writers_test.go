@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// Reviewed SQL literals for the 25 additional FK candidates and one
+// Reviewed SQL literals for the 26 additional FK candidates and one
 // retained text ID in the schema 101 transfer inventory. Repeated entries
 // are distinct statements. IU means INSERT ... ON CONFLICT DO UPDATE.
 // sessionSurfaces holds child deletions executed by pruneSessionBatch.
@@ -50,6 +50,7 @@ var transferReviewWriters = map[string]string{
 	"checkpoint_suspend_residue_disposals":       "I:DisposeCheckpointSuspendResidue U:CompleteCheckpointSuspendResidueDisposal",
 	"machine_runtime_observations":               "I:completeTransitionResume I:ObserveRuntime I:ObserveRuntime I:CompleteCheckpointCold I:CompleteResume",
 	"machine_vmm_exits":                          "D:RecordVMMExit IU:RecordVMMExit",
+	"publication_restore_attempts":               "I:ReportPublicationRestoreFailure",
 	"publication_restore_failures":               "I:ReportPublicationRestoreFailure U:ReportPublicationRestoreFailure",
 	"snapshot_publication_cancellation_refusals": "IU:RefusePublicationCancellation",
 	"snapshot_publication_journal_retirements":   "I:RetirePublicationJournal",
