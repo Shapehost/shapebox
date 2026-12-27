@@ -1467,8 +1467,8 @@ reports unread, the K3 and K4 CP readers and agents can land in either order.
 - **Trust applies are not releases.** Their receipts name the unchanged executable. They
   carry no new `compat.json`, so they leave `node_rollback_floor` (§3.2) unchanged. They
   also leave the REL-05 security floor unchanged
-  (`docs/design/release-anti-rollback.md:135-139`; #745). While a trust apply's pending record
-  lacks `completed`, the REL-05 rule "check, do not raise" applies. It is harmless, because the
+  ([node floor](release-anti-rollback.md#summary), originally #745). While a trust apply's pending record
+  lacks a valid terminal report, the REL-05 rule "check, do not raise" applies. It is harmless, because the
   epoch is the same.
 - **A release downgrade must still read the trust files.** A class (ii) downgrade plan
   (§2.2) gains a third check after the data floor and the security floor. The target's
