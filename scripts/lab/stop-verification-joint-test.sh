@@ -78,7 +78,7 @@ for outcome in exact missing_key other_{grant,approval}_key wrong_{stop,generati
 done
 # Run cancellation tests in a separate process before starting PostgreSQL.
 launch_tests=(
-  LaunchWorkspaceCancellation
+  LaunchWorkspaceCancellation RuntimeCgroupLimitCancellation
   FleetCanceledCreateReservations FleetCanceledRestartRoute FleetCanceledSnapshotRestoreRoute
   AuthorizedStopCancellationDuringGuestDrain PersistentLaunchContexts PersistentLaunchBudgetNotRenewed
   RestartDisconnectDuringHandoff RestartDeadlineDuringHandoff RestartHandoffPreservesBothRetainedImages
@@ -89,6 +89,7 @@ engine exec -w /tmp "$cid" ./hostruntime.test -test.run="^Test($pattern)$" -test
   tee "$tmp/launch-result"
 if grep -q -- '--- SKIP:' "$tmp/launch-result"; then exit 1; fi
 for name in "${launch_tests[@]}" \
+  RuntimeCgroupLimitCancellation/{before,memory.max,cpu.max,pids.max} \
   FleetCanceledCreateReservations/{before_admission,during_admission,retry_existing_route} \
   FleetCanceledSnapshotRestoreRoute/{none,routed} AuthorizedStopCancellationDuringGuestDrain/{file,job,exec} \
   PersistentLaunchBudgetNotRenewed/{grant,service,local} RestartDisconnectDuringHandoff/{retry,changed_command,other_successor} \
@@ -118,6 +119,9 @@ export SHAPEBOX_TEST_STOP_CHILD="$tmp/child"
   tee "$tmp/result"
 if grep -q -- '--- SKIP:' "$tmp/result"; then exit 1; fi
 grep -q '^--- PASS: TestStopVerificationJointApproval (' "$tmp/result"
+for boundary in intent terminal; do
+  grep -Fq "fresh helper verified journal after exit_after_$boundary" "$tmp/result"
+done
 for outcome in verified published completed interrupted_work exit_after_work exit_after_intent exit_after_terminal failed_route_sync rollback_before_ack lost_commit_ack; do
   grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationJointApproval/$outcome [(]" "$tmp/result"
 done
