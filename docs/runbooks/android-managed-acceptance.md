@@ -387,6 +387,13 @@ successful two-cycle trial and separate window approval.
 
 ## Commands
 
+The [disposable rehearsal](../../scripts/ci/release-lab-linux.sh) logs
+`Disposable Android inputs` with the full revision and SHA-256 values for
+the release record, control plane, guest agent, driver, observer, inventory
+tool and inventory. Compare only builds of the same revision and toolchain.
+A disposable key and synthetic refusal probe cannot qualify a disk or
+authorize a campaign. Verify the actual installed inputs separately.
+
 From the clean reviewed checkout on the Linux amd64 vantage host:
 
 ```sh

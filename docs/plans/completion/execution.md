@@ -15243,3 +15243,27 @@ At `2d72ee5c6` the [unit job](https://github.com/Shapehost/shapebox/actions/runs
 passed the soak package in 13.604 seconds. That revision includes the
 helper PID and latency checks through `55e3b8bc0`. It predates the
 pressure gap checks. No installed latency or 72-hour result is claimed.
+
+### 27 December 2026 · Release disclosures and Android inputs
+
+At `30852e1c3` and `0ebf0b1c7` the source checker compares the entire
+notice preamble, including Apache-2.0 for Shapebox and MPL-2.0 for the
+modified noVNC source. The tests remove, replace and repeat each claim.
+Independent inspection matched the producer and its two final newlines.
+
+At `758e089a5` the hosted comparison uses the verified
+`aa529424173d9920a8e1d1ab8989f1d0b34eedb6` Go sources as overlays.
+The previous producer must reproduce the original golden values, then
+the new values with the reviewed 1.7.0 fixture. The current producer
+must reproduce those same new values without overlays. This check is
+specific to the migration review branch. Hosted results remain pending.
+
+At `fe6e8037d` the disposable rehearsal checks the final staged
+observer and records [matching inputs](../../runbooks/android-managed-acceptance.md#commands).
+The synthetic refusal probe provides no installed qualification.
+Production signing, publication and both Android campaigns remain held.
+
+For L06 the [revised network digest](../../reports/format4-lab-payloads-2026-12-15.md#l04-l06-and-l07-read-only-observer-candidates)
+matched an independent reconstruction from the committed substitutions
+and the value in job 161034496391. The three historical inputs and the
+other two derived digests were unchanged. The export rerun is pending.
