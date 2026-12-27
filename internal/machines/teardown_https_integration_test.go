@@ -64,8 +64,12 @@ func teardownHTTPSLogin(t *testing.T) func(ctx context.Context, db *sql.DB, acto
 					message.Key != key || len(message.Digest) != 64 {
 					t.Fatal("missing, substituted or repeated administrator commitment", i)
 				}
-				pins[i] = message.Digest
-				return machines.TeardownFixtureCommitment{Actor: actors[i], Key: key, Digest: pins[i]}, nil
+				receipt, err := machines.DeliverTeardownFixtureCommitment(t, step, actors[i], key, message)
+				if err != nil || receipt != message {
+					t.Fatal("administrator commitment delivery failed", i)
+				}
+				pins[i] = receipt.Digest
+				return receipt, nil
 			}
 		}
 		review := func(step context.Context, statement []byte) error {
