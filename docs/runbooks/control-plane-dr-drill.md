@@ -416,3 +416,23 @@ zero remaining containers and both `network_removed` and
 On failure preserve the private work directory and reconcile ownership
 on the original daemon before attempting another drill. Container names
 alone do not establish ownership. See the [December check](../reports/operations-2026-12-16.md).
+
+## Hosted managed comparison
+
+The [restore workflow](../../.github/workflows/restore.yml) runs the
+[managed fixture](../../scripts/ci/managed-restore.sh) on an ephemeral
+GitHub runner. It checks signed bucket access and refusal of anonymous
+listing before seeding the source. It keeps generated credentials, CLI
+responses and raw diagnostics private. Require both the cleanup line
+for containers, network and volumes and the managed CLI verification
+line in the same successful job. A cleanup line alone can follow a failed
+restore.
+
+The outer checker compares the requested login mode, source manifest
+digest, snapshot time, schema and public key identities. Fencing counts
+measure changes and can be smaller than the final totals if rows were
+already fenced. Require positive changes and verify that the seeded
+session remains present and revoked. The six startup probes cover the
+source origin, wrong execution key, source keys and tampered, missing
+or byte-changed receipts. Keep this synthetic evidence separate from
+the frozen installed drill and its timing requirements.

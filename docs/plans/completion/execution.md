@@ -14484,3 +14484,31 @@ No installed custody, L12 recovery time or 72-hour soak is claimed.
   cannot reveal deletion of all events for a machine.
 
 Hosted execution is pending. These checks do not change gate status.
+
+## Hosted comparisons and managed restore on 27 December
+
+At `31b00f24d` the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/52046927835/job/160928725067)
+reported three fresh pre-apply issuer comparisons, each with six custody
+processes and ten witness comparisons. The [Chromium job](https://github.com/Shapehost/shapebox/actions/runs/52046927873/job/160928637866)
+passed fresh and replayed previews, native and dashboard operation stream
+replay and all 23 desktop workflow cases. This predates the new supervisor
+record and compiled membership change checks.
+
+Pending hosted verification on the newer branch:
+
+- S04 at `053c114d0` requires the original record and marker through all
+  eleven replies and refuses reopening in each full joint scenario.
+- S08 at `3b36fdc33` and `606e44f2a` exercises kernel lock loss with a
+  blocked child. An attempted exchange with an unverified result keeps
+  the supervisor busy. Only a verified retirement permits reuse. A refusal
+  in preflight still requires intact ownership to release the pin.
+- M0-10 at `f41c82ffb` checks the checkpoint owner on every poll and the
+  admitted resume command during the wait for running. Require a valid
+  pending response and five immediate refusals. The retained Android
+  candidate is unchanged. No installed cycle is credited.
+- S32 at `99568d899`, `36c65c39a`, `38d9e7bcb` and `41880d348` adds a
+  [hosted managed restore](../../../scripts/ci/managed-restore.sh).
+  The full disposable CLI path must show a retained revoked session,
+  retired certificates, revoked nodes, expired bootstrap, one verified
+  publication and all six startup refusals. Verify cleanup independently
+  of the drill result. A successful fixture cannot close installed L12.
