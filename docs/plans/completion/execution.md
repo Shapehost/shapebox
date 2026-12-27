@@ -15060,3 +15060,27 @@ CKP-10 at `c8e4799cb` exercises a one-row admin page after later D1 and D4
 observations. The original journal damage must still block recovery and
 remain visible to the operator. Tenant access must fail. This check grants
 no authority to alter records. Execution is pending.
+
+### 27 December 2026 · Android interruption and service policy
+
+M0-10 at `f90458c19` stops before relaunch on a repeated cold boot ID.
+After resume, a failed readiness, exposure or clock observation stops
+the cycle before new input and predecessor collection. The fixture at
+`1e0c45f54` checks the second cycle. Separate simulations replay earlier
+observations at cycle 100. At `dbd8ed901` the [cleanup review](../../runbooks/android-managed-acceptance.md#verifying-source-deletion)
+requires the entire ordered set of checkpoint IDs and verified manifests.
+At `2dd10d12e` CI requires cases covering reversed creation order, partial
+cleanup and extra or substituted records. Independent static review passed.
+Hosted execution is pending. No candidate changed and neither the two
+installed cycles nor the subsequent 100 have been demonstrated.
+
+S08 at `e184ba3c3` checks the [effective launch policy](../../design/upgrade-interruption-review.md#effective-launch-policy-on-27-december)
+for both services. The temporary Linux units and refusal cases await CI.
+Installed control, revocation behavior and rollback remain open.
+
+The [Python rerun](https://github.com/Shapehost/shapebox/actions/runs/52065334933/job/161020830448)
+at `cec5e830d` is queued after the pinned qualification fixture reported
+94 seconds against a 95 to 99 second expectation. The separate Bash 3.2
+expectation is macOS-specific. The
+[restore rerun](https://github.com/Shapehost/shapebox/actions/runs/52067409506/job/161010633591)
+at `f7feab4ed` is also queued. Neither result is counted as a pass.

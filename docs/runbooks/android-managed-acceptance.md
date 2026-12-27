@@ -870,7 +870,11 @@ generation and guest boot. The resume must carry that manifest digest and a
 valid runtime receipt matching the new assignment and current operation.
 Node readiness must name the same machine, guest boot and Android container.
 Collection binds the previous checkpoint to the current successor. Teardown
-requires a cleanup receipt covering the retained checkpoint and manifest.
+requires a cleanup receipt covering every verified suspension, including
+checkpoints already collected and any predecessor still awaiting collection.
+The cleanup command lists checkpoint IDs in sorted order. Each manifest
+digest must match the one recorded at suspension. An omitted, changed or
+additional entry prevents cleanup confirmation.
 State labels or removal flags alone cannot pass these checks.
 
 The driver compares the assignment epoch and node generation against
@@ -878,6 +882,13 @@ machine inventory at suspend and resume. Both v5 resume commands must be
 valid and have the same digest. The driver pins the verified suspend
 manifest for collection and final cleanup. If suspension supplied no
 trustworthy digest, cleanup can still run but remains unverified.
+
+If a cold restart repeats the original guest boot identity, stop before
+relaunching the probe. After a warm resume, stop at the first failed
+readiness, incarnation, ADB exposure or clock check. Do not send further
+viewer input or collect the previous checkpoint in that cycle. Preserve
+the failed assertion. Normal teardown still runs unless the explicit
+retention option applies. Investigate before starting another run.
 
 ### Verifying source deletion
 

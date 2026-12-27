@@ -1593,7 +1593,11 @@ requires the effective systemd service type, notification access, user,
 group and delegation policy. The helper uses notify, main, root, group
 61002 and delegation. The node uses simple, no notification access,
 UID and GID 61002 and no delegation. Missing or conflicting fields
-invalidate the observation. Delegation enabled alone cannot identify
+invalidate the observation. Both units must report `Restart=on-failure`,
+`RestartUSec=10s` and `KillMode=control-group`. A zero restart count
+only describes the period already observed. The restart delay and stop
+scope govern subsequent behavior. These checks do not establish the
+effective revocation exit settings. Delegation enabled alone cannot identify
 the controllers or prove exclusive service ownership.
 
 The hosted probe loads a temporary inactive node unit to check systemd
