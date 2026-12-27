@@ -1,0 +1,143 @@
+import {createHash} from 'node:crypto';
+
+// Local comparison only. The caller owns authenticated fixture preparation,
+// verification that known IDs exist and unknown IDs do not, and capture of
+// the raw responses before redirects. No cookies or tickets are needed here.
+const surfaces = [
+  ['terminal', 'terminals', 'shapebox-terminal-v1', 'terminal_denied'],
+  ['desktop', 'desktops', 'shapebox-desktop-v1', 'desktop_denied'],
+  ['file', 'file-transfers', 'shapebox-file-stream-v2', 'file_transfer_denied'],
+  ['preview', 'previews']
+];
+
+function requireMatch(value) {
+  if (!value) throw Error('A1 denial comparison failed');
+}
+
+function routes(project, known, unknown) {
+  const machines = '/v1/projects/' + project + '/machines';
+  const base = machines + '/' + known.machine + '/';
+  const expected = [];
+  function add(name, method, prefix, key, suffix = '', protocol = '', error = 'unauthorized') {
+    expected.push({
+      name, method, protocol, error,
+      foreign: prefix + known[key] + suffix,
+      unknown: prefix + unknown[key] + suffix
+    });
+  }
+  add('machine', 'GET', machines + '?id=', 'machine');
+  add('exec', 'GET', base + 'exec/', 'exec');
+  add('job', 'GET', base + 'exec-jobs/', 'job');
+  for (const [key, collection, protocol, error] of surfaces) {
+    // Change only the leaf ID. Keep the same existing machine and project.
+    const prefix = base + collection + '/';
+    add(key, 'GET', prefix, key);
+    add(key + '_ticket', 'POST', prefix, key, key === 'preview' ? '/bootstrap-tickets' : '/tickets');
+    if (protocol) add(key + '_upgrade', 'GET', prefix, key,
+      key === 'file' ? '/stream' : '/attach', protocol, error);
+  }
+  return expected;
+}
+
+function compare(scope, captures) {
+  const {origin, project_id, foreign_project_id, user_id, foreign_user_id,
+    receipt_id, generation, known, unknown} = scope;
+  const url = new URL(origin);
+  requireMatch(url.origin === origin && url.protocol === 'https:');
+  requireMatch(Number.isSafeInteger(generation) && generation > 0);
+  const ids = [project_id, foreign_project_id, user_id, foreign_user_id, receipt_id];
+  for (const key of ['machine', 'terminal', 'desktop', 'file', 'preview', 'exec', 'job']) ids.push(known[key], unknown[key]);
+  requireMatch(ids.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)));
+  requireMatch(new Set(ids).size === ids.length);
+  const expected = routes(project_id, known, unknown);
+  requireMatch(Array.isArray(captures) && captures.length === expected.length * 2);
+  const statuses = {};
+  for (const route of expected) {
+    const pair = {};
+    for (const side of ['foreign', 'unknown']) {
+      const rows = captures.filter(row => row.path === route[side]);
+      requireMatch(rows.length === 1);
+      const [row] = rows;
+      requireMatch(row.origin === origin && row.receipt_id === receipt_id &&
+        row.foreign_project_id === foreign_project_id && row.generation === generation &&
+        row.user_id === foreign_user_id && row.method === route.method &&
+        row.protocol === route.protocol && row.opened === false &&
+        row.content_type === 'application/json');
+      requireMatch(row.status === 403 || row.status === 404);
+      // A disabled broker also returns 404. Require corresponding successful
+      // owner access on the exact known route before accepting a masked 404.
+      if (row.status === 404 && side === 'foreign') {
+        const owner = row.owner_control;
+        requireMatch(owner.origin === origin && owner.receipt_id === receipt_id &&
+          owner.user_id === user_id && owner.path === route.foreign &&
+          owner.protocol === route.protocol && owner.method === route.method &&
+          owner.status === (route.protocol ? 101 : route.method === 'POST' ? 201 : 200));
+      }
+      const error = row.status === 404 ? 'not_found' : route.error;
+      const body = JSON.stringify({error});
+      requireMatch(row.body === body || row.body === body + '\n');
+      pair[side] = row;
+    }
+    requireMatch(pair.foreign.status === pair.unknown.status && pair.foreign.body === pair.unknown.body);
+    statuses[route.name] = {foreign: pair.foreign.status, unknown: pair.unknown.status};
+  }
+  const correlation_sha256 = createHash('sha256')
+    .update(JSON.stringify(['A1', origin, generation, ids, statuses])).digest('hex');
+  return {version: 1, correlation_sha256, statuses, stream_opened: false};
+}
+
+// Redact parser and input errors as well as successful results.
+export function compareA1Denials(scope, captures) {
+  try {
+    return compare(scope, captures);
+  } catch {
+    throw Error('A1 denial comparison failed');
+  }
+}
+
+// Keep CSRF values in the same document. Navigation invalidates the
+// handle. Capture one response in that page between both identity checks.
+async function bindLogin({origin, foreign_user_id, foreign_project_id, project_id}) {
+  async function get(path) {
+    if (location.origin !== origin) throw Error();
+    const response = await fetch(path, {credentials: 'same-origin', redirect: 'error',
+      cache: 'no-store', signal: AbortSignal.timeout(10000)});
+    if (response.status !== 200) throw Error();
+    return response.json();
+  }
+  async function check() {
+    const {user, csrf} = await get('/v1/session');
+    if (user.id !== foreign_user_id || user.platform_admin !== false ||
+        typeof csrf !== 'string' || !csrf) throw Error();
+    const {projects} = await get('/v1/projects');
+    if (!projects.some(p => p.id === foreign_project_id) ||
+        projects.some(p => p.id === project_id)) throw Error();
+    return csrf;
+  }
+  const initial = await check();
+  return async () => await check() === initial;
+}
+
+export async function observeA1Denials(page, scope, capture) {
+  try {
+    scope = structuredClone(scope);
+    const expected = routes(scope.project_id, scope.known, scope.unknown);
+    const rows = [];
+    for (const route of expected) {
+      for (const side of ['foreign', 'unknown']) {
+        const handle = await page.evaluateHandle(bindLogin, scope);
+        try {
+          const row = structuredClone(await capture(page, {path: route[side],
+            method: route.method, protocol: route.protocol}));
+          requireMatch(row.path === route[side] && await handle.evaluate(check => check()) === true);
+          rows.push(row);
+        } finally {
+          await handle.dispose();
+        }
+      }
+    }
+    return compare(scope, rows);
+  } catch {
+    throw Error('A1 denial comparison failed');
+  }
+}

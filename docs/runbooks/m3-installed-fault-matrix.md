@@ -173,7 +173,7 @@ The window gates still apply and installed results remain outstanding.
 
 | ID | Surface | Inject | Expected | Evidence |
 | --- | --- | --- | --- | --- |
-| **A1** | all routes (BRW-16) | the foreign account requests the target project's machine, terminal, desktop, file and preview routes (W1's `foreign` profile) | HTTP 403/404 from every route class, indistinguishable for foreign and unknown resources; no stream opens | status code per route class |
+| **A1** | all routes (BRW-16) | the foreign account requests the target project's machine, exec, exec-job, terminal, desktop, file and preview routes (W1's `foreign` profile) | HTTP 403/404 from every route class, indistinguishable for foreign and unknown resources; no stream opens | status code per route class |
 | **A2** | terminal and desktop (BRW-16) | use `shapebox user member-remove` on the terminal operator during control and on the desktop viewer during view, in separate cases, as in [project membership](project-membership.md) | the open stream closes 4401 `unauthorized`; the next ticket request is refused | close code, refusal status, time from removal to close |
 | **A3** | active file transfer (BRW-22) | remove the uploading operator with `shapebox user member-remove` or demote that operator to viewer with `member-set` during a large `shapebox user file-upload` | the transfer ends refused; no partial file is committed; the revocation latency is recorded | CLI output, guest file absence, latency |
 | **V1** | preview (BRW-23 hostile guest) | `scripts/lab/preview-hostile-fixture` in the guest and `scripts/lab/preview-hostile-client` (source pinned, [V1](m3-fault-drivers-p1-s1-v1-n1.md#v1-hostile-preview-guest-brw-23)) | each case's gateway answer, as defined on that page | client receipt, fixture hit counters |
@@ -184,6 +184,18 @@ It does not compare every A1 route with an unknown resource. Record
 both responses for each route. W1's desktop session deletion also
 does not exercise the A2 membership change. Use a separate administrator
 for membership changes and restore the target roles before the next case.
+
+For A1 use [observeA1Denials](../../scripts/lab/m3_fm_a1_observer.mjs)
+in the authorized foreign profile. Independently confirm the owner resources,
+generation and the absence of the comparison IDs. Provide a same-page capture
+callback for each requested method, path and protocol. Preserve the original
+status, JSON media type and raw error text without following redirects.
+Record whether a stream opened. Bind each row to the receipt, origin,
+generation, foreign user and foreign project. A masked 404 also requires a
+successful owner control on the known route. Keep raw captures private.
+The observer checks the login and project memberships around each capture
+and compares 14 pairs. The offline comparator alone cannot verify the login.
+Neither helper provisions resources or grants installed acceptance.
 
 For A2 use the [browser observer](../../scripts/lab/m3_fm_a2_browser.mjs)
 only in an approved fixture window. Prepare a fresh dashboard page under
