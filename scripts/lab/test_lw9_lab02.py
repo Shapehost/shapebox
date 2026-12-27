@@ -363,7 +363,7 @@ class StoreFixture(unittest.TestCase):
         self.assertEqual(self.s3.errors, [])
         if code == 2:
             self.assertEqual(d.get('verdict'), 'refused', d)
-            return d['refused']
+            return d['refused'] if 'refused' in d else d['failure']
         return d
 
     def publish(self, version=1, project=PROJECT, pub=PUB, chunks=None):
@@ -886,13 +886,13 @@ class Kill(StoreFixture):
         for i in range(n):
             self.s3.put_object('%s/projects/%s/chunks/raw/%064x' % (PREFIX, PROJECT, i + 1), b'chunk')
 
-    def kill(self, code, wait='10', replacements=(), raw=False, **kw):
+    def kill(self, code, wait='10', replacements=(), **kw):
         v = self.values(NODE_STATE=str(self.state), WAIT_S=wait, LAB_CONFIRM='--lab-confirm=a7:%s:%s' % (PUB, RUN), **kw)
         fake_kill = FAKE_KILL
         real = ('def kill_main(pid):\n    fd = os.pidfd_open(pid)\n    try:\n        signal.pidfd_send_signal(fd, signal.SIGKILL)\n'
                 '    finally:\n        os.close(fd)\n')
         result = self.run_payload('lw9-upload-kill.sh', v, replace=[(real, fake_kill), *replacements])
-        return result if raw else self.result(result, code)
+        return self.result(result, code)
 
     def kills(self):
         p = self.fake / 'kills.log'
@@ -902,11 +902,34 @@ class Kill(StoreFixture):
         self.journal()
         self.chunk()
         self.s3.missing_body = b'<Error><Code>NoSuchBucket</Code></Error>'
-        result = self.kill(2, raw=True)
-        self.assertEqual(result.returncode, 2, result.stdout)
-        self.assertIn('did not confirm NoSuchKey', json.loads(result.stdout)['failure'])
+        self.assertIn('did not confirm NoSuchKey', self.kill(2))
         self.assertEqual(self.kills(), [])
         self.assertEqual(self.freeze_log, [])
+
+    def test_ambiguous_frozen_read_thaws_without_signal(self):
+        self.journal()
+        self.chunk()
+        handle = self.s3.handle
+
+        def ambiguous(*args):
+            if (self.cg / 'cgroup.freeze').read_text().strip() == '1':
+                self.s3.missing_body = b'<Error><Code>AccessDenied</Code></Error>'
+            return handle(*args)
+
+        self.s3.handle = ambiguous
+        result = self.kill(4)
+        self.assertIn('did not confirm NoSuchKey', result['failure'])
+        self.assertEqual(self.kills(), [])
+        self.assertEqual((self.cg / 'cgroup.freeze').read_text().strip(), '0')
+
+    def test_stalled_frozen_check_thaws_without_signal(self):
+        self.journal()
+        self.chunk()
+        marker = 'if s3.head(MANIFEST_KEY, timeout=2):'
+        result = self.kill(4, replacements=[(marker, 'if time.sleep(6) or s3.head(MANIFEST_KEY, timeout=2):')])
+        self.assertIn('frozen verification timed out', result['failure'])
+        self.assertEqual(self.kills(), [])
+        self.assertEqual((self.cg / 'cgroup.freeze').read_text().strip(), '0')
 
     def test_kills_once_at_mid_upload_while_frozen_and_proves_it(self):
         self.journal()

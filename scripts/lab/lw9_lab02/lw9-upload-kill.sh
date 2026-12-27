@@ -417,24 +417,38 @@ def attempt(s3, pid):
         doc['frozen_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
         t0 = time.monotonic()
         try:
-            while not frozen():
-                if time.monotonic() - t0 > FREEZE_CONFIRM_S:
-                    return 'missed:freeze'
-                time.sleep(0.01)
-            j = journal()
-            if j is None or j[0] is not True or j[1]:
-                return 'missed:passed'
-            if s3.head(MANIFEST_KEY, timeout=2):
-                return 'missed:passed'
-            ok, n = inbox_complete()
-            doc['inbox_records'] = n
-            if not ok:
-                return 'missed:inbox'
-            if unit()['MainPID'] != str(pid) or pid not in procs():
-                return 'missed:pid'
+            # Socket timeouts apply per read. Bound the complete frozen
+            # verification, disarming before either signal delivery or thaw.
+            def deadline(*_):
+                raise S3Error('frozen verification timed out')
+
+            previous = signal.signal(signal.SIGALRM, deadline)
+            try:
+                remaining = FREEZE_MAX_S - (time.monotonic() - t0)
+                if remaining <= 0:
+                    return 'missed:deadline'
+                signal.setitimer(signal.ITIMER_REAL, remaining)
+                while not frozen():
+                    if time.monotonic() - t0 > FREEZE_CONFIRM_S:
+                        return 'missed:freeze'
+                    time.sleep(0.01)
+                j = journal()
+                if j is None or j[0] is not True or j[1]:
+                    return 'missed:passed'
+                if s3.head(MANIFEST_KEY, timeout=2):
+                    return 'missed:passed'
+                ok, n = inbox_complete()
+                doc['inbox_records'] = n
+                if not ok:
+                    return 'missed:inbox'
+                if unit()['MainPID'] != str(pid) or pid not in procs():
+                    return 'missed:pid'
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous)
             if 'signal' in doc:
                 return 'missed:signal'
-            if time.monotonic() - t0 > FREEZE_MAX_S:
+            if time.monotonic() - t0 >= FREEZE_MAX_S:
                 return 'missed:deadline'
             kill_main(pid)
             doc['killed_pid'], doc['killed_at'] = pid, time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
