@@ -16711,3 +16711,19 @@ Receipt byte changes and signer replacement prevented publication of the
 manifest. Neither the schema nor its migration history proves unique
 database provenance. The [operator check](../../runbooks/control-plane-backup-schedule.md#backups-of-a-restored-installation)
 still applies. No installed restore or independent custody drill ran.
+
+### 27 December 2026 · CKP-10 read-only damage inspection
+
+At `f2d1e6f85` the helper lacked the [S4 inspection](../../design/checkpoint-damaged-recovery.md#10-s4-read-only-inspection).
+During review, `TestDamageEvidencePersistence` showed that an earlier
+unknown or replaced inode could satisfy the D5 interval. Counting only
+the matching suffix fixed that regression. The checkpoint corpus and
+drift tests exercise original publication identities, changed observations
+and refusal without partial results. The persistence cases use synthetic
+read failures.
+
+Focused race tests, the isolated caller guard, Linux amd64 cross-build
+and vet passed locally. Native Linux `TestCheckpointDamageEvidence` awaits
+CI. CKP-10 remains open for binding the complete history, checking busy
+operations and restart evidence, and implementing durable recovery.
+Q10 remains operator-only. No disposal, release or lab action ran.

@@ -1,0 +1,119 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/checkpoint"
+)
+
+func TestCheckpointDamageEvidence(t *testing.T) {
+	policy := checkpoint.DefaultDamagePolicy()
+	for _, tc := range damageFleetCases() {
+		if tc.class == checkpoint.DamageIntact || tc.class == checkpoint.DamageUnclassified {
+			continue // Neither case can produce a fence.
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDamageFenceFixture(t, false)
+			tc.damage(t, f.damageFleetFixture)
+			cmd := f.fenceCommand(t)
+			out, err := f.fleet.fenceCheckpointDamageReceipt(t.Context(), cmd, f.sameBoot, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			orphan := filepath.Join(f.store(), ".checkpoint-owner-"+strings.Repeat("e", 32))
+			if err := os.WriteFile(orphan, []byte("orphan"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			before := strictDamageTree(t, f.root)
+			history := []checkpoint.DamageDiagnosis{cmd.Observation.Diagnosis}
+			sha := out.Result.SHA256()
+			evidence, err := f.fleet.inspectDamageEvidence(t.Context(), cmd, sha, history, policy, f.sameBoot)
+			switch tc.class {
+			case checkpoint.DamageD1, checkpoint.DamageD2:
+				if err != nil || evidence.FenceSHA256 != sha || evidence.DiagnosisSHA256 != out.Result.Diagnosis.SHA256() || evidence.ManifestSHA256 != f.resume.ManifestSHA256 {
+					t.Fatal("expected evidence of the original publication", err)
+				}
+			default:
+				if err == nil || evidence != (checkpoint.DamageEvidence{}) {
+					t.Fatal("unexpected evidence for held checkpoint")
+				}
+			}
+			if !slices.Equal(before, strictDamageTree(t, f.root)) || f.fleet.checkpointActivities[f.owner] != nil {
+				t.Fatal("inspection changed the workspace or held the activity")
+			}
+		})
+	}
+	t.Run("binding", func(t *testing.T) {
+		f := newDamageFenceFixture(t, false)
+		changeIntegrityByte(t, filepath.Join(f.dir(), checkpoint.MemoryFileName))
+		cmd := f.fenceCommand(t)
+		accepted := cmd.Observation.Diagnosis
+		refuse := func(command CheckpointDamageFenceCommand, sha string, sample checkpoint.DamageDiagnosis, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) {
+			t.Helper()
+			got, err := f.fleet.inspectDamageEvidence(t.Context(), command, sha, []checkpoint.DamageDiagnosis{sample}, policy, observe)
+			if err == nil || got != (checkpoint.DamageEvidence{}) || f.fleet.checkpointActivities[f.owner] != nil {
+				t.Fatal("unbound evidence or leaked activity")
+			}
+		}
+		wrong := strings.Repeat("f", 64)
+		refuse(cmd, wrong, accepted, f.sameBoot)
+		out, err := f.fleet.fenceCheckpointDamageReceipt(t.Context(), cmd, f.sameBoot, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sha := out.Result.SHA256()
+		refuse(cmd, wrong, accepted, f.sameBoot)
+		other := cmd
+		other.OperationID = strings.Repeat("f3", 16)
+		refuse(other, sha, accepted, f.sameBoot)
+		stale := accepted
+		stale.ObservedAt = stale.ObservedAt.Add(-time.Nanosecond)
+		refuse(cmd, sha, stale, f.sameBoot)
+		refuse(cmd, sha, accepted, func(context.Context, Profile) (checkpoint.Compatibility, error) {
+			current := f.resume.Manifest.Compatibility
+			current.HostBootID = "fedcba98-7654-3210-fedc-ba9876543210"
+			return current, nil
+		})
+		// Change only the durable receipt after initial admission. A valid
+		// replacement under the same command still has a different hash.
+		path := filepath.Join(f.journal(), f.resume.Identity.OperationID+checkpointDamageFenceSuffix)
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := false
+		refuse(cmd, sha, accepted, func(ctx context.Context, p Profile) (checkpoint.Compatibility, error) {
+			replacement := out.Result
+			replacement.CompletedAt = replacement.CompletedAt.Add(time.Nanosecond)
+			raw, err := json.Marshal(replacement)
+			if err != nil || !replacement.ValidFor(cmd) || os.WriteFile(path, append(raw, '\n'), 0600) != nil {
+				t.Fatal("replacement fixture")
+			}
+			changed = true
+			return f.sameBoot(ctx, p)
+		})
+		if !changed {
+			t.Fatal("did not reach fence recheck")
+		}
+		if err := os.WriteFile(path, original, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.dir()+".ownership.json", []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before := strictDamageTree(t, f.root)
+		refuse(cmd, sha, accepted, f.sameBoot)
+		if !slices.Equal(before, strictDamageTree(t, f.root)) {
+			t.Fatal("damaged journal hold modified the workspace")
+		}
+	})
+}

@@ -1778,3 +1778,26 @@ return a confirmed stop from that attempt or adopt it in another process.
 These metadata checks depend on filesystem timestamp resolution. They
 cannot prove content equality or replace the independent inspection
 required for disposal. Existing on-disk records retain their format.
+
+## 10. S4 read-only inspection
+
+The private Linux helper checks the durable fence and source exit before
+and after inspection. It compares current compatibility and the source
+disk pair with the fenced observations. Under the store lock, the reader
+checks the original publication directory, all five names and identities,
+provenance and ownership. It refuses export holds and collection records.
+It returns the entire observation or an error, without sweeping the store.
+
+D1 and D2 can yield evidence. D5 also needs a consecutive run of identical
+accepted observations covering the policy intervals. A repeated read error
+on a different inode cannot extend that run. An unreadable object supplies
+no content digest. The helper rerun contributes no sample. A damaged
+ownership journal anywhere in the supplied history keeps the separate
+operator-only hold. All D3 cases remain held pending a durable protocol
+for missing objects. D4, D6 and D7 cannot yield evidence here.
+
+The caller still supplies the history. The control plane must bind its
+complete accepted history to the request before use. Busy operations and
+restart or resume receipts also need independent checks under §5.1.
+No product caller invokes this helper. It creates no disposal authority,
+collection intent or receipt and releases no holds.

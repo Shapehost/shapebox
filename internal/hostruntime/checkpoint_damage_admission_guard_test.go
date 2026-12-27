@@ -12,6 +12,8 @@ import (
 //
 // The S3 candidate read holds the same owner lock and checks the exact
 // durable fence before reading both disks. It never writes a claim.
+// Evidence inspection and candidate verification share one locked reader.
+// Inspection requires the exact durable fence and absence of any claim.
 // The separate claim writer reads the same pinned journal under the
 // owner lock and can only append a hold for the completed fence.
 // CKP-10 S2 review: the damage fence and its lookup are listed. The fence
@@ -26,8 +28,11 @@ import (
 func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
-		"checkpointDamageProbeManager":     {{"inspectPreparedDamage", "PersistentFleet"}, {"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}},
-		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"verifyDamageCandidate", "PersistentFleet"}},
+		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
+		"inspectDamageEvidence":            {},
+		"checkpointDamageProbeManager":     {{"inspectPreparedDamage", "PersistentFleet"}, {"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
+		"readDamageFenceLocked":            {{"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
+		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"readDamageFenceLocked", "PersistentManager"}},
 		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"inspectPreparedDamage", "PersistentFleet"}, {"checkHeldDamageAt", "PersistentFleet"}, {"fleetCheckpointUsage", "PersistentFleet"}, {"claimDamageSuccessor", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
 		"checkpointDamageTolerance":        {{"readCheckpointDamageProjectionIn", ""}},
 		"damageTolerated":                  {{"readCheckpointAccountingProjectionIn", ""}},
