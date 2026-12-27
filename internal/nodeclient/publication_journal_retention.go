@@ -254,24 +254,49 @@ func (c *Client) refusePublicationCancellation(ctx context.Context, cancellation
 	return nil
 }
 
-// flushNextPublication flushes the first unfinished record, verified results
-// first. It reports whether one existed.
+// flushNextPublication reports whether unfinished journal work exists.
+// A verified result still takes priority over any byte retry.
 func (c *Client) flushNextPublication(ctx context.Context, records map[string]publicationState, node string, settings publicationBackendSettings, runtime PublicationRuntime, socket string) (bool, error) {
 	ids := make([]string, 0, len(records))
 	for id := range records {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	for _, resultFirst := range []bool{true, false} {
-		for _, id := range ids {
-			s := records[id]
-			if s.Command.NodeID != node {
-				return true, errors.New("publication node identity changed")
-			}
-			if s.Released == nil && s.CancelReleased == nil && (s.Result != nil) == resultFirst {
-				return true, c.flushPublication(ctx, s, settings, runtime, socket)
-			}
+	// Saved results always win, regardless of the previous probe position.
+	pending := make([]string, 0, len(ids))
+	for _, id := range ids {
+		s := records[id]
+		if s.Command.NodeID != node {
+			return true, errors.New("publication node identity changed")
 		}
+		if s.Released != nil || s.CancelReleased != nil {
+			continue
+		}
+		if s.Result != nil {
+			return true, c.flushPublication(ctx, s, settings, runtime, socket)
+		}
+		pending = append(pending, id)
 	}
-	return false, nil
+	// Bound remote receipt and cancellation checks even for a full journal.
+	// Resume after the last deferred probe on budget exhaustion. Never skip
+	// a failed lookup, identity mismatch, or actual byte attempt.
+	const probeLimit = 3
+	start := sort.Search(len(pending), func(i int) bool { return pending[i] > c.publicationProbeAfter })
+	var deferred error
+	for i := 0; i < min(len(pending), probeLimit); i++ {
+		id := pending[(start+i)%len(pending)]
+		err := c.flushPublication(ctx, records[id], settings, runtime, socket)
+		if err != errPublicationPublishDeferred {
+			if deferred == nil {
+				return true, err
+			}
+			return true, errors.Join(err, deferred)
+		}
+		deferred = err
+		c.publicationProbeAfter = id
+	}
+	if deferred == nil {
+		c.publicationProbeAfter = ""
+	}
+	return deferred != nil, deferred
 }

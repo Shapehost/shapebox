@@ -1,7 +1,6 @@
 package hostruntime
 
 import (
-	"github.com/shapehost/shapebox/internal/executiongrant"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 // Both comparators share one real workspace and the same simulated stop.

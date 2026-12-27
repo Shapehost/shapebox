@@ -296,6 +296,104 @@ func TestPublicationByteRetryBacksOffPerPublication(t *testing.T) {
 	}
 }
 
+// A deferred head must still check its receipt, but must not consume
+// the only byte attempt. No additional export is admitted by this pass.
+func TestPublicationDeferredHeadAllowsJournalProgress(t *testing.T) {
+	for _, scenario := range []string{"success", "storage_full", "lookup_failure", "budget"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newPublishBackoffFixture(t)
+			ctx := context.Background()
+			save := func(cmd hostruntime.ExportCommand) {
+				t.Helper()
+				if err := f.c.savePublication(publicationState{Version: 1, Command: cmd, CommandSHA256: cmd.SHA256(), Intent: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save(f.command)
+			// Two sleeping exports precede the eligible one. A fourth,
+			// also eligible, must not start on the same pass.
+			var sleepers []hostruntime.ExportCommand
+			digits := []string{"1", "2", "f"}
+			if scenario == "budget" {
+				digits = []string{"0", "1", "2", "f"}
+			}
+			for _, digit := range digits {
+				cmd := f.command
+				cmd.PublicationID = strings.Repeat(digit, 32)
+				cmd.OperationID = "7" + cmd.PublicationID[1:]
+				cmd.SnapshotID = "8" + cmd.PublicationID[1:]
+				cmd.Source.SnapshotID = cmd.SnapshotID
+				save(cmd)
+				if digit != "f" {
+					sleepers = append(sleepers, cmd)
+					f.c.publicationPublishFailed(cmd.PublicationID)
+				}
+			}
+			rt := f.c.publicationRuntime
+			lookup := rt.Lookup
+			var probes int
+			rt.Lookup = func(ctx context.Context, socket string, cmd hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
+				if cmd.PublicationID == f.command.PublicationID {
+					return lookup(ctx, socket, cmd)
+				}
+				probes++
+				if probes > len(sleepers) || cmd.PublicationID != sleepers[probes-1].PublicationID {
+					t.Error("extra publication probed")
+				}
+				if scenario == "lookup_failure" {
+					return hostruntime.ExportStatus{}, false, errors.New("unavailable")
+				}
+				return hostruntime.ExportStatus{}, false, nil
+			}
+			if err := f.c.SetPublicationRuntime(rt); err != nil {
+				t.Fatal(err)
+			}
+			f.backend.refuseManifest.Store(scenario == "storage_full")
+			f.backend.putError = snapshotstore.ErrStorageFull
+			err, calls, reads := f.pass(ctx)
+			if scenario == "lookup_failure" {
+				if err == nil || errors.Is(err, errPublicationPublishDeferred) || probes != 1 || calls != 0 || reads != 0 {
+					t.Fatal("lookup failure did not stop the pass", err, probes, calls, reads)
+				}
+				return
+			}
+			if scenario == "budget" {
+				if !errors.Is(err, errPublicationPublishDeferred) || probes != 3 || calls != 0 || reads != 0 {
+					t.Fatal("unbounded receipt pass", err, probes, calls, reads)
+				}
+				err, calls, reads = f.pass(ctx)
+				if err != nil || probes != 3 || calls == 0 || reads == 0 || f.complete.Load() != 1 {
+					t.Fatal("did not resume beyond sleeping probes", err, probes, calls, reads)
+				}
+				return
+			}
+			full := scenario == "storage_full"
+			if !errors.Is(err, errPublicationPublishDeferred) || errors.Is(err, snapshotstore.ErrStorageFull) != full || probes != 2 || calls == 0 || reads == 0 {
+				t.Fatal("wrong deferred pass accounting", err, probes, calls, reads)
+			}
+			records, err := f.c.readPublications(ctx)
+			if err != nil || len(records) != 4 {
+				t.Fatal("journal changed", err)
+			}
+			for _, cmd := range sleepers {
+				s := records[cmd.PublicationID]
+				retry := f.c.publicationPublishFailures[cmd.PublicationID]
+				if !s.Intent || s.CommandSHA256 != cmd.SHA256() || s.Result != nil || retry == nil || retry.failures != 1 {
+					t.Fatal("deferred identity or retry count changed")
+				}
+			}
+			s := records[f.command.PublicationID]
+			if full {
+				if f.failures() != 1 || s.Result != nil || f.complete.Load() != 0 {
+					t.Fatal("failed byte attempt was not retained")
+				}
+			} else if f.failures() != 0 || s.Released == nil || f.complete.Load() != 1 {
+				t.Fatal("independent publication did not complete exactly once")
+			}
+		})
+	}
+}
+
 // A cancellation is never delayed by the byte backoff: it is handled on the
 // very next pass, inside the window, and the failure record is dropped.
 func TestPublicationByteBackoffNeverDelaysCancellation(t *testing.T) {

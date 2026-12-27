@@ -124,7 +124,9 @@ type Client struct {
 	// publication (SNP-57); publicationPublishClock is a test seam (nil in
 	// production). Both are guarded by publicationMu and never authority.
 	publicationPublishFailures map[string]*publicationPublishFailureRecord
-	publicationPublishClock    func() time.Time
+	// In-memory scan position under publicationMu. Never evidence of completion.
+	publicationProbeAfter   string
+	publicationPublishClock func() time.Time
 	// publicationJournalObserved is the journal size and the number of
 	// records whose retirement the control plane refused within the retry
 	// interval, as of the last publication poll (nil before it). It is read
