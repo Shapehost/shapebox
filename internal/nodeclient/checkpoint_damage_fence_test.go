@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -270,6 +271,26 @@ func TestDamageStopJournal(t *testing.T) {
 	}
 	if got, ok, err := client.readDamageStop(r, stop); err != nil || !ok || got.Completion == nil || !got.Completion.ComputeReleased {
 		t.Fatal("reopen", err)
+	}
+	func() {
+		saved := journalSyncHook
+		defer func() { journalSyncHook = saved }()
+		fault := errors.New("stop directory sync")
+		journalSyncHook = func(f *os.File) error {
+			info, err := f.Stat()
+			if err == nil && info.IsDir() {
+				return fault
+			}
+			return err
+		}
+		if got, ok, err := client.readDamageStop(r, stop); !errors.Is(err, fault) || ok || got != (stopState{}) {
+			t.Fatal("unconfirmed stop", err)
+		}
+	}()
+	foreign := id.AssignmentID
+	client.nodeIdentity.Store(&foreign)
+	if got, ok, err := client.readDamageStop(r, stop); err == nil || ok || got != (stopState{}) {
+		t.Fatal("foreign owner", err)
 	}
 	d.ReservationsHeld = false
 	if validDamageStopState(s, r, stop) {

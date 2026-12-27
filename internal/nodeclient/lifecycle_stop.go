@@ -106,7 +106,8 @@ func readStopRecordAt(dir *os.File, command machines.Command) (stopState, bool, 
 
 // Only inspect an existing record. No pruning, slot allocation or helper calls.
 func (c *Client) readDamageStop(r hostruntime.CheckpointDamageRecoveryResult, stop string) (stopState, bool, error) {
-	if !r.ValidFor(r.Command) || !qualificationHex32.MatchString(stop) || stop == r.Status.OperationID {
+	local := c.nodeIdentity.Load()
+	if local == nil || !r.ValidFor(r.Command) || *local != r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID || !qualificationHex32.MatchString(stop) || stop == r.Status.OperationID {
 		return stopState{}, false, errors.New("invalid recovery stop identity")
 	}
 	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "runtime-stops"))
@@ -132,7 +133,10 @@ func readBoundStopAt(dir *os.File, op string, valid func(stopState) bool) (stopS
 	if decodeCommandFile(raw, &s) != nil || !valid(s) {
 		return stopState{}, false, errors.New("invalid stop journal binding")
 	}
-	return s, true, syncJournal(dir)
+	if e := syncJournal(dir); e != nil {
+		return stopState{}, false, e
+	}
+	return s, true, nil
 }
 
 // stopRuntimeLocked and stopRuntimeLockedFor require lifecycleMu (not mu).
