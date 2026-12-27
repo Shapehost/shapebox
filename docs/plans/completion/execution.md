@@ -14235,3 +14235,23 @@ reported the original DATA descriptor held through final host observations
 in all three service comparisons. The HTTPS approval case completed
 241 issuer and 122 service challenges, including the demotion refusal
 and restoration. These results precede the service UID TLS relay.
+
+At `aad4466ad` the [HTTPS approval job](https://github.com/Shapehost/shapebox/actions/runs/52039056192/job/160903258152)
+also passed the locked comparison and the demotion and restoration checks.
+Grant expiry during history refresh requires separate machines evidence.
+
+## Upgrade grant and Android observer checks
+
+At `55fd82018` copies of a launch grant share one claim and the original
+scope, owner check and revocation signal. The isolated Linux job requires
+five cases including 16 simultaneous claims and refusal after owner loss.
+This does not prevent independent grants for the same services. An
+independent owner and installed interruption evidence remain outstanding.
+
+At `d17d4d71d` the [observer inventory](../../../scripts/lab/android_observer_inventory.py)
+pins the committed bytes of eight modules, including the network import
+of the boot helper. The Linux release job compares a separate staged
+copy to that inventory. The [runbook](../../runbooks/android-managed-acceptance.md#verify-the-observer-stage)
+requires independent retention of the inventory and verifier digests,
+SSH host verification and a read-only check before each invocation.
+Hosted results remain pending. No candidate disk or qualification changed.
