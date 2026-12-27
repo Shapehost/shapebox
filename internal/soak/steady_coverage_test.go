@@ -344,6 +344,8 @@ func TestRecordedCrossTargetPhaseOrder(t *testing.T) {
 				drain, node(drain), final, node(final),
 			}
 			switch scenario {
+			case "incomplete final":
+				return out[:11]
 			case "incomplete steady":
 				return append(out[:7:7], out[8:]...)
 			case "aligned", "overlapping":
@@ -413,7 +415,7 @@ func TestRecordedCrossTargetPhaseOrder(t *testing.T) {
 		}
 	})
 	peer := record(t, b, "simultaneous")
-	for _, name := range []string{"simultaneous", "incomplete steady", "duplicate in batch", "later batch starts early", "failed request finishes late", "partial final sampler", "reversed within phase", "baseline after steady", "steady after drain", "drain after final", "drain predates steady", "final predates failed drain"} {
+	for _, name := range []string{"simultaneous", "incomplete final", "incomplete steady", "duplicate in batch", "later batch starts early", "failed request finishes late", "partial final sampler", "reversed within phase", "baseline after steady", "steady after drain", "drain after final", "drain predates steady", "final predates failed drain"} {
 		t.Run(name, func(t *testing.T) {
 			dir := record(t, a, name)
 			one, err := BuildReport(dir)

@@ -98,6 +98,11 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 			c.coverage.Samples++
 		}
 	}
+	// The explicit post-join scrape uses the uncancelled cleanup context.
+	// A partial sampler batch cannot replace its full set of final records.
+	if phase == ranks[PhaseFinal] && count != len(rows) {
+		return nil, "incomplete final scrape batch"
+	}
 	for _, c := range byName {
 		c.coverage.gap(c.observed, end)
 	}
