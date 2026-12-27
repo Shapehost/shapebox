@@ -118,7 +118,7 @@ class InnerCollationTest(unittest.TestCase):
 
     def managed(self, identity='t', after='t', target=None, role='managed',
                 prefix='postgres://drill:private-test-only@127.0.0.1:5433', installed=b'{}\n',
-                scratch=None, warning='', scratch_rc=0):
+                scratch=None, warning='', scratch_rc=0, restore_rc=0):
         self.inventory({'encoding': 'UTF8', 'collation': 'C', 'ctype': 'C'})
         destination = prefix + '/shapebox_restored?search_path=agents_cloud&sslmode=disable'
         (self.d / 'target/database-url').write_text(target or destination)
@@ -155,13 +155,14 @@ case "$1" in
     printf '%s\n' "$SCRATCH"
     exit "$SCRATCH_RC" ;;
   verify-key-bundle) echo "{}" ;;
-  restore) echo "{}"; printf '%s' "$WARNING" >&2 ;;
+  restore) echo "{}"; printf '%s' "$WARNING" >&2; exit "$RESTORE_RC" ;;
   *) exit 34 ;;
 esac
 """)
         self.fake(self.bin / 'control-plane', 'touch "$LOG.started"\nexit 9\n')
         r = self.run_inner(SHAPEBOX_DR_ROLE=role, LOG=str(self.log), BEFORE=identity, AFTER=after,
                            PIN='a' * 64, SCRATCH=json.dumps(check, indent=2), WARNING=warning, SCRATCH_RC=str(scratch_rc),
+                           RESTORE_RC=str(restore_rc),
                            SHAPEBOX_TEST_RESTORE_DATABASE_URL=prefix + '/postgres?sslmode=disable')
         self.assertNotIn('private-test-only', r.stdout + r.stderr)
         return r
@@ -196,6 +197,14 @@ esac
                 self.assertFalse(Path(str(self.log) + '.started').exists())
                 self.assertFalse(list((self.d / 'target').glob('scratch-url.*')))
                 self.assertEqual(set(Path(str(self.log) + '.commands').read_text().splitlines()), {'verify-restore'})
+
+    @unittest.skipUnless(BASH, 'bash required')
+    def test_restore_failure_with_receipt_requires_reconciliation(self):
+        r = self.managed(restore_rc=1, warning='private-test-only')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('restore failed, keep target offline', r.stderr)
+        self.assertEqual(Path(str(self.log) + '.commands').read_text().splitlines().count('restore'), 1)
+        self.assertFalse(Path(str(self.log) + '.started').exists())
 
     @unittest.skipUnless(BASH, 'bash required')
     def test_postcommit_warning_blocks_startup_even_with_matching_receipt(self):

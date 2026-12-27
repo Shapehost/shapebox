@@ -108,7 +108,10 @@ $bin/control-plane-recovery verify-key-bundle --backup-manifest-sha256 "$pin" --
   --wrapping-key $d/key-custody/wrapping.key > $d/key-bundle.json
 t1=$(ts)
 $bin/control-plane-recovery restore --backup-manifest-sha256 "$pin" --backup $d/backups/backup-1 --target-config $d/target/server.json --postgres-bin $pg \
-  --mode fenced --source-execution-key retained --publication-backend $d/key-custody/publication-backend.json > $d/restore.json 2> "$d/restore.err"
+  --mode fenced --source-execution-key retained --publication-backend $d/key-custody/publication-backend.json > $d/restore.json 2> "$d/restore.err" || {
+  echo "restore failed, keep target offline and reconcile" >&2
+  exit 1
+}
 # Cleanup sync failure is a post-commit warning, even with exit status
 # zero and byte-identical receipts. Never retry or start on uncertainty.
 if [[ -s $d/restore.err ]]; then
