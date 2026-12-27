@@ -11,15 +11,33 @@ import (
 )
 
 // checkpointDamageCandidate checks evidence inside a caller-owned transaction.
-// The caller locks the project quota, node and capacity before the machine.
+// Lock in cold admission order, then read the current fence and capture.
 // This neither grants admission on a cordoned node nor reserves compute.
 // A future admission must check policy and capacity in the same transaction.
-func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, m Machine, fenceHash, source string, acknowledged bool) (hostruntime.CheckpointDamageCandidate, error) {
+func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine, fenceHash, source string, acknowledged bool) (hostruntime.CheckpointDamageCandidate, error) {
 	var zero hostruntime.CheckpointDamageCandidate
 	if !acknowledged || fenceHash == "" || source == "" {
 		return zero, ErrInvalid
 	}
-	if m.DesiredState != "suspended" || m.ObservedState != "checkpoint_damaged" || m.Generation >= 1024 {
+	var node string
+	var locked int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&locked); err != nil {
+		return zero, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); err != nil {
+		return zero, err
+	}
+	if err := lockAdmissionNode(ctx, tx, node); err != nil {
+		return zero, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&locked); err != nil {
+		return zero, err
+	}
+	m, err := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2 FOR UPDATE`, machine, project))
+	if err != nil {
+		return zero, err
+	}
+	if m.NodeID != node || m.DesiredState != "suspended" || m.ObservedState != "checkpoint_damaged" || m.Generation >= 1024 {
 		return zero, ErrConflict
 	}
 	f, err := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE machine_id=$1 AND resume_operation_id=$2 FOR UPDATE`, m.ID, m.CurrentOperationID))
