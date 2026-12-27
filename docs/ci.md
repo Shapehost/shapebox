@@ -342,6 +342,16 @@ so a successful package exit alone cannot establish that it ran.
 The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
 which is integration-tagged and needs no database.
 
+The same job builds the control plane and sets
+`SHAPEBOX_TEST_CREATE_CONTROL_PLANE` for the
+[creation crash fixture](../internal/httpapi/machine_create_crash_linux_integration_test.go).
+It requires named passes for `TestOIDCRestartDatabaseGuard` and
+`TestMachineCreateControlPlaneCrash` and the acknowledgement replay
+message. The ordinary HTTP package job has a service hostname and skips
+the process fixture. The extra loopback invocation uses four control-plane
+processes and one PostgreSQL schema. A synthetic node certificate exercises
+the mTLS routes without launching a node agent or a VM.
+
 The Linux unit job requires the two ownership handoff cases of
 `TestInitializationCanceledWithRealOwnership`. They transfer temporary
 volume ownership, cancel initialization and check cleanup and retry.

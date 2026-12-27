@@ -14981,3 +14981,21 @@ distinguishes the backup manifest from the startup receipt and historical
 release floor. Installed artifact verification cost still needs measurement.
 The [documentation job](https://github.com/Shapehost/shapebox/actions/runs/52067408847/job/160994142463)
 passed at `f7feab4ed` after the citation correction.
+
+## Machine acknowledgement and dashboard state on 27 December
+
+S42 extended the [creation crash test](../../reports/m2-create-crash-2026-12-16.md#post-acknowledgement-extension-on-27-december)
+through a third kill and mTLS acknowledgement replay. At `994a5c130`
+and `c373a6b16` the CLI checks direct reads and watch snapshots with
+the same decoder. At `917ae88c4` the dashboard rejects ambiguous
+operation fields and requires a current running observation for Android
+actions. A stopped guest can have a current observation. Verify that
+the applications panel closes and that explicit stop and reservation
+information remain available. Hosted tests are pending. L04 and L18
+still require installed cleanup and two-host scheduling.
+
+The CI results for [49d6beb16](https://github.com/Shapehost/shapebox/actions/runs/52058415828),
+[56d174615](https://github.com/Shapehost/shapebox/actions/runs/52058416421)
+and [023e6d94b](https://github.com/Shapehost/shapebox/actions/runs/52060980813)
+each showed 22 successful checks including formatting, vet and docscheck.
+CI infrastructure acceptance was skipped on each revision.
