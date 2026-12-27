@@ -15789,5 +15789,5 @@ capacity, capability loss and unconfirmed commits. No helper or tenant
 route is enabled.
 
 A read-only capacity check found no hourly EM-I220E-NVME availability
-in either approved Paris, Amsterdam or Warsaw zone. No rental started.
+across the six approved zones in Paris, Amsterdam and Warsaw. No rental started.
 Both labs remain off.
