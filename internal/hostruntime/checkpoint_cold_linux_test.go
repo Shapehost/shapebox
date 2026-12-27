@@ -265,3 +265,49 @@ func TestCheckpointColdVerifyAllocation(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointColdSourceChangedDuringIntent(t *testing.T) {
+	p, m, source := checkpointCleanupFileFixture(t)
+	p.UID, p.GID = 61011, 61012
+	c, _ := coldRecoveryFixture()
+	c.Abort.Command.Resume.Manifest = m
+	records := filepath.Join(p.Workspace, "checkpoint-cold-recovery")
+	if err := os.Mkdir(records, 0700); err != nil {
+		t.Fatal(err)
+	}
+	saved := durableHook
+	defer func() { durableHook = saved }()
+	changed := false
+	durableHook = func(op durableOp) error {
+		if !op.Done || op.Err != nil || op.Kind != "fsync" || op.Label != "exclusive:data.ext4.create.json" {
+			return nil
+		}
+		path := filepath.Join(source, checkpoint.DataFileName)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err = os.Rename(path, path+".original"); err != nil {
+			return err
+		}
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	}
+	_, err := prepareCheckpointColdDisks(t.Context(), p, c, filepath.Dir(source))
+	if !changed || !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("missed source change during intent", changed, err)
+	}
+	target := filepath.Join(p.Workspace, filepath.Join(coldDiskComponents(c.Identity.OperationID)...))
+	for _, path := range []string{filepath.Join(target, checkpoint.DataFileName), filepath.Join(records, "data.ext4.created.json")} {
+		if _, err = os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatal("allocated DATA after replacement", err)
+		}
+	}
+	plan, err := validateColdAllocation(p, c)
+	if err != nil || len(plan.Files) != 1 || plan.Files[0].Name != checkpoint.RootFileName {
+		t.Fatal("lost partial root allocation", err)
+	}
+}

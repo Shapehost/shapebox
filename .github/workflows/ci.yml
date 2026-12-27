@@ -734,8 +734,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^TestCheckpointCold(ClonesOnlyAuthenticatedDisks|CloneIdentity|VerifyAllocation)$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestCheckpointColdClonesOnlyAuthenticatedDisks TestCheckpointColdCloneIdentity{,/root_target,/data_target,/earlier_target,/later_source,/earlier_source,/source_directory,/target_directory} TestCheckpointColdVerifyAllocation{,/group,/directory,/seal}; do
+          go test -count=1 -timeout 2m -v -run '^TestCheckpointCold(ClonesOnlyAuthenticatedDisks|CloneIdentity|VerifyAllocation|SourceChangedDuringIntent)$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestCheckpointColdSourceChangedDuringIntent TestCheckpointColdClonesOnlyAuthenticatedDisks TestCheckpointColdCloneIdentity{,/root_target,/data_target,/earlier_target,/later_source,/earlier_source,/source_directory,/target_directory} TestCheckpointColdVerifyAllocation{,/group,/directory,/seal}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Verify fleet exclusion before delegated cgroup preparation
