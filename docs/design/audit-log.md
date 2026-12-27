@@ -122,7 +122,7 @@ stop application bugs, not the role that owns the table.
 | Snapshot read (get and list) | `internal/machines/snapshot.go:62`, `:81` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
 | Publication create (upload off-host) | `internal/machines/publication_admission.go:17`, `:177`, `:181` | `operations`, `snapshot_publications` | **none** | no actor |
-| Publication restore | `internal/machines/publication_restore.go:26`, `:312` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
+| Publication restore | `internal/machines/publication_restore.go:26`, `:281-282` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
 | Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:16`, `publication_retention.go:222`, `:318` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
 | Checkpoint suspend and resume | `internal/machines/checkpoint.go:251-254`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 
