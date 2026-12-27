@@ -14799,3 +14799,28 @@ launcher. A development control must reach the empty credential input.
 The same input in release mode must stop at the launcher check when
 both receipts agree. The revision and qualification refusals remain
 separate. Hosted confirmation and use of the reviewed APK are pending.
+
+## Linux staging and checkpoint evidence on 27 December
+
+At `8a7f71bb3` the [boot harness](../../../scripts/lab/boot_smoke.py)
+keeps the manifest kernel digest and the generated configuration digest
+through disk preparation. A changed file cannot become its own reference
+at first measurement. At `2df079a42` disk readback requires the exact
+marker and newline on stdout and only the debugfs banner on stderr. A
+thread list must be present for the seccomp check. M0-02 still requires
+a dedicated repeat.
+
+At `9230b9a14` the [XFS reader](../../../scripts/lab/checkpoint_xfs_writes.py)
+rejects conflicting copy records, impossible statfs counters and partial
+pass lines. The historical log still lacks individual write timings.
+M0-05 requires installed workload and independent hardware measurements.
+
+At `35df28605` disk and network replay reject a replacement VMM that
+predates its source on the same host boot. At `51ab5e9b3` and `452c216c4`
+the [live observer](../../../scripts/lab/managed_checkpoint_fixture.py)
+requires root-owned single-link backing files before and after collection.
+Both readers check for separate memory and state identities. Historical
+metadata cannot establish ownership or link count. Regenerate the staged
+source inventory at the selected revision. M0-09 still needs witnessed
+network and independent host evidence. Static review covered the changes.
+Hosted regression tests are pending.
