@@ -241,6 +241,10 @@ func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, ope
 	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
 		return empty, e
 	}
+	// Rotation overlap may expire while waiting for machine or operation locks.
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return empty, e
+	}
 	g, e := s.signer.SignDelete(hash, node, c.NodeGeneration, operation, d.OperationID, time.Now())
 	if e != nil {
 		return empty, e
