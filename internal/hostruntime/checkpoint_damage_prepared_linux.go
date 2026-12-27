@@ -52,6 +52,9 @@ func readDamageRecord(j *os.File, name string) ([]byte, damageRecordPin, error) 
 	if err != nil {
 		return nil, zero, err
 	}
+	if err = syncJournalDir(j); err != nil {
+		return nil, zero, err
+	}
 	after, err := lstatJournalAt(j, name)
 	if err != nil || after.Nlink != 1 || before.Dev != after.Dev || before.Ino != after.Ino || before.Ctim != after.Ctim || before.Mtim != after.Mtim || !journalRecordStat(after) {
 		return nil, zero, ErrRecoveryRequired
