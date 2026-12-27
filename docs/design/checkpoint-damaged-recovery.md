@@ -983,6 +983,13 @@ saved command and request under lock and returns the same identity
 after commit. Compute and the extra disk are already charged.
 
 Discovery and preparation grant no execution authority. No production
-client advertises this capability. A future grant must revalidate the
-exact operation and digest before signing. Host verification, launch,
-result handling and recovery across interruption remain open.
+client advertises this capability. The internal signer repeats the locked
+lookup and matches the supplied digest to the complete recovery command.
+After acquiring the operation lock it checks the certificate, generation
+and current inventory again. A failed commit returns no grant even if
+the database actually committed.
+
+The 30 second execution grant cannot cover an unbounded preparation
+phase. The helper must preserve the owner lock and verified descriptors
+through the handoff to launch. Durable issuance and result records,
+installed verification, launch and crash recovery remain open.

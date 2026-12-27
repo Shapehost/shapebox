@@ -15776,3 +15776,18 @@ rows. It expects pages of 32, one and zero.
 on one node, removes the first writer's permission and checks that
 the second request remains available only to its node. Independent
 static review passed. Both runtime results are pending.
+
+### 27 December 2026 · Internal recovery signer
+
+CKP-10 at `667fc28f8` and `cdb9c549c` binds a short grant to the
+locked recovery command. Review identified a possible expiry while
+waiting for the operation lock. The correction at `6db1cc44a` and
+`258c346ca` checks the current inventory again before signing.
+Independent review confirmed the change. Hosted D1, D4 and D6 results
+remain pending, including writer demotion, stale heartbeat, changed
+capacity, capability loss and unconfirmed commits. No helper or tenant
+route is enabled.
+
+A read-only capacity check found no hourly EM-I220E-NVME availability
+in either approved Paris, Amsterdam or Warsaw zone. No rental started.
+Both labs remain off.
