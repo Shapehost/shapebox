@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
@@ -66,9 +67,35 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			if err = f.fleet.verifyDamageCandidate(ctx, c, f.sameBoot, nil); err != nil {
 				t.Fatal("verification", err)
 			}
+			key, err := executiongrant.GenerateKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			signer, err := executiongrant.NewSigner(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recovery := CheckpointDamageRecoveryCommand{Version: 1, MachineCommandSHA256: strings.Repeat("a", 64), Candidate: c}
+			trust := func() damageGrantTrust {
+				return damageGrantTrust{signer.PublicKey(), f.resume.Manifest.Source.NodeID, next.NodeGenerationSHA256}
+			}
+			issue := func(scope string, at time.Time) damageGrantRequest {
+				return func(call context.Context, id, hash string) (executiongrant.Grant, error) {
+					if _, ok := call.Deadline(); !ok || id != next.OperationID || hash != recovery.SHA256() {
+						t.Fatal("unbound grant request")
+					}
+					return signer.SignCheckpoint(scope, hash, trust().node, trust().generation, id, at, at.Add(executiongrant.CheckpointMaxLifetime))
+				}
+			}
+			grant := func(call context.Context, id, hash string) (executiongrant.Grant, error) {
+				return issue(executiongrant.CheckpointDamageRecoveryScope, time.Now().UTC())(call, id, hash)
+			}
 			dest := t.TempDir()
 			used := false
-			if err = f.fleet.verifyDamageCandidate(ctx, c, f.sameBoot, func(call context.Context, dir int, pins [2]coldDiskPin) error {
+			if err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin) error {
+				if _, ok := call.Deadline(); !ok {
+					t.Fatal("missing action deadline")
+				}
 				used = true
 				return cloneDamageFixture(call, dir, pins, dest, c)
 			}); err != nil || !used {
@@ -118,8 +145,50 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			if !errors.Is(f.fleet.verifyDamageCandidate(ctx, c, reboot, nil), ErrRecoveryRequired) {
 				t.Fatal("other host boot")
 			}
+			refuse := func(name string, call context.Context, request damageGrantRequest) {
+				t.Helper()
+				requested, consumed := false, false
+				err := f.fleet.withAuthorizedDamagePair(call, recovery, f.sameBoot, trust, func(wait context.Context, id, hash string) (executiongrant.Grant, error) {
+					requested = true
+					return request(wait, id, hash)
+				}, func(context.Context, int, [2]coldDiskPin) error { consumed = true; return nil })
+				if err == nil || !requested || consumed {
+					t.Fatal(name, requested, consumed, err)
+				}
+			}
+			refuse("wrong scope", ctx, issue(executiongrant.CheckpointColdRecoveryScope, time.Now().UTC()))
+			refuse("stale grant", ctx, issue(executiongrant.CheckpointDamageRecoveryScope, time.Now().UTC().Add(-time.Minute)))
+			cancelled, cancel := context.WithCancel(ctx)
+			defer cancel()
+			refuse("cancel during grant", cancelled, func(call context.Context, id, hash string) (executiongrant.Grant, error) {
+				g, e := grant(call, id, hash)
+				cancel()
+				return g, e
+			})
+			func() {
+				live := filepath.Dir(disk)
+				held := live + ".held"
+				moved := false
+				defer func() {
+					if moved {
+						if e := os.Rename(held, live); e != nil {
+							t.Fatal(e)
+						}
+					}
+				}()
+				refuse("source moved during grant", ctx, func(call context.Context, id, hash string) (executiongrant.Grant, error) {
+					if e := os.Rename(live, held); e != nil {
+						t.Fatal(e)
+					}
+					moved = true
+					return grant(call, id, hash)
+				})
+			}()
 			if kind == "legacy" {
-				changeIntegrityByte(t, f.dir()+".ownership.json")
+				refuse("journal changed during grant", ctx, func(call context.Context, id, hash string) (executiongrant.Grant, error) {
+					changeIntegrityByte(t, f.dir()+".ownership.json")
+					return grant(call, id, hash)
+				})
 			} else {
 				changeIntegrityByte(t, disk)
 			}
