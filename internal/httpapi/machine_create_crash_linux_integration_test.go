@@ -3,7 +3,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -19,6 +23,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // Stop the actual TLS service at the audit head after staging all five
@@ -29,6 +34,11 @@ func TestMachineCreateControlPlaneCrash(t *testing.T) {
 		t.Skip("supply a locally built Linux control plane")
 	}
 	db, ctx, cfg, client, write := restartProcessFixture(t, bin)
+	ca, caKey, err := nodepki.CreateCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.NodeCACertFile, cfg.NodeCAKeyFile = write("node-ca.pem", ca), write("node-ca.key", caKey)
 	raw, err := json.Marshal(cfg)
 	if err != nil || cfg.Validate() != nil {
 		t.Fatal("control-plane configuration")
@@ -62,6 +72,53 @@ func TestMachineCreateControlPlaneCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	terminalQualifiedNode(t, db, ctx, "node-a", strings.Repeat("a", 32), "aa", string(manifest))
+	// Install a fixture identity against the qualified row. Use a separate
+	// connection pool so browser requests never present a node certificate.
+	issuer, err := nodepki.LoadIssuer(ca, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, request, err := nodepki.GenerateAgentCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := nodepki.ParseCSR(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := issuer.Issue(csr, "node-a", "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := sha256.Sum256(leaf.Raw)
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(ca) {
+		t.Fatal("fixture CA")
+	}
+	caCert, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	if err != nil || len(caCert) != 1 || len(caCert[0]) != 2 {
+		t.Fatal("fixture node chain", err)
+	}
+	issuerHash := sha256.Sum256(caCert[0][1].Raw)
+	if _, err = db.ExecContext(ctx, `UPDATE nodes SET cert_fingerprint=$1,cert_serial=$2,cert_not_before=$3,cert_not_after=$4 WHERE id='node-a'`, fingerprint[:], leaf.SerialNumber.String(), leaf.NotBefore, leaf.NotAfter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,issuer_sha256)
+ VALUES($1,'node-a',$2,$3,$4,$5,'active',$6)`, fingerprint[:], leaf.SerialNumber.String(), cert, leaf.NotBefore, leaf.NotAfter, issuerHash[:]); err != nil {
+		t.Fatal(err)
+	}
+	tr := client.Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.Certificates = []tls.Certificate{pair}
+	node := &http.Client{Transport: tr, Timeout: client.Timeout, CheckRedirect: client.CheckRedirect}
+	defer node.CloseIdleConnections()
 	store := machines.NewStore(db)
 	if err = store.ConfigureCapacity(ctx, actor, "node-a", machines.Capacity{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}); err != nil {
 		t.Fatal(err)
@@ -217,7 +274,62 @@ func TestMachineCreateControlPlaneCrash(t *testing.T) {
  AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.vcpus=1 AND r.memory_mib=768 AND r.disk_mib=768)`, accepted.ID, accepted.OperationID, accepted.AssignmentID, actor, eventID, payload).Scan(&ok); err != nil || !ok {
 		t.Fatal("admission evidence", err)
 	}
-	if third.Process.Signal(syscall.SIGTERM) != nil || third.Wait() != nil {
+	post := func(path string, input any, status int, out any) {
+		t.Helper()
+		data, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.ExternalOrigin+"/v1/nodes/commands/"+path, bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := node.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status || json.NewDecoder(resp.Body).Decode(out) != nil {
+			t.Fatal(path, resp.StatusCode)
+		}
+	}
+	var next struct{ Command *machines.Command }
+	post("next", struct{}{}, 200, &next)
+	cmd := next.Command
+	if cmd == nil || !cmd.Valid() || cmd.MachineID != accepted.ID || cmd.OperationID != accepted.OperationID || cmd.AssignmentID != accepted.AssignmentID || cmd.NodeID != accepted.NodeID {
+		t.Fatal("wrong post-crash command")
+	}
+	ack := map[string]string{"operation_id": cmd.OperationID, "command_sha256": cmd.SHA256()}
+	var receipt machines.CommandReceipt
+	post("ack", ack, 200, &receipt)
+	if receipt.OperationID != cmd.OperationID || receipt.AssignmentID != cmd.AssignmentID || receipt.NodeID != cmd.NodeID || receipt.CommandSHA256 != cmd.SHA256() || receipt.ReceivedAt.IsZero() || receipt.Scope != "assignment_received" || receipt.Executed {
+		t.Fatal("wrong assignment receipt")
+	}
+	kill(third)
+	fourth := start()
+	var replay machines.CommandReceipt
+	post("ack", ack, 200, &replay)
+	if replay != receipt {
+		t.Fatal("receipt changed across restart")
+	}
+	ack["command_sha256"] = strings.Repeat("b", 64)
+	var conflict struct{ Error string }
+	post("ack", ack, 409, &conflict)
+	if conflict.Error != "conflict" {
+		t.Fatal("changed acknowledgement did not conflict")
+	}
+	// Reuse the populated response so a missing command key cannot pass as null.
+	post("next", struct{}{}, 200, &next)
+	if next.Command != nil || !reflect.DeepEqual(admit(true), accepted) {
+		t.Fatal("duplicate delivery or changed admission after acknowledgement")
+	}
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM machine_command_receipts c JOIN machine_reservations r USING(machine_id,node_id)
+ WHERE c.operation_id=$1 AND c.command_sha256=$2 AND c.received_at=$3 AND r.released_at IS NULL AND r.compute_released_at IS NULL)`, cmd.OperationID, cmd.SHA256(), receipt.ReceivedAt).Scan(&ok); err != nil || !ok {
+		t.Fatal("missing durable receipt or reservation", err)
+	}
+	t.Log("mTLS acknowledgement replayed after restart with one held assignment and no redelivery")
+	if fourth.Process.Signal(syscall.SIGTERM) != nil || fourth.Wait() != nil {
 		t.Fatal("replacement did not stop cleanly")
 	}
 }
