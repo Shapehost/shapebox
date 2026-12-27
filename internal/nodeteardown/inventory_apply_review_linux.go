@@ -2,16 +2,17 @@ package nodeteardown
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"os"
 	"runtime"
 	"slices"
+	"time"
 
-	"context"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"golang.org/x/sys/unix"
-	"os"
-	"time"
 )
 
 type ordinaryApplyReview struct {
@@ -82,6 +83,9 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 		env.heldData != nil || env.comparisonPin != nil || env.InventoryRequest != nil || env.InventoryRequestSHA256 != "" || in.Decision == nil {
 		return errInventoryPreview
 	}
+	// Retain the original deadline comparison in addition to the snapshot.
+	o, pair, m := ordinary, paired, mixed
+	currentWindow := func() inventoryApplyWindow { return selectedApplyWindow(o, pair, m) }
 	// Snapshot the independently selected evidence before Lock or any
 	// observation can replace the record, key, callback or signed bytes.
 	if ordinary != nil {
@@ -111,13 +115,7 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 	}
 	decision := *request.Decision
 	request.Decision = &decision
-	// Install plans contain pointers and slices, including the smoke profile.
-	raw, err := json.Marshal(request.InstallPlan)
-	if err != nil {
-		return errInventoryPreview
-	}
-	request.InstallPlan, err = serviceinstall.ParsePlan(raw)
-	if err != nil {
+	if !freezeComparisonPlan(&request, &env) {
 		return errInventoryPreview
 	}
 	a, lock, err := openApplyPreflight(ctx, env, request, true)
@@ -152,7 +150,7 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 	// The evidence selects no authority. Require agreement with the
 	// independent choice before asking either verifier for a response.
 	_, inventory := a.plan.inventoryEvidencePath()
-	if inventory != (paired != nil || mixed != nil) || window != selectedApplyWindow(ordinary, paired, mixed) {
+	if inventory != (paired != nil || mixed != nil) || window != currentWindow() {
 		return errInventoryPreview
 	}
 	if ordinary != nil {
@@ -162,7 +160,7 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 	} else {
 		err = checkRetainedPairedBeforeApply(ctx, env, request, paired.record, paired.signed, paired.review, paired.fetch)
 	}
-	if err != nil || !window.confirm(ctx, fresh, time.Now) {
+	if err != nil || !window.confirm(ctx, fresh, time.Now) || window != currentWindow() {
 		return errInventoryPreview
 	}
 	return nil
@@ -213,10 +211,40 @@ func freezeAssignmentInputs(r *ordinaryAssignmentReview) bool {
 	if err != nil {
 		return false
 	}
-	var copyOf ordinaryAssignmentReview
-	if json.Unmarshal(raw, &copyOf.generation) != nil {
+	var generation hostruntime.HostGeneration
+	if json.Unmarshal(raw, &generation) != nil {
 		return false
 	}
-	r.generation = copyOf.generation
+	r.generation = generation
+	return true
+}
+
+// A by-value plan still shares its smoke profile, actions and artifact
+// arrays. Detach the request and give each host callback its own copy.
+func freezeComparisonPlan(request *ApplyInput, env *Environment) bool {
+	facts := env.Facts
+	if facts == nil {
+		return false
+	}
+	raw, err := json.Marshal(request.InstallPlan)
+	if err != nil {
+		return false
+	}
+	plan, err := serviceinstall.ParsePlan(raw)
+	if err != nil {
+		return false
+	}
+	request.InstallPlan = plan
+	env.Facts = func(ctx context.Context, supplied serviceinstall.Plan) (HostFacts, error) {
+		current, err := json.Marshal(supplied)
+		if err != nil || !bytes.Equal(raw, current) {
+			return HostFacts{}, errInventoryPreview
+		}
+		independent, err := serviceinstall.ParsePlan(raw)
+		if err != nil {
+			return HostFacts{}, errInventoryPreview
+		}
+		return facts(ctx, independent)
+	}
 	return true
 }

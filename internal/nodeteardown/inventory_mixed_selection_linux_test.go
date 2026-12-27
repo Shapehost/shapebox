@@ -117,3 +117,35 @@ func TestInventoryApplyWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestInventoryComparisonSnapshot(t *testing.T) {
+	f := newApplyFixture(t, applyOptions{workspace: true})
+	request := f.applyInput()
+	original := request.InstallPlan
+	profile := *original.SmokeProfile
+	artifact := original.Config.Installer.Artifacts[0].Path
+	env := f.env
+	calls := 0
+	env.Facts = func(_ context.Context, plan serviceinstall.Plan) (HostFacts, error) {
+		calls++
+		if *plan.SmokeProfile != profile || plan.Config.Installer.Artifacts[0].Path != artifact {
+			t.Fatal("host callback received changed evidence")
+		}
+		plan.SmokeProfile.Path = "callback"
+		plan.Config.Installer.Artifacts[0].Path = "callback"
+		return HostFacts{}, nil
+	}
+	if !freezeComparisonPlan(&request, &env) {
+		t.Fatal("valid install plan refused")
+	}
+	original.SmokeProfile.Path = "caller"
+	original.Config.Installer.Artifacts[0].Path = "caller"
+	for range 2 {
+		if _, err := env.Facts(t.Context(), request.InstallPlan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := env.Facts(t.Context(), original); err != errInventoryPreview || calls != 2 {
+		t.Fatal("changed input reached host callback")
+	}
+}
