@@ -698,6 +698,7 @@ func TestCheckpointDamageManifestFallback(t *testing.T) {
 	}
 	o := damageObservationFor(q)
 	d := &o.Diagnosis
+	bindCandidateJournal(t, ctx, db, d)
 	d.SourceData = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskMissing}
 	d.Objects[5] = checkpoint.ObjectObservation{Name: checkpoint.ProvenanceObjectName, State: checkpoint.ObjectMissing}
 	d.Class = checkpoint.DeriveDamageClass(d.Objects, d.Directory)
@@ -737,7 +738,8 @@ func TestCheckpointDamageManifestFallback(t *testing.T) {
 	if err != nil || !f.OperatorDisposal || !f.Notice.DiskDataPreserved {
 		t.Fatal("legacy policy", err)
 	}
-	completeDamageFence(t, s, ctx, cert, false)
+	_, receipt := completeDamageFence(t, s, ctx, cert, false)
+	checkDamageCandidate(t, ctx, db, current, receipt, checkpoint.DamageSourceCheckpointDisks)
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
 		t.Fatal("legacy holds", got)
 	}
