@@ -224,11 +224,19 @@ class Runtime(FakeRuntime):
         return result
 proof = {'prepared': {'network_mode': x['runtime_network_mode']}}
 with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(Runtime(commands), proof)), patch.object(observer, 'host_listeners', return_value=x['host_listeners']):
-    observer.main(['--workspace', '/workspace', *sys.argv[1:]])
+    try:
+        observer.main(['--workspace', '/workspace', *sys.argv[1:]])
+    except RuntimeError as err:
+        expected = {'guest_partial': 'Invalid guest listener observation',
+                    'host_partial': 'Invalid host listener observation',
+                    'guest_warning': 'Incomplete guest listener scan'}
+        if str(err) == expected.get('`+tc.name+`'):
+            raise SystemExit(73)
+        raise
 PY`)
 			got, err := o.Exposure(t.Context(), ref)
 			if tc.refusal {
-				if err == nil || !strings.Contains(err.Error(), "observer exposure failed: exit status 1") {
+				if err == nil || err.Error() != "observer exposure failed: exit status 73" {
 					t.Fatal("expected producer refusal", err)
 				}
 				return

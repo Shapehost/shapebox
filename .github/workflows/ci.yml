@@ -165,6 +165,24 @@ jobs:
         run: bash scripts/ci/interruption-tests.sh devcompose
       - name: Require retention size and interrupted deletion cases
         run: bash scripts/ci/interruption-tests.sh cprecovery
+      - name: Require Android guest and observer exposure checks
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -count=1 -timeout 2m -v -run '^Test(PythonObserverExposure|ExternalObserverCaptureBounds|ExternalObserverHostListeners|HostListenerRows)$' ./internal/androidacceptance 2>&1 | tee "$result"
+          for name in TestPythonObserverExposure{,/complete,/host_adb,/guest_wildcard,/publish_all,/guest_partial,/host_partial,/guest_warning} TestExternalObserverCaptureBounds{,/exact,/overflow,/warning,/failure} TestExternalObserverHostListeners TestHostListenerRows; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
+          for pkg in androidruntime guestprotocol; do
+            go test -count=1 -timeout 2m -v -run '^TestAndroid(InspectRequiresExplicitPublicationPolicy|ListenerCapture)$' "./internal/$pkg" 2>&1 | tee "$result"
+            for name in TestAndroidInspectRequiresExplicitPublicationPolicy{,/explicit-false,/missing,/null,/string,/number,/true,/duplicate,/masked,/alias,/extra-alias,/host-alias,/host-duplicate,/host-extra-alias}; do
+              grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+            done
+          done
+          for name in TestAndroidListenerCapture{,/exact_limit,/over_limit,/warning,/unrelated_command}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require inherited upgrade observer descriptor checks
         run: |
           set -euo pipefail
