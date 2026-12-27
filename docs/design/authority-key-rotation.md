@@ -131,7 +131,7 @@ optional `custody_identity_file` compares each verified entry's recorded keys wi
 takeover's own bundle comparison. It reports `key_identity` in `status.json`, exits non-zero and
 keeps the entry on a mismatch, and exports
 `shapebox_backup_key_identity_unexported` for `ShapeboxBackupKeyIdentityUnexported` (§6.2).
-K4–K8 (and the rest of K6: `KeyIdentity`/bundle v2 and `rotation_due`) are not built. The INS-01 amendment that K3 and
+The K6 takeover warning is implemented. Remaining K4–K8 work includes bundle v2 and verified completion of post-takeover rotation. The INS-01 amendment that K3 and
 K4 depend on is proposed as a dated addendum, `docs/design/node-service-upgrade.md` §7
 (2026-11-27, Proposed). Its code citations are against `52e1c54b`. §2.4, §3.3 and §7.1 below
 point to it.
@@ -212,7 +212,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 
 | Fact | Evidence |
 |---|---|
-| `shapebox node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/shapebox/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1329-1331` |
+| `shapebox node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/shapebox/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1345-1347` |
 | The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `shapebox node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:111-129`, `cmd/shapebox/nodeca.go:18-28` |
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:58-66`, `:158` |
 | Leaves last one hour, client-auth only, SPIFFE URI `spiffe://shapebox/nodes/<id>` | `internal/nodepki/pki.go:224-225` |
@@ -670,9 +670,16 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
 
 - **Takeover** keeps the source keys, because nodes keep their identities and pins. The
   original is attested fenced (`docs/runbooks/disaster-recovery.md:426-444`), so only one live
-  installation holds them. The bundle has nevertheless left custody. Proposal: the takeover
-  receipt sets `rotation_due`. The CP exports a gauge, alerts, and shows the condition in the
-  rotation `plan` until both rotations (§2, §3) complete. The deadline is **HUMAN** (Q6).
+  installation holds them. The bundle has nevertheless left custody. After the receipt,
+  database and loaded keys pass startup validation, the control plane
+  derives `rotation_due` from takeover mode and the presence of either
+  active authority. No receipt format change is needed. It warns at
+  startup, exports a gauge, and shows the condition on administrator
+  node CA rotation status where available. See the
+  [alert runbook](../runbooks/alerts.md#shapeboxauthorityrotationdue).
+  The owner chose alerting only. The receipt pins the active keys.
+  Verifying completion of both rotations and clearing this condition
+  across restarts remain open.
 - **Backups after a rotation.** A rotation changes the live key identity, so new manifests no
   longer match the old bundle (`internal/cprecovery/keys.go:397-399`). Every phase that changes the active key
   (R2, E2) requires a fresh `export-keys`. A backup taken during an overlap must carry both
@@ -809,7 +816,7 @@ only registered metrics.
 | K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool. **Built with K2b `cutover`**, except the INS-01 journal integration (see the status section) | yes | INS-01 U3a (journal, chain and class (i)) to integrate with the installer on installed nodes; the INS-01 amendment for class (i-T), proposed as INS-01 §7.3 (§2.4); Q4 (decided 2026-12-05: node-local) |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3a; the INS-01 amendment for the reload-only class (i-R), proposed as INS-01 §7.4 (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |
-| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/Shapehost/shapebox/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/Shapehost/shapebox/pull/804): `export-keys --identity-output`, `custody_identity_file`, `ShapeboxBackupKeyIdentityUnexported`) | no | K2 |
+| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/Shapehost/shapebox/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/Shapehost/shapebox/pull/804): `export-keys --identity-output`, `custody_identity_file`, `ShapeboxBackupKeyIdentityUnexported`). The takeover warning is implemented. Bundle v2 and verified rotation completion remain open. | no | K2 |
 | K7 | Successor key and promotion statement (optional) | yes | Q8, D-04 |
 | K8 | Lab drills on lab02: CA rotation R0–R4 with one node offline across R2; execution rotation E0–E4 with a suspended checkpoint and an in-flight transition; fenced restore with fresh authority | — | K1–K5 |
 
@@ -917,8 +924,8 @@ Items marked **[security design]** decide security properties.
    reads anything, and the refusal lists both choices); (b) yes, as a later slice.
 6. **[security design] Takeover follow-up.** Must a takeover be followed by a rotation of both
    keys, and within what deadline? Is it enforced (the CP refuses new enrollments after the
-   deadline) or alerted only (proposed)? **Decided 2026-12-05 (K4): alert only.** Not
-   built: it is K6's `rotation_due`.
+   deadline) or alerted only (proposed)? **Decided 2026-12-05 (K4): alert only.** K6 reports retained
+   authority on startup and through metrics and administrator status (§4.4).
 7. **Laggards.** Refuse cut-over until the whole fleet reports (proposed), with named
    exclusions? Or sign per node with the old key or CA, keeping it live longer?
    **Decided 2026-12-05 (K4): refuse cut-over until every enrolled node reports, with named

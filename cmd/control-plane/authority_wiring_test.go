@@ -54,7 +54,7 @@ func TestRunWiresAuthorityReport(t *testing.T) {
 			}
 		}
 	}
-	var calls []*ast.CallExpr
+	var calls, rotationSetters []*ast.CallExpr
 	ast.Inspect(run.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
@@ -64,6 +64,9 @@ func TestRunWiresAuthorityReport(t *testing.T) {
 				record(a.Lhs, a.Rhs)
 			}
 		case *ast.CallExpr:
+			if render(n.Fun) == "nodeStore.SetAuthorityRotationDue" {
+				rotationSetters = append(rotationSetters, n)
+			}
 			if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "reportAuthority" {
 				calls = append(calls, n)
 			}
@@ -126,8 +129,14 @@ func TestRunWiresAuthorityReport(t *testing.T) {
 		}
 		return true
 	})
-	if build == nil || len(build.Args) != 3 {
-		t.Fatalf("authority argument %s is not assigned from newAuthorityState(issuer, caPEM, keyID)", stateName)
+	if build == nil || len(build.Args) != 4 {
+		t.Fatalf("authority argument %s is not assigned from newAuthorityState(issuer, caPEM, keyID, restored)", stateName)
+	}
+	if ident(build.Args[3], "restore receipt") != "restored" || !from("retiredExecutionKeys", "restoredAuthority") || assigned["retiredExecutionKeys"] >= build.Pos() {
+		t.Fatal("takeover warning must follow restore validation")
+	}
+	if len(rotationSetters) != 1 || render(rotationSetters[0]) != "nodeStore.SetAuthorityRotationDue("+stateName+".rotationDue)" || rotationSetters[0].Pos() <= build.End() || rotationSetters[0].Pos() >= assigned["handler"] {
+		t.Fatal("administrator status must receive the validated startup warning before handler creation")
 	}
 	issuerName := ident(build.Args[0], "issuer")
 	ok := from(issuerName, "nodepki.LoadIssuer")

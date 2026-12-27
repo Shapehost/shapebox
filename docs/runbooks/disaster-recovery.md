@@ -666,6 +666,10 @@ node identities, so it must report zero revoked nodes and zero retired
 certificates. It can still revoke sessions and expire temporary
 credentials. Only a takeover may carry an attestation digest.
 
+After startup validates the takeover receipt and loaded keys, review the
+[authority rotation warning](alerts.md#shapeboxauthorityrotationdue).
+Keep the source fenced and preserve the receipt across restarts.
+
 ## Account changes after the backup
 
 A fenced restore revokes sessions but restores account rows as of the

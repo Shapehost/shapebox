@@ -16652,3 +16652,16 @@ including impossible dates, leap seconds, nonzero offsets and infinity
 kept the reboot hold visible. An expired UTC timestamp and an unrelated
 node remained clear. These tests used disposable fixtures only. No
 installed machine or retained lab marker was inspected or modified.
+
+### 27 December 2026 · OPS-05 takeover warning
+
+The control plane warns after validated takeover with either retained
+authority. The warning leaves enrollment and signing policy unchanged.
+Control-plane tests covered the startup warning without metrics, the
+gauge and alert, and ordinary and fenced startup. PostgreSQL 16.16 tests
+confirmed viewer denial, omission when clear and administrator visibility
+through CA staging and cutover. Native Prometheus rule checks and an
+installed takeover drill remain pending. A supported transition that
+verifies replacement keys across restart is still open. Keep the receipt
+and source fence in place as described in the
+[runbook](../../runbooks/alerts.md#shapeboxauthorityrotationdue).
