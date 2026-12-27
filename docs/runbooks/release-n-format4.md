@@ -84,7 +84,11 @@ links, including links between matching outputs. Preserve the two
 independent build results until the comparison is complete.
 The pinned bootstrap script verifies the Linux
 companion without executing it. The Mac verifier checks the archive and
-rejects a wrong version. The checker refuses duplicate fields, noncanonical
+rejects a wrong version. Both verification and extraction must return
+exit 1 for the wrong version with empty stdout and exactly one stderr
+line ending in LF. The expected message is `release verify failed: invalid release artifact`
+or `release extract failed: invalid release artifact` respectively.
+The checker refuses duplicate fields, noncanonical
 formatting and invalid success flags before either verifier runs. The
 reconstructed record must match the original stdout byte for byte.
 
@@ -103,8 +107,9 @@ derive the expected digest from the received files.
 
 Copy exactly 19 regular files over a private channel into a fresh
 `release-n-<rev8>-<day>` under the destination's absolute `TOOLS` path.
-Keep directories private and exclude other writers. Preserve the verifier's
-execute bit. Each file must have one link, including identical outputs.
+Keep directories private and exclude other writers. Require owner execute permission
+on the verifier. Reject setuid, setgid, sticky and group or other write
+bits even when the file digest matches. Each file must have one link, including identical outputs.
 
 | Directory | Files |
 | --- | --- |

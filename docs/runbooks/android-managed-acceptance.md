@@ -460,7 +460,10 @@ Retain the inventory hash and verifier hash with the run evidence.
 The config's `observer_sha256` authenticates the wrapper, including the
 embedded inventory hash. Keep the two hashes distinct.
 
-Write the config. It holds no credentials. Unknown fields are refused:
+Write the credential-free config using the exact field names below.
+Duplicate keys, case variants and unknown fields are refused, including
+inside app sets. Readiness, dwell and clock tolerance must fit nonnegative
+Go durations. A zero readiness timeout selects the 20-minute default.
 
 ```json
 {
@@ -732,7 +735,10 @@ Before reporting success, the driver checks the sequence against the
 requested count. Each cycle needs a distinct checkpoint ID, clock sample,
 successful status and ordered assertions. A 100-cycle run must include
 100 suspend, resume and resume-to-frame samples and 99 collections.
-Collection starts in cycle 2. Suspend, resume and collection durations must
+Collection starts in cycle 2. The interval from the suspend assertion
+to the collection assertion must cover the measured dwell, resume and
+verification times. The collection timer ends after its assertion.
+Suspend, resume and collection durations must
 match their per-cycle entries. Each resume-to-frame duration must be at
 least the time to observe the machine running in that cycle. The frame must
 arrive by the app state assertion for that cycle. Teardown must have

@@ -14768,3 +14768,27 @@ The [hosted job](../../../scripts/ci/android-durable-models.sh) now includes
 a two-process Linux JNI exercise. Results are pending. It cannot verify
 Android filesystem behavior, concurrent pathname changes, power loss
 or the installed fork and resume sequence. L15 remains held.
+
+## Release checks and stage confirmation on 27 December
+
+At `8a47544dc` the [isolated job](https://github.com/Shapehost/shapebox/actions/runs/52052874436/job/160947823886)
+passed both pipe probes, four parent cases and the matching source,
+source mismatch and node restart transport cases. It predates the
+overlap case. At `b25c5238f` both observers check the peer and source
+again after the protected callback and check installed state after the
+source returns. The client also checks for lost supervision or a failed
+second request during confirmation. At `f8e233ba9` a second begin in
+the callback must fail both requests with only one packet sent.
+
+At `fc43992d3` the host verifier must have safe execution permissions
+before use or transfer. At `78d22b10d` verification and extraction
+require the exact wrong-version diagnostic. Extra errors invalidate
+the negative control. Keep other writers excluded. Production signing,
+custody and installed upgrade continuity remain open.
+
+At `b9a3b3fb5` live and replayed Android reports reject collection
+before verification finishes. Fixtures cover the lower bound and two
+nanoseconds early for two and 100 cycles. At `39698d47f` the driver
+refuses ambiguous configuration fields and readiness timeout overflow.
+All new tests await hosted execution. M0-10 still requires 100 installed
+cycles after a successful pilot.
