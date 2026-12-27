@@ -103,6 +103,9 @@ ExecStart=/usr/bin/sleep 60
 				t.Error("temporary unit stop failed")
 			} else {
 				// Read the temporary unit again before removing its fragment.
+				if !probeGroupUnpopulated(name) {
+					t.Error("temporary helper cgroup still populated or unverifiable")
+				}
 				raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,FragmentPath,ActiveState,SubState,MainPID,ControlPID,Job,NRestarts")
 				if err != nil || !owned() {
 					t.Error("temporary unit stop readback unavailable")
@@ -212,6 +215,23 @@ ExecStart=/usr/bin/sleep 60
 		}
 		previous = sample
 	}
+}
+
+// MainPID alone misses descendants. A completed systemd stop may
+// already have removed the cgroup. Only accept absence below a live slice.
+func probeGroupUnpopulated(name string) bool {
+	const slice = "/sys/fs/cgroup/system.slice"
+	group := slice + "/" + name
+	raw, err := boundedMemoryRead(group + "/cgroup.events")
+	if err == nil {
+		values, err := memoryProperties(raw)
+		return err == nil && values["populated"] == "0"
+	}
+	if _, err := os.Lstat(group); !os.IsNotExist(err) {
+		return false
+	}
+	info, err := os.Lstat(slice)
+	return err == nil && info.IsDir()
 }
 
 func hasActivationField(raw []byte, field string) bool {
