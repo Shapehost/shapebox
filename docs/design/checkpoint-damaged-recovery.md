@@ -1026,6 +1026,9 @@ adoption, rollback, cleanup or authorization to boot from an old host
 session. The allocator writes `prepared.json` only after both verified copies
 and the directory sync. It records the command, profile, boot, disk
 seals and six earlier receipt identities, timestamps and digests.
+Version 2 also records the source claim digest, device, inode and
+modification and change times. A version 1 marker cannot establish
+the original claim and remains held without modification.
 A fresh reader checks the exact workspace and journal contents, verifies
 each receipt against the command and live paths, hashes both disks
 and walks the directories again. A missing marker or any launch record
@@ -1096,3 +1099,19 @@ An empty workspace or partial allocation remains held. A prepared pair
 also stays outside the live routes. No retry adopts a workspace. Launch
 still requires a distinct route, current capacity and fresh authority.
 Never use a claim as authority to boot or release a predecessor.
+
+### Checking preparation after a helper restart
+
+The private [fleet lookup](../../internal/hostruntime/checkpoint_damage_lookup_linux.go)
+checks the current source capture, fence, reservation, live warm
+alias and retired route history while holding the source lifecycle
+lock. The workspace must match the locked directory. Compare the
+source claim with the identity recorded at preparation. Verify the
+current boot and both target disks outside the fleet lock, then
+reopen the fleet and repeat the source checks. Refuse any change of
+the fleet, source, journal, target or claim identity.
+
+This reports only whether the prepared pair passed inspection. The
+caller receives no descriptors, grant or route. An older marker,
+interrupted preparation or replaced claim stays held. A damaged
+ownership journal remains in the separate operator-only hold.

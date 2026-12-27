@@ -15961,3 +15961,20 @@ uses the original route snapshot to check an empty or missing workspace
 for a conflicting claim before constructing its manager.
 This supplies no installed proof. CKP-10 remains open. No recovery
 route, launch or automated disposal is enabled.
+
+### 27 December 2026 · Reopening a held recovery workspace
+
+PostgreSQL 16 machines job `161081836867` passed on `f428856de`.
+The log confirms failure reporting after user abort with and without
+history, delayed failures, both overlap expiry cases and all four
+charge cases. The full machines package passed in 1,872.504 seconds.
+
+Static review of the [restart lookup](../../design/checkpoint-damaged-recovery.md#checking-preparation-after-a-helper-restart)
+at `90c877b7f` found a missing comparison with the locked source
+directory. Revision `e4783bc49` checks that directory and the live
+fleet path. The prepared marker at `d0a4ab3bb` binds the original
+source claim. Hosted checks remain pending for `a8e729deb`, including
+replacement with identical bytes during inspection and before a new
+fleet reads the records. The fresh fleet uses fixture compatibility
+in the same test process. Installed boot observation, launch, result
+recovery and cleanup evidence remain open. No release gate changed.
