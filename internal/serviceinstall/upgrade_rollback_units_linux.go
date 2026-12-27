@@ -106,14 +106,15 @@ func activeUnitPolicy(name string, values map[string]string) bool {
 	// NRestarts describes the past. Check what the manager would do
 	// after the next exit and which processes would survive a stop.
 	if values["Group"] != "61002" || values["Restart"] != "on-failure" ||
-		values["RestartUSec"] != "10s" || values["KillMode"] != "control-group" {
+		values["RestartUSec"] != "10s" || values["KillMode"] != "control-group" ||
+		values["SendSIGKILL"] != "yes" || values["RemainAfterExit"] != "no" {
 		return false
 	}
 	switch name {
 	case helperUnitName:
-		return values["Type"] == "notify" && values["NotifyAccess"] == "main" && values["User"] == "root" && values["Delegate"] == "yes"
+		return values["TimeoutStopUSec"] == "40s" && values["Type"] == "notify" && values["NotifyAccess"] == "main" && values["User"] == "root" && values["Delegate"] == "yes"
 	case nodeUnitName:
-		return values["Type"] == "simple" && values["NotifyAccess"] == "none" && values["User"] == "61002" && values["Delegate"] == "no"
+		return values["TimeoutStopUSec"] == "30s" && values["Type"] == "simple" && values["NotifyAccess"] == "none" && values["User"] == "61002" && values["Delegate"] == "no"
 	}
 	return false
 }

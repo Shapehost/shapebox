@@ -11,9 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const lifecyclePolicyFixture = "Restart=on-failure\nRestartUSec=10s\nKillMode=control-group\nRestartForceExitStatus=\n"
-const helperPolicyFixture = lifecyclePolicyFixture + "SuccessExitStatus=\nRestartPreventExitStatus=\nType=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
-const nodePolicyFixture = lifecyclePolicyFixture + "SuccessExitStatus=77\nRestartPreventExitStatus=77\nType=simple\nNotifyAccess=none\nUser=61002\nGroup=61002\nDelegate=no\n"
+const lifecyclePolicyFixture = "SendSIGKILL=yes\nRemainAfterExit=no\nRestart=on-failure\nRestartUSec=10s\nKillMode=control-group\nRestartForceExitStatus=\n"
+const helperPolicyFixture = lifecyclePolicyFixture + "TimeoutStopUSec=40s\nSuccessExitStatus=\nRestartPreventExitStatus=\nType=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
+const nodePolicyFixture = lifecyclePolicyFixture + "TimeoutStopUSec=30s\nSuccessExitStatus=77\nRestartPreventExitStatus=77\nType=simple\nNotifyAccess=none\nUser=61002\nGroup=61002\nDelegate=no\n"
 
 func TestRunningUpgradeUnits(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
@@ -27,6 +27,10 @@ func TestRunningUpgradeUnits(t *testing.T) {
 		"node_force_missing":    {"RestartForceExitStatus=\n", ""},
 		"node_restart_policy":   {"Restart=on-failure", "Restart=always"},
 		"node_restart_delay":    {"RestartUSec=10s", "RestartUSec=1s"},
+		"node_stop_timeout":     {"TimeoutStopUSec=30s", "TimeoutStopUSec=infinity"},
+		"node_stop_missing":     {"TimeoutStopUSec=30s\n", ""},
+		"node_survivors":        {"SendSIGKILL=yes", "SendSIGKILL=no"},
+		"node_remain":           {"RemainAfterExit=no", "RemainAfterExit=yes"},
 		"node_kill_mode":        {"KillMode=control-group", "KillMode=process"},
 		"node_kill_missing":     {"KillMode=control-group\n", ""},
 		"node_type":             {"Type=simple", "Type=notify"},
@@ -247,6 +251,10 @@ func TestActiveHelperPin(t *testing.T) {
 		"helper_success_missing":  {"SuccessExitStatus=\n", ""},
 		"helper_restart_policy":   {"Restart=on-failure", "Restart=no"},
 		"helper_restart_delay":    {"RestartUSec=10s", "RestartUSec=0"},
+		"helper_stop_timeout":     {"TimeoutStopUSec=40s", "TimeoutStopUSec=infinity"},
+		"helper_stop_missing":     {"TimeoutStopUSec=40s\n", ""},
+		"helper_survivors":        {"SendSIGKILL=yes", "SendSIGKILL=no"},
+		"helper_remain":           {"RemainAfterExit=no", "RemainAfterExit=yes"},
 		"helper_kill_mode":        {"KillMode=control-group", "KillMode=mixed"},
 		"helper_restart_missing":  {"Restart=on-failure\n", ""},
 		"helper_type":             {"Type=notify", "Type=simple"},
