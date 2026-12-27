@@ -270,6 +270,40 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 	if ev := wantAudit(t, ctx, db, "checkpoint.machine.delete", "operator", execProject, c.MachineID, r.CleanupCommand.OperationID); ev.Outcome != "accepted" || detail(ev, "checkpoint_id") != r.ID {
 		t.Fatal("checkpoint delete event", ev)
 	}
+	// D8(a) can only diagnose this pending delete and cannot release a hold.
+	hash := r.CleanupCommand.SHA256()
+	before, err := usageFor(ctx, db, "project_id", execProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target, err := s.cleanupDamageTarget(ctx, damageOtherNode(t, ctx, db), r.ID, hash); !errors.Is(err, ErrUnauthorized) || target.Cleanup.OperationID != "" {
+		t.Fatal("foreign cleanup diagnosis", err)
+	}
+	if target, err := s.cleanupDamageTarget(ctx, cert, r.ID, c.SHA256()); !errors.Is(err, ErrConflict) || target.Cleanup.OperationID != "" {
+		t.Fatal("wrong cleanup digest", err)
+	}
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		if target, err := fault.cleanupDamageTarget(ctx, cert, r.ID, hash); !errors.Is(err, errReleaseCommit) || target.Cleanup.OperationID != "" {
+			t.Fatal("unconfirmed cleanup diagnosis", commit, err)
+		}
+	}
+	target, err := s.cleanupDamageTarget(ctx, cert, r.ID, hash)
+	if err != nil || !target.Valid() || target.Cleanup.SHA256() != hash || !sameCheckpointJSON(target.Suspended, suspended) {
+		t.Fatal("pending cleanup diagnosis", err)
+	}
+	if after, err := usageFor(ctx, db, "project_id", execProject); err != nil || after != before {
+		t.Fatal("cleanup diagnosis changed usage", err)
+	}
+	var retained bool
+	if err := db.QueryRowContext(ctx, `SELECT c.state='cleaning' AND c.cleanup_receipt IS NULL
+ AND m.desired_state='deleted' AND m.observed_state='suspended' AND o.status='pending'
+ AND h.released_at IS NULL AND r.compute_released_at IS NOT NULL AND r.disk_released_at IS NULL AND r.released_at IS NULL
+ FROM machine_checkpoints c JOIN machine_checkpoint_reservations h ON h.checkpoint_id=c.id
+ JOIN machine_reservations r ON r.machine_id=c.machine_id JOIN machines m ON m.id=c.machine_id
+ JOIN operations o ON o.id=c.cleanup_operation_id WHERE c.id=$1`, r.ID).Scan(&retained); err != nil || !retained {
+		t.Fatal("cleanup diagnosis changed holds", err)
+	}
 	if _, e = db.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp()`); e != nil {
 		t.Fatal(e)
 	}
@@ -312,6 +346,9 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 	})
 	if !sameCheckpointJSON(confirmed.CleanupReceipt, receipt) {
 		t.Fatal("confirmed retry changed the receipt")
+	}
+	if target, err := s.cleanupDamageTarget(ctx, cert, r.ID, hash); !errors.Is(err, ErrConflict) || target.Cleanup.OperationID != "" {
+		t.Fatal("completed cleanup accepted for diagnosis", err)
 	}
 	checkpointDeletedMachine(t, ctx, db, c.MachineID, c.OperationID, cc.OperationID)
 	if m := sourceInventory(); m.CheckpointHeld || !m.RuntimeCurrent || m.DesiredState != "deleted" ||

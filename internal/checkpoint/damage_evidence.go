@@ -136,11 +136,7 @@ func DamageEvidenceHistory(fenced DamageDiagnosis, history []DamageDiagnosis, p 
 	return true
 }
 
-// Refuse stale names before opening large files and again after reading.
-// An unreadable object can have an identity even when the read failed
-// before the ordinary diagnosis could check it against publication.
-func damageEvidenceLinks(root int, d DamageDiagnosis) error {
-	id := d.CheckpointID
+func requireNoDamageCollection(root int, id string) error {
 	if err := requireNoExportHold(root, id); err != nil {
 		return err
 	}
@@ -149,6 +145,17 @@ func damageEvidenceLinks(root int, d DamageDiagnosis) error {
 		if unix.Fstatat(root, id+suffix, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 			return ErrRecoveryRequired
 		}
+	}
+	return nil
+}
+
+// Refuse stale names before opening large files and again after reading.
+// An unreadable object can have an identity even when the read failed
+// before the ordinary diagnosis could check it against publication.
+func damageEvidenceLinks(root int, d DamageDiagnosis) error {
+	id := d.CheckpointID
+	if err := requireNoDamageCollection(root, id); err != nil {
+		return err
 	}
 	dir, err := openCheckpointDir(root, id)
 	if err != nil {

@@ -16799,3 +16799,22 @@ Race tests passed for retention, typed fences, journal holds and recovery
 admission. The isolated caller guard, both vet configurations and Linux
 amd64 cross-build passed. The fixtures use synthetic identities. Native
 inspection and installed recovery remain open. No route was activated.
+
+### 27 December 2026 · CKP-10 direct delete diagnosis
+
+At `4783204df` the preclaim probe excluded the cleanup trigger. The
+[direct delete diagnostic](../../design/checkpoint-damaged-recovery.md#11-d8a-diagnosis-during-a-pending-delete)
+keeps the existing probe and abort-based integrity path separate.
+PostgreSQL 16 race tests for managed checkpoint cleanup accepted a pending
+delete and refused a wrong node, digest, unconfirmed commit or completed
+operation. The original reservations stayed held through diagnosis.
+
+Store race tests covered the cleanup corpus, source exit, cancellation,
+claims, retirement, conflicting intents and journal damage. The local
+run skipped the root-only ownership and group changes. Review found
+that unreadable metadata set an activity hold and that retired routes
+needed a separate check. The read now preserves the hold and rejects
+retired aliases. The fleet route guard initially rejected the unclassified
+start lookup. It passed after classification as a lookup that refuses
+absence. Native Linux `TestCheckpointCleanupDiagnosis` awaits CI. No
+delivery, retirement or disposal path was enabled.

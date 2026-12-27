@@ -169,7 +169,11 @@ func readCheckpointDamageProjection(ctx context.Context, p Profile, c ResumeComm
 // read-only as before (the store under checkpoint.ReadOnlyContext; the
 // journal's own read barriers only).
 func readCheckpointDamageProjectionIn(ctx context.Context, j *checkpointJournal, p Profile, c ResumeCommand) (checkpointProjection, error) {
-	tol := &checkpointDamageTolerance{suspendID: c.Manifest.Source.SuspendOperationID, checkpointID: c.Manifest.CheckpointID, pin: c.ManifestSHA256}
+	return readDamagePublicationIn(ctx, j, p, c.Manifest, c.ManifestSHA256)
+}
+
+func readDamagePublicationIn(ctx context.Context, j *checkpointJournal, p Profile, m checkpoint.Manifest, pin string) (checkpointProjection, error) {
+	tol := &checkpointDamageTolerance{suspendID: m.Source.SuspendOperationID, checkpointID: m.CheckpointID, pin: pin}
 	g, err := readCheckpointAccountingProjectionIn(checkpoint.ReadOnlyContext(ctx), j, p.Workspace, profileHash(p), p.RuntimeShape(), tol)
 	if err != nil {
 		return g, err

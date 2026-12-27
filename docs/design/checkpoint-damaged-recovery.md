@@ -1865,3 +1865,31 @@ scheduler invokes it. The private issuer handles only the original
 suspended assignment before recovery or a deletion request. Later
 assignments and historical triggers still need their own checks. No
 grant here permits a launch, collection or quota change.
+
+## 11. D8(a) diagnosis during a pending delete
+
+An ordinary delete of a suspended machine can stall after its intent is
+durable. The existing integrity exception requires a matching abort.
+A direct delete has no such abort. Its separate diagnostic read must
+never enter the cleanup executor, which can stop a session, write intent
+or retire the publication.
+
+The private control-plane lookup handles a single checkpoint on the
+original disk owner before any resume. It authenticates the node and
+matches the pending delete operation, original request event, suspension,
+assignment, manifest pin and reservations. A completed cleanup receipt
+cannot serve as a pending request.
+
+The private helper checks the source route and rejects live and retired
+aliases. Under the lifecycle lock it requires the original suspend intent
+and receipt. It permits an absent delete directory or a matching pending
+intent. An unreadable manifest or ownership journal keeps the accounting
+hold. The reader can report damage on that specific publication while
+the hold remains in place. It checks the source disk pair and the original
+source exit. Journal damage produces the separate Q10 operator hold.
+A cleanup observation cannot satisfy a preclaim source-exit check.
+
+Delivery, durable acceptance of a cleanup diagnosis, multiple checkpoints,
+historical collection, transition drain and tenant recovery decisions
+remain open. These private functions neither complete a delete nor grant
+authority to remove records.

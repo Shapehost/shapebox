@@ -35,6 +35,10 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	}
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
+		"readDamagePublicationIn":          {{"readCheckpointDamageProjectionIn", ""}, {"cleanupDamageCurrent", ""}},
+		"InspectCleanupDamage":             {{"inspectCleanupDamage", "PersistentFleet"}},
+		"inspectCleanupDamage":             {},
+		"borrowCheckpointSourceLocked":     {{"checkpointPrelaunchManagerWith", "PersistentFleet"}, {"inspectCleanupDamage", "PersistentFleet"}},
 		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
 		"inspectDamageEvidence":            {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
 		"inspectGrantedDamageEvidence":     {},
@@ -45,9 +49,9 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 		"readDamageFenceLocked":            {{"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
 		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"readDamageFenceLocked", "PersistentManager"}},
 		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"inspectPreparedDamage", "PersistentFleet"}, {"checkHeldDamageAt", "PersistentFleet"}, {"fleetCheckpointUsage", "PersistentFleet"}, {"claimDamageSuccessor", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
-		"checkpointDamageTolerance":        {{"readCheckpointDamageProjectionIn", ""}},
+		"checkpointDamageTolerance":        {{"readDamagePublicationIn", ""}},
 		"damageTolerated":                  {{"readCheckpointAccountingProjectionIn", ""}},
-		"checkpointDamageProjectionAdmits": {{"readCheckpointDamageProjectionIn", ""}},
+		"checkpointDamageProjectionAdmits": {{"readDamagePublicationIn", ""}},
 	}
 	recv := func(fn *ast.FuncDecl) string {
 		if fn.Recv == nil || len(fn.Recv.List) == 0 {
