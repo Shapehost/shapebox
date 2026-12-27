@@ -3,14 +3,22 @@
 import assert from 'node:assert/strict';
 import {loadBrowser} from '../lab/snapshot_recovery_browser.mjs';
 
-let browser;
+import {observeNativeA1Denials} from '../lab/m3_fm_a1_observer.mjs';
+
+let browser, stage = 'fixture';
 try {
   let input = '';
   process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) input += chunk;
-  const {origin, pin, token, user, foreign, target, attempts, operatorToken, operator, controls} = JSON.parse(input);
-  assert.match(origin, /^https:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
-  assert.equal(new URL(origin).origin, origin);
+  const {origin, pin, token, user, foreign, target, attempts, operatorToken, operator, controls, scope, dashboardAddr} = JSON.parse(input);
+  assert.equal(origin, 'https://console.example.com');
+  assert.match(dashboardAddr, /^127\.0\.0\.1:[1-9]\d{0,4}$/);
+  assert(Number(dashboardAddr.split(':')[1]) <= 65535);
+  assert.equal(scope.origin, origin);
+  assert.equal(scope.foreign_user_id, user);
+  assert.equal(scope.user_id, operator);
+  assert.equal(scope.project_id, target);
+  assert.equal(scope.foreign_project_id, foreign);
   assert.match(pin, /^[A-Za-z0-9+/]{43}=$/);
   assert.equal(Buffer.from(pin, 'base64').toString('base64'), pin);
   assert.equal(attempts.length, 6);
@@ -20,12 +28,15 @@ try {
   }
   const {chromium} = await loadBrowser(process.env.SHAPEBOX_PLAYWRIGHT_MODULE);
   browser = await chromium.launch({headless: true, args: [
-    '--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin
+    '--no-proxy-server', '--host-resolver-rules=MAP console.example.com ' + dashboardAddr + ', MAP * ~NOTFOUND', '--ignore-certificate-errors-spki-list=' + pin
   ]});
   // A distinct operator profile must read the same three known resources.
   // Let Chromium generate all Origin and Sec-Fetch-* request metadata.
-  assert.equal(controls.length, 3);
-  for (const path of controls) {
+  stage = 'operator';
+  assert.equal(controls.length, 7);
+  assert.equal(new Set(controls).size, 7);
+  assert.equal(controls[0], '/v1/projects/' + target + '/machines?id=' + scope.known.machine);
+  for (const path of controls.slice(4)) {
     assert(attempts.some(row => row.Path.slice(0, row.Path.lastIndexOf('/')) === path));
   }
   const owner = await browser.newContext({serviceWorkers: 'block'});
@@ -33,7 +44,7 @@ try {
     secure: true, httpOnly: true, sameSite: 'Strict'}]);
   const control = await owner.newPage();
   await control.goto(origin, {timeout: 10000});
-  await control.evaluate(async ({origin, operator, controls}) => {
+  await control.evaluate(async ({origin, operator, controls, generation}) => {
     if (location.origin !== origin) throw Error();
     function read(path, headers = {}) {
       return fetch(path, {headers, credentials: 'same-origin', cache: 'no-store',
@@ -49,9 +60,14 @@ try {
             await denied.text() !== '{"error":"invalid_origin"}\n') throw Error();
       }
       const response = await read(path, terminal ? {'X-CSRF-Token': session.csrf} : {});
-      if (response.status !== 200 || (await response.json()).id !== path.split('/').at(-1)) throw Error();
+      if (response.status !== 200) throw Error();
+      const resource = await response.json();
+      if (path === controls[0]) {
+        if (resource.machines.length !== 1 || resource.machines[0].generation !== generation ||
+            resource.machines[0].id !== path.split('?id=')[1]) throw Error();
+      } else if (resource.id !== path.split('/').at(-1)) throw Error();
     }
-  }, {origin, operator, controls});
+  }, {origin, operator, controls, generation: scope.generation});
   await owner.close();
 
   const context = await browser.newContext({serviceWorkers: 'block'});
@@ -59,61 +75,25 @@ try {
     secure: true, httpOnly: true, sameSite: 'Strict'}]);
   const page = await context.newPage();
   await page.goto(origin, {timeout: 10000});
-  const refused = await page.evaluate(async ({origin, user, foreign, target, attempts}) => {
-    async function read(path) {
-      if (location.origin !== origin) throw Error();
-      const response = await fetch(path, {credentials: 'same-origin', cache: 'no-store',
-        redirect: 'error', signal: AbortSignal.timeout(5000)});
+  stage = 'foreign';
+  const proof = await observeNativeA1Denials(page, scope, async (current, request) => {
+    assert(attempts.some(row => row.Path === request.path && row.Protocol === request.protocol));
+    const reply = await current.evaluate(async path => {
+      const response = await fetch('/_fixture/denial?path=' + encodeURIComponent(path), {
+        credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
+      });
       if (response.status !== 200) throw Error();
       return response.json();
-    }
-    async function login() {
-      const session = await read('/v1/session');
-      const {projects} = await read('/v1/projects');
-      if (session.user.id !== user || session.user.platform_admin !== false ||
-          typeof session.csrf !== 'string' || !session.csrf ||
-          !projects.some(p => p.id === foreign) || projects.some(p => p.id === target)) throw Error();
-      return session.csrf;
-    }
-    const csrf = await login();
-    let count = 0;
-    for (const {Path, Protocol} of attempts) {
-      const resource = Path.slice(0, Path.lastIndexOf('/'));
-      const terminal = resource.includes('/terminals/');
-      for (const method of ['GET', 'POST']) {
-        const ticket = method === 'POST';
-        const headers = ticket || terminal ? {'X-CSRF-Token': csrf} : {};
-        if (ticket) headers['Content-Type'] = 'application/json';
-        const response = await fetch(resource + (ticket ? '/tickets' : ''), {
-          method, headers, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-          signal: AbortSignal.timeout(5000),
-          body: ticket ? JSON.stringify(terminal ? {mode: 'control'} : {}) : undefined
-        });
-        if (response.status !== 403 || response.headers.get('content-type') !== 'application/json' ||
-            await response.text() !== '{"error":"unauthorized"}\n') throw Error();
-        if (await login() !== csrf) throw Error();
-        count++;
-      }
-      await new Promise((resolve, reject) => {
-        const ws = new WebSocket('wss://' + location.host + Path, Protocol);
-        const timer = setTimeout(reject, 5000);
-        let failed = false;
-        ws.onerror = () => { failed = true; };
-        ws.onopen = ws.onmessage = () => { clearTimeout(timer); ws.close(); reject(); };
-        ws.onclose = () => {
-          clearTimeout(timer);
-          if (failed) resolve();
-          else reject();
-        };
-      });
-      if (await login() !== csrf) throw Error();
-      count++;
-    }
-    return count;
-  }, {origin, user, foreign, target, attempts});
-  assert.equal(refused, 18);
-  process.stdout.write('three controls, eighteen refused\n');
+    }, request.path);
+    return {...request, status: reply.status, content_type: reply.content_type, body: reply.body,
+      origin, receipt_id: scope.receipt_id, generation: scope.generation,
+      user_id: user, foreign_project_id: foreign, opened: false};
+  });
+  assert.equal(Object.keys(proof.statuses).length, 14);
+  assert.equal(proof.stream_opened, false);
+  process.stdout.write('seven controls, twenty-eight refused\n');
 } catch {
+  process.stdout.write(stage + ' failed\n');
   process.exitCode = 1;
 } finally {
   await browser?.close();

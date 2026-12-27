@@ -47,7 +47,6 @@ func terminalPath(path string) ([]string, bool) {
 	p := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
 	return p, strings.HasPrefix(path, "/v1/projects/") && len(p) >= 4 && len(p) <= 6 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "terminals"
 }
-
 func (h *Handler) terminalRequest(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {
 	parts, ok := terminalPath(r.URL.Path)
 	if !ok {
