@@ -466,7 +466,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 	}
 	m.session = session
 	m.active = status
-	evidence, e := session.Inspect(runCtx)
+	evidence, e := inspectLaunch(runCtx, session)
 	if e != nil {
 		return m.failedLiveLaunchLocked(e)
 	}
