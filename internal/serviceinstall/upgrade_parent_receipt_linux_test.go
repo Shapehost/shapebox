@@ -12,12 +12,13 @@ import (
 // A well-formed child reply alone cannot identify the durable receipt.
 func TestInstalledParentForwardReceipt(t *testing.T) {
 	for _, fault := range []string{
-		"exact", "extra_prior", "changed_time", "changed_install", "unrelated_digest", "marker_agrees_with_wrong_digest", "missing_journal", "newer_attempt",
+		"exact", "extra_prior", "changed_time", "changed_install", "replaced_prefix", "unrelated_digest", "marker_agrees_with_wrong_digest", "missing_journal", "newer_attempt",
 		"missing_receipt", "broken_stage_link", "missing_marker", "wrong_marker", "ack_reappeared",
 		"owner_lost", "deadline", "changed_pin", "receipt_replaced", "marker_replaced",
 	} {
 		t.Run(fault, func(t *testing.T) {
-			stage, pins, inv, report := publishedTerminalFixture(t)
+			var witness forwardWitness
+			stage, pins, inv, report := publishedTerminalWithWitness(t, &witness)
 			evidence := inv.History[pins.InstallReceiptSHA256].upgradePlanEvidence
 			root := stage.data.Name()
 			journal := filepath.Join(root, "service-upgrade")
@@ -49,22 +50,18 @@ func TestInstalledParentForwardReceipt(t *testing.T) {
 			if !scope.confirms(plan, other) || other == report {
 				t.Fatal("negative control must pass the launch scope comparison")
 			}
-			snapshot, scanErr := scanUpgradeRecords(stage.data)
-			journalOK(t, scanErr)
-			var completed upgradeJournalReceipt
-			if !canonicalUpgradeRecord(string(read(receipt)), &completed) {
-				t.Fatal("receipt")
-			}
-			witness := forwardWitness{snapshot, completed.Completion.StageTimes[:8]}
-			for _, name := range []string{"admission_reopen_intent.json", "node_started.json", "node_verified.json", "completed.json", "receipt.json"} {
-				delete(snapshot.records[filepath.Base(dir)], name)
-				delete(snapshot.stamps, filepath.Join(dir, name))
-			}
 			switch fault {
 			case "changed_time":
 				witness.times[7] = witness.times[7].Add(time.Nanosecond)
-			case "changed_install":
-				snapshot.install["intent.json"] = "changed"
+			case "changed_install", "replaced_prefix":
+				path := filepath.Join(root, "service-install", "intent.json")
+				if fault == "replaced_prefix" {
+					path = filepath.Join(dir, "helper_verified.json")
+				}
+				// Byte-identical replacement before either parent scan is
+				// visible only to the observer that saw the original inode.
+				journalOK(t, exclusive(path+".new", read(path), 0600))
+				journalOK(t, os.Rename(path+".new", path))
 			case "extra_prior":
 				journalOK(t, os.Rename(dir, filepath.Join(journal, "0002-"+report.Plan)))
 				prior := filepath.Join(journal, "0001-"+hash(nil))
@@ -126,5 +123,58 @@ func TestInstalledParentForwardReceipt(t *testing.T) {
 				t.Fatal("accepted uncertain parent readback", err)
 			}
 		})
+	}
+}
+
+// Observe actual appends before the writer publishes the terminal records.
+// This standalone observer exercises the journal handoff without claiming
+// an installed fleet lease, file roots or a socket exchange.
+func observeForwardFixture(t *testing.T, data *os.File, reviewed string, proof upgradeHistoricalProof, dst *forwardWitness) func(string) {
+	t.Helper()
+	ctx := t.Context()
+	files := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
+	agent, err := files.open(data, "service-agent", true)
+	journalOK(t, err)
+	t.Cleanup(func() { journalOK(t, agent.Close()) })
+	identity := filepath.Join(agent.Name(), upgradeIdentityName)
+	journalOK(t, exclusive(identity, []byte("identity"), 0600))
+	journalOK(t, os.Chown(identity, int(UID), int(GID)))
+	index := -1
+	guard := func(_ context.Context, stopped bool) error {
+		if stopped != (index >= 2) {
+			t.Fatal("incorrect stopped guard at stage", index)
+		}
+		return nil
+	}
+	o, err := newStageObserver(restoredObserverState{data, agent}, reviewed, string(upgradeJSON(t, proof.upgradePlanEvidence)), guard)
+	journalOK(t, err)
+	o.now = func() time.Time {
+		return proof.IntentTime.Add(time.Duration(max(index, 0)) * time.Second)
+	}
+	return func(stage string) {
+		t.Helper()
+		if stage != "helper_verified" {
+			_, err := o.sample(ctx, stage)
+			journalOK(t, err)
+			index++
+			return
+		}
+		o.mu.Lock()
+		verified := o.verifyForwardAppend(ctx)
+		o.mu.Unlock()
+		if !verified || o.handoffForward(ctx, dst) != ErrRecoveryRequired || dst.journal != nil {
+			t.Fatal("missing verification or premature handoff")
+		}
+		o.retire()
+		if !o.forwardDone(ctx, true) {
+			t.Fatal("forward observer did not retire")
+		}
+		journalOK(t, o.handoffForward(ctx, dst))
+		if len(dst.times) != 8 || &dst.times[0] == &o.times[0] || dst.journal != o.journal {
+			t.Fatal("lost journal or shared timestamps")
+		}
+		if _, err := o.result(); err != ErrRecoveryRequired {
+			t.Fatal("retirement released rollback evidence")
+		}
 	}
 }

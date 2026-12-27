@@ -57,6 +57,20 @@ type installedStagePeer struct {
 	pid            int
 }
 
+// The waiting listener has checked its service lease. Recheck retirement
+// under the observer lock before transferring the immutable journal.
+func (o *stageObserver) handoffForward(ctx context.Context, dst *forwardWitness) error {
+	if dst == nil || !o.mu.TryLock() {
+		return ErrRecoveryRequired
+	}
+	defer o.mu.Unlock()
+	if !o.retired.Load() || o.failed.Load() || o.complete || o.released || o.journal == nil || len(o.times) != 8 || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	*dst = forwardWitness{o.journal, append([]time.Time(nil), o.times...)}
+	return nil
+}
+
 func (o *stageObserver) acceptsProposal(raw, node string, now time.Time) bool {
 	var plan upgradeJournalPlan
 	e := o.evidence
@@ -178,12 +192,7 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 	}
 	o, err := observeAfterCapture(ctx, source, signal, intact, pinned.observe)
 	if err == ErrRecoveryRequired && pinned.stages.forwardDone(ctx, pinned.used.Load()) && intact() {
-		if peer.forward == nil || !pinned.stages.mu.TryLock() {
-			return ErrRecoveryRequired
-		}
-		defer pinned.stages.mu.Unlock()
-		*peer.forward = forwardWitness{pinned.stages.journal, append([]time.Time(nil), pinned.stages.times...)}
-		return nil
+		return pinned.stages.handoffForward(ctx, peer.forward)
 	}
 	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !intact() {
 		return ErrRecoveryRequired

@@ -16,7 +16,12 @@ import (
 // the original descriptor held open by the writer until its work ends.
 func publishedTerminalFixture(t *testing.T) (*terminalStage, upgradeJournalPins, upgradeInventory, upgradegrant.Terminal) {
 	t.Helper()
-	r, e := completionFixture(t)
+	return publishedTerminalWithWitness(t, nil)
+}
+
+func publishedTerminalWithWitness(t *testing.T, witness *forwardWitness) (*terminalStage, upgradeJournalPins, upgradeInventory, upgradegrant.Terminal) {
+	t.Helper()
+	r, e := completionFixtureWithWitness(t, len(upgradegrant.CompletedStages()), witness)
 	dir, err := os.Open(filepath.Join(r.data.Name(), terminalStageName))
 	journalOK(t, err)
 	t.Cleanup(func() { journalOK(t, dir.Close()) })
