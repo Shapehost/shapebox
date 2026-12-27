@@ -1034,3 +1034,13 @@ reconstructs evidence or grants execution authority.
 
 Installed use still needs fleet assignment, live boot observation on
 restart and a launch under fresh authority.
+
+The read-only fleet planner checks the source owner and requires the
+exact live warm resume alias. Diagnosis can also handle a retired or
+absent alias. Those cases remain held for recovery pending a check of
+retirement history. The proposed owner takes the next unused UID above
+the highest live route and the corresponding GID. It inherits the
+manifest resources and network mode. No route or workspace is created.
+Before publication the helper still needs to check retired IDs, history
+and resource budgets, persist a unique claim under the source lock and
+ensure ordinary starts cannot use the recovery route.

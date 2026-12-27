@@ -15859,3 +15859,16 @@ pending. The inactive node exercises the production limits directly.
 The temporary helper retains its one-start cap and the test changes
 only a parser sample after checking refusal. INS-01 S08 still requires
 installed confirmation.
+
+### 27 December 2026 · Recovery fleet assignment
+
+At `6ef0c0ca0` and `704ea0baf` static review passed for the read-only
+successor calculation with a live resume alias. Hosted checks must
+report the successor subtest for each of the three disk fixtures.
+They remain pending. A missing alias, mismatched source, occupied
+target or exhausted UID range prevents planning. A plan neither
+reserves a route nor authorizes launch. The durable source claim,
+retirement checks and installed proof remain open.
+
+At 11:56 UTC all six approved zones still reported no hourly
+EM-I220E-NVME capacity. No rental or lab action followed.
