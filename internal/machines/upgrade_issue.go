@@ -213,7 +213,7 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 	if err != nil {
 		return nil, err
 	}
-	now, err := l.issueTime(ctx)
+	now, until, err := l.issueWindow(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -234,8 +234,8 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 	if err != nil {
 		return nil, err
 	}
-	until := signed.Payload.ExpiresAt
-	if genesis != nil {
+	// appendUpgrade also caps the window at the signed grant expiry.
+	if genesis != nil && genesis.reviewUntil().Before(until) {
 		until = genesis.reviewUntil()
 	}
 	if e.session != nil && sessionEnd.Before(until) {
