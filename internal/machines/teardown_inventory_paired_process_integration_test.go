@@ -837,8 +837,8 @@ func runPairedResponder(t *testing.T) {
 		}
 		return reply.Kind == "alter result"
 	}}
-	got, sig, err := responder.answer(ctx, issuer, restricted, authority, sign)
-	again, duplicate, retryErr := responder.answer(ctx, issuer, restricted, authority, sign)
+	got, sig, err := responder.answer(issuer, restricted, authority, sign)
+	again, duplicate, retryErr := responder.answer(issuer, restricted, authority, sign)
 	if retryErr != ErrConflict || again != (teardownproof.PairedRevalidation{}) || duplicate != nil {
 		t.Fatal("reused an issuer after its first response attempt")
 	}

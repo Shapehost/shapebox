@@ -38,6 +38,7 @@ var (
 )
 
 type pairedPlanIssuer struct {
+	opening context.Context
 	used    atomic.Bool
 	files   pairedChallengeFiles
 	source  teardownReviewSource
@@ -52,7 +53,7 @@ func (s pairedIssuerSelection) open(ctx context.Context, request pairedPlanChall
 		(s.purpose != teardownproof.QualifiedReview && s.purpose != teardownproof.QualifiedPreApply) {
 		return nil, errPairedSelector
 	}
-	r := &pairedPlanIssuer{request: request}
+	r := &pairedPlanIssuer{opening: ctx, request: request}
 	f := &r.files
 	var err error
 	if s.legacy == nil {
@@ -103,11 +104,12 @@ func (r *pairedPlanIssuer) close() {
 
 // Reconstruct the original approval from the held record. Each response
 // also compares the independently retained plan commitment under custody.
-func (r *pairedPlanIssuer) answer(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, sign teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
+func (r *pairedPlanIssuer) answer(issuer, reader *Store, authority teardownAssignmentAuthority, sign teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
 	var zero teardownproof.PairedRevalidation
-	if r == nil || r.used.Swap(true) || !pairedCustodyLive(ctx) || r.custody == nil || sign == nil || !r.files.bound() {
+	if r == nil || r.used.Swap(true) || !pairedCustodyLive(r.opening) || issuer == nil || reader == nil || r.custody == nil || sign == nil || !r.files.bound() {
 		return zero, nil, ErrConflict
 	}
+	ctx := r.opening
 	a := r.files.anchor.pins
 	inventory, approvals, err := r.files.record.read(ctx)
 	if err != nil {
