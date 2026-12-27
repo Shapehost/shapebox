@@ -1,6 +1,7 @@
 package soak
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -75,5 +76,72 @@ func TestCheckpointCycleRunnerEvidence(t *testing.T) {
 		if c := check(Evaluate(info, nil, events), "run_checkpoint_cycles"); c == nil || c.Status != "pass" || c.Final != 2 {
 			t.Fatalf("canaries=%v checkpoint=%+v", enabled, c)
 		}
+	}
+}
+
+func TestSharedCheckpointCoverage(t *testing.T) {
+	cycle := func(id string, minute int) []Event {
+		e := Event{Time: at(minute), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Outcome: "success", Action: "suspend", Operation: id + "-s"}
+		f := e
+		f.Action, f.Operation, f.Time = "resume", id+"-r", at(minute+1)
+		g := f
+		g.Action, g.Operation, g.Time, g.Step = ActionCanaryVerify, "", at(minute+2), "checkpoint_cycle"
+		return []Event{e, f, g}
+	}
+	a, b := overlapping()
+	a.checkpoint, b.checkpoint, a.canary, b.canary, a.finalReserved = true, true, true, true, 1
+	a.events = cycle("early", 4) // suspend predates the shared start
+	b.events = cycle("in", 5)
+	da, db := writeRun(t, a), writeRun(t, b)
+	one, err := BuildReport(da)
+	if err != nil || one.Observation == nil || len(one.Observation.Checkpoints) != 1 || one.Observation.Checkpoints[0].Completions != 1 {
+		t.Fatal("single run", err)
+	}
+	both, err := Combine([]string{db, da})
+	if err != nil || both.Observation == nil || len(both.Observation.Checkpoints) != 2 {
+		t.Fatal("combined", err)
+	}
+	rows := both.Observation.Checkpoints
+	if rows[0].RunID != "A" || rows[0].Completions != 0 || rows[0].Longest != 5*time.Minute ||
+		rows[1].Completions != 1 || !rows[1].From.Equal(at(7)) || !rows[1].To.Equal(at(10)) ||
+		!strings.Contains(Markdown(both), "| A | true | 0 | false | 5m0s |") {
+		t.Fatal(rows)
+	}
+	both.RequireCheckpointCoverage(5 * time.Minute)
+	if both.Pass || check(both, "checkpoint_coverage").Status != "fail" {
+		t.Fatal("peer covered missing cycles")
+	}
+	for _, d := range []time.Duration{3 * time.Minute, 3*time.Minute - time.Nanosecond} {
+		rep := Report{Pass: true, Observation: &ObservationWindow{Checkpoints: rows[1:]}}
+		rep.RequireCheckpointCoverage(d)
+		if rep.Pass != (d == 3*time.Minute) {
+			t.Fatal(d, rep.Checks)
+		}
+	}
+	coverage := func(events []Event, canary bool) CheckpointCoverage {
+		return checkpointCoverage(recordedRun{info: RunInfo{Workers: 2, StateCanary: canary}, events: events}, at(5), at(10))
+	}
+	if coverage(cycle("end", 8), true).Completions != 0 || coverage(cycle("missing", 5)[:2], true).Completions != 0 ||
+		coverage(cycle("plain", 5)[:2], false).Completions != 1 {
+		t.Fatal("wrong completion boundary")
+	}
+	repeated := coverage(append(cycle("id", 5), cycle("id", 7)...), true)
+	rep := Report{Pass: true, Observation: &ObservationWindow{Checkpoints: []CheckpointCoverage{repeated}}}
+	rep.RequireCheckpointCoverage(5 * time.Minute)
+	if !repeated.ReusedOperation || rep.Pass {
+		t.Fatal("replayed operations", repeated)
+	}
+	later := cycle("later", 7)
+	for i := range later {
+		later[i].Worker = 2
+		later[i].Machine = "m00002"
+	}
+	earlier := cycle("earlier", 5)
+	earlier[2].Time = at(6)
+	if row := coverage(append(later, earlier...), true); row.Completions != 2 || row.Longest != 3*time.Minute || !row.From.Equal(at(6)) {
+		t.Fatal(row)
+	}
+	if row := coverage(append(cycle("one", 5), cycle("two", 5)...), true); row.Completions != 1 || row.ReusedOperation {
+		t.Fatal(row)
 	}
 }
