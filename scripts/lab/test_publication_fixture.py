@@ -29,6 +29,7 @@ class PublicationWireEvidenceTests(unittest.TestCase):
     def exercise(self, stage=None, change=None):
         calls = []
         services = []
+        queries = []
         progress = {}
 
         def request(path, body=None):
@@ -53,7 +54,10 @@ class PublicationWireEvidenceTests(unittest.TestCase):
 
         try:
             run(ready=dict(self.ready, state='ready'), request=request, wait=lambda fn, *a, **kw: fn(),
-                sql=lambda _: None, command=command, project='project-lab', progress=progress)
+                sql=queries.append, command=command, project='project-lab', progress=progress)
+            self.assertEqual(len(queries), 2)
+            for query in queries:
+                self.assertIn("p.operation_id='" + 'f'*32 + "'", query)
         finally:
             self.assertEqual(services, ['is-active', 'stop', 'start'])
             self.assertEqual(progress.get('exact_identity_recovered', False), stage is None)
