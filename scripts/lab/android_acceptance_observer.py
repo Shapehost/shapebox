@@ -267,10 +267,16 @@ def identity(rt):
     # must never count as a copied 64-bit hexadecimal identifier.
     if not re.fullmatch(r'[0-9a-fA-F]{1,16}', android.strip()):
         raise RuntimeError('Missing or invalid Android ID')
+    machine = out(rt, '/usr/bin/cat', '/etc/machine-id')
+    if not re.fullmatch(r'[0-9a-f]{32}\n?', machine) or machine.rstrip('\n') == '0' * 32:
+        raise RuntimeError('Invalid OS machine ID')
+    hostname = out(rt, '/usr/bin/cat', '/etc/hostname')
+    if not re.fullmatch(r'[^\s]+\n?', hostname):
+        raise RuntimeError('Invalid guest hostname')
     return {
         'android_data_inode': inode,
-        'os_machine_id_sha256': digest(out(rt, '/usr/bin/cat', '/etc/machine-id')),
-        'hostname_sha256': digest(out(rt, '/usr/bin/cat', '/etc/hostname')),
+        'os_machine_id_sha256': digest(machine),
+        'hostname_sha256': digest(hostname),
         'ssh_host_keys_sha256': optional_identity_digest(rt),
         'android_id_sha256': digest(android),
         'adb_keys_sha256': optional_identity_digest(rt, container),

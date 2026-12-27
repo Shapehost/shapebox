@@ -1134,10 +1134,12 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 				fi.AndroidDataInode > 2 && fi.AndroidDataInode == sourceIdentity.AndroidDataInode, fmt.Sprintf("inode=%d", fi.AndroidDataInode))
 			// A missing identifier on either side cannot prove regeneration.
 			machineReset := sourceIdentity.OSMachineID != "" && fi.OSMachineID != "" && fi.OSMachineID != sourceIdentity.OSMachineID
-			hostReset := sourceIdentity.Hostname != "" && fi.Hostname != "" && fi.Hostname != sourceIdentity.Hostname
+			// guestbootstrap.ResetIdentity writes the admitted machine's hostname before init.
+			expectedHost := sha256.Sum256([]byte("ac-" + fm.ID))
+			hostReset := sourceIdentity.Hostname != "" && fi.Hostname == hex.EncodeToString(expectedHost[:]) && fi.Hostname != sourceIdentity.Hostname
 			ssh := (fi.SSHHostKeys == "" && sourceIdentity.SSHHostKeys == "") ||
 				(fi.SSHHostKeys != "" && sourceIdentity.SSHHostKeys != "" && fi.SSHHostKeys != sourceIdentity.SSHHostKeys)
-			d.check("M6-03.platform_identity_reset", "fork identifiers", "OS machine-id and hostname (and SSH host keys, when present) differ from the source", machineReset && hostReset && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", machineReset, hostReset, fi.SSHHostKeys != ""))
+			d.check("M6-03.platform_identity_reset", "fork identifiers", "fork hostname matches the admitted machine and platform identifiers differ from the source", machineReset && hostReset && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", machineReset, hostReset, fi.SSHHostKeys != ""))
 			// ADB keys may be absent on both sides; the observation says so
 			// rather than reporting absent keys as copied.
 			d.check("M6-03.android_identifiers_copied", "fork identifiers", "ANDROID_ID copied as disclosed; ADB keys equal (copied, or absent on both)", fi.AndroidID != "" && fi.AndroidID == sourceIdentity.AndroidID && fi.ADBKeys == sourceIdentity.ADBKeys, fmt.Sprintf("android_id_copied=%t adb_keys_equal=%t adb_keys_present=%t", fi.AndroidID == sourceIdentity.AndroidID, fi.ADBKeys == sourceIdentity.ADBKeys, fi.ADBKeys != ""))

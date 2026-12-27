@@ -585,6 +585,12 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 	if a.w.on("fork_platform_kept") {
 		f.identity.OSMachineID = src.identity.OSMachineID
 	}
+	host := sha256.Sum256([]byte("ac-" + f.m.ID))
+	f.identity.Hostname = hex.EncodeToString(host[:])
+	if a.w.on("fork_hostname_foreign") {
+		other := sha256.Sum256([]byte("ac-" + src.m.ID))
+		f.identity.Hostname = hex.EncodeToString(other[:])
+	}
 	if a.w.on("fork_hostname_kept") {
 		f.identity.Hostname = src.identity.Hostname
 	}
@@ -1439,6 +1445,7 @@ var failureCases = []struct {
 	{"M6-03.platform_identity_reset", map[string]int{"identity_empty_hostname": 2}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_platform_kept": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_kept": -1}},
+	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_foreign": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_ssh_keys_kept": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 1}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 2}},

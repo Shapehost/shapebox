@@ -146,7 +146,7 @@ class ObserverTests(unittest.TestCase):
                 self.assertEqual(observer.guest_listeners(FakeRuntime({('/usr/bin/ss', '-H', '-ltn'): raw})), raw)
 
     def identity_runtime(self, android_id):
-        outputs = {('/usr/bin/cat', '/etc/machine-id'): 'machine\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',
+        outputs = {('/usr/bin/cat', '/etc/machine-id'): 'a' * 32 + '\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',
                    SSH_LIST: '', ADB_LIST: '',
                    INSPECT: CONTAINER,
                    SETTINGS: android_id}
@@ -160,6 +160,25 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(body['ssh_host_keys_sha256'], '')
         self.assertEqual(body['adb_keys_sha256'], '')
         self.assertNotIn('abcdef', json.dumps(body))
+
+    def test_identity_requires_canonical_platform_identifiers(self):
+        machine = 'a' * 32
+        hostname = 'ac-' + 'b' * 32
+        for ending in ('', '\n'):
+            rt = self.identity_runtime('abcdef')
+            rt.outputs[('/usr/bin/cat', '/etc/machine-id')] = machine + ending
+            rt.outputs[('/usr/bin/cat', '/etc/hostname')] = hostname + ending
+            body = observer.identity(rt)
+            self.assertEqual(body['os_machine_id_sha256'], hashlib.sha256(machine.encode()).hexdigest())
+            self.assertEqual(body['hostname_sha256'], hashlib.sha256(hostname.encode()).hexdigest())
+        for path, invalid in (('/etc/machine-id', ('', '0' * 32, 'f' * 31, 'g' * 32, machine.upper(),
+                                                  machine + '\n\n', machine + ' ', 'uninitialized\n')),
+                              ('/etc/hostname', ('', hostname + '\n\n', ' ' + hostname, hostname + '\nextra'))):
+            for value in invalid:
+                with self.subTest(path=path, value=value), self.assertRaises(RuntimeError):
+                    rt = self.identity_runtime('abcdef')
+                    rt.outputs[('/usr/bin/cat', path)] = value
+                    observer.identity(rt)
 
     def test_identity_rejects_missing_or_malformed_android_id(self):
         for value in (None, '', '  ', 'null\n', 'error', '1234567890abcdef0', 'abcd\n1234'):
