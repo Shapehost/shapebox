@@ -39,6 +39,7 @@ type jointFreshReview struct {
 	unlocked      func()
 	lockCount     func() int
 	send, receive func(any)
+	replies       *os.File
 }
 
 // Keep the actual service-written inode installed from the first blocked

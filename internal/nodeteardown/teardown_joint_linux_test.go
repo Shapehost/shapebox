@@ -159,7 +159,19 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 
 	send := func(v any) { t.Helper(); _, err := fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, v)); must(err) }
-	scanner := bufio.NewScanner(os.Stdin)
+	// Reopen with separate flags so stalled replies cannot indefinitely
+	// retain DATA. Keep the same scanner through the service handoff.
+	var replies *os.File
+	inputPipe := os.Stdin
+	if history == jointPaired && phase == "second" {
+		replies, err = os.OpenFile("/proc/self/fd/0", os.O_RDONLY|unix.O_NONBLOCK, 0)
+		must(err)
+		defer replies.Close()
+		end, _ := ctx.Deadline()
+		must(replies.SetReadDeadline(end))
+		inputPipe = replies
+	}
+	scanner := bufio.NewScanner(inputPipe)
 	scanner.Buffer(nil, 1<<20)
 	receive := func(v any) {
 		t.Helper()
@@ -855,7 +867,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					client: *supplied.Qualified, acceptance: acceptance,
 					dir: dir, oldPin: recordPin, oldPlan: retained.binding,
 					locked: locked, unlocked: unlocked, lockCount: func() int { return locks },
-					send: send, receive: receive,
+					send: send, receive: receive, replies: replies,
 				}
 				next.compare(t, ctx)
 				// Two additional locks separate the final comparison from

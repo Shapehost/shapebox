@@ -7,8 +7,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
-	"github.com/shapehost/shapebox/internal/machines"
-	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 	"io"
 	"net/netip"
 	"os"
@@ -19,9 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/internal/teardownproof"
+	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 	"golang.org/x/sys/unix"
 )
 
@@ -33,7 +33,7 @@ type pairedWorkerInput struct {
 
 // The test goroutine retains DATA, the server and the SQL relay. Start
 // one client, answer its request, then call finish on that same goroutine.
-func startPairedWorker(t *testing.T, ctx context.Context, cfg nodeclient.Config, state, ca *os.File, raw []byte) func() []byte {
+func startPairedWorker(t *testing.T, ctx context.Context, cfg nodeclient.Config, state, ca *os.File, raw []byte) (func() []byte, <-chan struct{}, func()) {
 	t.Helper()
 	requireRoot(t)
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" || ctx == nil || ctx.Err() != nil ||
@@ -73,23 +73,23 @@ func startPairedWorker(t *testing.T, ctx context.Context, cfg nodeclient.Config,
 		cancel()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	exited := make(chan struct{})
+	var exitErr error
+	go func() {
+		exitErr = cmd.Wait()
+		close(exited)
+	}()
+	stop := func() {
 		cancel()
-		if cmd.ProcessState == nil {
-			out.Close()
-			_ = cmd.Wait()
-		}
-	})
-	return func() []byte {
+		<-exited
+		out.Close()
+	}
+	finish := func() []byte {
 		t.Helper()
-		if cmd.ProcessState != nil {
-			t.Fatal("repeated paired worker finish")
-		}
-		defer cancel()
-		defer out.Close()
+		<-exited
 		// The only allowed payload fits in an empty pipe. Wait for the
 		// service lock to be released and reject any trailing output.
-		if err := cmd.Wait(); err != nil || step.Err() != nil {
+		if err := exitErr; err != nil || step.Err() != nil {
 			t.Fatalf("paired worker exit: %v, context %v", err, step.Err())
 		}
 		signature, err := io.ReadAll(io.LimitReader(out, ed25519.SignatureSize+1))
@@ -98,6 +98,7 @@ func startPairedWorker(t *testing.T, ctx context.Context, cfg nodeclient.Config,
 		}
 		return signature
 	}
+	return finish, exited, stop
 }
 
 func TestJointPairedWorker(t *testing.T) {
@@ -215,7 +216,8 @@ func (r *jointFreshReview) pairedTLS(t *testing.T, ctx context.Context, installe
 	server := startJointListener(t, cfg, pin, handler, nil)
 	defer server.Close()
 	defer cancel()
-	finish := startPairedWorker(t, step, cfg, state, ca, raw)
+	finish, exited, stop := startPairedWorker(t, step, cfg, state, ca, raw)
+	defer stop()
 	select {
 	case request := <-calls:
 		if !bytes.Equal(request, raw) {
@@ -224,12 +226,22 @@ func (r *jointFreshReview) pairedTLS(t *testing.T, ctx context.Context, installe
 		r.locked()
 		installed.verify(t)
 		r.send(request)
+	case <-exited:
+		t.Fatal("paired worker exited before sending a verified challenge")
 	case <-step.Done():
 		t.Fatal("missing installed client TLS request", step.Err())
 	}
 	r.locked()
 	var signature []byte
+	outer, ok := ctx.Deadline()
+	end, _ := step.Deadline()
+	if !ok || r.replies == nil || r.replies.SetReadDeadline(end) != nil {
+		t.Fatal("unbounded SQL relay")
+	}
 	r.receive(&signature)
+	if r.replies.SetReadDeadline(outer) != nil || step.Err() != nil {
+		t.Fatal("late SQL relay")
+	}
 	r.locked()
 	installed.verify(t)
 	reply <- signature
