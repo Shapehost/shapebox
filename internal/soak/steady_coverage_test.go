@@ -344,6 +344,18 @@ func TestRecordedCrossTargetPhaseOrder(t *testing.T) {
 				drain, node(drain), final, node(final),
 			}
 			switch scenario {
+			case "incomplete steady":
+				return append(out[:7:7], out[8:]...)
+			case "aligned", "overlapping":
+				start := info.SteadyStart
+				middle := steady
+				middle.Time = start.Add(36 * time.Hour)
+				nodeFirst := node(steady)
+				nodeFirst.Time = middle.Time
+				if scenario == "overlapping" {
+					nodeFirst.Time = nodeFirst.Time.Add(time.Nanosecond)
+				}
+				return append(out[:4:4], steady, nodeFirst, middle, node(middle), late, node(late), final, node(final))
 			case "duplicate in batch":
 				out[5], out[6] = out[6], out[5]
 			case "later batch starts early", "failed request finishes late":
@@ -377,8 +389,31 @@ func TestRecordedCrossTargetPhaseOrder(t *testing.T) {
 		})
 		return dir
 	}
+	t.Run("shared coverage", func(t *testing.T) {
+		peer := record(t, a, "aligned")
+		other := a
+		other.id = b.id
+		for _, scenario := range []string{"aligned", "overlapping"} {
+			dir := record(t, other, scenario)
+			one, err := BuildReport(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			both, err := Combine([]string{peer, dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rep := range []Report{one, both} {
+				rep.Require72HourCoverage(37 * time.Hour)
+				want := scenario == "aligned"
+				if rep.Pass != want || check(rep, "observation_72h").Status != statusOf(want) || (rep.Observation != nil) != want {
+					t.Errorf("%s %s: %+v", scenario, rep.RunID, rep.Checks)
+				}
+			}
+		}
+	})
 	peer := record(t, b, "simultaneous")
-	for _, name := range []string{"simultaneous", "duplicate in batch", "later batch starts early", "failed request finishes late", "partial final sampler", "reversed within phase", "baseline after steady", "steady after drain", "drain after final", "drain predates steady", "final predates failed drain"} {
+	for _, name := range []string{"simultaneous", "incomplete steady", "duplicate in batch", "later batch starts early", "failed request finishes late", "partial final sampler", "reversed within phase", "baseline after steady", "steady after drain", "drain after final", "drain predates steady", "final predates failed drain"} {
 		t.Run(name, func(t *testing.T) {
 			dir := record(t, a, name)
 			one, err := BuildReport(dir)

@@ -55,9 +55,12 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 			(!s.OK && (s.Error == "" || len(s.Values) != 0)) {
 			return nil, "invalid scrape target, phase or outcome"
 		}
+		if rank < phase {
+			return nil, "out-of-order scrape phase"
+		}
 		if rank > phase || count == len(rows) || (s.Phase == PhaseFinal && len(samples)-i == len(rows)) {
-			if rank < phase {
-				return nil, "out-of-order scrape phase"
+			if phase != 0 && rank > phase && s.Phase != PhaseFinal && count != len(rows) {
+				return nil, "incomplete scrape batch before sampler shutdown"
 			}
 			phase, previousEnd = rank, latest
 			batch++
@@ -68,7 +71,7 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 		}
 		c.batch = batch
 		count++
-		if rank < phase || s.Time.Before(previousEnd) || s.Time.Before(c.last) || s.Time.After(info.Finished) {
+		if s.Time.Before(previousEnd) || s.Time.Before(c.last) || s.Time.After(info.Finished) {
 			return nil, "out-of-order or out-of-run scrape"
 		}
 		if s.Time.After(latest) {
