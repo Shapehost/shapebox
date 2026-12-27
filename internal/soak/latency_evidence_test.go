@@ -109,6 +109,8 @@ func TestRejectInconsistentServerLatency(t *testing.T) {
 	const count = "helper_seconds_count"
 	const sum = "helper_seconds_sum"
 	for name, edit := range map[string]func(map[string]float64, map[string]float64){
+		"impossible upper":   func(_, end map[string]float64) { end[sum] = 1090 },
+		"impossible lower":   func(_, end map[string]float64) { end[finite] = 2 },
 		"missing sum":        func(_, end map[string]float64) { delete(end, sum) },
 		"missing infinity":   func(_, end map[string]float64) { delete(end, infinity) },
 		"count disagreement": func(_, end map[string]float64) { end[count]++ },

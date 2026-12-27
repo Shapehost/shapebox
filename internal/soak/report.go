@@ -1074,7 +1074,7 @@ func latencies(target string, t *targetSamples) ([]LatencyStats, bool) {
 			bounds = append(bounds, b)
 		}
 		sort.Float64s(bounds)
-		var previous, added float64
+		var previous, added, left, lower, upper float64
 		deltas := make(map[float64]float64, len(bounds))
 		for _, b := range bounds {
 			key := h.keys[b]
@@ -1083,6 +1083,13 @@ func latencies(target string, t *targetSamples) ([]LatencyStats, bool) {
 			if present != seen || !exists || v < previous || w-v < added || math.Trunc(v) != v || math.Trunc(w) != w || w >= 1<<53 {
 				return nil, false
 			}
+			// Bucket differences give the new observations in (left,b].
+			observations := w - v - added
+			if observations > 0 {
+				lower += observations * left
+				upper += observations * b
+			}
+			left = b
 			previous, added = v, w-v
 			deltas[b] = added
 		}
@@ -1095,8 +1102,14 @@ func latencies(target string, t *targetSamples) ([]LatencyStats, bool) {
 			}
 			continue
 		}
-		q := func(p float64) (float64, bool) {
-			want := p * added
+		// The cumulative sum can round once per observation. Allow
+		// rounding of the weighted bounds too, as in capacity-latency.
+		tolerance := (sum - math.Nextafter(sum, 0)) * (added + 2*float64(len(bounds)))
+		if sum-initial+tolerance < lower || sum-initial-tolerance > upper {
+			return nil, false
+		}
+		q := func(percent int64) (float64, bool) {
+			want := float64((percent*int64(added) + 99) / 100)
 			for _, b := range bounds {
 				if deltas[b] >= want {
 					if math.IsInf(b, 1) && len(bounds) > 1 {
@@ -1108,9 +1121,9 @@ func latencies(target string, t *targetSamples) ([]LatencyStats, bool) {
 			return bounds[len(bounds)-1], false
 		}
 		row := LatencyStats{Target: target, Family: h.family, Labels: h.labels, Count: added, Mean: (sum - initial) / added}
-		row.P50, row.P50Overflow = q(0.5)
-		row.P90, row.P90Overflow = q(0.9)
-		row.P99, row.P99Overflow = q(0.99)
+		row.P50, row.P50Overflow = q(50)
+		row.P90, row.P90Overflow = q(90)
+		row.P99, row.P99Overflow = q(99)
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool {
