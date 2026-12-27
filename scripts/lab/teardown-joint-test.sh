@@ -236,12 +236,12 @@ export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # The full inventory suite took 492 seconds before adding two independent
 # disclosures. The extended SQL case has three minutes including its
 # post-review probes. Child and individual challenge deadlines are unchanged.
-go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(PairedRequestSigner|PairedReservation(Restart|Authority|Loss)|PairedHTTPPublication|PairedServiceDelivery|PairedDeliveryAdmissionDuringPublication|PairedHistoryHandler|PairedChallengeHandlerRefusals|PairedServiceSession|PairedSupervisor(Approval|Provision)|CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(CommitmentStream|(Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint(HTTPS(Qualified|Locked)Inventory|(Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(PairedRequestSigner|PairedReservation(Restart|Authority|Loss|Provision)|PairedHTTPPublication|PairedServiceDelivery|PairedDeliveryAdmissionDuringPublication|PairedHistoryHandler|PairedChallengeHandlerRefusals|PairedServiceSession|PairedSupervisor(Approval|Provision)|CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(CommitmentStream|(Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint(HTTPS(Qualified|Locked)Inventory|(Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 for name in once changed foreign before during canceled error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedRequestSigner/$name [(]" "$tmp/result"
 done
-for name in success unprovisioned unreserved short write flush cancel; do
+for name in success unprovisioned unreserved short write flush cancel provision_lost; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedHTTPPublication/$name [(]" "$tmp/result"
 done
 for name in request_deadline supervisor_deadline expired_request unbounded_request canceled_request canceled_supervisor cancel_during_signing wrong_key wrong_client wrong_expected wrong_purpose wrong_observation bad_signature publish_failure; do
@@ -250,7 +250,7 @@ done
 for name in PairedDeliveryAdmissionDuringPublication PairedHistoryHandler/missing_database PairedChallengeHandlerRefusals/missing_custody; do
   grep -Eq "^[[:space:]]*--- PASS: Test$name [(]" "$tmp/result"
 done
-for name in Restart Authority Loss Loss/before_issue Loss/during_issue Loss/during_publish; do
+for name in Restart Authority Provision Loss Loss/before_issue Loss/during_issue Loss/during_publish; do
   grep -Eq "^[[:space:]]*--- PASS: TestPairedReservation$name [(]" "$tmp/result"
 done
 for name in eleven replay stage selector retained readmission failure invalid_signature canceled concurrent; do
