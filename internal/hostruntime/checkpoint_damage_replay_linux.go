@@ -419,3 +419,13 @@ func (f *PersistentFleet) readHeldDamageTarget(root *os.File, claim damageRecove
 	*out = r
 	return nil
 }
+
+// LookupDamageStartup returns only a live, already confirmed child.
+func (f *PersistentFleet) LookupDamageStartup(ctx context.Context, q DamageStartupRef) (CheckpointDamageRecoveryResult, error) {
+	return f.resolveHeldDamage(ctx, q.OperationID, q.CommandSHA256)
+}
+
+// ManageDamageStartup binds the existing child to its full startup proof.
+func (f *PersistentFleet) ManageDamageStartup(ctx context.Context, r CheckpointDamageRecoveryResult) (PersistentStatus, error) {
+	return f.manageDamageRuntime(ctx, r)
+}

@@ -1387,3 +1387,12 @@ state during upgrades. A storage acknowledgement confirms historical
 evidence only. If the receipt lookup still returns 409, preserve both
 inventories and all reservations. Do not copy files between the
 directories or repeat the boot.
+
+### Lost recovery startup replies
+
+Older control planes can return 404 on `damage-startup-next`. The
+node skips discovery and continues retrying previously queued evidence.
+The root helper must support both `damage-startup-lookup` and
+`damage-startup-manage`. A helper restart loses the live session
+required for this handoff. Preserve all records and disks and keep
+the owner on hold. Never reissue a boot to recover a missing reply.

@@ -165,6 +165,8 @@ type Client struct {
 	damageStartupCursor     string           // lifecycleMu
 	runtimeAuthorizedStop   RuntimeAuthorizedStop
 	runtimeDamageStop       damageStopHelper
+	runtimeDamageStartup    damageStartupHelper
+	damageLookupCursor      string // lifecycleMu
 	runtimeLookup           RuntimeLookup
 	runtimeDelete           RuntimeDelete
 	runtimeStart            RuntimeStart

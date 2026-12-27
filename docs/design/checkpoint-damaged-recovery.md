@@ -1239,7 +1239,7 @@ The lifecycle retry sweep rotates through up to 32 entries per pass,
 even with no ordinary assignments. It asks for desired state and
 requires the exact assignment and current operation before replaying
 a saved stop. It supplies no helper authority. The caller must bound
-the pass and separately handle missing proof. Helper startup delivery and admission capacity checks remain open.
+the pass and separately handle missing proof. Initial boot scheduling and admission capacity checks remain open.
 
 ### Rechecking prepared disks during authorization
 
@@ -1575,8 +1575,8 @@ proof is still absent, a new stop grant. Bound the attempt to 140
 seconds. After restart the lifecycle sweep rebuilds hints from durable
 evidence. Only the original helper can confirm its managed session.
 
-The startup worker still needs to supply a local result before a fresh
-installation can populate the accepted inventory. Keep helper restart
+A fresh installation still needs an authorized disk boot before the
+worker can retrieve a local result. Keep helper restart
 and installed recovery on hold.
 
 ### Retrieving applied startup history
@@ -1614,6 +1614,28 @@ commit. An exact retry preserves the original recording time.
 
 Storage leaves the source suspended and all charges held. Only a
 separate applied receipt can populate the accepted inventory. Skip
-already accepted results on subsequent sweeps. The helper still needs
-to supply the startup result to the outbox. Application scheduling,
+already accepted results on subsequent sweeps. The worker can now retrieve
+a live result as described below. Application scheduling,
 restart recovery and installed proof remain open.
+
+### Recovering a missing startup reply
+
+The [control plane](../../internal/machines/checkpoint_damage_delivery.go)
+returns one operation and recovery command digest after the supplied
+cursor on `/v1/nodes/checkpoints/damage-startup-next`. Only the
+authenticated node can see its authorized pending attempts without a
+stored result. This lookup issues no command or grant. The
+[node](../../internal/nodeclient/checkpoint_damage_submission.go)
+advances past failed attempts and wraps on an empty page. It skips
+matching outgoing or accepted inventory and refuses local conflicts.
+
+The [root helper](../../internal/localhelper/runtime_checkpoint_damage_startup.go)
+handles two requests. The read-only `damage-startup-lookup` returns the
+original result only after live checks. The node verifies the local
+node ID, operation and recovery command digest before posting the
+complete result to `damage-startup-manage`. Require the same managed
+status and digest before queuing evidence. A lost handoff reply can
+repeat both checks against that manager. Neither request can launch
+a process. A restarted helper, an interrupted shutdown or missing
+ownership leaves the attempt held. A stored result still needs
+separate control-plane application.

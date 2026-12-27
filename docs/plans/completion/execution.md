@@ -16487,3 +16487,19 @@ Check unchanged bytes after a lost reply, refusal of a wrong digest,
 no ownership on storage alone, acceptance after application and no
 further posts after acceptance. The production helper still needs to
 queue the initial result. No installation or release gate changed.
+
+### 27 December 2026 · Recovering a missing startup reply
+
+The authenticated cursor now feeds read-only helper lookup and a
+separate full-result handoff. PostgreSQL 16 recovery admission verified
+invisibility before grant, the exact authorized pair, cursor exclusion,
+uncertain commit refusal and removal from discovery after storage.
+The 175-route cross-node matrix, request boundaries, helper transport
+and route fuzz seeds passed. Linux amd64 node and helper test binaries
+compiled and vet passed for both packages, hostruntime and node agent.
+
+Hosted Linux must run `TestDamageStartupDiscovery` across reopen and
+`TestDamageStartupUnixTransport` with a root peer. Verify cursor progress
+after helper loss, no repeated handoff after local publication and no
+acceptance from lookup alone. Initial boot scheduling, application,
+helper restart reconciliation and installed qualification remain open.

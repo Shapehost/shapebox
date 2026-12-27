@@ -143,7 +143,10 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	out[ckp+"suspend-residue-dispose"] = RuntimeSuspendResidueDisposalRequest{Command: sd, Grant: ck(executiongrant.CheckpointSuspendResidueDisposalScope, sd.SHA256())}
 	out[ckp+"suspend-residue-dispose-lookup"] = RuntimeSuspendResidueDisposalRequest{Command: sd}
 	out[ckp+"refusal-probe"] = checkpointRefusalRequest{Probe: refusal, Grant: ck(executiongrant.CheckpointResumeRefusalProbeScope, refusal.SHA256())}
-	out[ckp+"damage-stop"] = helperDamageStopRequest(tb, signer)
+	stopRequest := helperDamageStopRequest(tb, signer)
+	out[ckp+"damage-stop"] = stopRequest
+	out[ckp+"damage-startup-lookup"] = hostruntime.DamageStartupRef{OperationID: stopRequest.Startup.Status.OperationID, CommandSHA256: stopRequest.Startup.Status.CommandSHA256}
+	out[ckp+"damage-startup-manage"] = stopRequest.Startup
 	damageQ := hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: id("6"), Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: refusal.Resume, IssuedAt: now, ExpiresAt: until}
 	out[ckp+"damage-probe"] = RuntimeCheckpointDamageProbeRequest{Probe: damageQ, Grant: ck(executiongrant.CheckpointDamageProbeScope, damageQ.SHA256())}
 	fence := helperDamageFenceCommand()

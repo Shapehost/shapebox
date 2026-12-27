@@ -680,3 +680,12 @@ func (f *fuzzRuntime) StopCheckpointDamageRuntime(context.Context, hostruntime.C
 	f.reached("StopCheckpointDamageRuntime")
 	return hostruntime.PersistentStatus{}, errFuzzRuntime
 }
+
+func (f *fuzzRuntime) LookupDamageStartup(context.Context, hostruntime.DamageStartupRef) (hostruntime.CheckpointDamageRecoveryResult, error) {
+	f.reached("LookupDamageStartup")
+	return hostruntime.CheckpointDamageRecoveryResult{}, errFuzzRuntime
+}
+func (f *fuzzRuntime) ManageDamageStartup(context.Context, hostruntime.CheckpointDamageRecoveryResult) (hostruntime.PersistentStatus, error) {
+	f.reached("ManageDamageStartup")
+	return hostruntime.PersistentStatus{}, errFuzzRuntime
+}

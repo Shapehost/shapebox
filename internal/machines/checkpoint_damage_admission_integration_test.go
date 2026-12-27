@@ -132,6 +132,12 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	if e != nil || len(list) != 1 || list[0].CurrentOperationID != current.OperationID || list[0].LifecycleOperationID != op || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.DeleteAvailable || list[0].CheckpointDamage.State != "recovery_pending" {
 		t.Fatal("pending state", e)
 	}
+	if ref, e := s.NextDamageStartup(ctx, cert, ""); e != nil || ref != nil {
+		t.Fatal("unissued startup visible", e)
+	}
+	if ref, e := s.NextDamageStartup(ctx, nil, ""); !errors.Is(e, ErrUnauthorized) || ref != nil {
+		t.Fatal("anonymous startup", e)
+	}
 	if ids, e := s.pendingDamageIDs(ctx, cert, ""); e != nil || len(ids) != 1 || ids[0] != op {
 		t.Fatal("pending page", e)
 	}
@@ -285,6 +291,16 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	if e != nil || g.Payload.ExpiresAt.Sub(g.Payload.IssuedAt) != 30*time.Second || delivered.Recovery.VerifyGrant(s.signer.PublicKey(), current.NodeID, current.NodeGeneration, g, time.Now().UTC()) != nil {
 		t.Fatal("dedicated grant", e)
 	}
+	if ref, e := s.NextDamageStartup(ctx, cert, ""); e != nil || ref == nil || ref.OperationID != op || ref.CommandSHA256 != digest {
+		t.Fatal("missing startup lookup", e)
+	}
+	if ref, e := s.NextDamageStartup(ctx, cert, op); e != nil || ref != nil {
+		t.Fatal("startup cursor repeated", e)
+	}
+	if ref, e := unconfirmedRelease(t, ctx, s, true).NextDamageStartup(ctx, cert, ""); !errors.Is(e, errReleaseCommit) || ref != nil {
+		t.Fatal("uncertain startup lookup", e)
+	}
+
 	recorded := readFirst()
 	if !recorded.Valid || recorded.Time.After(g.Payload.IssuedAt) || lost && !recorded.Time.Equal(first.Time) || !lost && !recorded.Time.Equal(g.Payload.IssuedAt) {
 		t.Fatal("first authorization changed")
@@ -315,6 +331,9 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	reject(`INSERT INTO checkpoint_damage_fences SELECT * FROM checkpoint_damage_fences WHERE recovery_operation_id=$1`, op)
 	checkDamageStartupLineage(t, db, ctx, current, delivered.Recovery, false)
 	checkDamageStartupStorage(t, s, db, ctx, cert, current, delivered.Recovery, g.Payload.IssuedAt, lost, reject)
+	if ref, e := s.NextDamageStartup(ctx, cert, ""); e != nil || ref != nil {
+		t.Fatal("stored startup visible", e)
+	}
 	checkDamageStartupLineage(t, db, ctx, current, delivered.Recovery, true)
 	refuse(s, cert, op, digest, ErrUnauthorized)
 	if ids, e := s.pendingDamageIDs(ctx, cert, ""); e != nil || len(ids) != 0 {

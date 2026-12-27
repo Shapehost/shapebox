@@ -9,11 +9,9 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
-// queueDamageStartup retains the exact helper result before delivery.
+// queueDamageStartupLocked retains the exact helper result before delivery.
 // An outbound record alone cannot participate in lifecycle reconciliation.
-func (c *Client) queueDamageStartup(r hostruntime.CheckpointDamageRecoveryResult) error {
-	c.lifecycleMu.Lock()
-	defer c.lifecycleMu.Unlock()
+func (c *Client) queueDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryResult) error {
 	accepted, err := c.readDamageStartupsLocked()
 	if err != nil {
 		return err
@@ -74,4 +72,70 @@ func (c *Client) retryDamageStartup(ctx context.Context) error {
 		return errors.New("startup storage digest mismatch")
 	}
 	return c.confirmDamageStartupLocked(ctx, r)
+}
+
+type damageStartupHelper func(context.Context, string, string, hostruntime.DamageStartupRef) (hostruntime.CheckpointDamageRecoveryResult, error)
+
+func (c *Client) SetRuntimeDamageStartup(helper damageStartupHelper) {
+	c.setLifecycleHook(func() { c.runtimeDamageStartup = helper })
+}
+
+// Recover a missing reply from the original helper. Discovery never
+// grants launch authority. A local result always takes precedence.
+func (c *Client) recoverDamageStartup(ctx context.Context) error {
+	if !c.lifecycleMu.TryLock() {
+		return nil
+	}
+	defer c.lifecycleMu.Unlock()
+	if c.runtimeDamageStartup == nil || c.cfg.HelperSocket == "" {
+		return nil
+	}
+	local := c.nodeIdentity.Load()
+	if c.lock == nil || local == nil || *local == "" {
+		return errors.New("missing startup identity")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var page struct {
+		Attempt *hostruntime.DamageStartupRef `json:"attempt"`
+	}
+	if err := c.post(ctx, "/v1/nodes/checkpoints/damage-startup-next", map[string]string{"after": c.damageLookupCursor}, &page, true); err != nil {
+		var refusal *RequestError
+		if errors.As(err, &refusal) && refusal.Status == 404 {
+			return nil
+		}
+		return err
+	}
+	if page.Attempt == nil {
+		c.damageLookupCursor = ""
+		return nil
+	}
+	q := *page.Attempt
+	if !q.Valid() || q.OperationID <= c.damageLookupCursor {
+		return errors.New("invalid startup reference")
+	}
+	c.damageLookupCursor = q.OperationID
+	for _, journal := range []string{damageStartupOutbox, damageStartupJournal} {
+		records, err := c.readStartupInventoryLocked(journal)
+		if err != nil {
+			return err
+		}
+		if prior, ok := records[q.OperationID]; ok {
+			if !q.Matches(prior, *local) {
+				return errors.New("conflicting local startup")
+			}
+			return nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r, err := c.runtimeDamageStartup(ctx, c.cfg.HelperSocket, *local, q)
+	if err != nil {
+		return err
+	}
+	if !q.Matches(r, *local) {
+		return errors.New("invalid startup lookup reply")
+	}
+	return c.queueDamageStartupLocked(r)
 }

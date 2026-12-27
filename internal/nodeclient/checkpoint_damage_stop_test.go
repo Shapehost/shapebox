@@ -328,12 +328,12 @@ func TestDamageStartupSubmission(t *testing.T) {
 		if err := c.retryDamageStartup(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.queueDamageStartup(r); err != nil {
+		if err := c.queueDamageStartupLocked(r); err != nil {
 			t.Fatal(err)
 		}
 		other := r
 		other.Runtime.PID++
-		if other.SHA256() == "" || c.queueDamageStartup(other) == nil || posts.Load() != 0 {
+		if other.SHA256() == "" || c.queueDamageStartupLocked(other) == nil || posts.Load() != 0 {
 			t.Fatal("changed startup")
 		}
 		if accepted, e := c.readDamageStartupsLocked(); e != nil || len(accepted) != 0 {
@@ -364,5 +364,81 @@ func TestDamageStartupSubmission(t *testing.T) {
 	defer c.Close()
 	if c.retryDamageStartup(t.Context()) == nil || posts.Load() != 4 {
 		t.Fatal("accepted noncanonical record")
+	}
+}
+
+func TestDamageStartupDiscovery(t *testing.T) {
+	r := damageStopFixture(t)
+	q := hostruntime.DamageStartupRef{OperationID: r.Status.OperationID, CommandSHA256: r.Status.CommandSHA256}
+	var requests atomic.Int32
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var in map[string]string
+		if req.URL.Path != "/v1/nodes/checkpoints/damage-startup-next" || json.NewDecoder(req.Body).Decode(&in) != nil || len(in) != 1 {
+			t.Error("unexpected route")
+			w.WriteHeader(400)
+			return
+		}
+		n := requests.Add(1)
+		if n == 1 {
+			w.WriteHeader(404)
+			return
+		}
+		if n == 2 {
+			json.NewEncoder(w).Encode(map[string]any{"attempt": hostruntime.DamageStartupRef{OperationID: q.OperationID}})
+			return
+		}
+		if n == 4 || n == 6 {
+			if in["after"] != q.OperationID {
+				t.Error("failed owner blocked cursor")
+			}
+			json.NewEncoder(w).Encode(map[string]any{"attempt": nil})
+			return
+		}
+		if in["after"] != "" {
+			t.Error("cursor failed to wrap")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"attempt": q})
+	}))
+	calls := 0
+	helper := func(ctx context.Context, socket, node string, ref hostruntime.DamageStartupRef) (hostruntime.CheckpointDamageRecoveryResult, error) {
+		calls++
+		if socket != "fixture" || !ref.Matches(r, node) || ref != q {
+			t.Fatal("lookup binding")
+		}
+		if calls == 1 {
+			return hostruntime.CheckpointDamageRecoveryResult{}, hostruntime.ErrRecoveryRequired
+		}
+		if calls == 2 {
+			wrong := r
+			wrong.Status.CommandSHA256 = r.Command.MachineCommandSHA256
+			return wrong, nil
+		}
+		return r, nil
+	}
+	func() {
+		c := open()
+		defer c.Close()
+		c.cfg.HelperSocket = "fixture"
+		c.SetRuntimeDamageStartup(helper)
+		for i, want := range []int{0, 0, 1, 1, 2, 2, 3} {
+			e := c.recoverDamageStartup(t.Context())
+			if (e != nil) != (i == 1 || i == 2 || i == 4) || calls != want {
+				t.Fatal(i, e, calls)
+			}
+			records, e := c.readStartupInventoryLocked(damageStartupOutbox)
+			if e != nil || i < 6 && len(records) > 0 || i == 6 && records[q.OperationID].SHA256() != r.SHA256() {
+				t.Fatal("invalid outgoing inventory", i, e)
+			}
+		}
+	}()
+	c := open()
+	defer c.Close()
+	c.cfg.HelperSocket = "fixture"
+	c.SetRuntimeDamageStartup(helper)
+	if err := c.recoverDamageStartup(t.Context()); err != nil || calls != 3 || requests.Load() != 8 {
+		t.Fatal("repeated handoff", err, calls)
+	}
+	if records, err := c.readDamageStartupsLocked(); err != nil || len(records) != 0 {
+		t.Fatal("implicitly accepted startup", err)
 	}
 }

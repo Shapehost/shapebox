@@ -151,6 +151,9 @@ func (c *Client) RunDamageRecoveryWorker(ctx context.Context, onError func()) {
 			onError()
 		}
 		if ctx.Err() == nil && !time.Now().Before(nextStartup) {
+			if err := c.recoverDamageStartup(ctx); err != nil && ctx.Err() == nil && onError != nil {
+				onError()
+			}
 			if err := c.retryDamageStartup(ctx); err != nil && ctx.Err() == nil && onError != nil {
 				onError()
 			}

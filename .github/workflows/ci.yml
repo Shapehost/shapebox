@@ -734,8 +734,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^TestDamageStopUnixTransport$' ./internal/localhelper 2>&1 | tee "$result"
-          for name in TestDamageStopUnixTransport{,/valid,/authority,/unsupported,/digest,/stop}; do
+          go test -count=1 -timeout 2m -v -run '^TestDamage(Stop|Startup)UnixTransport$' ./internal/localhelper 2>&1 | tee "$result"
+          for name in TestDamageStartupUnixTransport{,/valid,/restarted,/foreign,/substitution} TestDamageStopUnixTransport{,/valid,/authority,/unsupported,/digest,/stop}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Verify fenced checkpoint disk candidates without launch

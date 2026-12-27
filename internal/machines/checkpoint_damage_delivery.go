@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 type pendingDamageRecovery struct {
@@ -229,4 +230,40 @@ func lockedDamageRecovery(ctx context.Context, tx *sql.Tx, leaf *x509.Certificat
 		return nil, ErrConflict
 	}
 	return &e, nil
+}
+
+// NextDamageStartup returns one authorized attempt whose result has
+// not reached the control plane. Eligibility for new work is irrelevant.
+func (s *Store) NextDamageStartup(ctx context.Context, leaf *x509.Certificate, after string) (*hostruntime.DamageStartupRef, error) {
+	if after != "" && !commandID.MatchString(after) {
+		return nil, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	node, err := resolveNode(ctx, tx, leaf)
+	if err != nil {
+		return nil, err
+	}
+	if err = authenticate(ctx, tx, leaf, node); err != nil {
+		return nil, err
+	}
+	var ref hostruntime.DamageStartupRef
+	err = tx.QueryRowContext(ctx, `SELECT f.recovery_operation_id,f.recovery_sha256 FROM checkpoint_damage_fences f
+ JOIN operations o ON o.id=f.recovery_operation_id AND o.project_id=f.project_id
+ WHERE f.node_id=$1 AND f.recovery_authorized_at IS NOT NULL AND f.recovery_result IS NULL
+ AND f.recovery_operation_id>$2 AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
+ ORDER BY f.recovery_operation_id LIMIT 1`, node, after).Scan(&ref.OperationID, &ref.CommandSHA256)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, tx.Commit()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !ref.Valid() {
+		return nil, ErrConflict
+	}
+	return confirmedResult(&ref, tx.Commit())
 }

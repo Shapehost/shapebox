@@ -98,3 +98,18 @@ func (r CheckpointDamageRecoveryResult) SHA256() string {
 	}
 	return checkpointPrelaunchHash("shapebox/checkpoint-damage-recovery-result/v1", r)
 }
+
+// DamageStartupRef locates an already authorized attempt. It grants no
+// permission to start a process, acquire a workspace or change ownership.
+type DamageStartupRef struct {
+	OperationID   string `json:"operation_id"`
+	CommandSHA256 string `json:"command_sha256"`
+}
+
+func (q DamageStartupRef) Valid() bool {
+	return operationPattern.MatchString(q.OperationID) && digestPattern.MatchString(q.CommandSHA256)
+}
+
+func (q DamageStartupRef) Matches(r CheckpointDamageRecoveryResult, node string) bool {
+	return q.Valid() && node != "" && r.ValidFor(r.Command) && r.Status.OperationID == q.OperationID && r.Command.SHA256() == q.CommandSHA256 && r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID == node
+}

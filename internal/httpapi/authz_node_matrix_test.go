@@ -325,6 +325,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/damage-probe", Body: bodyOp, Resource: "transition-resume"},
 	// An ordinary start has an owner but no applied recovery receipt.
 	{Path: "/v1/nodes/checkpoints/damage-startup-receipt", Body: `{"operation_id":"{id}","result_sha256":"{sha}"}`, Resource: "start"},
+	{Path: "/v1/nodes/checkpoints/damage-startup-next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/checkpoints/damage-startup", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-startup"},
 	{Path: "/v1/nodes/checkpoints/damage-observed", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-observation"},
 	// CKP-10 S2: the damage fence queue of the node, the fence grant of the
