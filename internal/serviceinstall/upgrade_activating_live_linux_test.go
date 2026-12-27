@@ -191,6 +191,10 @@ ExecStart=/usr/bin/sleep 60
 		if err != nil || string(group) != "0::/system.slice/"+name+"\n" {
 			t.Errorf("unexpected temporary service cgroup (pid %d, read error %v, membership %.256q)", pid, err, group)
 		}
+		events, err := boundedMemoryRead("/sys/fs/cgroup/system.slice/" + name + "/cgroup.events")
+		if err != nil || string(events) != "populated 1\nfrozen 0\n" {
+			t.Fatal("temporary helper cgroup is not live and thawed")
+		}
 		procs, err := boundedMemoryRead("/sys/fs/cgroup/system.slice/" + name + "/cgroup.procs")
 		if err != nil || string(procs) != strconv.Itoa(pid)+"\n" {
 			t.Errorf("expected exactly the temporary main process in the unit cgroup (read error %v, members %.80q)", err, procs)
@@ -224,8 +228,7 @@ func probeGroupUnpopulated(name string) bool {
 	group := slice + "/" + name
 	raw, err := boundedMemoryRead(group + "/cgroup.events")
 	if err == nil {
-		values, err := memoryProperties(raw)
-		return err == nil && values["populated"] == "0"
+		return string(raw) == "populated 0\nfrozen 0\n"
 	}
 	if _, err := os.Lstat(group); !os.IsNotExist(err) {
 		return false
