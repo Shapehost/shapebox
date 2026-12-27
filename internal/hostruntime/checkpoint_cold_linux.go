@@ -261,6 +261,9 @@ func clonePinnedColdDisk(ctx context.Context, p Profile, dir int, src coldDiskPi
 	if err != nil || held != live || st.Size != 0 || st.Mode != unix.S_IFREG|0600 || st.Nlink != 1 || st.Uid != a.UID || st.Gid != a.GID {
 		return zero, ErrRecoveryRequired
 	}
+	if err = ctx.Err(); err != nil {
+		return zero, err
+	}
 	if err = checkpointColdDiskClone(fd, int(src.file.Fd())); err != nil {
 		return zero, err
 	}

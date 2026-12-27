@@ -21,7 +21,7 @@ func (f *PersistentFleet) VerifyCheckpointDamageCandidate(ctx context.Context, c
 
 // A consumer must finish before the lifecycle lock and pins are released.
 // Public verification never supplies a consumer.
-type pinnedDamagePairConsumer func(context.Context, int, [2]coldDiskPin, func() error) error
+type pinnedDamagePairConsumer func(context.Context, int, [2]coldDiskPin, func(context.Context) error) error
 
 // Fetch only after the long read-only verification. The transport must
 // honor cancellation and may not reenter this owner's lifecycle lock.
@@ -30,12 +30,12 @@ type damageGrantTrust struct{ public, node, generation string }
 
 func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
 	observe func(context.Context, Profile) (checkpoint.Compatibility, error), trust func() damageGrantTrust, request damageGrantRequest,
-	use pinnedDamagePairConsumer) error {
+	use func(context.Context, int, [2]coldDiskPin, func() error) error) error {
 	hash := cmd.SHA256()
 	if hash == "" || observe == nil || trust == nil || request == nil || use == nil {
 		return ErrInvalid
 	}
-	return f.verifyDamageCandidate(ctx, cmd.Candidate, observe, func(call context.Context, dir int, pins [2]coldDiskPin, current func() error) error {
+	return f.verifyDamageCandidate(ctx, cmd.Candidate, observe, func(call context.Context, dir int, pins [2]coldDiskPin, current func(context.Context) error) error {
 		wait, cancel := context.WithTimeout(call, executiongrant.CheckpointMaxLifetime)
 		defer cancel()
 		g, err := request(wait, cmd.Candidate.Identity.OperationID, hash)
@@ -45,24 +45,34 @@ func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd Chec
 		if err = wait.Err(); err != nil {
 			return err
 		}
-		authorized := func() error {
-			if err := current(); err != nil {
-				return err
-			}
+		verify := func() error {
 			live := trust()
 			if cmd.SHA256() != hash {
 				return ErrRecoveryRequired
 			}
 			return cmd.VerifyGrant(live.public, live.node, live.generation, g, time.Now().UTC())
 		}
-		if err = authorized(); err != nil {
+		if err = verify(); err != nil {
 			return err
 		}
 		action, stop := context.WithDeadline(call, g.Payload.ExpiresAt)
 		defer stop()
-		if err = action.Err(); err != nil {
+		authorized := func() error {
+			if err := action.Err(); err != nil {
+				return err
+			}
+			if err := current(action); err != nil {
+				return err
+			}
+			if err := verify(); err != nil {
+				return err
+			}
+			return action.Err()
+		}
+		if err = authorized(); err != nil {
 			return err
 		}
+
 		if err = use(action, dir, pins, authorized); err != nil {
 			return err
 		}
@@ -89,7 +99,7 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if err = m.checkpointAbortLock(call); err != nil {
 		return err
 	}
-	readFence := func() (SuspendResult, error) {
+	readFence := func(call context.Context) (SuspendResult, error) {
 		g, err := readCheckpointDamageProjection(call, m.p, resume)
 		if err != nil {
 			return SuspendResult{}, err
@@ -108,7 +118,7 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 		}
 		return suspended, nil
 	}
-	suspended, err := readFence()
+	suspended, err := readFence(call)
 	if err != nil {
 		return err
 	}
@@ -129,9 +139,9 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if use == nil {
 		return verifyDamageCandidatePair(call, m.p, c, nil)
 	}
-	return verifyDamageCandidatePair(call, m.p, c, func(ctx context.Context, dir int, pins [2]coldDiskPin, live func() error) error {
-		return use(ctx, dir, pins, func() error {
-			now, err := readFence()
+	return verifyDamageCandidatePair(call, m.p, c, func(ctx context.Context, dir int, pins [2]coldDiskPin, live func(context.Context) error) error {
+		return use(ctx, dir, pins, func(ctx context.Context) error {
+			now, err := readFence(ctx)
 			if err != nil {
 				return err
 			}
@@ -146,7 +156,7 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 			if err = store.VerifyDamageSourceExit(checkpoint.ReadOnlyContext(ctx), resume.Manifest, fresh, now.SourceExit); err != nil {
 				return err
 			}
-			return live()
+			return live(ctx)
 		})
 	})
 }
@@ -212,7 +222,7 @@ func verifyDamageCandidatePair(ctx context.Context, p Profile, c CheckpointDamag
 		}
 		defer pins[i].file.Close()
 	}
-	current := func() error {
+	current := func(ctx context.Context) error {
 		live, err := open()
 		if err != nil {
 			return err
@@ -224,11 +234,11 @@ func verifyDamageCandidatePair(ctx context.Context, p Profile, c CheckpointDamag
 		return ctx.Err()
 	}
 
-	if err = current(); err != nil || use == nil {
+	if err = current(ctx); err != nil || use == nil {
 		return err
 	}
 	if err = use(ctx, dir, pins, current); err != nil {
 		return err
 	}
-	return current()
+	return current(ctx)
 }
