@@ -278,6 +278,7 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		if got, digest, err := VerifyKeyBundlePinned(opened, bundle, wrap, p.ManifestSHA256); err != nil || got != sourceKeys || digest != p.ManifestSHA256 {
 			t.Fatal("source custody verification", i, err)
 		}
+		t.Logf("verified custody and refused alternate recovery point attempt=%d", attempt)
 		provision := time.Now()
 		owner, pw := target.role(managedRestoreRole)
 		name := target.database(owner)

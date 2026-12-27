@@ -44,11 +44,11 @@ class InnerCollationTest(unittest.TestCase):
             {'catalog': {'relations': [{'name': 'database', 'kind': 'r'}]}, 'tables': [], 'sequences': [], 'database': database}, indent=2)
         (self.d / 'backups/backup-1/inventory.json').write_text(text + '\n')
 
-    def run_inner(self, **overrides):
+    def run_inner(self, pin="a" * 64, **overrides):
         env = {'PATH': '/usr/bin:/bin', 'SHAPEBOX_DR_DRILL_DIR': str(self.d), 'SHAPEBOX_DR_BIN': str(self.bin), 'SHAPEBOX_DR_PG_BIN': str(self.pg),
                'SHAPEBOX_TEST_RESTORE_DATABASE_URL': 'postgres://u:p@127.0.0.1:5433/postgres?sslmode=disable'}
         env.update(overrides)
-        return subprocess.run([BASH, str(INNER)], env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run([BASH, str(INNER), pin], env=env, capture_output=True, text=True, timeout=60)
 
     def created(self):
         if not self.log.exists():
@@ -265,6 +265,7 @@ docker() {
             bad.append(document(restored=dict(receipt, keys={**target, field: source[field]})))
         for rc, body in [('1', 'partial'), ('0', ''), ('0', valid)] + [('0', item) for item in bad]:
             with self.subTest(rc=rc, body=body):
+                (self.tmp / 'results.json').unlink(missing_ok=True)
                 r = subprocess.run([BASH, '-eu', '-c', fake + block], text=True, capture_output=True,
                                    env=dict(PATH='/usr/bin:/bin', work=str(self.tmp), run='fake',
                                             repo=str(INNER.parents[2]), RC=rc, BODY=body, status='0'), timeout=10)
@@ -329,8 +330,16 @@ docker() {
     def test_no_hard_coded_locale_left(self):
         self.assertNotIn("LC_COLLATE 'en_US.utf8'", INNER.read_text())
 
+    @unittest.skipUnless(BASH, 'bash required')
+    def test_changed_manifest_pin_stops_before_provisioning(self):
+        r = self.run_inner(pin='b' * 64)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('retained manifest pin mismatch', r.stderr)
+        self.assertEqual(self.created(), [])
+
+    @unittest.skipUnless(BASH, 'bash required')
     def test_missing_manifest_pin_stops_before_provisioning(self):
-        (self.d / 'seed.json').write_text('{"schema": "agents_cloud"}'.replace('{', '{\\n'))
+        (self.d / 'seed.json').write_text(json.dumps({'schema': 'agents_cloud'}, indent=2))
         r = self.run_inner()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('missing or ambiguous seed manifest pin', r.stderr)

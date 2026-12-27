@@ -48,6 +48,12 @@ def verify(seed, results):
 
 if __name__ == '__main__':
     try:
-        verify(read(sys.argv[1]), read(sys.argv[2]))
+        if len(sys.argv) == 3 and sys.argv[1] == '--pin':
+            pin = read(sys.argv[2])['backup_manifest_sha256']
+            if not re.fullmatch('[a-f0-9]{64}', pin):
+                raise ValueError()
+            print(pin)
+        else:
+            verify(read(sys.argv[1]), read(sys.argv[2]))
     except (IndexError, KeyError, OSError, TypeError, ValueError, RecursionError):
         sys.exit('drill custody or fenced key evidence missing or inconsistent')

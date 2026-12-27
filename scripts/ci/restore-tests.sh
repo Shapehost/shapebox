@@ -104,6 +104,10 @@ SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeo
   ScheduledFencedStartup/compromised_preflight ScheduledFencedStartup/ca_switch_{0,1,2,3}{,/source_verify,/displaced_receipt,/first,/second,/retirement,/restart} \
   ScheduledFencedStartup/{copied_verify,missing_receipt,wrong_plan,retired_conflict}_{0,1,2,3} ScheduledFencedStartup/stale_{receipt,pinned_receipt,ca,execution}_{1,2,3}
 for attempt in 0 1 2 3; do
+  [[ $(grep -c "verified custody and refused alternate recovery point attempt=$attempt" "$tmp/results") == 1 ]] || {
+    echo "Missing or duplicate custody check for attempt $attempt" >&2
+    exit 1
+  }
   [[ $(grep -c "fenced rehearsal attempt=$attempt " "$tmp/results") == 1 ]] || {
     echo "Missing or duplicate fenced timing for attempt $attempt" >&2
     exit 1

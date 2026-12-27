@@ -220,7 +220,7 @@ grep -q '^--- PASS: TestControlPlaneDisasterRecoveryDrillSeed ' "$log" ||
   { echo "drill seed did not pass" >&2; exit 1; }
 # Preserve the seed outside the runner before removing the source.
 docker exec "$run" cat /drill/seed.json > "$work/seed.json"
-test -s "$work/seed.json"
+pin=$(python3 -IB "$repo/scripts/lab/check_dr_custody.py" --pin "$work/seed.json")
 # Disaster: the seed's fixture already dropped the source schema; also remove
 # the whole source server so nothing can be read from the original.
 same_daemon
@@ -229,16 +229,16 @@ docker rm -f -v "$src" >/dev/null
 note "source server removed; restoring into the separate target server"
 # docker cp cannot address tmpfs mounts; stream through exec instead.
 docker exec -i "$run" sh -c 'cat > /drill/inner.sh' < "$repo/scripts/lab/control_plane_dr_drill_inner.sh"
-docker exec --env-file "$work/secrets/test.env" "$run" bash /drill/inner.sh 2>&1 | tee -a "$log"
+docker exec --env-file "$work/secrets/test.env" "$run" bash /drill/inner.sh "$pin" 2>&1 | tee -a "$log"
 status=${PIPESTATUS[0]}
-if ! docker exec "$run" cat /drill/results.json > "$work/results.json" 2>/dev/null || [ ! -s "$work/results.json" ]; then
-  rm -f "$work/results.json"
+if ! docker exec "$run" cat /drill/results.json > "$work/unverified-results.json" 2>/dev/null || [ ! -s "$work/unverified-results.json" ]; then
+  rm -f "$work/unverified-results.json"
   echo "drill results unavailable" >&2
   exit 1
 fi
-if ! python3 -IB "$repo/scripts/lab/check_dr_custody.py" "$work/seed.json" "$work/results.json"; then
-  mv "$work/results.json" "$work/unverified-results.json"
+if ! python3 -IB "$repo/scripts/lab/check_dr_custody.py" "$work/seed.json" "$work/unverified-results.json"; then
   exit 1
 fi
+mv "$work/unverified-results.json" "$work/results.json"
 cat "$work/results.json"
 exit "$status"

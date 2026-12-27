@@ -52,6 +52,7 @@ check_managed() {
 }
 pin=$(sed -n 's/^  "backup_manifest_sha256": "\([a-f0-9]\{64\}\)",$/\1/p' "$d/seed.json")
 [[ $pin =~ ^[0-9a-f]{64}$ ]] || { echo "missing or ambiguous seed manifest pin" >&2; exit 1; }
+[[ $# == 1 && $pin == "$1" ]] || { echo "retained manifest pin mismatch" >&2; exit 1; }
 t0=$(ts) # disaster declared: source server and schema are gone
 managed_verified=false
 case ${SHAPEBOX_DR_ROLE:-default} in
