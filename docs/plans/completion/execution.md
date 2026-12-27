@@ -15046,3 +15046,17 @@ at `49aad05e7` keeps a damaged ownership journal separate from D7 across
 later diagnoses. No disposal or record changes are authorized. Hosted
 regressions are pending. The [seven review questions](human-review.md#start-here)
 prepare SEC-01. No review verdict, release or lab change follows.
+
+### 27 December 2026 · Capacity reports and checkpoint history
+
+SNP-14 at `b890a56f1` adds a [node-reported HTTP 507 count](../../runbooks/alerts.md#object-store-capacity-during-publication)
+to the admin inventory. No provider text or object identifier is added.
+At `f39a57998` and `68ec6f67d` the fixtures cover invalid values, the
+16 KiB request boundary, older workers, authenticated delivery and access
+after administrator demotion. Hosted runs are pending. Ambiguous responses
+and an independent qualified provider remain open.
+
+CKP-10 at `c8e4799cb` exercises a one-row admin page after later D1 and D4
+observations. The original journal damage must still block recovery and
+remain visible to the operator. Tenant access must fail. This check grants
+no authority to alter records. Execution is pending.
