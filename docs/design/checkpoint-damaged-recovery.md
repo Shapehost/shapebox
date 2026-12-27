@@ -1005,8 +1005,8 @@ through the handoff to launch. Schema 115 records the first committed
 authorization time on the same immutable recovery request. A retry
 rechecks eligibility and keeps that time even when the first response
 was lost. No signature is stored. The timestamp alone proves neither
-delivery nor execution. Durable result records, installed verification,
-launch and crash recovery remain open.
+delivery nor execution. Installed verification, launch and crash
+recovery remain open.
 
 ### Damage target allocation
 
@@ -1132,3 +1132,20 @@ that workspace. A result cannot establish current liveness. Durable
 acceptance still requires the source claim, launch evidence, exact
 started record and the first committed authorization. No result alone
 releases source disks or permits another launch.
+
+### Historical receipt storage
+
+[Schema 116](../../migrations/0116_checkpoint_damage_result.sql)
+adds a nullable startup result and recording time to the fence. Existing
+requests receive neither. Authorization must already exist before the
+result update. Retain the first result and its recording time unchanged.
+The [internal store](../../internal/machines/checkpoint_damage_result.go)
+authenticates the node and checks the machine, project, operation,
+complete command and startup times. A lost acknowledgement permits an
+exact retry. A different receipt conflicts.
+
+After storage, omit the operation from discovery and refuse preparation
+and new grants, including a lookup waiting on the fence. The source
+assignment remains suspended, the operation pending and all resources
+charged. A separate reconciliation step must establish the successor
+incarnation and runtime state. No public receipt route is enabled.

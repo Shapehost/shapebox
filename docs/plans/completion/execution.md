@@ -15990,3 +15990,20 @@ requires fresh guest evidence under the authorized command. Independent
 static review passed. Both manifest variants require the startup
 fixture in hosted CI. These simulated observations do not verify
 a launch, durable result replay, installed operation or cleanup.
+
+### 27 December 2026 · Retaining one startup report
+
+The [schema 116 migration](../../design/checkpoint-damaged-recovery.md#historical-receipt-storage)
+at `3d7b7c5aa` and internal store at `fc35bc1a1` preserve one result
+and refuse redelivery. Static review found that the reboot trigger
+would take a machine lock after the fence. Revision `344d20bd9` locks
+the machine first, rechecks node identity after waits and refuses
+warm network evidence on a disk boot. At `d129a56a7` the combined
+authorization and receipt test uses an otherwise valid result.
+
+Hosted checks are pending for upgrade from 115, repeat application,
+downgrade refusal, both disk sources, rollback, lost acknowledgement,
+exact and conflicting retries, redelivery refusal and retained charges.
+The assignment and operation remain unchanged pending reconciliation.
+All six approved zones still reported empty hourly EM-I220E-NVME
+stock in the 27 December follow-up. No rental or lab action followed.
