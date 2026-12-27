@@ -14360,3 +14360,24 @@ and 122 service challenges, demotion refusal and restoration. Separate
 cases retain issuer restart coverage. Hosted results are pending.
 No installed provisioning, recovery authority or removal of retained
 records follows from this fixture.
+
+## Protected branches and earlier relay verification on 27 December
+
+At 03:32 UTC the effective rules on main at `5840dc061` and the
+integration branch at `338161069` each matched all four rules and
+parameters in [ruleset 29519131](https://github.com/Shapehost/shapebox/rules/29519131).
+Both branches reported protection. The five strict checks still require
+Actions app 15368 and the administrator bypass remains limited to pull
+requests. Neither head moved since the [merge review](../../ci.md#enforcement-through-pr-1292).
+The [register comparison](human-review.md#register-comparison-through-097746714)
+does not supply the outstanding human review.
+
+At `0b3002453` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52046929754/job/160928661673)
+passed the audit package. At `00080ede4` the [PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/52046925082/job/160928629821)
+also passed that package with integration tags. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/52046925072/job/160928626499)
+reported all eleven service UID mutual TLS exchanges under DATA in each
+of three comparisons. The HTTPS case passed with 241 issuer and 122
+service challenges. The [Node job](https://github.com/Shapehost/shapebox/actions/runs/52046925082/job/160928629847)
+passed 465 tests across 32 files with no skips or listed failures.
+These results cover the earlier relay and synthetic upgrade comparisons.
+They predate the direct TLS handler and native 14-pair browser changes.

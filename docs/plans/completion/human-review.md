@@ -88,6 +88,16 @@ are unchanged since `c6d8bc49d`. The two in-process limiters share a simulated c
 the one-minute cutoff, refusal to charge at expiry and accounting for
 a fresh session. Installed verification remains due in L03.
 
+### Register comparison through 097746714
+
+Since `798a26df5` only the REL-05 and TST-001 register rows changed.
+REL-05 remains medium and open. TST-001 remains medium and fixed.
+The selection and register parser scripts are unchanged. The two rows
+retain their original IDs, severity and status, so the G2 selection
+above still applies. This comparison checks the review population only.
+Verify release floor behavior and the installed Android leak scan on
+the actual candidate.
+
 ## Evidence still owed to the owner
 
 - **Severity and scope.** Use the [current severity counts](README.md#proposed-blocker-routing) for open findings, pending lab evidence and proposed exceptions. The [working inventory](findings.csv) preserves the baseline status of each finding. Confirm severity, resolve each [outstanding blocker](README.md#proposed-blocker-routing) against candidate evidence and record any changes with reasons. Require signing custody evidence under K1 and measured capacity, retention and recovery targets for [D-06](../../decisions-brief.md#still-open-after-5-december).
