@@ -19,9 +19,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/qualificationtest"
 	"github.com/shapehost/shapebox/internal/runtimeprofile"
@@ -150,6 +153,55 @@ const (
 )
 
 func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, starts ...jointtest.Start) {
+	jointInventoryWithLogin(t, child, mode, nil, starts...)
+}
+
+type jointHTTPSLogin func(*sql.DB, [2]string, [2]ed25519.PrivateKey) (auth.Principal, [2]TeardownFixtureDelivery, TeardownSessionCollector)
+
+// RunTeardownJointHTTPSQualifiedInventory uses a fresh cold disclosure.
+// Only the external integration test imports the HTTPS server and clients.
+func RunTeardownJointHTTPSQualifiedInventory(t *testing.T, login jointHTTPSLogin) {
+	t.Helper()
+	if login == nil {
+		t.Fatal("missing HTTPS administrators")
+	}
+	jointInventoryWithLogin(t, jointInventoryChild(t), jointQualifiedIssuer, login, jointtest.Start{Fork: true, ProbeOnly: true})
+}
+
+// A detached snapshot witness needs the approved successor before the
+// post-commit read. Copy only signatures accepted by the live session round.
+// The collector must finish before the witness can see the approval pair.
+func jointHTTPSCollector(collect TeardownSessionCollector, pins teardownExportPins, signed teardownSignedReview, approved **approvedTeardownExport) TeardownSessionCollector {
+	return func(ctx context.Context, statement []byte, submit func(context.Context, auth.Principal, []byte) error) error {
+		if *approved != nil {
+			return ErrConflict
+		}
+		var mu sync.Mutex
+		var signatures [2][]byte
+		err := collect(ctx, statement, func(step context.Context, actor auth.Principal, sig []byte) error {
+			if err := submit(step, actor, sig); err != nil {
+				return err
+			}
+			i := 0
+			if actor.User.ID == pins.SecondAdmin {
+				i = 1
+			}
+			mu.Lock()
+			signatures[i] = bytes.Clone(sig)
+			mu.Unlock()
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		*approved, err = pins.verify(teardownAssignmentReview{inventory: signed}, signatures)
+		return err
+	}
+}
+
+func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode, login jointHTTPSLogin, starts ...jointtest.Start) {
 	detachedCold := mode == jointDetached
 	probeOnly := mode == jointSelectorCustody || mode == jointQualifiedIssuer
 	if probeOnly && (len(starts) != 1 || starts[0] != (jointtest.Start{Fork: true, ProbeOnly: true})) {
@@ -389,6 +441,31 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 
 		// Paired histories have no ordinary assignment head. Even here the
 		// Linux child only receives the bytes returned by the audited release.
+		// Login and account recovery append audit rows. Finish both before
+		// freezing the predecessor or allocating any witness.
+		request := ctx
+		var pins teardownExportPins
+		var deliver [2]TeardownFixtureDelivery
+		var collect TeardownSessionCollector
+		var requester auth.Principal
+		if login != nil {
+			registerSecondAdmin(t, db)
+			pins = teardownExportPins{Scope: scope, SecondAdmin: "second"}
+			var keys [2]ed25519.PrivateKey
+			for i := range keys {
+				public, private, err := ed25519.GenerateKey(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				keys[i], pins.Keys[i] = private, [32]byte(public)
+				defer clear(private)
+			}
+			requester, deliver, collect = login(db, [2]string{scope.Actor, pins.SecondAdmin}, keys)
+			if collect == nil || !requester.User.PlatformAdmin || requester.User.ID != scope.Actor || !commandID.MatchString(requester.SessionID) {
+				t.Fatal("missing authenticated cold inventory requester")
+			}
+			request = audit.WithRequest(ctx, audit.Request{UserID: scope.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: requester.SessionID})
+		}
 		_, tip := testAssignmentHeads(t, db, ctx, scope)
 		var approved *approvedTeardownExport
 		var authority teardownAssignmentAuthority
@@ -399,6 +476,9 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 		} else {
 			authority, _, nonces = testAssignmentAuthority(t, db, pool, ctx, scope)
 		}
+		var approvalAuthority teardownAssignmentAuthority
+		var approvalSource teardownReviewSource
+		var approvalNonces, enrollmentNonces map[[32]byte]bool
 		var source, serviceSource, qualifiedSource teardownReviewSource
 		var planSources [2]teardownReviewSource
 		var directNonces, qualifiedNonces map[[32]byte]bool
@@ -422,6 +502,15 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 				w, seen := restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
 				return observer(w), seen
 			}
+			if login != nil {
+				approvalAuthority, approvalNonces = restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
+				k := [32]byte(approvalAuthority.Witness)
+				if keys[k] {
+					t.Fatal("reused approval witness")
+				}
+				keys[k] = true
+				approvalSource, enrollmentNonces = fresh()
+			}
 			source, directNonces = fresh()
 			if mode == jointFull || mode == jointQualifiedIssuer {
 				// Reserve a separate replay ledger for the qualified
@@ -436,30 +525,54 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 				serviceSource, serviceNonces = fresh()
 			}
 		}
-		review := signJointPairs(t, ctx, s, scope, key, pairs, source)
-		// The extended cold case uses an in-process assignment witness to
-		// stay within its replay budget. The two one-shot approval processes
-		// are independent of that witness and apply to every paired release.
-		pins, freeze, signApprovals := detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
-			return teardownAssignmentReview{inventory: review.Signed}
-		}, -1)
-		freeze()
-		approve := func(ctx context.Context, statement []byte) ([2][]byte, error) {
-			if approved != nil {
-				return [2][]byte{}, ErrConflict
+		review := signJointPairs(t, request, s, scope, key, pairs, source)
+		var approve teardownExportApprover
+		if login != nil {
+			pins.Tip = tip
+			request = WithTeardownSessionCollector(request, jointHTTPSCollector(collect, pins, review.Signed, &approved))
+			request = withTeardownApprovalReview(request, teardownApprovalReview{
+				store: s, reader: NewStore(pool), authority: approvalAuthority, pins: pins,
+				source: approvalSource, paired: true, deliver: deliver,
+			})
+		} else {
+			var freeze func()
+			var signApprovals teardownExportApprover
+			pins, freeze, signApprovals = detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
+				return teardownAssignmentReview{inventory: review.Signed}
+			}, -1)
+			freeze()
+			approve = func(ctx context.Context, statement []byte) ([2][]byte, error) {
+				if approved != nil {
+					return [2][]byte{}, ErrConflict
+				}
+				signatures, err := signApprovals(ctx, statement)
+				if err != nil {
+					return [2][]byte{}, err
+				}
+				approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
+				return signatures, err
 			}
-			signatures, err := signApprovals(ctx, statement)
-			if err != nil {
-				return [2][]byte{}, err
-			}
-			approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
-			return signatures, err
 		}
-		released, refresh, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
+		released, refresh, err := s.releaseTeardownPairsWithRefresh(request, NewStore(pool), authority, pins, source, review.Signed, approve)
 		if err != nil || released == nil || refresh == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
 			t.Fatal("paired approval", err)
 		}
-		if cold {
+		if login != nil {
+			// Four independent reviews, each with two passes, two tip
+			// challenges per pass and two enrolled source reads per pass.
+			if approved == nil || len(approvalNonces) != 16 || len(enrollmentNonces) != 32 {
+				t.Fatal("missing HTTPS approval observations", len(approvalNonces), len(enrollmentNonces))
+			}
+			var attributed bool
+			err := db.QueryRowContext(ctx, `SELECT count(*)=1 AND count(*) FILTER (WHERE
+ seq=$1 AND actor_id=$2 AND authn_method='session' AND auth_session_id=$3 AND platform_admin
+ AND details->>'second_admin_id'=$4 AND operation_id=$5 AND row_hash=$6 AND outcome='succeeded')=1
+ FROM audit_events WHERE action='node.inventory.export'`,
+				tip.Seq+1, scope.Actor, requester.SessionID, pins.SecondAdmin, scope.Challenge, refresh.expected.Successor.Hash[:]).Scan(&attributed)
+			if err != nil || !attributed {
+				t.Fatal("expected one session-attributed cold export", err)
+			}
+		} else if cold {
 			t.Logf("cold pair released with detached approvals for %s", t.Name())
 		}
 		review.Signed = *released
@@ -1382,6 +1495,9 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			got := witnesses{len(nonces), len(directNonces), len(planNonces[0]), len(planNonces[1]), len(qualifiedNonces)}
 			if got != want || got.issuer > 256 || len(serviceNonces) != 0 {
 				t.Fatal("unexpected cold probe witness counts", got, want, len(serviceNonces))
+			}
+			if login != nil {
+				t.Log("qualified pre-apply verified after authenticated HTTPS approvals")
 			}
 			t.Logf("cold probe witnesses issuer=%d direct=%d first=%d second=%d qualified=%d for %s", len(nonces), len(directNonces), len(planNonces[0]), len(planNonces[1]), len(qualifiedNonces), t.Name())
 			return
