@@ -14,6 +14,7 @@ on:
       - go.sum
       - migrations/**
       - cmd/control-plane/**
+      - cmd/control-plane-recovery/**
       - internal/config/**
       - internal/enrollment/**
       - internal/executiongrant/**
