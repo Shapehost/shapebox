@@ -33,7 +33,10 @@ func (s *Store) reconcileDamageStartup(ctx context.Context, project, op, digest 
 		return false, err
 	}
 	// Serialize first application and retry before reading terminal status.
-	if err = lockAdmissionNode(ctx, tx, node); err != nil {
+	// Revocation prevents first application in lockDamageStartupLineage.
+	// It cannot erase an already accepted historical result.
+	var locked string
+	if err = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&locked); err != nil {
 		return false, err
 	}
 	var status string
@@ -110,7 +113,14 @@ func applyDamageStartup(ctx context.Context, tx *sql.Tx, project, op, digest str
 	if err != nil {
 		return err
 	}
-	if err = recordRunningInterval(ctx, tx, next.MachineID, next.Generation); err != nil {
+	var interval int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO machine_running_intervals(machine_id,generation) VALUES($1,$2)
+    ON CONFLICT(machine_id) DO UPDATE SET generation=EXCLUDED.generation,accepted_at=clock_timestamp()
+    WHERE machine_running_intervals.generation<EXCLUDED.generation RETURNING generation`, next.MachineID, next.Generation).Scan(&interval)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
 		return err
 	}
 	report, receipt, err := damageStartupObservation(v.result, v.recorded)

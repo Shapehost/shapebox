@@ -320,6 +320,10 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 		t.Fatal("prepared after startup", e)
 	}
 	checkUsage(true)
+	t.Run("apply_startup", func(t *testing.T) {
+		checkDamageApplication(t, s, db, ctx, current, delivered.Recovery, g.Payload.IssuedAt, lost)
+	})
+	checkUsage(true)
 	counts, err := s.ObservabilitySnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
