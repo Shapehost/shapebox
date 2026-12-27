@@ -214,7 +214,8 @@ latency but not the bytes.
      paths that do not exist yet, under protected directories (the restore
      creates the keys there: fresh ones for `fenced`, the source's for
      `takeover`);
-   - for `fenced`, count the source key against the four verification-only
+   - for `fenced` with an execution key in the backup, count the source
+     key against the four verification-only
      slots in `execution_retired_public_keys` when choosing `retained`.
      Startup adds it if absent, leaving room for three other keys.
      With `compromised`, exclude the source key. All four slots remain
@@ -370,7 +371,7 @@ origin and key checks; never remove it, and treat a target whose receipt is
 incomplete as unusable.
 
 The [rolling CA procedure](../operator/nodes.md#node-ca-rotation) has
-an additional constraint after restore. The receipt's node CA must remain
+an additional constraint after restore. When present, the receipt's node CA must remain
 loaded exactly once, either as issuer or in the single verify-only slot
 (`node_ca_verify_cert_files`). Recording a cutover does not release that
 pin. Never remove or retire the receipt CA. Once it occupies the
@@ -433,10 +434,11 @@ moved; sessions, OIDC flows and unconsumed tickets are still revoked, and the
 same origin may be served. If writes after the backup are possible, nodes may
 hold newer state than the restored metadata: use fenced mode and re-enrollment.
 
-Takeover installs the source CA and execution signing key from the bundle
+Takeover installs the authority keys recorded in the backup
 and writes a v1 receipt. Keep the original site fenced. If the source
 control plane or its execution key may be compromised, use fenced recovery
-with `--source-execution-key compromised` and re-enroll the nodes. Never
+and re-enroll the nodes. Use `--source-execution-key compromised` when
+the backup includes an execution key. Never
 retain a suspected key for verification. The
 [manual execution signer procedure](resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation)
 cannot replace the execution signer pinned by a recovery receipt.
