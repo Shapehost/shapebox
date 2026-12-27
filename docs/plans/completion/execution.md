@@ -15642,3 +15642,17 @@ journal encoding. Hosted Linux verification remains pending for the
 checkpoint pair, missing provenance, retained owner disks during an
 incident and refusal after substitution. No launch, disposal, release
 or installed acceptance follows from this check. Both labs remain off.
+
+### 27 December 2026 · Current machine and reservation checks
+
+CKP-10 at `1449baa3a` and `f9930c5da` constructs a proposal only for
+the current damaged assignment, completed fence, matching suspend
+receipt and retained reservation shape on the same host boot. The
+transaction checks revocation and locks the accounting rows. It issues
+no grant, changes no reservation and exposes no tenant action.
+
+Static review covered the lock order and receipt fixture. Hosted
+PostgreSQL verification at `dc5675d52` is pending for D4 owner disks,
+D6 checkpoint disks, stale receipts, missing acknowledgement, wrong
+pair and a later deletion request. Incident admission, capacity checks
+and a launch through verified descriptors remain open.
