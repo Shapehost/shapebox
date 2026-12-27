@@ -370,20 +370,42 @@ def status_fields(raw):
 
 
 def executable(entry):
-    try:
-        return os.path.basename(os.readlink(entry / 'exe'))
-    except OSError:
-        return ''
+    return os.path.basename(os.readlink(entry / 'exe'))
 
 
 def unified_cgroup(entry):
+    paths = [line[3:] for line in (entry / 'cgroup').read_text().splitlines() if line.startswith('0::')]
+    if len(paths) != 1 or not paths[0].startswith('/'):
+        raise RuntimeError('Missing or ambiguous unified cgroup')
+    return paths[0]
+
+
+def host_process(entry):
+    """Only a confirmed exit may remove an unreadable PID from the scan."""
     try:
-        for line in (entry / 'cgroup').read_text().splitlines():
-            if line.startswith('0::'):
-                return line[3:]
+        argv = [a.decode(errors='replace') for a in (entry / 'cmdline').read_bytes().split(b'\0') if a]
+        cgroup = unified_cgroup(entry)
+        try:
+            name = executable(entry).removesuffix(' (deleted)')
+        except FileNotFoundError:
+            # Kernel threads and zombies have no executable link. An empty
+            # command line alone cannot establish either condition.
+            fields = {}
+            for line in (entry / 'status').read_text().splitlines():
+                key, _, value = line.partition(':')
+                fields[key] = value.strip()
+            if argv or not (fields.get('Kthread') == '1' or fields.get('State', '').split()[:1] == ['Z']):
+                raise
+            name = ''
+        return name, argv, cgroup
+    except (FileNotFoundError, ProcessLookupError):
+        try:
+            entry.stat()
+        except (FileNotFoundError, ProcessLookupError):
+            return None
+        raise RuntimeError('Incomplete host process observation') from None
     except OSError:
-        pass
-    return ''
+        raise RuntimeError('Unreadable host process observation') from None
 
 
 def vmm_tasks(vmm):
@@ -441,17 +463,15 @@ def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER
     for entry in proc.iterdir():
         if not entry.name.isdigit() or entry.name in exclude or entry.name == str(pid):
             continue
-        try:
-            argv = [a.decode(errors='replace') for a in (entry / 'cmdline').read_bytes().split(b'\0') if a]
-        except OSError:
+        process = host_process(entry)
+        if process is None:
             continue
-        name = executable(entry) or (os.path.basename(argv[0]) if argv else '')
-        line = entry.name + ' ' + ' '.join(argv)[:200]
+        name, argv, cgroup = process
+        # The driver records these lists on failure. Keep command lines local.
         if name in CONTAINER_RUNTIMES or name.startswith('containerd-shim'):
-            runtimes.append(line)
-        cgroup = unified_cgroup(entry)
+            runtimes.append(entry.name)
         if any(n in a for n in needles for a in argv) or (container and container in cgroup):
-            android.append(line)
+            android.append(entry.name)
     return {
         'owner_operation': owner,
         'current_operation': operation,

@@ -1970,6 +1970,11 @@ func TestExternalADBCoverage(t *testing.T) {
 			t.Fatal("incomplete or duplicate targets")
 		}
 	}
+	for _, host := range []string{"127.0.0.1", "[::1]", "[::ffff:192.0.2.11]", "0.0.0.0", "[fe80::1%lo]", "[2001:db8::11%lo]", "[ff02::1]"} {
+		if ValidADBTargets(append(slices.Clone(good), host+":5555", host+":5037")) {
+			t.Fatal("invalid address pair accepted", host)
+		}
+	}
 	for _, bad := range []string{"localhost:5555", "127.0.0.1:5555", "[::1]:5555", "192.0.2.10:1", "[::ffff:192.0.2.10]:5555", "0.0.0.0:5555", "[fe80::1%lo]:5555", "192.0.2.10"} {
 		if ValidADBTargets(append([]string{bad}, good[1:]...)) {
 			t.Fatal("invalid address accepted", bad)

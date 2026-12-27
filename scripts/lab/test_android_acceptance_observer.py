@@ -389,9 +389,53 @@ class ObserverTests(unittest.TestCase):
             proc, cg = self.privilege_world(Path(root), extra=extra)
             (cg / OP / 'cgroup.procs').write_text('70\n96\n')
             body = self.privilege_body(proc, cg)
-        self.assertEqual([line.split(' ', 1)[0] for line in body['host_container_runtimes']], ['90', '91', '92'])
-        self.assertEqual([line.split(' ', 1)[0] for line in body['host_android_processes']], ['92', '93', '94', '95'])
+        self.assertEqual(body['host_container_runtimes'], ['90', '91', '92'])
+        self.assertEqual(body['host_android_processes'], ['92', '93', '94', '95'])
         self.assertEqual(body['helper_cgroup_members'], [{'pid': 70, 'exe': 'firecracker'}, {'pid': 96, 'exe': 'socat'}])
+
+    def test_deleted_images_do_not_hide_runtimes_or_validate_vmm(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            for pid, name in [('70', 'firecracker'), ('80', 'dockerd')]:
+                link = proc / pid / 'exe'
+                link.unlink()
+                link.symlink_to('/bin/' + name + ' (deleted)')
+            body = self.privilege_body(proc, cg)
+            self.assertEqual(body['host_container_runtimes'], ['80'])
+            self.assertEqual(body['vmm_exe'], 'firecracker (deleted)')
+            self.assertEqual(body['helper_cgroup_members'][0]['exe'], 'firecracker (deleted)')
+
+    def test_privilege_refuses_incomplete_host_process_scan(self):
+        for field in ('cmdline', 'exe', 'cgroup'):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as root:
+                proc, cg = self.privilege_world(Path(root))
+                (proc / '80' / field).unlink()
+                with self.assertRaisesRegex(RuntimeError, 'Incomplete host process'):
+                    self.privilege_body(proc, cg)
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            with patch.object(Path, 'read_bytes', side_effect=PermissionError('private')):
+                with self.assertRaisesRegex(RuntimeError, 'Unreadable host process'):
+                    self.privilege_body(proc, cg)
+            (proc / '80/cgroup').write_text('1:cpu:/legacy\n')
+            with self.assertRaisesRegex(RuntimeError, 'unified cgroup'):
+                self.privilege_body(proc, cg)
+
+    def test_privilege_distinguishes_exit_and_threads_without_executables(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            self.assertIsNone(observer.host_process(proc / '999'))
+            (proc / '80/exe').unlink()
+            (proc / '80/cmdline').write_bytes(b'')
+            status = proc / '80/status'
+            status.write_text('State:\tS (sleeping)\n')
+            with self.assertRaisesRegex(RuntimeError, 'Incomplete host process'):
+                self.privilege_body(proc, cg)
+            for raw in ('Kthread:\t1\n', 'State:\tZ (zombie)\n'):
+                status.write_text(raw)
+                body = self.privilege_body(proc, cg)
+                self.assertEqual(body['host_container_runtimes'], [])
+                self.assertEqual(body['host_android_processes'], [])
 
     def test_privilege_reports_unprivileged_container_and_unverified_ownership(self):
         with tempfile.TemporaryDirectory() as root:
@@ -418,7 +462,7 @@ class ObserverTests(unittest.TestCase):
                        ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): '"true"\n'}
             with patch.object(observer, 'MAX_THREADS', 2):
                 body = self.privilege_body(proc, cg, outputs)
-        self.assertEqual([line.split(' ', 1)[0] for line in body['host_container_runtimes']], ['97'])
+        self.assertEqual(body['host_container_runtimes'], ['97'])
         self.assertIs(body['guest_container_privileged'], False)
         self.assertEqual(len(body['vmm_threads']), 2)
 

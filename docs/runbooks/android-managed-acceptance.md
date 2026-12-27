@@ -257,6 +257,10 @@ Known limits of the M6-04 evidence:
    their status. A changed set, more than 512 threads or more than 64
    helper cgroup members invalidates the sample. Matching snapshots
    cannot exclude short-lived threads between the two observations.
+   The privilege check also refuses incomplete reads of a host process
+   that still exists. Host process matches contain PIDs only. Keep command
+   lines out of evidence. A deleted VMM executable cannot satisfy the
+   Firecracker name check.
    For M6-03, require a hexadecimal Android ID on both observations.
    A missing settings value cannot establish a copy. Optional SSH host
    public keys and ADB authorization files count as absent only when a
