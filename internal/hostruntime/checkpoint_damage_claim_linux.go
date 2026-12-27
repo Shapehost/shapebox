@@ -100,8 +100,13 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 			if err = j.sync(); err != nil {
 				return err
 			}
-			if err = authorized(nil); err != nil {
-				return err
+			liveFleet := func() bool {
+				live, e := openOwnershipPath(f.dir, unix.O_RDONLY|unix.O_DIRECTORY)
+				if e != nil {
+					return false
+				}
+				defer unix.Close(live)
+				return sameColdDirectory(live, int(fleet.Fd()))
 			}
 			if sameJournalEntry(fleet, source.Owner, j.root) != nil || sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
 				return ErrRecoveryRequired
@@ -111,7 +116,7 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 			}
 			// Do not consume the last directory slot or adopt an old workspace.
 			files, err := listJournalAt(fleet, 2048)
-			if err != nil || len(files) >= 2048 {
+			if err != nil || !damageFleetRoom(len(files)) {
 				return ErrRecoveryRequired
 			}
 			if _, err = lstatJournalAt(fleet, target.Owner); !os.IsNotExist(err) {
@@ -123,6 +128,12 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 			}
 			var stamp unix.Stat_t
 			name := id + damageClaimSuffix
+			if err = authorized(nil); err != nil {
+				return err
+			}
+			if !liveFleet() {
+				return ErrRecoveryRequired
+			}
 			if err = ctx.Err(); err != nil {
 				return err
 			}
@@ -141,12 +152,7 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 				if err != nil || actual != expected || sameJournalEntry(fleet, source.Owner, j.root) != nil || sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
 					return ErrRecoveryRequired
 				}
-				live, err := openOwnershipPath(f.dir, unix.O_RDONLY|unix.O_DIRECTORY)
-				if err != nil {
-					return err
-				}
-				defer unix.Close(live)
-				if !sameColdDirectory(live, int(fleet.Fd())) || workspace != nil && sameJournalEntry(fleet, target.Owner, workspace) != nil {
+				if !liveFleet() || workspace != nil && sameJournalEntry(fleet, target.Owner, workspace) != nil {
 					return ErrRecoveryRequired
 				}
 				return ctx.Err()
@@ -188,3 +194,6 @@ func (f *PersistentFleet) withDamageFleetLock(write func() error) error {
 	defer f.mu.Unlock()
 	return write()
 }
+
+// Publication must recheck the route slot after any intervening writers.
+func damageFleetRoom(existing int) bool { return existing <= 2048-2 }

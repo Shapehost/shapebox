@@ -591,6 +591,11 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	perform := func(c CheckpointDamageRecoveryCommand, request damageGrantRequest) error {
 		return f.fleet.claimDamageSuccessor(ctx, c, f.sameBoot, trust, request, nil)
 	}
+	t.Run("fleet_slots", func(t *testing.T) {
+		if !damageFleetRoom(2046) || damageFleetRoom(2047) || damageFleetRoom(2048) {
+			t.Fatal("workspace and route need two slots")
+		}
+	})
 	t.Run("busy_fleet", func(t *testing.T) {
 		f.fleet.mu.Lock()
 		defer f.fleet.mu.Unlock()
@@ -608,6 +613,23 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("unrelated_journal", func(t *testing.T) {
+		if err := os.Chmod(f.journal(), 0755); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if e := os.Chmod(f.journal(), 0700); e != nil {
+				t.Fatal(e)
+			}
+		}()
+		routes, e := f.fleet.entries()
+		if e != nil || routes[peer].Owner != peer {
+			t.Fatal("peer lookup", e)
+		}
+		if _, e = f.fleet.routeIdentityAt(nil, routes, peer); e == nil {
+			t.Fatal("writer ignored damaged journal")
+		}
+	})
 	checkDamageCapacity(t, f, peer, missing, func(call context.Context) error {
 		return f.fleet.claimDamageSuccessor(call, cmd, f.sameBoot, trust, grant, nil)
 	}, read)
@@ -898,8 +920,8 @@ func checkDamageInterruption(t *testing.T, f damageFenceFixture, cmd CheckpointD
 		if err = writeExclusive(fleet.dir, id+".json", claim.Target); err != nil {
 			t.Fatal(err)
 		}
-		if _, e := fresh.entries(); !errors.Is(e, ErrRecoveryRequired) {
-			t.Fatal("accepted colliding route", e)
+		if _, e := fresh.StartProfile(ctx, id, claim.Target.CommandSHA256, claim.Target.NetworkMode, claim.Target.RuntimeProfile); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("started colliding route", e)
 		}
 	} else if kind == "after_workspace" {
 		if err = os.Mkdir(filepath.Join(target, "persistent"), 0700); err != nil {

@@ -314,6 +314,9 @@ func (f *PersistentFleet) ownerWorkspaceAt(fleet *os.File, owner string) error {
 	if st.Mode&0o777 != 0o700 {
 		return errWorkspaceMode
 	}
+	if _, err := lstatJournalAt(ws, damageAllocationJournal); !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
 	return nil
 }
 
@@ -339,20 +342,27 @@ func newFleetManager(ctx context.Context, p Profile, check func(Profile) error) 
 }
 
 func (f *PersistentFleet) checkFleetOwnersAt(dir *os.File, files []os.DirEntry, entries map[string]fleetEntry) error {
-	held, _, err := f.damageReservationsAt(dir, entries)
-	if err != nil {
-		return err
-	}
+	var held map[string]bool
 	for _, file := range files {
 		if !file.IsDir() {
 			continue
 		}
 		id := file.Name()
-		if held[id] && heldDamageWorkspace(dir, id) {
+		if owner, ok := entries[id]; ok {
+			if owner.Owner != id {
+				return ErrRecoveryRequired
+			}
 			continue
 		}
-		owner, ok := entries[id]
-		if !ok || owner.Owner != id {
+		// Ordinary lookups must not depend on unrelated checkpoint journals.
+		if held == nil {
+			var err error
+			held, _, err = f.damageReservationsAt(dir, entries)
+			if err != nil {
+				return err
+			}
+		}
+		if !held[id] || !heldDamageWorkspace(dir, id) {
 			return ErrRecoveryRequired
 		}
 	}
