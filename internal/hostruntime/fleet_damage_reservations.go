@@ -86,6 +86,9 @@ func (f *PersistentFleet) damageReservationAt(fleet *os.File, owner string, entr
 			name = n
 		}
 	}
+	if sameJournalEntry(fleet, owner, ws) != nil || (j.exists() && sameJournalEntry(ws, checkpointJournalName, j.dir) != nil) {
+		return nil, ErrRecoveryRequired
+	}
 	if name == "" {
 		return nil, nil
 	}

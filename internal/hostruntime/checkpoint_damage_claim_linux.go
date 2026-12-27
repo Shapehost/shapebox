@@ -9,7 +9,8 @@ import (
 
 // Internal claim-only trial. Hold the source lock through the write.
 // The callback already holds the owner lock. Never wait here for a
-// fleet user that could be waiting for this owner.
+// fleet user that could be waiting for this owner. The trust provider
+// must read a local snapshot without acquiring either lock.
 func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
 	observe func(context.Context, Profile) (checkpoint.Compatibility, error), trust func() damageGrantTrust, request damageGrantRequest) error {
 	return f.withAuthorizedDamagePair(ctx, cmd, observe, trust, request, func(ctx context.Context, _ int, _ [2]coldDiskPin, authorized func() error) error {
@@ -70,6 +71,9 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 				return ErrRecoveryRequired
 			}
 
+			if err = f.rootHistoryAdmission(); err != nil {
+				return err
+			}
 			if err = j.sync(); err != nil {
 				return err
 			}

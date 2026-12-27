@@ -3,8 +3,8 @@ package hostruntime
 import "os"
 
 // planDamageSuccessor consumes one validated entriesAt snapshot. The
-// trial requires a live warm alias. The caller must still check retired routes, history, capacity and the
-// durable source claim under lock. Never publish this as a start route.
+// trial requires a live warm alias. Publication must recheck history,
+// capacity and the durable claim. Never use this as a start route.
 func (f *PersistentFleet) planDamageSuccessor(fleet *os.File, entries map[string]fleetEntry, cmd CheckpointDamageRecoveryCommand) (fleetEntry, error) {
 	var zero fleetEntry
 	hash := cmd.SHA256()
