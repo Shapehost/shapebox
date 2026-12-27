@@ -14533,3 +14533,15 @@ requested even when the previous page had identical rows. Hosted
 execution is pending. This uses static builds, a synthetic issuer
 and seeded control-plane data. Installed wake, off-host recovery and
 organizational provider deployment remain separate.
+
+## Isolated upgrade retest on 27 December
+
+At `d6d1889b7` the [isolated transport job](https://github.com/Shapehost/shapebox/actions/runs/52052873648/job/160947819990)
+passed after the parent fixture moved its lease directory to private
+temporary storage. Both pipe cases passed. The parent reported contention
+across exec and release after reaping in all four cases (success, blocked,
+after wait and wrong reply). Stage transport passed success, source mismatch
+and node restart. This resolves the earlier read-only fixture failure.
+The run predates downgrade and unlock cases, retained supervisor pins and
+the requirement to block reuse after an uncertain exchange. It did not
+exercise an installed service manager or verify rollback on a live node.
