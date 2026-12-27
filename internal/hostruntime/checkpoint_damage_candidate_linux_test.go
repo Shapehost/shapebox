@@ -90,7 +90,8 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			issue := func(scope string, at time.Time) damageGrantRequest {
 				return func(call context.Context, id, hash string) (executiongrant.Grant, error) {
 					if _, ok := call.Deadline(); !ok || id != next.OperationID || hash != recovery.SHA256() {
-						t.Fatal("unbound grant request")
+						t.Error("unbound grant request")
+						return executiongrant.Grant{}, ErrInvalid
 					}
 					return signer.SignCheckpoint(scope, hash, trust().node, trust().generation, id, at, at.Add(executiongrant.CheckpointMaxLifetime))
 				}
@@ -600,11 +601,9 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !t.Run("capacity", func(t *testing.T) {
-		checkDamageCapacity(t, f, peer, missing, func() error { return perform(cmd, grant) }, read)
-	}) {
-		return
-	}
+	checkDamageCapacity(t, f, peer, missing, func(call context.Context) error {
+		return f.fleet.claimDamageSuccessor(call, cmd, f.sameBoot, trust, grant)
+	}, read)
 	// Reopen with no target workspace and no in-memory claim state.
 	after, err := read()
 	if err != nil || after.damageClaim == nil || !after.active || after.damageClaim.Command.SHA256() != cmd.SHA256() ||
@@ -738,7 +737,7 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 // Exact fixture totals: the reserved peer, retained source and successor
 // each cost 768 MiB disk. A checkpoint unit is 576 MiB. Missing metadata
 // holds a third unit and the source compute slot as well.
-func checkDamageCapacity(t *testing.T, f damageFenceFixture, peer string, missing bool, attempt func() error, read func() (checkpointProjection, error)) {
+func checkDamageCapacity(t *testing.T, f damageFenceFixture, peer string, missing bool, attempt func(context.Context) error, read func() (checkpointProjection, error)) {
 	fleet := f.fleet
 	exact := fleet.limits
 	exact.VCPUs, exact.MemoryMiB, exact.DiskMiB = 2, 1536, 3456
@@ -747,7 +746,8 @@ func checkDamageCapacity(t *testing.T, f damageFenceFixture, peer string, missin
 	}
 	fleet.limits = exact
 	calls := 0
-	hostErr := ErrBusy
+	var hostErr error
+	var cancelAtHost context.CancelFunc
 	fleet.qualification = &qualificationLane{
 		done: make(chan struct{}), reserve: QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768},
 		capacity: func(workspace string, memory, disk int64) error {
@@ -755,43 +755,64 @@ func checkDamageCapacity(t *testing.T, f damageFenceFixture, peer string, missin
 			if workspace != f.root || memory != (exact.MemoryMiB+768)/768 || disk != (exact.DiskMiB+768+767)/768 {
 				t.Errorf("wrong host demand %d %d", memory, disk)
 			}
+			if cancelAtHost != nil {
+				cancelAtHost()
+			}
 			return hostErr
 		},
 	}
-	refuse := func(label string, want error) {
-		t.Helper()
-		if err := attempt(); !errors.Is(err, want) {
-			t.Fatal(label, err)
+	t.Run("capacity", func(t *testing.T) {
+		call := t.Context()
+		refuse := func(label string, want error) {
+			t.Helper()
+			if err := attempt(call); !errors.Is(err, want) {
+				t.Fatal(label, err)
+			}
+			if g, err := read(); err != nil || g.damageClaim != nil {
+				t.Fatal("claim after refusal", label, err)
+			}
 		}
-		if g, err := read(); err != nil || g.damageClaim != nil {
-			t.Fatal("claim after refusal", label, err)
+		fleet.checkpointActivities[peer] = &fleetCheckpointActivity{}
+		refuse("busy peer", ErrBusy)
+		delete(fleet.checkpointActivities, peer)
+		for label, field := range map[string]*int64{"cpu": &fleet.limits.VCPUs, "memory": &fleet.limits.MemoryMiB, "disk": &fleet.limits.DiskMiB} {
+			*field--
+			if !fleet.limits.Valid() {
+				t.Fatal("invalid limit", label)
+			}
+			refuse(label, ErrBusy)
+			*field++
 		}
-	}
-	fleet.checkpointActivities[peer] = &fleetCheckpointActivity{}
-	refuse("busy peer", ErrBusy)
-	delete(fleet.checkpointActivities, peer)
-	for label, field := range map[string]*int64{"cpu": &fleet.limits.VCPUs, "memory": &fleet.limits.MemoryMiB, "disk": &fleet.limits.DiskMiB} {
-		*field--
-		if !fleet.limits.Valid() {
-			t.Fatal("invalid limit", label)
+		fleet.ancestorMemory = func() (ancestorMemory, error) {
+			return ancestorMemory{Persistent: (uint64(exact.MemoryMiB) << 20) - 1, Smoke: 1 << 40, Helper: 1 << 40, System: 1 << 40}, nil
 		}
-		refuse(label, ErrBusy)
-		*field++
+		refuse("ancestor", ErrAncestorCapacity)
+		fleet.ancestorMemory = nil
+		if calls != 0 {
+			t.Fatal("host checked before fleet or ancestor refusal")
+		}
+		hostErr = ErrBusy
+		refuse("host", ErrBusy)
+		if calls != 1 {
+			t.Fatal("host refusal missing")
+		}
+		hostErr = nil
+		canceled, cancel := context.WithCancel(call)
+		defer cancel()
+		call = canceled
+		cancelAtHost = cancel
+		refuse("canceled at host", context.Canceled)
+		cancelAtHost = nil
+		if calls != 2 {
+			t.Fatal("cancellation missed capacity check")
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
 	}
-	fleet.ancestorMemory = func() (ancestorMemory, error) {
-		return ancestorMemory{Persistent: (uint64(exact.MemoryMiB) << 20) - 1, Smoke: 1 << 40, Helper: 1 << 40, System: 1 << 40}, nil
-	}
-	refuse("ancestor", ErrAncestorCapacity)
-	fleet.ancestorMemory = nil
-	if calls != 0 {
-		t.Fatal("host checked before fleet or ancestor refusal")
-	}
-	refuse("host", ErrBusy)
-	if calls != 1 {
-		t.Fatal("host refusal missing")
-	}
-	hostErr = nil
-	if err := attempt(); err != nil || calls != 2 {
+	// The parent must create the claim even when only a later child is selected.
+	calls = 0
+	if err := attempt(t.Context()); err != nil || calls != 1 {
 		t.Fatal("exact capacity", err, calls)
 	}
 }
