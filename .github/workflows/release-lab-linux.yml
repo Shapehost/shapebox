@@ -18,6 +18,9 @@ on:
       - scripts/lab/release_n_android.py
       - scripts/lab/android_disposable_builder.py
       - scripts/lab/android_handoff.py
+      - cmd/android-acceptance/**
+      - scripts/lab/android_release_readback.py
+      - scripts/lab/test_android_release_readback.py
       - scripts/lab/android_agent_readback.py
       - scripts/lab/test_android_agent_readback.py
 

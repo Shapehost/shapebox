@@ -158,3 +158,37 @@ fi
 test ! -s "$root/rejected"
 rm "$disk"
 echo 'Verified release agent in offline ext4 fixture and rejected wrong agent digest'
+
+# Exercise a real stamped driver without a target, password or client state.
+CGO_ENABLED=0 go build -mod=readonly -buildvcs=true -trimpath -o "$root/driver" ./cmd/android-acceptance
+python3 -IB - "$root" "$REV" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+root, rev = Path(sys.argv[1]), sys.argv[2]
+probe = root / 'fixture-probe'
+probe.write_bytes(b'probe')
+pin = hashlib.sha256(probe.read_bytes()).hexdigest()
+cfg = root / 'driver-config'
+cfg.write_text(json.dumps(dict(origin='https://cp.invalid', project='p1', template_id='t1',
+    apk=str(probe), apk_sha256=pin, observer=str(probe), observer_sha256=pin, cycles=2,
+    operator_email='op@example.test', foreign_email='foreign@example.test',
+    external_adb_targets=['192.0.2.10:5555','192.0.2.10:5037','[2001:db8::10]:5555','[2001:db8::10]:5037'])))
+receipt = root / 'driver-receipt'
+for source in (rev, ('1' if rev[0] == '0' else '0') + rev[1:]):
+    doc = dict(version=1, rev=source, cycles=2, qualified=False, control_plane_sha256=pin,
+               data_disk_sha256=pin, guest_agent_sha256=pin, root_sha256=pin, review_sha256=pin)
+    receipt.write_text(json.dumps(doc, sort_keys=True, separators=(',', ':')) + '\n')
+    state, out = root / 'driver-state', root / 'driver-output'
+    p = subprocess.run([root / 'driver', '--config', cfg, '--state-dir', state, '--output', out,
+                        '--release-readback', receipt, '--review-sha256', pin, '--release-readback-sha256',
+                        hashlib.sha256(receipt.read_bytes()).hexdigest()], stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=15)
+    expected = b'standard input must hold exactly two lines' if source == rev else b'Android release readback does not match'
+    if p.returncode != 1 or expected not in p.stderr or p.stdout or state.exists() or out.exists():
+        sys.exit('unexpected release binding result: ' + repr(p.stderr[:256]))
+print('Verified clean driver revision and rejected foreign release before login')
+PYTHON
