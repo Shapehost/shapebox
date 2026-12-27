@@ -47,6 +47,10 @@ class WriteReplay(unittest.TestCase):
         self.assertEqual([row['synced_write_us'] for row in rows], [1234] * 16)
         self.assertEqual(sum(row['mount_delta_bytes'] for row in rows), 67_854_336)
         writes = [line for line in lines if 'XFS_WRITE' in line]
+        copy = next(line for line in lines if 'XFS_COPY' in line)
+        baseline = next(line for line in lines if 'XFS_SAMPLE phase=baseline ' in line)
+        before_cleanup = next(line for line in lines if 'XFS_SAMPLE phase=before_cleanup ' in line)
+        passed = next(line for line in lines if line.startswith('    --- PASS: ') and '/xfs_measure (' in line)
         for old, new in [
             (writes[0] + '\n', ''), (writes[0], writes[1]), (writes[0], writes[0] + '\n' + writes[0]),
             ('offset_bytes=0', 'offset_bytes=1'), ('length_bytes=4194304', 'length_bytes=0'),
@@ -56,6 +60,12 @@ class WriteReplay(unittest.TestCase):
             ('phase=write_1_disk_0', 'phase=write_1_disk_1'), ('XFS_PAIR generation=1', 'XFS_PAIR generation=2'),
             ('root_sha256=', 'root_sha256=0'), ('data_sha256=', 'data_sha256=0'),
             ('fixture_rc=0', writes[-1]),
+            ('fixture_rc=0', copy.replace('guarded_restore_us=102083', 'guarded_restore_us=1')),
+            (before_cleanup, before_cleanup + '\n' + baseline),
+            (before_cleanup, before_cleanup + '\n' + before_cleanup),
+            ('free_bytes=8361250816', f'free_bytes={1 << 63}'),
+            ('free_inodes=4645759', f'free_inodes={1 << 64}'),
+            (passed, passed.split('(')[0] + '('), (passed, passed + ' trailing'),
         ]:
             with self.subTest(old=old, new=new), self.assertRaises(ValueError):
                 replay(trace.replace(old, new, 1).encode())

@@ -32,6 +32,8 @@ def replay(raw):
     if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
         raise ValueError('expected one passing xfs_measure run')
     start, end = starts[0], ends[0]
+    if not re.fullmatch(r'    --- PASS: ' + re.escape(NAME) + r' \([0-9]+\.[0-9]{2}s\)', lines[end]):
+        raise ValueError('malformed xfs_measure pass record')
     rows = iter(lines[start + 1:end])
 
     def read(kind, pattern):
@@ -44,7 +46,8 @@ def replay(raw):
         elapsed, available, free, inodes, used = read(
             'SAMPLE', f'phase={phase} ' + r'elapsed_us=(\d+) available_bytes=(\d+) '
             r'free_bytes=(\d+) free_inodes=(\d+) delta_used_bytes=(-?\d+)')
-        if not free >= available >= 256 << 20 or inodes < 128:
+        # The producer bounds byte counters to signed int64. Ffree is uint64.
+        if not ((256 << 20) <= available <= free < (1 << 63) and 128 <= inodes < (1 << 64)):
             raise ValueError(f'invalid headroom at {phase}')
         return elapsed, available, used
 
@@ -86,8 +89,11 @@ def replay(raw):
         read('PAIR', f'generation={generation} bytes_written_per_disk={generation * STEP} '
              f'root_sha256={expected_disk(0, generation)} data_sha256={expected_disk(1, generation)}')
     advance('before_cleanup')
-    if any(re.search(r'XFS_(WRITE|PAIR|SAMPLE phase=write_)', line) for line in [*lines[:start], *rows, *lines[end:]]):
-        raise ValueError('unexpected write record outside write section')
+    # Settlement has its own post_cleanup samples. No other sample or
+    # clone, dense copy, write or pair record may occur outside the sequence.
+    extra = re.compile(r'XFS_(?:WRITE|PAIR|COPY|SAMPLE(?! phase=post_cleanup_[0-9]+ ))')
+    if any(extra.search(line) for line in [*lines[:start], *rows, *lines[end:]]):
+        raise ValueError('unexpected measurement outside write section')
     return writes
 
 
