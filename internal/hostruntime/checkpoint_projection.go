@@ -58,9 +58,8 @@ type checkpointProjection struct {
 	// probe admission could not read (CKP-117); only
 	// readCheckpointDamageProjection sets it.
 	damaged string
-	// damageFenced holds the CKP-10 S2 damage fence receipts, keyed by the
-	// fenced resume operation. Any fence closes the owner to every legacy
-	// mutation (readCheckpointProjectionBound) and to resume claims.
+	// CKP-10 S2 fences are keyed by resume operation. Each fence closes
+	// the owner to legacy mutation (readCheckpointProjectionBound) and resume claims.
 	damageFenced       map[string]CheckpointDamageFenceResult
 	damageClaim        *damageRecoveryClaim
 	damageSourceActive bool // compute held independently of the claimed successor
@@ -1110,8 +1109,7 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 	g.diskMiB -= released + typedReleased
 	// An unresolved damage target cannot offset an earlier over-release.
 	if claim := g.damageClaim; claim != nil {
-		g.damageSourceActive = g.active
-		g.active = true
+		g.damageSourceActive, g.active = g.active, true
 		g.diskMiB += claim.Command.Candidate.Fence.Command.Resume().Manifest.Resources.DiskBudgetMiB()
 	}
 	for _, owner := range g.transitionOwners {
