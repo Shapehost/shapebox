@@ -3,8 +3,10 @@ package serviceinstall
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
+	"reflect"
 	"syscall"
 	"time"
 
@@ -169,8 +171,103 @@ func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgra
 		return terminal, ErrRecoveryRequired
 	}
 	terminal, err = scope.response(plan, raw)
-	if err != nil || l.intact(l.forward) != nil {
+	if err != nil || parent.verifyForwardReceipt(plan, observation, terminal) != nil {
 		return upgradegrant.Terminal{}, ErrRecoveryRequired
 	}
 	return terminal, nil
+}
+
+// The stage observer retires at helper_verified. Compare the later
+// publication after Wait, while the independent owner still excludes a
+// competing installation. Never take the child's DATA lock or retire a
+// report here. This comparison does not establish health or settlement.
+func (p *installedParent) verifyForwardReceipt(plan, observation string, terminal upgradegrant.Terminal) error {
+	var evidence upgradePlanEvidence
+	if p == nil || p.life == nil || len(observation) > 128<<10 || hash([]byte(observation)) != p.life.scope.observation ||
+		decode([]byte(observation), &evidence) != nil {
+		return ErrRecoveryRequired
+	}
+	pinned := func() bool {
+		return p.input.roots.intact() && p.input.state.intactForReport(upgradeHistoricalProof{upgradePlanEvidence: evidence}, true)
+	}
+	return readForwardReceipt(p.life, p.input.state.data, plan, terminal, evidence, pinned)
+}
+
+func readForwardReceipt(l *installedLifetime, data *os.File, plan string, terminal upgradegrant.Terminal, evidence upgradePlanEvidence, pinned func() bool) error {
+	if l == nil || data == nil || pinned == nil || !l.scope.confirms(plan, terminal) {
+		return ErrRecoveryRequired
+	}
+	report := upgradeReport(terminal)
+	raw, err := json.Marshal(terminal)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	intact := func() bool {
+		return l.live() && !upgradeReviewExpired(l.forward) && pinned()
+	}
+	scan := func() (*upgradeJournalSnapshot, error) {
+		if !intact() {
+			return nil, ErrRecoveryRequired
+		}
+		marker, err := openUpgradeReportMarker(data)
+		if err != nil {
+			return nil, ErrRecoveryRequired
+		}
+		defer marker.close()
+		s, err := scanUpgradeJournal(data, &report)
+		if err != nil || !bytes.Equal(marker.raw, raw) || marker.fileStamp != s.stamps[upgradeReportMarkerName] ||
+			marker.stateStamp != s.stamps[marker.state.Name()] || !cleanUpgradeStart(marker.state) || !intact() {
+			return nil, ErrRecoveryRequired
+		}
+		return s, nil
+	}
+	var before *upgradeJournalSnapshot
+	err = l.guard(l.forward, func(context.Context) error {
+		var err error
+		before, err = scan()
+		if err != nil || !before.matchesForwardReceipt(plan, report, evidence) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	})
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	// The final owner check can itself change the installation. Repeat the
+	// entire walk without another callback into the owner.
+	after, err := scan()
+	if err != nil || !reflect.DeepEqual(before, after) || !l.live() || upgradeReviewExpired(l.forward) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgradeReport, evidence upgradePlanEvidence) bool {
+	if s == nil || len(s.attempts) == 0 {
+		return false
+	}
+	last := len(s.attempts) - 1
+	dir := s.attempts[last]
+	records := s.records[dir]
+	var receipt upgradeJournalReceipt
+	if len(dir) != 69 || dir[5:] != report.Plan || records["plan.json"] != plan || !report.matchesReceipt(records["receipt.json"]) ||
+		!canonicalUpgradeRecord(records["receipt.json"], &receipt) || !receipt.ValidCompletion() {
+		return false
+	}
+	source := s.install["complete.json"]
+	for _, prior := range s.attempts[:last] {
+		source = s.records[prior]["receipt.json"]
+		if prior[5:] == report.Plan || source == "" {
+			return false
+		}
+	}
+	if hash([]byte(source)) != evidence.HeadReceiptSHA256 {
+		return false
+	}
+	// Replay the claimed timeline only for internal consistency against
+	// the pinned proposal. These times are not independent observations.
+	proof := upgradeHistoricalProof{upgradePlanEvidence: evidence, IntentTime: receipt.Completion.StageTimes[0]}
+	inv := upgradeInventory{NodeID: evidence.NodeID, History: map[string]upgradeHistoricalProof{evidence.HeadReceiptSHA256: proof}}
+	_, err := inv.verifyLinkedRecords(records, receipt)
+	return err == nil
 }
