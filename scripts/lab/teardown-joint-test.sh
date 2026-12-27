@@ -202,9 +202,13 @@ for name in TestTeardownPairedComposed{,/stable,/installed_profile_drift_during_
 done
 # Provision once before the disposable database. Each approval runs a
 # fresh process. The outer trap also handles a killed test coordinator.
+# Start the safety timer before PostgreSQL setup and race compilation.
+# Leave four minutes beyond the Go suite timeout. EXIT removes it early.
+suite_minutes=16
+approval_seconds=$(( (suite_minutes + 4) * 60 ))
 approvals=$(engine run -d --cidfile "$tmp/cid-approvals" --rm --pull=never \
   --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --memory 512m --cpus 1 --tmpfs /approvals:exec,mode=0755,size=256m "$image" sleep 900)
+  --memory 512m --cpus 1 --tmpfs /approvals:exec,mode=0755,size=256m "$image" sleep "$approval_seconds")
 engine exec -i "$approvals" sh -ec 'cat > /approvals/machines.test && chmod 0555 /approvals/machines.test' < "$tmp/machines.test"
 # Require a specific refusal before a key is advertised. A broken launcher
 # or an unrelated child error cannot satisfy the check.
@@ -236,7 +240,7 @@ export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # The full inventory suite took 492 seconds before adding two independent
 # disclosures. The extended SQL case has three minutes including its
 # post-review probes. Child and individual challenge deadlines are unchanged.
-go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(PairedRequestSigner|PairedReservation(Restart|Authority|Loss)|PairedHTTPPublication|PairedServiceDelivery|PairedDeliveryAdmissionDuringPublication|PairedHistoryHandler|PairedChallengeHandlerRefusals|PairedServiceSession|PairedSupervisor(Approval|Provision)|CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(CommitmentStream|(Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint(HTTPS(Qualified|Locked)Inventory|(Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -timeout="${suite_minutes}m" -run '^Test(PairedRequestSigner|PairedReservation(Restart|Authority|Loss)|PairedHTTPPublication|PairedServiceDelivery|PairedDeliveryAdmissionDuringPublication|PairedHistoryHandler|PairedChallengeHandlerRefusals|PairedServiceSession|PairedSupervisor(Approval|Provision)|CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(CommitmentStream|(Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint(HTTPS(Qualified|Locked)Inventory|(Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 for name in once changed foreign before during canceled error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedRequestSigner/$name [(]" "$tmp/result"
@@ -469,6 +473,9 @@ grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryHandoff (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledPairedHandoff (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryRetained (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledPairedRetained (' "$tmp/result"
+for mode in Mixed Ordinary; do
+  grep -Fq -- "--- PASS: TestTeardown${mode}InventoryNodeReview (" "$tmp/result"
+done
 for paired in true false; do
   grep -Fq -- "locked fixture receipt matched enrolled disclosure (paired=$paired)" "$tmp/result"
   grep -Fq -- "historical disclosure verified before directory drift and rejected after drift (paired=$paired)" "$tmp/result"
