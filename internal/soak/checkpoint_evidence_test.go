@@ -104,7 +104,7 @@ func TestSharedCheckpointCoverage(t *testing.T) {
 	rows := both.Observation.Checkpoints
 	if rows[0].RunID != "A" || rows[0].Completions != 0 || rows[0].Longest != 5*time.Minute ||
 		rows[1].Completions != 1 || !rows[1].From.Equal(at(7)) || !rows[1].To.Equal(at(10)) ||
-		!strings.Contains(Markdown(both), "| A | true | 0 | false | 5m0s |") {
+		!strings.Contains(Markdown(both), "| A | true | 0 | false | false | 5m0s |") {
 		t.Fatal(rows)
 	}
 	both.RequireCheckpointCoverage(5 * time.Minute)
@@ -138,10 +138,31 @@ func TestSharedCheckpointCoverage(t *testing.T) {
 	}
 	earlier := cycle("earlier", 5)
 	earlier[2].Time = at(6)
-	if row := coverage(append(later, earlier...), true); row.Completions != 2 || row.Longest != 3*time.Minute || !row.From.Equal(at(6)) {
+	if row := coverage(append(later, earlier...), true); row.TimeRegression || row.Completions != 2 || row.Longest != 3*time.Minute || !row.From.Equal(at(6)) {
 		t.Fatal(row)
 	}
-	if row := coverage(append(cycle("one", 5), cycle("two", 5)...), true); row.Completions != 1 || row.ReusedOperation {
+	for _, mode := range []string{"worker", "machine"} {
+		second := cycle("second", 5)
+		for i := range second {
+			if mode == "worker" {
+				second[i].Machine = "m00002"
+			} else {
+				second[i].Worker = 2
+			}
+		}
+		reversed := coverage(append(cycle("first", 7), second...), true)
+		report := Report{Pass: true, Observation: &ObservationWindow{Checkpoints: []CheckpointCoverage{reversed}}}
+		report.RequireCheckpointCoverage(5 * time.Minute)
+		if !reversed.TimeRegression || report.Pass {
+			t.Fatal(mode, reversed)
+		}
+	}
+	other := cycle("two", 5)
+	for i := range other {
+		other[i].Worker = 2
+		other[i].Machine = "m00002"
+	}
+	if row := coverage(append(cycle("one", 5), other...), true); row.Completions != 1 || row.ReusedOperation || row.TimeRegression {
 		t.Fatal(row)
 	}
 }

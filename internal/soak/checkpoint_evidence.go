@@ -59,6 +59,7 @@ type CheckpointCoverage struct {
 	RunID           string        `json:"run_id"`
 	Canary          bool          `json:"state_canary"`
 	Completions     int           `json:"distinct_completion_times"`
+	TimeRegression  bool          `json:"time_regression"`
 	ReusedOperation bool          `json:"reused_operation"`
 	Longest         time.Duration `json:"longest_gap_ns"`
 	From            time.Time     `json:"gap_start"`
@@ -68,7 +69,22 @@ type CheckpointCoverage struct {
 func checkpointCoverage(r recordedRun, start, end time.Time) CheckpointCoverage {
 	row := CheckpointCoverage{RunID: r.info.RunID, Canary: r.info.StateCanary}
 	seen := map[string]bool{}
+	workers := map[int]time.Time{}
+	machines := map[string]time.Time{}
 	for _, e := range r.events {
+		// Sort only after checking recorder order across successive cycles.
+		if e.Phase == PhaseSteady && e.Worker > 0 && e.Worker <= r.info.Workers {
+			if e.Time.Before(workers[e.Worker]) {
+				row.TimeRegression = true
+			}
+			workers[e.Worker] = e.Time
+			if validMachineLabel(e.Machine) {
+				if e.Time.Before(machines[e.Machine]) {
+					row.TimeRegression = true
+				}
+				machines[e.Machine] = e.Time
+			}
+		}
 		if (e.Action == "suspend" || e.Action == "resume") && e.Operation != "" && e.Outcome == "success" {
 			if seen[e.Operation] {
 				row.ReusedOperation = true
@@ -107,9 +123,9 @@ func (r *Report) RequireCheckpointCoverage(gap time.Duration) {
 	}
 	for _, row := range r.Observation.Checkpoints {
 		c.Target = row.RunID
-		c.Status = statusOf(!row.ReusedOperation && row.Completions > 0 && row.Longest <= gap)
+		c.Status = statusOf(!row.TimeRegression && !row.ReusedOperation && row.Completions > 0 && row.Longest <= gap)
 		c.Final = row.Longest.Seconds()
-		c.Detail = fmt.Sprintf("%d distinct completion times, longest gap %s, reused operation %t", row.Completions, row.Longest, row.ReusedOperation)
+		c.Detail = fmt.Sprintf("%d distinct completion times, longest gap %s, reused operation %t, time regression %t", row.Completions, row.Longest, row.ReusedOperation, row.TimeRegression)
 		r.Checks = append(r.Checks, c)
 		r.Pass = r.Pass && c.Status == "pass"
 	}
@@ -119,8 +135,8 @@ func checkpointCoverageMarkdown(b *strings.Builder, rows []CheckpointCoverage) {
 	if len(rows) == 0 {
 		return
 	}
-	b.WriteString("\n## Checkpoint completions in the shared window\n\n| Run | Canary | Distinct times | Reused operation | Longest gap | From | To |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("\n## Checkpoint completions in the shared window\n\n| Run | Canary | Distinct times | Reused operation | Time regression | Longest gap | From | To |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, row := range rows {
-		fmt.Fprintf(b, "| %s | %t | %d | %t | %s | %s | %s |\n", row.RunID, row.Canary, row.Completions, row.ReusedOperation, row.Longest, row.From.Format(time.RFC3339Nano), row.To.Format(time.RFC3339Nano))
+		fmt.Fprintf(b, "| %s | %t | %d | %t | %t | %s | %s | %s |\n", row.RunID, row.Canary, row.Completions, row.ReusedOperation, row.TimeRegression, row.Longest, row.From.Format(time.RFC3339Nano), row.To.Format(time.RFC3339Nano))
 	}
 }
