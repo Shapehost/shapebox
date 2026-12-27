@@ -21,12 +21,15 @@ const (
 	ADBDevicePort    = 5555
 )
 
+// Keep the startup command bound aligned with guestprotocol.MaxFrame.
+const maxCommandOutput = 64 << 10
+
 // InspectPublicationDisabled checks the raw one-container Docker inspect
 // response before typed decoding can conflate absent or null with false,
 // or merge repeated HostConfig objects. Unrelated Docker fields may vary.
 func InspectPublicationDisabled(raw []byte) bool {
 	var list []json.RawMessage
-	if json.Unmarshal(raw, &list) != nil || len(list) != 1 {
+	if len(raw) > maxCommandOutput || json.Unmarshal(raw, &list) != nil || len(list) != 1 {
 		return false
 	}
 	host := inspectField(list[0], "HostConfig")

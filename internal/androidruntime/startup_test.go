@@ -115,8 +115,12 @@ func TestAndroidInspectRequiresExplicitPublicationPolicy(t *testing.T) {
 	if strings.Count(base, policy) != 1 || strings.Count(base, host) != 1 {
 		t.Fatal("unexpected inspect fixture")
 	}
+	// Include trailing whitespace in the raw limit before JSON decoding.
+	exact := base + strings.Repeat(" ", maxCommandOutput-len(base))
 	for name, reply := range map[string]string{
 		"explicit-false":   base,
+		"exact-limit":      exact,
+		"over-limit":       exact + " ",
 		"missing":          strings.Replace(base, policy, `"Unused":false`, 1),
 		"null":             strings.Replace(base, policy, `"PublishAllPorts":null`, 1),
 		"string":           strings.Replace(base, policy, `"PublishAllPorts":"false"`, 1),
@@ -135,7 +139,7 @@ func TestAndroidInspectRequiresExplicitPublicationPolicy(t *testing.T) {
 				t.Fatal("malformed fixture")
 			}
 			_, err := inspect(t.Context(), &fakeRunner{inspectReply: []byte(reply)})
-			if name == "explicit-false" {
+			if name == "explicit-false" || name == "exact-limit" {
 				if err != nil {
 					t.Fatal(err)
 				}

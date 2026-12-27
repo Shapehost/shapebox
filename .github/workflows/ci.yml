@@ -175,10 +175,15 @@ jobs:
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
           for pkg in androidruntime guestprotocol; do
-            go test -count=1 -timeout 2m -v -run '^TestAndroid(InspectRequiresExplicitPublicationPolicy|ListenerCapture)$' "./internal/$pkg" 2>&1 | tee "$result"
-            for name in TestAndroidInspectRequiresExplicitPublicationPolicy{,/explicit-false,/missing,/null,/string,/number,/true,/duplicate,/masked,/alias,/extra-alias,/host-alias,/host-duplicate,/host-extra-alias}; do
+            go test -count=1 -timeout 2m -v -run '^TestAndroid(InspectRequiresExplicitPublicationPolicy|ListenerCapture|StartupCapture)$' "./internal/$pkg" 2>&1 | tee "$result"
+            for name in TestAndroidInspectRequiresExplicitPublicationPolicy{,/explicit-false,/exact-limit,/over-limit,/missing,/null,/string,/number,/true,/duplicate,/masked,/alias,/extra-alias,/host-alias,/host-duplicate,/host-extra-alias}; do
               grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
             done
+            if [[ "$pkg" == androidruntime ]]; then
+              for name in TestAndroidStartupCapture{,/exact_limit,/over_limit}; do
+                grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+              done
+            fi
           done
           for name in TestAndroidListenerCapture{,/exact_limit,/over_limit,/warning,/unrelated_command}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"

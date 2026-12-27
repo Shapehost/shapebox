@@ -23,17 +23,19 @@ import (
 )
 
 type localRunner struct{}
+
+// Do not promote bytes.Buffer.ReadFrom: os/exec must copy through Write.
 type output struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	overflow bool
 }
 
 func (o *output) Write(p []byte) (int, error) {
-	if o.Len()+len(p) > 65536 {
+	if len(p) > maxCommandOutput-o.buf.Len() {
 		o.overflow = true
 		return 0, ErrUnconfirmed
 	}
-	return o.Buffer.Write(p)
+	return o.buf.Write(p)
 }
 func (localRunner) Run(ctx context.Context, binary string, args ...string) ([]byte, error) {
 	c := exec.CommandContext(ctx, binary, args...)
@@ -45,7 +47,7 @@ func (localRunner) Run(ctx context.Context, binary string, args ...string) ([]by
 	if c.Run() != nil || out.overflow {
 		return nil, ErrUnconfirmed
 	}
-	return out.Bytes(), nil
+	return out.buf.Bytes(), nil
 }
 func protected(path string) (*os.File, error) {
 	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
