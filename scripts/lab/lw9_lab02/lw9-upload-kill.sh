@@ -220,19 +220,54 @@ class S3:
         finally:
             conn.close()
 
-    def get(self, key, limit):
-        status, h, data = self.call('GET', key, limit=limit)
+    def get(self, key, limit, timeout=None):
+        status, headers, body = self.call('GET', key, limit=limit, timeout=timeout)
+        # A bounded HTTPResponse.read may silently return a partial body on EOF.
+        length = headers.get('content-length')
+        transfer = headers.get('transfer-encoding')
+        if not ((transfer is None and length == str(len(body))) or
+                (length is None and transfer and transfer.lower() == 'chunked')):
+            raise S3Error('incomplete or ambiguous GET response')
         if status == 404:
+            self.confirm_missing(key, body)
             return None
         if status != 200:
             raise S3Error('GET answered %d' % status)
-        return data, h.get('x-amz-version-id', '')
+        return body, headers.get('x-amz-version-id', '')
+
+    def confirm_missing(self, key, body):
+        # A proxy or a missing bucket can also return 404. Never echo the
+        # service response, which may contain private request details.
+        message = 'GET 404 did not confirm NoSuchKey'
+        if len(body) > 65536 or b'<!' in body or b'\x00' in body:
+            raise S3Error(message)
+        try:
+            root = ET.fromstring(body.decode('utf-8'))
+        except (ET.ParseError, UnicodeError, ValueError):
+            raise S3Error(message) from None
+        if root.tag not in ('Error', '{http://s3.amazonaws.com/doc/2006-03-01/}Error'):
+            raise S3Error(message)
+        namespace = root.tag[:-len('Error')]
+        for field, expected in (('Code', 'NoSuchKey'), ('Key', key), ('BucketName', self.bucket)):
+            rows = [child for child in root.iter() if _local(child.tag) == field]
+            if not rows and field != 'Code':
+                continue
+            if (len(rows) != 1 or rows[0] not in root or rows[0].tag != namespace + field
+                    or len(rows[0]) or rows[0].text != expected):
+                raise S3Error(message)
 
     def head(self, key, timeout=None):
+        started = time.monotonic()
         status, _, _ = self.call('HEAD', key, timeout=timeout)
-        if status in (200, 404):
-            return status == 200
-        raise S3Error('HEAD answered %d' % status)
+        if status == 200:
+            return True
+        if status != 404:
+            raise S3Error('HEAD answered %d' % status)
+        # HEAD has no error body. Spend only the remaining probe budget.
+        remaining = (timeout or self.timeout) - (time.monotonic() - started)
+        if remaining <= 0:
+            raise S3Error('manifest probe timed out')
+        return self.get(key, 65536, timeout=remaining) is not None
 
     def put(self, key, body):
         status, h, _ = self.call('PUT', key, body=body)

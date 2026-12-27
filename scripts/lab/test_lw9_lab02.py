@@ -216,7 +216,9 @@ class FakeS3:
                     return 200, {'x-amz-version-id': vid}, b''
                 vs = self.objects.get(key)
                 if not vs or vs[-1][1] is None:
-                    return 404, {}, b''
+                    error = ('<Error><Code>NoSuchKey</Code><Key>%s</Key><BucketName>%s</BucketName></Error>'
+                             % (escape(key), escape(bucket))).encode()
+                    return 404, {}, getattr(self, 'missing_body', error)
                 return 200, {'x-amz-version-id': vs[-1][0]}, vs[-1][1]
             prefix = q.get('prefix', '')
             limit = min(int(q.get('max-keys', '1000')), self.page)
@@ -558,6 +560,25 @@ class Store(StoreFixture):
             self.assertIn(str(status), doc['failure'])
         self.assertEqual(self.puts(), [])
 
+    def test_verify_rejects_ambiguous_missing_object(self):
+        pin, stored, base = self.publish(2)
+        self.s3.put_object(base + next(iter(stored)), None)
+        code = b'<Code>NoSuchKey</Code>'
+        for body in (b'', b'<html>not found</html>', b'<Error><Code>NoSuchBucket</Code></Error>',
+                     b'<Error>' + code * 2 + b'</Error>', b'<Error><Detail>' + code + b'</Detail></Error>',
+                     b'<Error>' + code + b'<Key>other</Key></Error>',
+                     b'<Error>' + code + b'<BucketName>other</BucketName></Error>',
+                     b'<!DOCTYPE Error><Error>' + code + b'</Error>',
+                     b'<Error>' + code + b' ' * 65536 + b'</Error>'):
+            self.s3.missing_body = body
+            with self.subTest(prefix=body[:40]):
+                doc = self.store('verify', 3, pin=pin)
+                self.assertNotIn('target', doc)
+                self.assertIn('did not confirm NoSuchKey', doc['failure'])
+        self.s3.missing_body = b'<Error xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' + code + b'</Error>'
+        self.assertEqual(self.store('verify', 3, pin=pin)['target']['faults'][0]['reason'], 'store_missing')
+        self.assertEqual(self.puts(), [])
+
     def test_verify_refuses_unpinned_oversize_or_changing_fixture(self):
         pin, _, _ = self.publish()
         self.assertIn('MANIFEST_SHA256', self.store('verify', 2))
@@ -865,16 +886,27 @@ class Kill(StoreFixture):
         for i in range(n):
             self.s3.put_object('%s/projects/%s/chunks/raw/%064x' % (PREFIX, PROJECT, i + 1), b'chunk')
 
-    def kill(self, code, wait='10', replacements=(), **kw):
+    def kill(self, code, wait='10', replacements=(), raw=False, **kw):
         v = self.values(NODE_STATE=str(self.state), WAIT_S=wait, LAB_CONFIRM='--lab-confirm=a7:%s:%s' % (PUB, RUN), **kw)
         fake_kill = FAKE_KILL
         real = ('def kill_main(pid):\n    fd = os.pidfd_open(pid)\n    try:\n        signal.pidfd_send_signal(fd, signal.SIGKILL)\n'
                 '    finally:\n        os.close(fd)\n')
-        return self.result(self.run_payload('lw9-upload-kill.sh', v, replace=[(real, fake_kill), *replacements]), code)
+        result = self.run_payload('lw9-upload-kill.sh', v, replace=[(real, fake_kill), *replacements])
+        return result if raw else self.result(result, code)
 
     def kills(self):
         p = self.fake / 'kills.log'
         return p.read_text().split() if p.exists() else []
+
+    def test_ambiguous_manifest_absence_cannot_trigger_freeze(self):
+        self.journal()
+        self.chunk()
+        self.s3.missing_body = b'<Error><Code>NoSuchBucket</Code></Error>'
+        result = self.kill(2, raw=True)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('did not confirm NoSuchKey', json.loads(result.stdout)['failure'])
+        self.assertEqual(self.kills(), [])
+        self.assertEqual(self.freeze_log, [])
 
     def test_kills_once_at_mid_upload_while_frozen_and_proves_it(self):
         self.journal()
