@@ -42,6 +42,27 @@ func validStopState(s stopState, c machines.Command) bool {
 	}
 	return s.Completion == nil || (s.Status != nil && validStopCompletion(*s.Completion, s, c))
 }
+
+// A recovered owner has no ordinary inbox command. Validate each stage
+// against the accepted disk boot and the independently supplied stop ID.
+func validDamageStopState(s stopState, r hostruntime.CheckpointDamageRecoveryResult, stop string) bool {
+	if s.Version != 1 || !qualificationHex32.MatchString(stop) || s.StopOperationID != stop || stop == s.OperationID ||
+		!r.ValidFor(r.Command) || s.OperationID != r.Status.OperationID || s.CommandSHA256 != r.Status.CommandSHA256 {
+		return false
+	}
+	if v := s.Status; v != nil && (v.State != "stopped" || !r.MatchesRuntimeObservation(*v) || v.Shutdown != nil && v.Shutdown.StopOperationID != stop) {
+		return false
+	}
+	d := s.Completion
+	if d == nil {
+		return true
+	}
+	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
+	return s.Status != nil && d.MachineID == source.MachineID && d.NodeID == source.NodeID && d.OperationID == stop &&
+		d.CreateOperationID == s.OperationID && d.CommandSHA256 == s.CommandSHA256 && d.ObservedState == "stopped" &&
+		d.ComputeReleased && d.ReservationsHeld && !d.CompletedAt.IsZero()
+}
+
 func (c *Client) saveStop(s stopState) error {
 	// The journal is created, checked and written by descriptor beneath the
 	// pinned state directory (SEC-90).

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
@@ -207,5 +208,62 @@ func TestHeartbeatAdvertisesDamageFence(t *testing.T) {
 		if ok != step.want || ok && string(v) != "1" {
 			t.Fatalf("%s: advertised %v %s", step.name, ok, v)
 		}
+	}
+}
+
+func TestDamageStopJournal(t *testing.T) {
+	_, prev := checkpointLifecycleFixture(t)
+	_, f := transitiontest.DamageFence(prev.Command, strings.Repeat("d", 32), strings.Repeat("f4", 16))
+	m := prev.Command.Manifest
+	id := checkpoint.ResumeIdentity{OperationID: strings.Repeat("ab", 16), AssignmentID: strings.Repeat("cd", 16), AssignmentEpoch: 1, MachineGeneration: prev.Command.Identity.MachineGeneration + 1, NodeGenerationSHA256: prev.Command.Identity.NodeGenerationSHA256}
+	c := hostruntime.CheckpointDamageRecoveryCommand{Version: 1, MachineCommandSHA256: strings.Repeat("9", 64), Candidate: hostruntime.CheckpointDamageCandidate{Version: 1, Fence: f, FenceSHA256: f.SHA256(), Source: checkpoint.DamageSourceOwnerDisks, Identity: id, IssuedAt: f.CompletedAt, ProcessLossAcknowledged: true, DiskConsistency: hostruntime.CheckpointColdDiskConsistency}}
+	v := prev.Status
+	v.OperationID, v.CommandSHA256 = id.OperationID, c.SHA256()
+	v.GuestBootID = "41234567-89ab-cdef-0123-456789abcdee"
+	v.Evidence.GuestBootID = v.GuestBootID
+	v.Evidence.RuntimeUID = 65538
+	v.Evidence.CheckpointNetwork = nil
+	runtime := prev.Runtime
+	runtime.OperationID, runtime.CommandSHA256 = v.OperationID, v.CommandSHA256
+	r := hostruntime.CheckpointDamageRecoveryResult{Version: 1, Command: c, Status: v, Runtime: runtime, CurrentCompatibility: m.Compatibility, CompletedAt: v.StartedAt.Add(time.Second), ProcessStateLost: true}
+	stop := strings.Repeat("de", 16)
+	s := stopState{Version: 1, OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, StopOperationID: stop}
+	if !validDamageStopState(s, r, stop) || validDamageStopState(s, r, id.AssignmentID) {
+		t.Fatal("intent")
+	}
+	bad := s
+	bad.CommandSHA256 = c.MachineCommandSHA256
+	if validDamageStopState(bad, r, stop) {
+		t.Fatal("machine preimage")
+	}
+	end := r.CompletedAt.Add(time.Second)
+	v.State, v.StoppedAt, v.Evidence.CleanupVerified = "stopped", &end, true
+	s.Status = &v
+	if !validDamageStopState(s, r, stop) {
+		t.Fatal("status")
+	}
+	end = r.CompletedAt.Add(-time.Millisecond)
+	if !v.ValidObservation() || validDamageStopState(s, r, stop) {
+		t.Fatal("early stop")
+	}
+	end = r.CompletedAt.Add(time.Second)
+	v.Evidence.RuntimeUID++
+	if validDamageStopState(s, r, stop) {
+		t.Fatal("changed uid")
+	}
+	v.Evidence.RuntimeUID--
+	d := machines.StopCompletion{MachineID: m.Source.MachineID, NodeID: m.Source.NodeID, OperationID: stop, CreateOperationID: v.OperationID, CommandSHA256: v.CommandSHA256, ObservedState: "stopped", ComputeReleased: true, ReservationsHeld: true, CompletedAt: end}
+	s.Completion = &d
+	if !validDamageStopState(s, r, stop) {
+		t.Fatal("receipt")
+	}
+	d.ReservationsHeld = false
+	if validDamageStopState(s, r, stop) {
+		t.Fatal("lost disk hold")
+	}
+	d.ReservationsHeld = true
+	s.Status = nil
+	if validDamageStopState(s, r, stop) {
+		t.Fatal("missing status")
 	}
 }

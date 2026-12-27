@@ -13,7 +13,7 @@ import (
 type runtimeBinding struct {
 	machine Command
 	digest  string
-	startup *hostruntime.PersistentStatus
+	startup *hostruntime.CheckpointDamageRecoveryResult
 }
 
 func loadRuntimeBinding(ctx context.Context, tx *sql.Tx, node, op string) (runtimeBinding, error) {
@@ -45,7 +45,7 @@ func loadRuntimeBinding(ctx context.Context, tx *sql.Tx, node, op string) (runti
 	if err = verifyDamageApplication(ctx, tx, project, op, digest); err != nil {
 		return zero, err
 	}
-	return runtimeBinding{machine: e.Machine, digest: digest, startup: &r.Status}, nil
+	return runtimeBinding{machine: e.Machine, digest: digest, startup: &r}, nil
 }
 
 func (b runtimeBinding) matchesStatus(s hostruntime.PersistentStatus, stop bool) bool {
@@ -55,11 +55,5 @@ func (b runtimeBinding) matchesStatus(s hostruntime.PersistentStatus, stop bool)
 		}
 		return b.machine.MatchesRuntimeObservation(s)
 	}
-	first := b.startup
-	return s.StartedSuccessfully() && s.Evidence.CheckpointNetwork == nil &&
-		s.GuestBootID == first.GuestBootID && s.StartedAt.Equal(first.StartedAt) &&
-		s.OperationID == first.OperationID && s.CommandSHA256 == b.digest &&
-		s.ProfileSHA256 == first.ProfileSHA256 && s.NetworkMode == first.NetworkMode &&
-		s.Evidence.RuntimeUID == first.Evidence.RuntimeUID &&
-		s.RuntimeProfile != nil && first.RuntimeProfile != nil && *s.RuntimeProfile == *first.RuntimeProfile && s.RuntimeProfileSHA256 == first.RuntimeProfileSHA256
+	return b.startup.MatchesRuntimeObservation(s)
 }

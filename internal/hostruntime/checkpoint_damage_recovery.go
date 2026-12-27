@@ -78,3 +78,15 @@ func (f *PersistentFleet) damageResultMatchesClaim(r CheckpointDamageRecoveryRes
 	return claim.valid() && f.validRouteRecord(target, target.OperationID) && r.ValidFor(claim.Command) &&
 		r.Status.Evidence.RuntimeUID == target.RuntimeUID && r.Status.ProfileSHA256 == profileHash(f.ownerProfile(target))
 }
+
+// MatchesRuntimeObservation binds a later report to a completed disk boot.
+// It does not establish that the assignment is still current.
+func (r CheckpointDamageRecoveryResult) MatchesRuntimeObservation(s PersistentStatus) bool {
+	first := r.Status
+	return r.ValidFor(r.Command) && s.ValidObservation() && (s.StoppedAt == nil || !s.StoppedAt.Before(r.CompletedAt)) && s.StartedSuccessfully() && s.Evidence.CheckpointNetwork == nil &&
+		s.GuestBootID == first.GuestBootID && s.StartedAt.Equal(first.StartedAt) &&
+		s.OperationID == first.OperationID && s.CommandSHA256 == first.CommandSHA256 &&
+		s.ProfileSHA256 == first.ProfileSHA256 && s.NetworkMode == first.NetworkMode &&
+		s.Evidence.RuntimeUID == first.Evidence.RuntimeUID &&
+		s.RuntimeProfile != nil && first.RuntimeProfile != nil && *s.RuntimeProfile == *first.RuntimeProfile && s.RuntimeProfileSHA256 == first.RuntimeProfileSHA256
+}
