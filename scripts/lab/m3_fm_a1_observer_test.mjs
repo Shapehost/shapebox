@@ -110,23 +110,27 @@ test('A1 requires a successful known owner control for masked not-found response
 
 test('A1 brackets every capture with the same foreign login and releases handles on failure', async () => {
   const {scope, captures} = fixture();
-  for (const mode of ['ok', 'expired', 'navigated', 'wrong path']) {
-    let count = 0, closed = 0;
+  for (const mode of ['ok', 'expired', 'navigated', 'wrong path', 'between']) {
+    let count = 0, closed = 0, checks = 0, capturesSeen = 0;
     const page = {async evaluateHandle() {
       count++;
       return {
         async evaluate(check) {
           if (mode === 'navigated') throw Error('private');
-          return check(async () => mode !== 'expired');
+          checks++;
+          return check(async () => mode !== 'expired' && !(mode === 'between' && checks === 2));
         },
         async dispose() { closed++; }
       };
     }};
-    const result = observeA1Denials(page, scope, async (_, {path}) =>
-      mode === 'wrong path' ? captures[1] : captures.find(row => row.path === path));
+    const result = observeA1Denials(page, scope, async (_, {path}) => {
+      capturesSeen++;
+      return mode === 'wrong path' ? captures[1] : captures.find(row => row.path === path);
+    });
     if (mode === 'ok') assert.deepEqual(await result, compareA1Denials(scope, captures));
     else await assert.rejects(result, {message: 'A1 denial comparison failed'});
-    assert.equal(count, mode === 'ok' ? 28 : 1);
+    assert.equal(count, 1);
+    assert.equal(capturesSeen, mode === 'ok' ? 28 : 1);
     assert.equal(closed, count);
   }
 });

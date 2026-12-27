@@ -7,6 +7,7 @@ import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import https from 'node:https';
+import {observeA1Denials} from './m3_fm_a1_observer.mjs';
 import {observeMembershipRemoval} from './m3_fm_a2_browser.mjs';
 import {spawn,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
@@ -722,3 +723,82 @@ for(const [surface,role,button] of [['terminal','operator','Terminal'],['desktop
   }finally{await adapter.close();await fixture?.close();await f.close();await rm(dir,{recursive:true});}
  });
 }
+
+// Exercise the document-bound login checks in Chromium. HTTP replies come
+// from the loopback fake. Upgrade rows are synthetic inputs to the comparator.
+// This does not qualify installed resources or WebSocket denials.
+test('Chromium A1 binds foreign captures to the same login and document',{timeout:90000},async()=>{
+ const f=await fake({}),dir=await privateDir('a1-browser-'),adapter=adapterFor();
+ try{
+  const {q}=await request(dir,f);
+  await adapter.setup(q);
+  const page=adapter.pages.foreign;
+  const resources=machine=>({machine,terminal:hex(),desktop:hex(),file:hex(),preview:hex(),exec:hex(),job:hex()});
+  const scope={origin:f.origin,receipt_id:q.receipt_id,generation:q.generation,
+   project_id:f.project,foreign_project_id:f.foreign,user_id:f.users.operator,
+   foreign_user_id:f.users.foreign,known:resources(f.machine),unknown:resources(hex())};
+  const errors={'shapebox-terminal-v1':'terminal_denied','shapebox-desktop-v1':'desktop_denied',
+   'shapebox-file-stream-v2':'file_transfer_denied'};
+  let captures=0;
+  async function capture(current,route){
+   assert.equal(current,page);
+   const {path,method,protocol}=route;
+   const reply=protocol?{status:403,content_type:'application/json',body:JSON.stringify({error:errors[protocol]})}:
+    await current.evaluate(async({path,method})=>{
+     const options={method,credentials:'same-origin',redirect:'error'};
+     if(method==='POST'){
+      const {csrf}=await (await fetch('/v1/session')).json();
+      options.headers={'Content-Type':'application/json','X-CSRF-Token':csrf};
+      options.body=JSON.stringify(path.includes('/terminals/')?{mode:'control'}:{});
+     }
+     const response=await fetch(path,options);
+     return {status:response.status,content_type:response.headers.get('content-type'),body:await response.text()};
+    },route);
+   captures++;
+   return {...route,...reply,origin:f.origin,receipt_id:q.receipt_id,generation:q.generation,
+    foreign_project_id:f.foreign,user_id:f.users.foreign,opened:false};
+  }
+  const proof=await observeA1Denials(page,scope,capture);
+  assert.equal(captures,28);
+  assert.equal(Object.keys(proof.statuses).length,14);
+  assert.deepEqual(proof.statuses.machine,{foreign:403,unknown:403});
+  assert(!JSON.stringify(proof).includes('csrf-foreign'));
+
+  const refused={message:'A1 denial comparison failed'};
+  captures=0;
+  await assert.rejects(observeA1Denials(adapter.pages.operator,scope,()=>{captures++;}),refused);
+  assert.equal(captures,0);
+  // Replace only the named endpoint after a real foreign response. Keep
+  // the user ID stable when rotating CSRF to exercise session continuity.
+  for(const [path,json] of [
+   ['/v1/session',{user:{id:f.users.foreign,platform_admin:false},csrf:'rotated'}],
+   ['/v1/projects',{projects:[]}],
+   ['/v1/projects',{projects:[{id:f.foreign},{id:f.project}]}]
+  ]){
+   let served=false;
+   captures=0;
+   const url=f.origin+path;
+   const handler=async route=>{served=true;await route.fulfill({json});};
+   try{
+    await assert.rejects(observeA1Denials(page,scope,async(current,route)=>{
+     const row=await capture(current,route);
+     await current.route(url,handler);
+     return row;
+    }),refused);
+    assert.equal(served,true);
+    assert.equal(captures,1);
+   }finally{await page.unroute(url,handler);}
+  }
+  captures=0;
+  let reloaded=false;
+  await assert.rejects(observeA1Denials(page,scope,async(current,route)=>{
+   const row=await capture(current,route);
+   await current.reload();
+   reloaded=true;
+   return row;
+  }),refused);
+  assert.equal(reloaded,true);
+  assert.equal(captures,1);
+  assert.equal(adapter.crashes,0);
+ }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+});

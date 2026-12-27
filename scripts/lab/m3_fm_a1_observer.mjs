@@ -128,18 +128,19 @@ export async function observeA1Denials(page, scope, capture) {
     scope = structuredClone(scope);
     const {expected} = validateScope(scope);
     const rows = [];
-    for (const route of expected) {
-      for (const side of ['foreign', 'unknown']) {
-        const handle = await page.evaluateHandle(bindLogin, scope);
-        try {
+    const handle = await page.evaluateHandle(bindLogin, scope);
+    try {
+      for (const route of expected) {
+        for (const side of ['foreign', 'unknown']) {
+          if (rows.length) requireMatch(await handle.evaluate(check => check()) === true);
           const row = structuredClone(await capture(page, {path: route[side],
             method: route.method, protocol: route.protocol}));
           requireMatch(row.path === route[side] && await handle.evaluate(check => check()) === true);
           rows.push(row);
-        } finally {
-          await handle.dispose();
         }
       }
+    } finally {
+      await handle.dispose();
     }
     return compare(scope, rows);
   } catch {
