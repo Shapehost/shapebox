@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,10 +43,47 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	}
 	var start struct {
 		stopBindingIDs
-		Public   string
-		Scenario string
+		Public    string
+		Scenario  string
+		Workspace string
+		Intent    string
+		Terminal  string
 	}
 	read(&start)
+	if start.Scenario == "reopen" {
+		// Fresh process, no inherited descriptors or approval. Only inspect
+		// the named fixture workspace after the original owner has exited.
+		if !operationPattern.MatchString(start.Start) || !digestPattern.MatchString(start.Intent) ||
+			!strings.HasPrefix(start.Workspace, "/root/TestStopVerificationJointFixture") ||
+			filepath.Clean(start.Workspace) != start.Workspace || !strings.HasSuffix(start.Workspace, "/fleet/"+start.Start) {
+			t.Fatal("invalid fixture workspace")
+		}
+		root, err := openTrustedRoot(start.Workspace)
+		ownershipMust(t, err)
+		defer root.Close()
+		lock, err := persistentLockAt(root)
+		ownershipMust(t, err)
+		defer lock.Close()
+		dir, err := openPersistentJournal(root, persistentJournalName)
+		ownershipMust(t, err)
+		defer dir.Close()
+		intent, err := readJournalAt(dir, start.Start+".stop-intent.json", true)
+		ownershipMust(t, err)
+		if fmt.Sprintf("%x", sha256.Sum256(intent)) != start.Intent {
+			t.Fatal("reopened intent differs from running observation")
+		}
+		raw, err := readJournalAt(dir, start.Start+".stopped.json", true)
+		if start.Terminal == "absent" {
+			if !os.IsNotExist(err) {
+				t.Fatal("unexpected terminal after owner exit", err)
+			}
+		} else if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != start.Terminal {
+			t.Fatal("reopened terminal differs from published bytes", err)
+		}
+		ownershipMust(t, syncJournalDir(dir))
+		fmt.Println("REOPENED", start.Start, start.Terminal)
+		return
+	}
 	if start.Public == "" {
 		t.Fatal("missing pinned approval key")
 	}
@@ -166,6 +204,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 			if _, err = os.Lstat(base + ".stopped.json"); !os.IsNotExist(err) {
 				t.Fatal("unexpected terminal at intent boundary", err)
 			}
+			_, err = fmt.Println("REOPEN", m.p.Workspace, "absent")
+			ownershipMust(t, err)
 			_, err = fmt.Println("EXIT_AFTER_INTENT")
 			ownershipMust(t, err)
 			os.Exit(84)
@@ -180,6 +220,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		if !status.ValidObservation() || status.StoppedAt == nil || !bytes.Equal(raw, encode(want)) {
 			t.Fatal("wrong durable terminal")
 		}
+		_, err = fmt.Printf("REOPEN %s %x\n", m.p.Workspace, sha256.Sum256(raw))
+		ownershipMust(t, err)
 		_, err = fmt.Println("EXIT_AFTER_TERMINAL")
 		ownershipMust(t, err)
 		os.Exit(85)

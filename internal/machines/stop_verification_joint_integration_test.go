@@ -6,9 +6,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -99,6 +101,7 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 	lines := bufio.NewScanner(limited)
 	approved, observed, passed := false, false, false
 	exitBoundary := false
+	var workspace, terminalPin string
 	for lines.Scan() {
 		line := lines.Text()
 		switch {
@@ -206,6 +209,13 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 			}
 			in.Close()
 			approved = true
+		case strings.HasPrefix(line, "REOPEN "):
+			fields := strings.Fields(line)
+			if !approved || exitBoundary || workspace != "" || len(fields) != 3 ||
+				!(exitCode == 84 && fields[2] == "absent" || exitCode == 85 && commandHash.MatchString(fields[2])) {
+				t.Fatal("invalid publication readback pins")
+			}
+			workspace, terminalPin = fields[1], fields[2]
 		case strings.HasPrefix(line, "EXIT_AFTER_"):
 			if exitCode == 0 || line != want || !approved || exitBoundary || observed || passed {
 				t.Fatal("unexpected process exit boundary")
@@ -238,6 +248,29 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 		var exit *exec.ExitError
 		if ctx.Err() != nil || !exitBoundary || observed || passed || !errors.As(err, &exit) || exit.ExitCode() != exitCode {
 			t.Fatal("missing deliberate exit at requested sync", err, ctx.Err(), exitBoundary)
+		}
+		if exitCode == 84 || exitCode == 85 {
+			requirePendingStopHeld(t, ctx, db, c, stop)
+			raw, err := json.Marshal(running.Status)
+			if err != nil || workspace == "" {
+				t.Fatal("missing publication readback inputs")
+			}
+			var input bytes.Buffer
+			if err := json.NewEncoder(&input).Encode(map[string]string{
+				"Scenario": "reopen", "Workspace": workspace, "Start": c.OperationID,
+				"Intent": fmt.Sprintf("%x", sha256.Sum256(raw)), "Terminal": terminalPin,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			reopen := exec.CommandContext(ctx, child)
+			reopen.Env, reopen.Stdin, reopen.WaitDelay = cmd.Env, &input, 3*time.Second
+			data, err := reopen.Output()
+			if err != nil || ctx.Err() != nil ||
+				!bytes.Contains(data, []byte("\nREOPENED "+c.OperationID+" "+terminalPin+"\n")) ||
+				!bytes.Contains(data, []byte("--- PASS: TestStopVerificationJointFixture (")) {
+				t.Fatal("fresh helper did not confirm journal after process exit", err)
+			}
+			t.Log("fresh helper verified journal after", scenario)
 		}
 	} else if err != nil || !passed {
 		t.Fatal("missing expected fixture pass", err)
