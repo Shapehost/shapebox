@@ -48,7 +48,13 @@ function fixture(surface = 'terminal', changes = {}) {
       if (url === origin + path + '/tickets' && removed) {
         trace.tickets.push(options);
         const raw = changes.raw ?? JSON.stringify(changes.body ?? {error: 'unauthorized'}) + (terminal ? '\n' : '');
-        const result = new Response(raw, {status: changes.status ?? 403,
+        const stream = changes.chunks && new ReadableStream({
+          start(controller) {
+            for (const part of changes.chunks) controller.enqueue(new TextEncoder().encode(part));
+            controller.close();
+          }
+        });
+        const result = new Response(stream ?? raw, {status: changes.status ?? 403,
           headers: {'Content-Type': changes.type ?? 'application/json'}});
         return Object.defineProperty(result, 'url', {value: changes.wrongURL ? origin + '/other' : url});
       }
@@ -127,6 +133,15 @@ for (const surface of ['desktop', 'terminal']) {
     assert.ok(trace.disposed && !trace.listener);
   });
 }
+
+test('A2 counts denial bytes across stream chunks', async () => {
+  const chunks = ['{"err', 'or":"unauthorized"}', '\n'];
+  assert.equal((await fixture('terminal', {chunks}).run()).ticket_status, 403);
+  const {run, trace} = fixture('terminal', {chunks: [...chunks, ' ']});
+  await assert.rejects(run(), {message: 'A2 verification failed'});
+  assert.equal(trace.targets.length, 1);
+  assert.ok(trace.disposed && !trace.listener);
+});
 
 test('A2 refuses unsafe fixtures before requesting removal', async () => {
   for (const changes of [{controlled: true}, {workerAdmission: true}, {replay: true}, {role: 'operator'}, {admin: true}, {generation: 8}, {mode: 'control'}, {messages: 0}]) {

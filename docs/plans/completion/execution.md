@@ -14595,3 +14595,21 @@ historical calls remain unexplained.
 The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52046926925/job/160928645150)
 also passed the audit package at `27ea5fe71`. The infrastructure acceptance
 job was skipped. It contributes no acceptance evidence.
+
+## Revocation and recovery evidence on 27 December
+
+At 271c4b9c3 the browser observer requires the exact ticket endpoint,
+JSON media type and unauthorized response bytes after a 4401 close.
+Worker-controlled pages and intercepted admissions are refused. Tests
+split a valid denial across chunks and append an extra byte in a later
+chunk. L03 still requires the installed browser, unchanged login,
+independent removal receipt and restoration of membership.
+
+At d8ae4502a the managed recovery rehearsal verifies a pinned backup on a
+temporary database before target creation. It requires the seed inventory
+totals and confirmed scratch deletion. A restore diagnostic blocks startup
+even with a matching receipt and successful exit. The six refusal probes
+compare complete stderr and require empty stdout. Key checks expect the
+fixture's owner-role warning before refusal. Receipt checks run earlier.
+Hosted execution is pending. A synthetic recovery cannot verify the
+scheduled recovery points, installed guest or key custody required by L12.
