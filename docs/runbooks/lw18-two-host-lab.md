@@ -562,7 +562,8 @@ retained versions. Never change retained archives or bypass host pins.
 - **Separate refusal cases.** [LW9 A6](object-store-provider-acceptance.md#a6-a-tampered-chunk-is-refused-before-any-import)
   covers a corrupt chunk (`integrity_mismatch`). Its driver cannot
   stage a missing chunk. That case needs a separately reviewed fixture
-  and an authenticated 404 for a referenced object (`store_missing`).
+  and an authenticated 404 with S3 `NoSuchKey` for the referenced
+  object (`store_missing`). A generic HTTP 404 is inconclusive.
   A permissions probe, timeout or 403 cannot establish this result.
   For each fault record the target operation ID, five counted failures,
   automatic abort, no import seal or guest start, release of target

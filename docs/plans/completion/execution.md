@@ -15309,3 +15309,24 @@ the original disk owner and command digest. The qualified node generation
 may change. Guest identity, boot and both marker checks still apply.
 Hosted regressions are pending. The [independent restore](../../runbooks/lw18-two-host-lab.md#m4-02-installed-restore-evidence)
 requires separate source power and target evidence.
+
+### 27 December 2026 · Independent store refusals and placement checks
+
+At `fce6ddd45`, `f039ac81b` and `d7df93342` the [LW9 readers](../../runbooks/object-store-provider-acceptance.md#verify-stored-objects)
+require typed missing-object responses and unambiguous GET framing.
+The interruption driver checks absence again while frozen and disarms
+the verification timer before signal delivery or thaw. Fake service
+cases include a missing bucket, conflicting object identity, a delayed
+probe and an ambiguous response after freeze. No live fault was injected.
+The [driver hashes](../../runbooks/object-store-provider-acceptance.md#pins-of-the-lw9-drivers)
+cover both clients and their tests. Hosted checks are pending.
+
+[Job 161034499804](https://github.com/Shapehost/shapebox/actions/runs/52080081515/job/161034499804)
+expected the former inline placement loop.
+[Job 161039720985](https://github.com/Shapehost/shapebox/actions/runs/52081673508/job/161039720985)
+also identified the moved administrator read. The guard at `d99335d9f`
+checks the Ready generation in both callers and the locked result in
+the shared selector. At `4acf6415e` audit coverage follows the paged
+operator read. These checks leave the damaged journal hold intact.
+The updated [release replay](https://github.com/Shapehost/shapebox/actions/runs/52084379051/job/161048342347)
+is pending on `8dbc727fa`.

@@ -324,6 +324,13 @@ exit 0, `observation=verified`, the original pin and equal positive
 `target.fault_count=1` and the exact approved key in `target.faults`.
 For corruption require HTTP 200 and `integrity_mismatch`. A separately
 approved missing-object case requires HTTP 404 and `store_missing`.
+The signed GET must return one direct `NoSuchKey` code in the S3 error
+document. Any key or bucket in that response must match the request.
+An empty 404, a missing bucket or duplicate framing headers cannot prove
+object absence. The upload interruption driver also confirms a HEAD 404
+with a signed GET. Its four-second verification timer covers the frozen
+checks. If verification times out, require thaw and investigate the fault
+before proceeding.
 Any other failure, missing target, timeout or changed manifest leaves
 the scan inconclusive. Keep the approved repair and cleanup procedure
 in effect even if verification fails.
@@ -681,9 +688,9 @@ it is sent or run.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw9_lab02/lw9-store.sh` (observe and verify read-only, tamper and repair mutating) | `44a82fe7e3698f54dc62f42149990c2c68810a50f6280079de2ecb49eaacc2f9` |
-| `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
+| `scripts/lab/lw9_lab02/lw9-store.sh` (observe and verify read-only, tamper and repair mutating) | `317da8eb76643560388d60677cb356f75ebe55cde8a9ea109cc4652d24499b7d` |
+| `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `33b58ce4910dbbf80327f165608f73f2d4f1b6d1311f454db617b2814e499ef8` |
 | `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `af4bbc9d367b24a6f73316accbb76b790b638437f6ed735d9febc4abfad39d7a` |
-| `scripts/lab/test_lw9_lab02.py` (tests) | `b6b54896cdd7ddeef1fe8882314f915f09d1be0f13289ff84b641a32c0053c10` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `9e52549ac7515afcbe3cff376f25f962cb91c0b487508ada9a373cb587312cf7` |
 | `scripts/lab/lw9_lab02/lw9-store-partition.sh` (F-6, mutating) | `5e389c9dc08cc804fefacca25899031b960cc983cf933b5761a7fa83819ae43d` |
 | `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `b9e5a3762d896beaac209e3ac5e5e19e9ba7e17fcc775f596d68e758333709d9` |
