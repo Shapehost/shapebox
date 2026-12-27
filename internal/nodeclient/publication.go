@@ -271,13 +271,13 @@ func (c *Client) publishBytes(ctx context.Context, s *publicationState, settings
 	}
 	command := s.Command
 	// Verify the same manifest after ambiguity before re-reading source. Metadata
-	// alone never establishes completion; Verify checks every referenced byte.
+	// alone never establishes completion; pin the lookup before verifying every referenced byte.
 	published, e := engine.LookupVersioned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion())
 	if e == nil {
 		if s.Prepared == nil {
 			return errors.New("existing publication lacks prepared source reference")
 		}
-		published, e = engine.VerifyVersioned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion())
+		published, e = engine.VerifyVersionedPinned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion(), published.ManifestSHA256)
 		if e != nil {
 			return errors.New("existing publication failed byte verification; identity retained")
 		}
