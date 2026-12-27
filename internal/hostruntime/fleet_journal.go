@@ -157,13 +157,8 @@ func (f *PersistentFleet) entriesAt(dir *os.File) (map[string]fleetEntry, error)
 			return nil, e
 		}
 	}
-	for _, file := range files {
-		if file.IsDir() {
-			owner, ok := result[file.Name()]
-			if !ok || owner.Owner != file.Name() {
-				return nil, ErrRecoveryRequired
-			}
-		}
+	if err := f.checkFleetOwnersAt(dir, files, result); err != nil {
+		return nil, err
 	}
 	uids := map[uint32]string{}
 	for _, v := range result {
@@ -336,4 +331,25 @@ func newFleetManager(ctx context.Context, p Profile, check func(Profile) error) 
 		return fleetManagerHook(ctx, p)
 	}
 	return newPersistentManagerWith(ctx, p, check)
+}
+
+func (f *PersistentFleet) checkFleetOwnersAt(dir *os.File, files []os.DirEntry, entries map[string]fleetEntry) error {
+	held, _, err := f.damageReservationsAt(dir, entries)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if !file.IsDir() {
+			continue
+		}
+		id := file.Name()
+		if held[id] && heldDamageWorkspace(dir, id) {
+			continue
+		}
+		owner, ok := entries[id]
+		if !ok || owner.Owner != id {
+			return ErrRecoveryRequired
+		}
+	}
+	return nil
 }

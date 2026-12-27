@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 )
 
+const damageAllocationJournal = "checkpoint-damage-recovery"
+
 const damageClaimSuffix = ".damage-recovery-claim.json"
 
 // A claim is an unresolved reservation. It cannot authorize a boot or

@@ -17,6 +17,18 @@ func (f *PersistentFleet) routeIdentityAt(fleet *os.File, entries map[string]fle
 		}
 		defer fleet.Close()
 	}
+	held, next, err := f.damageReservationsAt(fleet, entries)
+	if err != nil {
+		return 0, err
+	}
+	if held[id] {
+		return 0, ErrProfileConflict
+	}
+	return next, nil
+}
+
+func (f *PersistentFleet) damageReservationsAt(fleet *os.File, entries map[string]fleetEntry) (map[string]bool, uint32, error) {
+	held := map[string]bool{}
 	ids := map[string]bool{}
 	uids := map[uint32]bool{}
 	next := f.limits.UIDBase
@@ -33,21 +45,19 @@ func (f *PersistentFleet) routeIdentityAt(fleet *os.File, entries map[string]fle
 	for _, owner := range fleetOwners(entries) {
 		claim, err := f.damageReservationAt(fleet, owner, entries)
 		if err != nil {
-			return 0, err
+			return nil, 0, err
 		}
 		if claim == nil {
 			continue
 		}
 		v := claim.Target
 		if ids[v.OperationID] || uids[v.RuntimeUID] {
-			return 0, ErrRecoveryRequired
+			return nil, 0, ErrRecoveryRequired
 		}
-		if v.OperationID == id {
-			return 0, ErrProfileConflict
-		}
+		held[v.OperationID] = true
 		add(v)
 	}
-	return next, nil
+	return held, next, nil
 }
 
 // Only read claim and fence records. A capture with unreadable metadata
@@ -111,4 +121,36 @@ func (f *PersistentFleet) damageReservationAt(fleet *os.File, owner string, entr
 		return nil, ErrRecoveryRequired
 	}
 	return &c, nil
+}
+
+// A directory without a live route can be a held recovery workspace.
+// Recognize only the private preparation families. This is never proof
+// of completed preparation or authority to adopt a partial workspace.
+func heldDamageWorkspace(fleet *os.File, id string) bool {
+	ws, err := openPrivateJournalBeneath(fleet, id)
+	if err != nil {
+		return false
+	}
+	defer ws.Close()
+	names, err := listJournalAt(ws, 3)
+	if err != nil || len(names) > 2 {
+		return false
+	}
+	journal, disks := false, false
+	for _, name := range names {
+		switch name {
+		case damageAllocationJournal:
+			journal = true
+		case "persistent-disks":
+			disks = true
+		default:
+			return false
+		}
+		child, err := openPrivateJournalBeneath(ws, name)
+		if err != nil {
+			return false
+		}
+		child.Close()
+	}
+	return (!disks || journal) && sameJournalEntry(fleet, id, ws) == nil
 }

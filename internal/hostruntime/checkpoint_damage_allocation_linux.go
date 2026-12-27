@@ -13,8 +13,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const damageAllocationJournal = "checkpoint-damage-recovery"
-
 type damageAllocationIntent struct {
 	Version       int            `json:"version"`
 	OperationID   string         `json:"operation_id"`
