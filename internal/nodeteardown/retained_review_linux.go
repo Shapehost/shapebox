@@ -115,11 +115,15 @@ func (w retainedWitness) reviewHistoryLocked(ctx context.Context, env Environmen
 					PlanSHA256: pin.PlanSHA256, ReceiptSHA256: pin.ReceiptSHA256,
 					Installation: originals[i].expected.localInstallation(),
 				}
-				if !held() || !check(step, request) || !held() {
+				// A disclosure can block while another process replaces a
+				// journal or archive owner without taking DATA. Recheck
+				// the original stamps before requesting another disclosure
+				// or the closing witness challenge.
+				if !held() || !check(step, request) || !unchanged() {
 					return false
 				}
 			}
-			return unchanged()
+			return true
 		}) && unchanged()
 	})
 }

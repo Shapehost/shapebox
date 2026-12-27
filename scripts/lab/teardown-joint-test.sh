@@ -300,7 +300,7 @@ grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
 for fault in missing plan decision data current_decision; do
   grep -Fq -- "--- PASS: TestTeardownRetainedPairChild/original_$fault (" "$tmp/result"
 done
-for fault in short_prefix wrong_receipt swapped_pins missing_target second_receipt_replaced; do
+for fault in short_prefix wrong_receipt swapped_pins missing_target second_receipt_replaced during_first_next_receipt during_first_first_owner; do
   grep -Fq -- "--- PASS: TestTeardownRetainedPairChild/$fault (" "$tmp/result"
 done
 # Each cold handoff must finish its own isolated Linux observer.

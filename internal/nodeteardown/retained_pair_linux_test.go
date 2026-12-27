@@ -368,4 +368,48 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 			t.Fatal("second receipt identity was not checked")
 		}
 	})
+	// These local checks consume no additional SQL exchanges in the
+	// joint fixture. Replace equal bytes while the first disclosure is
+	// pending. Detect drift before disclosing the other installation.
+	for _, tc := range []struct{ name, path string }{
+		{"next_receipt", filepath.Join(journals, saved.Pins[1].PlanSHA256, "receipt.json")},
+		{"first_owner", f.host(saved.History.Anchors[0].Path + "/" + AnchorOwnerName)},
+	} {
+		t.Run("during_first_"+tc.name, func(t *testing.T) {
+			body, err := json.Marshal(retainedStatement{Host: host, Pins: saved.Pins})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, reviews := 0, 0
+			client := retainedWitness{key: witnessPub, fetch: func(_ context.Context, _ Host, nonce [32]byte) ([]byte, []byte, error) {
+				calls++
+				msg := append([]byte(retainedWitnessDomain), nonce[:]...)
+				return body, ed25519.Sign(witnessKey, append(msg, body...)), nil
+			}}
+			check := func(_ context.Context, request teardownproof.RetainedRequest) bool {
+				reviews++
+				if reviews != 1 || request.Index != 0 || calls != 1 {
+					t.Fatal("continued disclosure after local replacement")
+				}
+				raw, err := os.ReadFile(tc.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(tc.path+".tmp", raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(tc.path+".tmp", tc.path); err != nil {
+					t.Fatal(err)
+				}
+				return true
+			}
+			if client.reviewDiskLocked(t.Context(), f.env, root, host, saved.Pins, saved.History.Anchors, saved.History.Targets, originals, check) ||
+				calls != 1 || reviews != 1 {
+				t.Fatalf("expected refusal after first disclosure, witness calls=%d reviews=%d", calls, reviews)
+			}
+			// A fresh walk must still accept the exact contents and take
+			// the lock again. Only the mid-review identity changed.
+			snapshotFiles(t)
+		})
+	}
 }
