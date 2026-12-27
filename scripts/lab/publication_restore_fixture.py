@@ -117,7 +117,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
         command('systemctl', 'start', 'shapebox-node.service')
     if abort_import is not None:
         check(expected_import_chunk is not None, 'Import abort lacks captured chunk evidence')
-        abort_import(admitted=admitted,published=published,expected=expected_import_chunk,progress=progress)
+        abort_import(admitted=admitted,published=published,expected_origin=expected_origin,expected=expected_import_chunk,progress=progress)
         verify_peer('managed_publication_import_aborted')
         assert_pair_absent(pair_directory)
         return progress

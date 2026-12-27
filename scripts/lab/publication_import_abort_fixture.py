@@ -66,7 +66,8 @@ def source_chunk(pair, ready):
     return observed
 
 
-def observe(workspace, operation, publication, expected):
+def observe(workspace, operation, expected_origin, expected):
+    publication = expected_origin["publication_id"]
     owned = Path(workspace)/'fleet'/operation
     try:
         entry = record(Path(workspace)/'fleet'/(operation+'.json'))
@@ -75,7 +76,7 @@ def observe(workspace, operation, publication, expected):
     except FileNotFoundError:
         return None
     spec = intent['spec']
-    check(entry['owner'] == operation and entry['operation_id'] == operation and spec['restore']['operation_id'] == operation and spec['source']['publication_id'] == publication and entry['command_sha256'] == spec['restore']['command_sha256'] == seals['command_sha256'], 'Import observation binding differs')
+    check(entry['owner'] == operation and entry['operation_id'] == operation and spec['restore']['operation_id'] == operation and spec['source'] == expected_origin and entry['command_sha256'] == spec['restore']['command_sha256'] == seals['command_sha256'], 'Import observation binding differs')
     def unprepared():
         markers=[owned/'publication-import-prepared.json',owned/'restore-prepared.json',owned/'persistent'/(operation+'.intent.json')]
         for marker in markers:
@@ -94,12 +95,12 @@ def make_callback(*, work, workspace, gateway_pid, expected_node_sha256, request
     executable = node_executable(expected_node_sha256)
     check(type(gateway_pid) is int and gateway_pid > 0, 'Invalid owned abort process')
     runtime = runtime or Runtime(work,workspace,executable,gateway_pid,'/unused')
-    def abort_import(*, admitted, published, expected, progress):
+    def abort_import(*, admitted, published, expected_origin, expected, progress):
         operation, machine, publication = admitted['operation_id'], admitted['id'], published['id']
         check(all(HEX32.fullmatch(v) for v in (operation,machine,publication)), 'Invalid abort identities')
         progress.update(stage='observing_import_chunk',aborted=False)
         peers,configs=runtime.peers(),runtime.configs()
-        observed=wait_for(lambda:observe(workspace,operation,publication,expected),'Imported first chunk not observed',180)
+        observed=wait_for(lambda:observe(workspace,operation,expected_origin,expected),'Imported first chunk not observed',180)
         old=runtime.node();fd=runtime.open_pid(old['pid']);suspended=False
         path='/v1/projects/'+published['project_id']+'/machines/'+machine+'/publication-restore-abort'
         key='abort-live-'+operation
@@ -107,10 +108,11 @@ def make_callback(*, work, workspace, gateway_pid, expected_node_sha256, request
             check(runtime.node()==old,'Owned node changed before abort')
             runtime.send(fd,signal.SIGSTOP);suspended=True
             wait_for(lambda:runtime.stopped(old['pid']),'Owned node did not suspend',5)
-            frozen=observe(workspace,operation,publication,expected)
+            frozen=observe(workspace,operation,expected_origin,expected)
             check(frozen==observed,'Frozen import boundary differs')
             code,body=request(path,{'key':key});intent=body.get('abort',{});a=intent.get('abort',{})
             check(code==202 and intent.get('state')=='requested' and a.get('spec',{}).get('restore',{}).get('operation_id')==operation and HEX32.fullmatch(a.get('abort_operation_id','')),'Import abort admission rejected')
+            check(a['spec'].get('source') == expected_origin, 'Import abort release binding differs')
             abort_op=a['abort_operation_id']
             code,replay=request(path,{'key':key})
             check(code==202 and replay.get('replayed') is True and replay.get('abort',{}).get('abort')==a,'Abort replay changed identity')
