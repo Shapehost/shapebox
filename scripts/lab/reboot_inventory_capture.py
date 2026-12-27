@@ -107,7 +107,7 @@ def _walk(parent, name, mount, rows, expected=None):
                 _check(0 <= st.st_size and total <= MAX_BYTES and len(rows) < MAX_FILES)
                 row = dict(path=path, size=st.st_size, mode=stat.S_IMODE(st.st_mode),
                            nlink=st.st_nlink, sha256=_hash(fd, st.st_size))
-                encoded += len(json.dumps(row))
+                encoded += len(json.dumps(row, separators=(',', ':')))
                 _check(encoded <= LIMIT)
                 rows.append(row)
 
@@ -145,6 +145,8 @@ def capture(parent_fd, name, identity, *, before=None, before_sha256=None):
             _check(seen[''] == stamp and (before is not None or doc['files']))
             doc['files'].sort(key=lambda row: row['path'])
             raw = _encode(doc)
+            if before is not None:
+                journal.compare(before, raw, before_sha256, hashlib.sha256(raw).hexdigest())
             _walk(parent_fd, name, mount, doc['files'], seen)
             _check(_stamp(os.fstat(root)) == stamp)
             return raw

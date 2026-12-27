@@ -1,5 +1,6 @@
 """Exercise the LW13 capture on disposable trees with supplied boot identities."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -66,6 +67,13 @@ class CaptureTests(unittest.TestCase):
         self.file.write_bytes(b'changed')
         changed = self.capture(LAST, before=before, before_sha256=pin)
         self.assertEqual(journal.compare(before, changed, pin, sha(changed))['counts']['shorter'], 2)
+
+    def test_after_refuses_size_change_with_equal_digest(self):
+        doc = json.loads(self.capture())
+        doc['files'][0]['size'] += 1
+        raw = json.dumps(doc).encode()
+        with self.assertRaises(ValueError):
+            self.capture(LAST, before=raw, before_sha256=sha(raw))
 
     def test_after_requires_bound_before(self):
         raw = self.capture()
