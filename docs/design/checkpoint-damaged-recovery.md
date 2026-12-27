@@ -1039,11 +1039,10 @@ The read-only fleet planner checks the source owner and requires the
 exact live warm resume alias. Diagnosis can also handle a retired or
 absent alias. Those cases remain held for recovery pending a check of
 retirement history. The proposed owner takes the next unused UID above
-the highest live route and the corresponding GID. It inherits the
+all live and reserved UIDs and the corresponding GID. It inherits the
 manifest resources and network mode. No route or workspace is created.
-Before publication the helper still needs to check retired IDs, history
-and resource budgets, persist a unique claim under the source lock and
-ensure ordinary starts cannot use the recovery route.
+The helper checks retired IDs and the root history budget before
+recording the source claim. Full resource admission remains open.
 
 ### Source reservation after a damage fence
 
@@ -1062,8 +1061,13 @@ same command, stops before signing. An orphaned claim blocks resume
 and Q6 reboot inventory. A damaged ownership journal still requires
 the separate Q10 operator hold. No automatic disposal is permitted.
 
-The trial stops at the source claim. A proposed UID can still be taken
-by another fleet operation. Before allocating a workspace the helper
-must serialize fleet admission, recheck history, identity and capacity,
-and distinguish recovery routes from ordinary starts. Never use a claim
-as authority to start a guest or to release a predecessor.
+The source callback already holds the owner lock. It tries the fleet
+lock without waiting and returns busy on contention. It then reads the
+routes again and keeps both locks through exclusive publication of the
+claim. The trust provider must read a local snapshot without acquiring
+either lock. The [fleet writers](../fleet-route-retention.md#11-writers-class-w)
+honor reserved IDs and runtime identities when creating new routes.
+
+The trial stops at the source claim. Workspace allocation still needs
+full resource admission, fresh authority and a distinct recovery route.
+Never use a claim as authority to boot or release a predecessor.

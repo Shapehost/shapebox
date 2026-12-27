@@ -15895,3 +15895,24 @@ and the substitution cases at `6224225c3`. Hosted checks remain pending
 for interruption with and without a manifest, accounting, duplicate
 requests, changed target, changed fence and orphan refusal. No installed
 route, launch, disposal or release gate is confirmed.
+
+### 27 December 2026 · Recovery identities after restart
+
+The full PostgreSQL machines job `161081836531` passed on `87ab41b83`.
+Its log confirms both publication restore failures after user abort
+(with and without history) and the journal hold after later diagnoses.
+
+All five required checks passed on `2608732b3` and `5ff476389`.
+Python job `161081842403` ran 104 observer tests with no skips. Only
+the listed Bash 3.2 environment assertion failed. The observer age
+case passed. Unit job `161081841521` passed all five polling boundary
+cases and nine graphics window cases. This provides no installed
+Android or live qualification evidence.
+
+At `fc142d4d2` and `4d468a4f9` static review checked all eight route
+writers and the busy and reopened fleet tests. At `be4c54e1b` the
+source claim also checks root history and the reader checks the named
+directories. Hosted verification remains pending. The tests must show
+that a fresh fleet refuses adoption of a claimed operation and skips
+its UID with both intact and missing manifests. CKP-10 still needs
+resource admission, recovery routing, launch and interruption proof.
