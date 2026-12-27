@@ -228,7 +228,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		"collect":              "retired",
 	}
 	runtimes := make(map[string]bool, len(r.Cycles)+1)
-	cycleTime := 0.0
+	earliestEnd := 0.0
 	for i, c := range r.Cycles {
 		if c.Cycle != i+1 || !operationID.MatchString(c.CheckpointID) || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)
@@ -265,7 +265,6 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		// All phases are sequential. Resume-to-frame overlaps verification,
 		// so it bounds the total separately instead of being added twice.
 		// Allow one nanosecond per cycle for conversion to float seconds.
-		cycleTime += c.TotalSeconds
 		if frames[i] < c.ResumeSeconds {
 			return fmt.Errorf("frame before resume at cycle %d", i+1)
 		}
@@ -273,8 +272,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		if c.DwellSeconds <= 0 || math.IsNaN(c.DwellSeconds) || c.DwellSeconds < minimumDwell ||
 			c.SuspendSeconds <= 0 || c.ResumeSeconds <= 0 || c.VerifySeconds <= 0 || math.IsNaN(c.VerifySeconds) ||
 			(i == 0 && c.CollectSeconds != 0) || (i > 0 && c.CollectSeconds <= 0) ||
-			c.TotalSeconds+1e-9 < c.SuspendSeconds+c.DwellSeconds+active+c.CollectSeconds ||
-			cycleTime > duration+float64(i+1)*1e-9 {
+			c.TotalSeconds+1e-9 < c.SuspendSeconds+c.DwellSeconds+active+c.CollectSeconds {
 			return fmt.Errorf("inconsistent total duration at cycle %d", i+1)
 		}
 		var suspendedAt, readyAt float64
@@ -312,6 +310,13 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 			}
 			switch step {
 			case "suspend":
+				// The timer starts after setup or the preceding cycle. Carry
+				// the earliest possible end forward so adjacent cycles cannot
+				// both spend the same interval between assertions.
+				if cursor == 0 {
+					return fmt.Errorf("missing setup before cycle %d", c.Cycle)
+				}
+				earliestEnd = max(earliestEnd, r.Assertions[cursor-1].AtSecond) + c.TotalSeconds
 				suspendedAt = a.AtSecond
 			case "resume":
 				// The assertions enclose the entire measured sleep, but the
@@ -360,6 +365,12 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				}
 			}
 			cursor++
+		}
+		// The final assertion is inside this cycle. The next assertion
+		// (including teardown) is outside it.
+		earliestEnd = max(earliestEnd, r.Assertions[cursor-1].AtSecond)
+		if cursor == len(r.Assertions) || earliestEnd > r.Assertions[cursor].AtSecond+float64(i+1)*1e-9 {
+			return fmt.Errorf("cycle %d exceeds its assertion window", c.Cycle)
 		}
 	}
 	next := 0

@@ -350,6 +350,31 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 				r.Measurements[i] = summarize(metric, frames)
 				checkReportEvidence(t, r, false)
 			})
+			t.Run("cycle_interval", func(t *testing.T) {
+				const metric = "checkpoint_cycle"
+				i := slices.IndexFunc(r.Measurements, func(m Measurement) bool { return m.Metric == metric })
+				if i < 0 {
+					t.Fatal("missing cycle latency")
+				}
+				samples, summary := r.samples[metric], r.Measurements[i]
+				c := &r.Cycles[n-1]
+				total, finish := c.TotalSeconds, r.FinishedAt
+				defer func() {
+					c.TotalSeconds, r.FinishedAt = total, finish
+					r.samples[metric], r.Measurements[i] = samples, summary
+				}()
+				// Extra time after cleanup cannot extend the last cycle, even
+				// when the measured sample and its published summary agree.
+				extra := finish.Sub(r.StartedAt) + time.Second
+				r.FinishedAt = finish.Add(extra)
+				checkReportEvidence(t, r, true)
+				c.TotalSeconds += extra.Seconds()
+				values := slices.Clone(samples)
+				values[n-1] = c.TotalSeconds
+				r.samples[metric] = values
+				r.Measurements[i] = summarize(metric, values)
+				checkReportEvidence(t, r, false)
+			})
 			t.Run("verification_interval", func(t *testing.T) {
 				var ready, input float64
 				for _, a := range r.Assertions {
