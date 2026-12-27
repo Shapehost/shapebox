@@ -489,8 +489,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(PublicationRestoreDelayedFailures|PublicationRestoreAbortExactCharges|PublicationRestoreAbortOverlapExpiry|CheckpointDamageJournalHoldSurvivesLaterDiagnoses|CheckpointJournalHoldBlocksDelayedResume)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestPublicationRestoreDelayedFailures TestPublicationRestoreAbortExactCharges{,/cpu,/memory,/disk,/staging_project} TestPublicationRestoreAbortOverlapExpiry{,/machine,/operation} TestCheckpointDamageJournalHoldSurvivesLaterDiagnoses TestCheckpointJournalHoldBlocksDelayedResume; do
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(PublicationRestoreDelayedFailures|PublicationRestoreFailureAfterUserAbort|PublicationRestoreFailureAfterUserAbortWithoutHistory|PublicationRestoreAbortExactCharges|PublicationRestoreAbortOverlapExpiry|CheckpointDamageJournalHoldSurvivesLaterDiagnoses|CheckpointJournalHoldBlocksDelayedResume)$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestPublicationRestoreDelayedFailures TestPublicationRestoreFailureAfterUserAbort TestPublicationRestoreFailureAfterUserAbortWithoutHistory TestPublicationRestoreAbortExactCharges{,/cpu,/memory,/disk,/staging_project} TestPublicationRestoreAbortOverlapExpiry{,/machine,/operation} TestCheckpointDamageJournalHoldSurvivesLaterDiagnoses TestCheckpointJournalHoldBlocksDelayedResume; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require restore history evidence in migrations
