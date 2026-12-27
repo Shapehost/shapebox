@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/netip"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -296,7 +295,7 @@ func ExposureVerdict(x Exposure) []string {
 	if x.RuntimeNetworkMode != "isolated_no_nic" {
 		bad = append(bad, "runtime network mode is "+strconv.Quote(x.RuntimeNetworkMode)+", not isolated_no_nic")
 	}
-	if l, ok := hostADBListeners(x.HostListeners); !ok {
+	if l, ok := androidruntime.ADBListenerAddresses(x.HostListeners); !ok {
 		bad = append(bad, "invalid node host listener evidence")
 	} else if len(l) > 0 {
 		bad = append(bad, "node host listens on ADB port: "+strings.Join(l, ","))
@@ -324,70 +323,6 @@ func dropsPort(rules, chain, port string) bool {
 		}
 	}
 	return false
-}
-
-var (
-	listenerLine   = regexp.MustCompile("^[ -~\\t]+$")
-	listenerNumber = regexp.MustCompile("^[0-9]+$")
-	listenerZone   = regexp.MustCompile("^[a-zA-Z0-9_.-]+$")
-)
-
-// ss can print a bound interface inside or just after IPv6 brackets.
-func listenerPort(endpoint string, peer bool) (int, bool) {
-	i := strings.LastIndexByte(endpoint, ':')
-	if i <= 0 {
-		return 0, false
-	}
-	host, port := endpoint[:i], endpoint[i+1:]
-	if host != "*" {
-		bracketed := strings.HasPrefix(host, "[")
-		if bracketed {
-			base, suffix, ok := strings.Cut(host[1:], "]")
-			if !ok || (suffix != "" && !strings.HasPrefix(suffix, "%")) {
-				return 0, false
-			}
-			host = base + suffix
-		}
-		addr, zone, scoped := strings.Cut(host, "%")
-		if scoped && !listenerZone.MatchString(zone) {
-			return 0, false
-		}
-		ip, err := netip.ParseAddr(addr)
-		if err != nil || bracketed != ip.Is6() {
-			return 0, false
-		}
-	}
-	if peer && port == "*" {
-		return 0, true
-	}
-	if !listenerNumber.MatchString(port) {
-		return 0, false
-	}
-	p, err := strconv.ParseUint(port, 10, 16)
-	return int(p), err == nil && p != 0
-}
-
-// A successful empty ss -H -ltn observation is distinct from a malformed row.
-func hostADBListeners(raw string) ([]string, bool) {
-	if raw == "" {
-		return nil, true
-	}
-	var found []string
-	for line := range strings.SplitSeq(strings.TrimSuffix(raw, "\n"), "\n") {
-		f := strings.Fields(line)
-		if !listenerLine.MatchString(line) || len(f) != 5 || f[0] != "LISTEN" ||
-			!listenerNumber.MatchString(f[1]) || !listenerNumber.MatchString(f[2]) {
-			return nil, false
-		}
-		port, localOK := listenerPort(f[3], false)
-		if _, peerOK := listenerPort(f[4], true); !localOK || !peerOK {
-			return nil, false
-		}
-		if port == androidruntime.ADBDevicePort || port == androidruntime.ADBServerPort {
-			found = append(found, f[3])
-		}
-	}
-	return found, true
 }
 
 // ExternalObserver runs the reviewed observer executable with fixed argv and
@@ -475,7 +410,7 @@ func (l *exposureListeners) UnmarshalJSON(raw []byte) error {
 	if l.seen || len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &l.raw) != nil {
 		return errors.New("invalid host_listeners field")
 	}
-	if _, ok := hostADBListeners(l.raw); !ok {
+	if _, ok := androidruntime.ADBListenerAddresses(l.raw); !ok {
 		return errors.New("invalid host listener rows")
 	}
 	l.seen = true
