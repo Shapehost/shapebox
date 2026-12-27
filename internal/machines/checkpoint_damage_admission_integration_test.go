@@ -47,6 +47,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	reserve := func(store *Store) (string, bool, error) {
 		return store.reserveDamageRecovery(ctx, "operator", execProject, "recover", request)
 	}
+	stopped := false
 	checkUsage := func(pending bool) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
@@ -56,7 +57,9 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		defer tx.Rollback()
 		want := Quota{Machines: 1, DiskMiB: 768 + 1728}
 		if pending {
-			want.VCPUs, want.MemoryMiB = 1, 768
+			if !stopped {
+				want.VCPUs, want.MemoryMiB = 1, 768
+			}
 			want.DiskMiB += 768
 		}
 		p, err := projectQuotaUsage(ctx, tx, execProject)
@@ -322,6 +325,89 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	checkUsage(true)
 	t.Run("apply_startup", func(t *testing.T) {
 		checkDamageApplication(t, s, db, ctx, current, delivered.Recovery, g.Payload.IssuedAt, lost)
+		t.Run("stop", func(t *testing.T) {
+			c := delivered.Recovery
+			running := damageStartupReport(t, current, c, g.Payload.IssuedAt).Status
+			if d, e := s.Desired(ctx, cert, op, digest); e != nil || d.DesiredState != "running" {
+				t.Fatal("running", e)
+			}
+			if _, e := s.Desired(ctx, cert, op, c.MachineCommandSHA256); !errors.Is(e, ErrConflict) {
+				t.Fatal("preimage", e)
+			}
+			now := time.Now().UTC()
+			observe := func(k string, status hostruntime.PersistentStatus, at time.Time) error {
+				r, _, err := s.ObserveRuntime(ctx, cert, RuntimeObservation{ReportKey: strings.Repeat(k, 32), OperationID: op, CommandSHA256: digest, ObservedAt: at, Status: status})
+				if err == nil && !r.Applied {
+					t.Fatal("not applied")
+				}
+				return err
+			}
+			if e := observe("7", running, now); e != nil {
+				t.Fatal("running report", e)
+			}
+			req, again, e := s.Stop(ctx, "operator", execProject, current.MachineID, "stop-damage")
+			if e != nil || again || req.CommandSHA256 != digest || req.CreateOperationID != op {
+				t.Fatal("stop request", e)
+			}
+			if d, e := s.Desired(ctx, cert, op, digest); e != nil || d.DesiredState != "stopped" || d.StopOperationID != req.OperationID {
+				t.Fatal("desired stop", e)
+			}
+			if _, e := s.AuthorizeStop(ctx, cert, op, c.MachineCommandSHA256); !errors.Is(e, ErrConflict) {
+				t.Fatal("wrong stop digest", e)
+			}
+			if a, e := s.AuthorizeStop(ctx, cert, op, digest); e != nil || a.StopOperationID != req.OperationID {
+				t.Fatal("authority", e)
+			}
+			end := time.Now().UTC()
+			status := running
+			status.State = "stopped"
+			status.StoppedAt = &end
+			status.Evidence.CleanupVerified = true
+			rejectStop := func(b hostruntime.PersistentStatus) {
+				if !b.ValidObservation() {
+					t.Fatal("invalid control")
+				}
+				if e := observe("8", b, end); !errors.Is(e, ErrConflict) {
+					t.Fatal("accepted inconsistent stop", e)
+				}
+			}
+			bad := status
+			early := now.Add(-time.Nanosecond)
+			bad.StoppedAt = &early
+			rejectStop(bad)
+			bad = status
+			bad.GuestBootID = ""
+			bad.Evidence = hostruntime.Evidence{CleanupVerified: true}
+			rejectStop(bad)
+			bad = status
+			bad.Evidence.RuntimeUID++
+			rejectStop(bad)
+			bad = status
+			bad.GuestBootID = "31234567-89ab-cdef-0123-456789abcdee"
+			bad.Evidence.GuestBootID = bad.GuestBootID
+			rejectStop(bad)
+			if e := observe("8", status, end); e != nil {
+				t.Fatal("stopped report", e)
+			}
+			checkUsage(true)
+			result := StopResult{StopOperationID: req.OperationID, CommandSHA256: digest, Status: status}
+			if _, _, e := unconfirmedRelease(t, ctx, s, true).CompleteStop(ctx, cert, result); !errors.Is(e, errReleaseCommit) {
+				t.Fatal("lost completion", e)
+			}
+			if r, replay, e := s.CompleteStop(ctx, cert, result); e != nil || !replay || !r.ComputeReleased || !r.ReservationsHeld {
+				t.Fatal("completion replay", e)
+			}
+			stopped = true
+			if replay, e := s.reconcileDamageStartup(ctx, execProject, op, digest); e != nil || !replay {
+				t.Fatal("historical startup", e)
+			}
+			if d, e := s.Desired(ctx, cert, op, digest); e != nil || d.DesiredState != "stopped" {
+				t.Fatal("reopened", e)
+			}
+			if r, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "delete-stopped"); e == nil || r.CleanupCommand != nil {
+				t.Fatal("unexpected cleanup", e)
+			}
+		})
 	})
 	checkUsage(true)
 	counts, err := s.ObservabilitySnapshot(ctx)

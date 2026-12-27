@@ -519,7 +519,7 @@ jobs:
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
           go test -tags integration -race -count=1 -timeout 3m -v -run '^TestCheckpointDamage(FenceRequiresSourceExitedRevisionOne|ManifestFallback|CandidateIncident|RecoveryAdmission|RecoveryPage|RecoveryHeldWriter)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestCheckpointDamageRecoveryPage TestCheckpointDamageRecoveryHeldWriter TestCheckpointDamageRecoveryAdmission{,/apply_startup} TestCheckpointDamageCandidateIncident TestCheckpointDamageManifestFallback{,/apply_startup} TestCheckpointDamageFenceRequiresSourceExitedRevisionOne{,/claimed,/advanced,/missing}; do
+          for name in TestCheckpointDamageRecoveryPage TestCheckpointDamageRecoveryHeldWriter TestCheckpointDamageRecoveryAdmission{,/apply_startup,/apply_startup/stop} TestCheckpointDamageCandidateIncident TestCheckpointDamageManifestFallback{,/apply_startup,/apply_startup/stop} TestCheckpointDamageFenceRequiresSourceExitedRevisionOne{,/claimed,/advanced,/missing}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require authenticated upgrade and rollback operator flows

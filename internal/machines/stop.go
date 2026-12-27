@@ -99,6 +99,9 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if e != nil {
 		return empty, false, e
 	}
+	if binding.startup != nil && !damageResumeAssigned(m, &binding.machine) {
+		return empty, false, ErrConflict
+	}
 	var held bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND released_at IS NULL)`, machine).Scan(&held); e != nil {
 		return empty, false, e
@@ -162,7 +165,7 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if e != nil {
 		return empty, e
 	}
-	if m.CurrentOperationID != operation || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || (m.ObservedState != "running" && m.ObservedState != "stopped") {
+	if (binding.startup != nil && !damageResumeAssigned(m, &c)) || m.CurrentOperationID != operation || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || (m.ObservedState != "running" && m.ObservedState != "stopped") {
 		return empty, ErrConflict
 	}
 	d, e := scanStop(tx.QueryRowContext(ctx, `SELECT `+stopColumns+` FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2 AND node_id=$3`, m.ID, operation, node))
@@ -243,7 +246,7 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 		}
 		return confirmedRelease(empty, true, tx.Commit())
 	}
-	if m.CurrentOperationID != c.OperationID || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || m.ObservedState != "stopped" {
+	if (binding.startup != nil && !damageResumeAssigned(m, &c)) || m.CurrentOperationID != c.OperationID || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || m.ObservedState != "stopped" {
 		return empty, false, ErrConflict
 	}
 	var priorJSON []byte
