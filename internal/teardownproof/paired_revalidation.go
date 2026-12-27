@@ -19,6 +19,8 @@ type PairedRevalidation struct {
 	Successor                                            AssignmentAnchor
 }
 
+const pairedHistoryDomain = "shapebox/teardown-paired-revalidation/v1\x00"
+
 // Message binds the original inventory window and audit successor to a
 // fresh verifier nonce. A response cannot extend that window or grant apply.
 func (r PairedRevalidation) Message(nonce [32]byte) ([]byte, error) {
@@ -29,7 +31,7 @@ func (r PairedRevalidation) Message(nonce [32]byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	prefix := append([]byte("shapebox/teardown-paired-revalidation/v1\x00"), nonce[:]...)
+	prefix := append([]byte(pairedHistoryDomain), nonce[:]...)
 	return append(prefix, raw...), nil
 }
 
