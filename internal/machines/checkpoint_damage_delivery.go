@@ -8,6 +8,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 type pendingDamageRecovery struct {
@@ -68,7 +71,7 @@ func damageIDPage(ctx context.Context, tx *sql.Tx, node, after string) ([]string
 }
 
 // loadDamageRecovery returns preparation data only. It cannot authorize
-// execution. A later grant must repeat the locked checks for the exact ID.
+// execution. Signing repeats the locked checks for the exact ID.
 func (s *Store) loadDamageRecovery(ctx context.Context, leaf *x509.Certificate, operation string) (*damageRecoveryEnvelope, error) {
 	if !commandID.MatchString(operation) {
 		return nil, ErrInvalid
@@ -78,6 +81,56 @@ func (s *Store) loadDamageRecovery(ctx context.Context, leaf *x509.Certificate, 
 		return nil, err
 	}
 	defer tx.Rollback()
+	e, err := lockedDamageRecovery(ctx, tx, leaf, operation)
+	if err != nil {
+		return nil, err
+	}
+	return confirmedResult(e, tx.Commit())
+}
+
+// authorizeDamageRecovery is internal until the helper can verify the
+// source under lock and persist a launch result. Never sign from the
+// result of a previous poll or use this as a preparation grant.
+func (s *Store) authorizeDamageRecovery(ctx context.Context, leaf *x509.Certificate, operation, hash string) (executiongrant.Grant, error) {
+	var zero executiongrant.Grant
+	if s.signer == nil {
+		return zero, ErrNoCapacity
+	}
+	if !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
+		return zero, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+	e, err := lockedDamageRecovery(ctx, tx, leaf, operation)
+	if err != nil {
+		return zero, err
+	}
+	if e.Recovery.SHA256() != hash {
+		return zero, ErrConflict
+	}
+	// The certificate may have expired while waiting for other locks.
+	if err = authenticate(ctx, tx, leaf, e.Machine.NodeID); err != nil {
+		return zero, err
+	}
+	var now time.Time
+	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return zero, err
+	}
+	now = now.UTC()
+	if now.Before(e.Recovery.Candidate.IssuedAt) {
+		return zero, ErrConflict
+	}
+	g, err := s.signer.SignCheckpoint(executiongrant.CheckpointDamageRecoveryScope, hash, e.Machine.NodeID, e.Machine.NodeGeneration, operation, now, now.Add(executiongrant.CheckpointMaxLifetime))
+	if err != nil {
+		return zero, err
+	}
+	return confirmedResult(g, tx.Commit())
+}
+
+func lockedDamageRecovery(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (*damageRecoveryEnvelope, error) {
 	node, err := resolveNode(ctx, tx, leaf)
 	if err != nil {
 		return nil, err
@@ -129,9 +182,6 @@ func (s *Store) loadDamageRecovery(ctx context.Context, leaf *x509.Certificate, 
 	}
 	if !bytes.Equal(stored, hash[:]) {
 		return nil, ErrConflict
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
 	}
 	return &e, nil
 }
