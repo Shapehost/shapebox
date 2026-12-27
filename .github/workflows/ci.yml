@@ -271,8 +271,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 3m -v -run '^TestDamageRecoverySourceForManifest$' ./internal/checkpoint 2>&1 | tee "$result"
-          for name in TestDamageRecoverySourceForManifest{,/flip-memory,/flip-manifest,/extra-entry,/delete-provenance,/flip-data-and-memory,/replace-state-inode,/corrupt-provenance}; do
+          go test -count=1 -timeout 3m -v -run '^Test(DamageRecoverySourceForManifest|DamageSourceExitRefusesIdenticalJournalReplacement|DamageReaderLeavesOrphanTemporaries|ReaderHasNoMutations|StoreMutationsAreOwnedInSource)$' ./internal/checkpoint 2>&1 | tee "$result"
+          for name in TestReaderHasNoMutations TestStoreMutationsAreOwnedInSource TestDamageReaderLeavesOrphanTemporaries TestDamageSourceExitRefusesIdenticalJournalReplacement TestDamageRecoverySourceForManifest{,/flip-memory,/flip-manifest,/extra-entry,/delete-provenance,/flip-data-and-memory,/replace-state-inode,/corrupt-provenance}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require cancellation before checkpoint publication continues
