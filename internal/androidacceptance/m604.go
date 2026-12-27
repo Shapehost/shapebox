@@ -85,6 +85,14 @@ func (m *M604) Validate() error {
 			return fmt.Errorf("m6_04: app %s kind must be %s or %s", a.Name, AppDurable, AppABIRefused)
 		case a.Kind == AppDurable && DurableFixtures[a.Package] == [3]int{}:
 			return fmt.Errorf("m6_04: app %s package %s has no known durable screen", a.Name, a.Package)
+		// The two 2026-11-30 builds have identical durable payloads
+		// that can report success after a failed write. Reject their
+		// signed pins even if a different package or kind is claimed.
+		case a.APKSHA256 == "3d260da8657d9fece9c608301c8b3b0ce1e73dd8c60ddb0f355f90f9a859902d" ||
+			a.APKSHA256 == "0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e" ||
+			a.APKSHA256 == "56c0813adf6a0552cd1d875864c2b797594af0b25ef7de81264684742575437b" ||
+			a.APKSHA256 == "6df9b336f05a0c8575c72230a7e212781546d0b8978ddf6f3b323d05d6e18368":
+			return fmt.Errorf("m6_04: app %s uses a historical durable APK. Rebuild and review the new pin", a.Name)
 		case len(a.APK) == 0 || hex.EncodeToString(sum[:]) != a.APKSHA256:
 			return fmt.Errorf("m6_04: app %s bytes differ from apk_sha256", a.Name)
 		}

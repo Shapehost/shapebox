@@ -161,6 +161,47 @@ func TestLoadConfigSelectsOneNamedAppSet(t *testing.T) {
 	}
 }
 
+func TestLoadConfigRefusesHistoricalDurablePins(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/reports/evidence/android-sample-apks-2026-11-30/reproducibility.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		Builds map[string]map[string]struct {
+			Pin string `json:"apk_sha256"`
+		} `json:"builds"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	for _, build := range []string{"build-a", "build-b"} {
+		for _, fixture := range []string{"kotlin-durable", "jni-durable", "arm-only"} {
+			pin := record.Builds[build][fixture].Pin
+			if !hex64.MatchString(pin) {
+				t.Fatal("missing historical pin", build, fixture)
+			}
+			for i, slot := range []string{"kotlin", "jni", "abi-refused"} {
+				t.Run(build+"/"+fixture+"/"+slot, func(t *testing.T) {
+					path := m604Fixture(t, func(m map[string]any, _ string) {
+						set := m["app_sets"].(map[string]any)["proposed"].([]any)
+						set[i].(map[string]any)["apk_sha256"] = pin
+					})
+					// Private APKs are not in the repository. Require the
+					// pin refusal specifically, before the ordinary mismatch
+					// with synthetic bytes. ARM-only keeps the ordinary check.
+					want := "historical durable APK"
+					if fixture == "arm-only" {
+						want = "bytes differ from apk_sha256"
+					}
+					if _, _, err := loadConfig(path); err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("want %q, got %v", want, err)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestLoadConfigRefusesUnsafeAppSets(t *testing.T) {
 	set := func(m map[string]any) []any { return m["app_sets"].(map[string]any)["proposed"].([]any) }
 	app := func(m map[string]any, i int) map[string]any { return set(m)[i].(map[string]any) }

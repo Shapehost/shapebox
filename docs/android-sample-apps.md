@@ -118,9 +118,16 @@ A later build cannot update an earlier installation.
 
 Two builds of builder `006f293c…` (`build-a` and `build-b`), retained under
 `$HOME/.local/share/agents-cloud-m6-samples/`, had identical
-payloads. `build-a` is the pinned set:
+payloads. The table records the historical `build-a` pins.
 
-| APK | Bytes | Signed APK SHA-256 (build-a, pinned) | Payload SHA-256 (both builds) |
+**Rebuild both durable apps before L15.** Both November builds predate
+the [failed-write checks](reports/s31-android-fork-write-2026-12-14.md#fork-uninstall-and-failed-writes-on-26-december).
+The managed driver refuses their four known signed durable APK hashes.
+The ARM-only refusal fixture is unchanged. Signing an old payload again
+changes its hash, so review the source, compiler inputs and new receipts
+before selecting the exact signed files for the managed drill.
+
+| APK | Bytes | Signed APK SHA-256 (historical build-a) | Payload SHA-256 (both builds) |
 |---|---|---|---|
 | `kotlin-durable.apk` | 671,948 | `3d260da8657d9fece9c608301c8b3b0ce1e73dd8c60ddb0f355f90f9a859902d` | `65d0ee232d26b6126ece7715da52e52791a1696e2895d19f5cd251632b34c9aa` |
 | `jni-durable.apk` | 12,565 | `0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e` | `b66e66425ef31d982eac08212320159d391332c5e6871b7e69442ab92e8d09e1` |
