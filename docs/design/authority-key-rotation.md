@@ -292,7 +292,7 @@ without a restart would therefore keep the generation, the checkpoints and the q
 | Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:310-336` |
 | After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:385-393` at `9da8dd7f` |
 | The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41` at `9da8dd7f`, `:121-133` at `9da8dd7f`; `cmd/control-plane/main.go:143-150` at `9da8dd7f` |
-| The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:235-242` at `9da8dd7f`, `:268-270` at `9da8dd7f` |
+| The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:212-218` at `9da8dd7f`, `:268-270` at `9da8dd7f` |
 
 ### 1.5 Observability today
 

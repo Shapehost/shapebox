@@ -140,7 +140,7 @@ checkpoint graph (`internal/hostruntime/checkpoint_projection.go`) counts:
 Every one of these admissions calls `qualificationResourceCapacity`
 (`qualification_lane.go:131-153`). That function adds the qualification
 reserve `R` (`:146`). It then calls `fleetHostResourceCapacity`
-(`internal/hostruntime/fleet_linux.go:16-55`), which refuses unless:
+(`internal/hostruntime/fleet_linux.go:15-41`), which refuses unless:
 
 ```
 statfs(workspace).f_bavail × f_bsize  ≥  (Σ reservations + R + 768) MiB     (fleet_linux.go:37)
