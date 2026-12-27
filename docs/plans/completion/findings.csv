@@ -155,8 +155,8 @@ INS-45,low,fixed,G1,,G1,../../security/findings-register.md#ins-45,verify on imp
 LNX-01,high,needs-lab-evidence,S13,L04 L13,G2,../../security/findings-register.md#lnx-01,reservation and deletion replay verified - installed proof pending,execution.md#source-verification
 LNX-02,medium,open,S13,L13,G2,../../security/findings-register.md#lnx-02,pending,
 LNX-03,high,needs-lab-evidence,S15,L06 L18,G2,../../security/findings-register.md#lnx-03,pending,
-LNX-04,medium,needs-lab-evidence,S14,L04,G2,../../security/findings-register.md#lnx-04,pending,
-LNX-05,medium,needs-lab-evidence,S14,L18,G2,../../security/findings-register.md#lnx-05,pending,
+LNX-04,medium,needs-lab-evidence,S14,L04,G2,../../security/findings-register.md#lnx-04,Host admission checks prepared. Installed headroom refusal remains open.,execution.md#hosted-evidence-and-linux-admission-on-27-december
+LNX-05,medium,needs-lab-evidence,S14,L18,G2,../../security/findings-register.md#lnx-05,Spill and contention procedure prepared. Two physical hosts still required.,../../runbooks/lw18-two-host-lab.md#m2-placement-and-contention-lnx-05
 LNX-06,medium,accepted-risk,S43,,G2,../../security/findings-register.md#lnx-06,check scope,
 LNX-07,low,accepted-risk,S43,,G2,../../security/findings-register.md#lnx-07,check scope,
 LNX-08,low,accepted-risk,S43,,G2,../../security/findings-register.md#lnx-08,check scope,
@@ -201,7 +201,7 @@ BRW-22,medium,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#
 BRW-23,medium,needs-lab-evidence,S21,L03 L17,G3,../../security/findings-register.md#brw-23,pending,
 BRW-24,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-24,pending,
 BRW-25,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-25,Broker killed during blocked pipe and raw Linux PTY writes. Partial delivery reproduced. No duplicate on retry. Installed service and guest drill remains open.,../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit
-BRW-26,low,needs-lab-evidence,S18,L03,G3,../../security/findings-register.md#brw-26,pending,
+BRW-26,low,needs-lab-evidence,S18,L03,G3,../../security/findings-register.md#brw-26,Accelerated terminal expiry passed for read and both mutations. One-hour browser run remains open.,execution.md#terminal-expiry-upload-interruption-and-outbox-recovery-on-24-december
 BRW-27,low,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-27,Separate capture and staging verified offline. Installed navigation and page review outstanding.,../../runbooks/m3-cold-navigation.md
 BRW-28,medium,accepted-risk,S43,,G3,../../security/findings-register.md#brw-28,check scope,
 BRW-29,medium,accepted-risk,S43,,G3,../../security/findings-register.md#brw-29,check scope,
@@ -273,7 +273,7 @@ SNP-14,medium,open,S23,L09,G4,../../security/findings-register.md#snp-14,Seaweed
 SNP-15,medium,open,S23,L09,G4,../../security/findings-register.md#snp-15,Fresh v2 refusals verified on PostgreSQL for both storage scopes. Managed enablement and provider qualification pending.,../../reports/s23-compressed-admission-2026-12-15.md
 SNP-16,medium,open,S23,L09,G4,../../security/findings-register.md#snp-16,pending,
 SNP-17,medium,open,S24,L09,G4,../../security/findings-register.md#snp-17,Two full retention intervals passed locally after engine reopen. Installed coverage remains partial.,../../reports/natural-spool-retention-2026-12-14.md
-SNP-18,medium,open,S24,L09,G4,../../security/findings-register.md#snp-18,pending,
+SNP-18,medium,open,S24,L09,G4,../../security/findings-register.md#snp-18,Credential replacement tested on a fixture. Target provider rotation remains open.,execution.md#identity-installation-and-generation-accounting-on-24-december
 SNP-19,medium,fixed,G4,,G4,../../security/findings-register.md#snp-19,verify on impact,
 SNP-20,medium,open,S22,L02 L09,G4,../../security/findings-register.md#snp-20,At 1bd18aba4 eight lifecycle tests passed twice with synthetic receipts. Wider installed durability remains open. Live consistency is outside the paired capture scope.,execution.md#snapshot-eligibility-and-recovery-checks-on-16-december
 SNP-56,medium,fixed,G4,,G4,../../security/findings-register.md#snp-56,verify on impact,
@@ -283,13 +283,13 @@ SNP-21,low,open,S24,L09,G4,../../security/findings-register.md#snp-21,fixed by S
 SNP-23,low,open,S24,L09,G4,../../security/findings-register.md#snp-23,Managed CA passed local Linux mount and TLS - installed provider pending,../../reports/s24-managed-ca-2026-12-14.md
 SNP-24,low,open,S24,L09,G4,../../security/findings-register.md#snp-24,fixed by S7 explicit deletion decision,execution.md#updated-build-and-explicit-deletion
 SNP-25,low,open,S22,,G4,../../security/findings-register.md#snp-25,"Owner accepted cleanly stopped paired disks on the source host. No live capture, RAM or application consistency.",../../design/snapshot-portability.md#capture-and-restore-boundaries
-SNP-26,medium,needs-lab-evidence,S21,L17,G4,../../security/findings-register.md#snp-26,pending,
-SNP-27,medium,needs-lab-evidence,S24,L09,G4,../../security/findings-register.md#snp-27,pending,
+SNP-26,medium,needs-lab-evidence,S21,L17,G4,../../security/findings-register.md#snp-26,Loopback preview root rotation exercised. Installed browser trust remains open.,../../reports/g2-open-snapshots-2026-12-15.md
+SNP-27,medium,needs-lab-evidence,S24,L09,G4,../../security/findings-register.md#snp-27,Reassignment exists. Verify installed collector replacement and accounting after source loss.,../../reports/g2-open-snapshots-2026-12-15.md
 SNP-28,medium,needs-lab-evidence,S24,L09,G4,../../security/findings-register.md#snp-28,Resumed MinIO sweep refused changed protection - installed collection pending,../../reports/s24-minio-interrupted-collection-2026-12-14.md
-SNP-29,medium,needs-lab-evidence,S16,L07 L09,G4,../../security/findings-register.md#snp-29,pending,
-SNP-30,medium,needs-lab-evidence,S24,L09,G4,../../security/findings-register.md#snp-30,pending,
-SNP-31,medium,needs-lab-evidence,S24,L09,G4,../../security/findings-register.md#snp-31,pending,
-SNP-32,low,needs-lab-evidence,S23,L09,G4,../../security/findings-register.md#snp-32,pending,
+SNP-29,medium,needs-lab-evidence,S16,L07 L09,G4,../../security/findings-register.md#snp-29,Engine measurements exist. Installed drain and import memory pressure remain open.,../../reports/g2-open-snapshots-2026-12-15.md
+SNP-30,medium,needs-lab-evidence,S24,L09,G4,../../security/findings-register.md#snp-30,Retry fixtures cover grace and progress. Verify installed deletion and charge release.,../../reports/g2-open-snapshots-2026-12-15.md
+SNP-31,medium,needs-lab-evidence,S24,L09,G4,../../security/findings-register.md#snp-31,Reassignment and sweep fixtures are separate. Installed interruption and recovery remain open.,../../reports/g2-open-snapshots-2026-12-15.md
+SNP-32,low,needs-lab-evidence,S23,L09,G4,../../security/findings-register.md#snp-32,Database compatibility exercised. Installed schema and managed v2 completion and abort remain open.,../../reports/g2-open-snapshots-2026-12-15.md
 SNP-33,medium,accepted-risk,S43,,G4,../../security/findings-register.md#snp-33,check scope,
 SNP-34,medium,accepted-risk,S43,,G4,../../security/findings-register.md#snp-34,check scope,
 SNP-35,medium,accepted-risk,S43,,G4,../../security/findings-register.md#snp-35,check scope,
@@ -466,7 +466,7 @@ OPS-17,low,open,S36,L11,G7,../../security/findings-register.md#ops-17,Sampler no
 OPS-18,medium,open,S32,L12,G7,../../security/findings-register.md#ops-18,Non-superuser restore and scaled local history passed - scheduled verification policy open,../../reports/s32-sealed-history-2026-12-14.md
 OPS-19,blocker,needs-lab-evidence,S32,L12,G7,../../security/findings-register.md#ops-19,Separate PostgreSQL recovery and key collision refusal verified. Installed recovery and targets pending. Nine local TLS startups from two scheduled points per repetition passed. See ../../reports/scheduled-fenced-2026-12-16.md. Replacement enrollment and heartbeat checked locally at 363c5e4da.,../../reports/operations-2026-12-16.md
 OPS-20,high,needs-lab-evidence,S35,L10 L12,G7,../../security/findings-register.md#ops-20,Local PostgreSQL refusal and blackhole tested with queued creates. Installed drills pending.,../../reports/database-outage-queue-2026-12-14.md
-OPS-21,medium,needs-lab-evidence,S33,L10,G7,../../security/findings-register.md#ops-21,pending,
+OPS-21,medium,needs-lab-evidence,S33,L10,G7,../../security/findings-register.md#ops-21,Execution signer replacement still needs installed historical grant and retired signer checks.,../../reports/g2-open-node-release-2026-12-15.md#a4-node-trust-and-operations
 OPS-22,medium,accepted-risk,S43,,G7,../../security/findings-register.md#ops-22,check scope,
 OPS-23,low,accepted-risk,S43,,G7,../../security/findings-register.md#ops-23,check scope,
 OPS-24,low,accepted-risk,S43,,G7,../../security/findings-register.md#ops-24,check scope,
@@ -486,7 +486,7 @@ OPS-37,low,fixed,G7,,G7,../../security/findings-register.md#ops-37,verify on imp
 OPS-38,high,fixed,G7,,G7,../../security/findings-register.md#ops-38,verify on impact,
 OPS-39,low,fixed,G7,,G7,../../security/findings-register.md#ops-39,verify on impact,
 OPS-40,high,fixed,G7,,G7,../../security/findings-register.md#ops-40,verify on impact,
-LAB-01,medium,open,S17,L02,G0,../../security/findings-register.md#lab-01,pending,
+LAB-01,medium,open,S17,L02,G0,../../security/findings-register.md#lab-01,Later Paris smokes do not explain the earlier HTTP allow failure.,../../reports/g2-open-lab-2026-12-15.md
 LAB-02,medium,open,S39,,G0,../../security/findings-register.md#lab-02,946cd290a separates operator session and node recovery. Expired self-pinned server TLS remains unresolved.,../../runbooks/historical-recovery-server.md#identity-and-expiry-checks
 LAB-03,medium,open,S29,,G0,../../security/findings-register.md#lab-03,installation archived - runtime and accounting unresolved,../../retained-e604-archive-recovery.md#actual-lab-recovery
 LAB-04,medium,open,S29,,G0,../../security/findings-register.md#lab-04,network recovery command identified - original refusal and safe automatic cleanup open,execution.md#remote-delivery-cleanup-and-ci-evidence
@@ -508,9 +508,9 @@ LAB-19,low,fixed,G0,,G0,../../security/findings-register.md#lab-19,verify on imp
 LAB-20,low,open,S06,L01,G0,../../security/findings-register.md#lab-20,audit only - retain baseline status,../../reports/lab-transport-2026-12-13.md
 LAB-21,medium,needs-lab-evidence,S17,L02,G0,../../security/findings-register.md#lab-21,embedded release agent verified in both images - L02 pending,../../reports/desktop-rebuild-2026-12-13.md
 LAB-22,medium,fixed,G0,,G0,../../security/findings-register.md#lab-22,verify on impact,
-LAB-23,medium,needs-lab-evidence,S20,L02,G0,../../security/findings-register.md#lab-23,pending,
-LAB-24,medium,needs-lab-evidence,S40,L16,G0,../../security/findings-register.md#lab-24,pending,
-LAB-25,medium,needs-lab-evidence,S40,L16,G0,../../security/findings-register.md#lab-25,pending,
+LAB-23,medium,needs-lab-evidence,S20,L02,G0,../../security/findings-register.md#lab-23,Restart observations need fresh terminal and desktop and file activity after restart.,../../runbooks/m3-installed-fault-matrix.md
+LAB-24,medium,needs-lab-evidence,S40,L16,G0,../../security/findings-register.md#lab-24,Retirement released source compute only. Warm resume and complete release remain held.,../../reports/retained-installation-review-2026-12-13.md
+LAB-25,medium,needs-lab-evidence,S40,L16,G0,../../security/findings-register.md#lab-25,Installed redemption verified on 16 November. Leaf expired and qualification cleared. L16 held.,../../reports/retained-13345-certificate-preparation-2026-11-16.md#final-database-and-shutdown-verification
 LAB-26,low,accepted-risk,S43,,G0,../../security/findings-register.md#lab-26,check scope,
 LAB-27,low,accepted-risk,S43,,G0,../../security/findings-register.md#lab-27,check scope,
 LAB-28,low,accepted-risk,S43,,G0,../../security/findings-register.md#lab-28,check scope,
