@@ -41,6 +41,9 @@ func checkTargetVerification(mode string, cfg config.Config, source KeyIdentity)
 		}
 	} else {
 		for _, key := range cfg.ExecutionRetiredPublicKeys {
+			if excludesSPKI(source.ExcludedSignerSPKIs, executionSPKI(key)) {
+				return errors.New("target lists a previously excluded execution signer")
+			}
 			if executiongrant.KeyIDFor(key) == "" || !source.distinctExecutionKey(key) {
 				return errors.New("invalid fenced target execution history")
 			}
@@ -55,7 +58,7 @@ func checkTargetVerification(mode string, cfg config.Config, source KeyIdentity)
 					return errors.New("fenced target reuses authority key")
 				}
 			}
-			if err != nil || ca.sharesKey(source) {
+			if err != nil || ca.sharesKey(source) || !ca.acceptsExclusions(source.ExcludedSignerSPKIs) {
 				return errors.New("fenced target cannot trust a source node CA")
 			}
 		}

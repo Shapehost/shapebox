@@ -183,6 +183,9 @@ func loadReceipt(path, pin string) (Receipt, error) {
 	if !r.Keys.spkiWellFormed() || (r.SourceKeys != nil && !r.SourceKeys.spkiWellFormed()) {
 		return Receipt{}, errStartup
 	}
+	if list, err := r.excludedSigners(); err != nil || !r.Keys.acceptsExclusions(list) {
+		return Receipt{}, errStartup
+	}
 	if r.Format == receiptFormat {
 		if r.SourceKeys != nil || r.SourceExecutionKey != "" {
 			return Receipt{}, errStartup
@@ -311,6 +314,9 @@ func (r Receipt) CheckKeys(nodeCACertPEM []byte, executionSigningPublicKey strin
 	if r.Keys.NodeCASPKISHA256 != "" && loaded.NodeCASPKISHA256 != r.Keys.NodeCASPKISHA256 {
 		return errStartup
 	}
+	if list, err := r.excludedSigners(); err != nil || !loaded.acceptsExclusions(list) {
+		return errStartup
+	}
 	if r.SourceKeys != nil && loaded.sharesKey(*r.SourceKeys) {
 		return errStartup
 	}
@@ -318,11 +324,20 @@ func (r Receipt) CheckKeys(nodeCACertPEM []byte, executionSigningPublicKey strin
 }
 
 // ExecutionRetiredKeys returns the verification-only execution keys the
-// control plane must load. A v1 receipt leaves the configured list as it is.
+// control plane must load. Takeover preserves recorded verification history.
 // A v2 receipt adds the source's execution public key when the restore kept
 // it as history, and refuses a configuration that lists it after a restore
 // made because of a compromise.
 func (r Receipt) ExecutionRetiredKeys(configured []string) ([]string, error) {
+	list, err := r.excludedSigners()
+	if err != nil {
+		return nil, errStartup
+	}
+	for _, key := range configured {
+		if excludesSPKI(list, executionSPKI(key)) {
+			return nil, errStartup
+		}
+	}
 	if r.Mode == ModeTakeover && r.Keys.hasVerification() {
 		v, err := verificationIdentity(r.Keys, nil, configured)
 		if err != nil || v.RetiredExecutionKeys != r.Keys.RetiredExecutionKeys {

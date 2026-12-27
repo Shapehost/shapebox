@@ -286,10 +286,10 @@ without a restart would therefore keep the generation, the checkpoints and the q
 |---|---|
 | `KeyIdentity` holds active authority identities and optional verification-only identities | `internal/cprecovery/keys.go:41-47` |
 | The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:52-56`, `:200-279` |
-| Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:185`, `:224`; `docs/runbooks/control-plane-backup-schedule.md:22` |
+| Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:189`, `:224`; `docs/runbooks/control-plane-backup-schedule.md:22` |
 | Restore refuses a bundle whose identity differs from the manifest | `internal/cprecovery/keys.go:397-399` |
-| A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:207-208` |
-| Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:310-336` |
+| A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:240-241` |
+| Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:353-376` |
 | After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:385-393` at `9da8dd7f` |
 | The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41` at `9da8dd7f`, `:121-133` at `9da8dd7f`; `cmd/control-plane/main.go:143-150` at `9da8dd7f` |
 | The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:212-218` at `9da8dd7f`, `:268-270` at `9da8dd7f` |
@@ -611,11 +611,11 @@ as §2.7. `cutover` needs the CP restart with K2 as `execution_signing_key_file`
 
 ### 4.1 The problem, precisely
 
-After a fenced restore, two databases hold the same node IDs, and two hosts hold the same
-private keys (§1.4). Fencing revokes nodes **in the target's database only**
-(`internal/cprecovery/restore.go:310-336`). The original's nodes still trust the original's keys, which are now
-also on the target. A cloned installation, a database and key files copied outside the tool,
-is the same case without a receipt.
+Before K1, a fenced restore copied the original private keys (§1.4).
+Current fenced restores generate new keys (`internal/cprecovery/restore.go:458-461`).
+Fencing revokes nodes **in the target database only**
+(`internal/cprecovery/restore.go:353-376`). The original nodes still trust their
+original installation. A clone made outside the tool may still share its keys.
 
 ### 4.2 Options
 
@@ -646,7 +646,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   So the restore takes `--source-execution-key compromised`, and then the source's retained
   records fail closed.
 - **Nodes, in-flight commands and the startup gate.** Fenced mode already revokes every node
-  and retires every certificate in the target (`internal/cprecovery/restore.go:368-372`).
+  and retires every certificate in the target (`internal/cprecovery/restore.go:372-376`).
   The target can neither deliver to nor authenticate a source node, whatever keys it holds.
   Fresh keys change nothing for those nodes. They keep serving the original, which still
   holds its own keys, so grants it has in flight stay valid there. A host moves to the
@@ -658,13 +658,13 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   and only for revoked nodes. The startup gate's role is unchanged: refuse to start on keys
   other than those the receipt names. Receipt v2 adds "and not the source's".
 - **Receipt v2.** It records `source_keys` (from the manifest) and `keys` (fresh target keys).
-  The startup gate (`internal/cprecovery/receipt.go:298-318`) checks the loaded keys against `keys` and
+  The startup gate (`internal/cprecovery/receipt.go:301-324`) checks the loaded keys against `keys` and
   refuses if they equal `source_keys`. A v1 receipt (takeover, or an older release) keeps
   today's check.
-- **Proving the bundle still opens.** A fenced drill today proves, in passing, that the
-  bundle and wrapping key work. Proposal: a separate `control-plane-recovery verify-key-bundle
-  --backup DIR --bundle FILE --wrapping-key FILE`. It is run inside custody, checks the bundle
-  against the manifest identity, and installs nothing. **HUMAN** (Q5).
+- **Proving the bundle still opens.** A fenced restore never opens the bundle.
+  Run `control-plane-recovery verify-key-bundle --backup DIR --keys FILE --wrapping-key FILE`
+  inside custody. It checks the bundle against the manifest and installs nothing.
+  Both include [inherited signer exclusions](../runbooks/disaster-recovery.md#verification-keys-during-rotation).
 
 ### 4.4 Takeover, and backups across rotations
 
@@ -687,7 +687,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   retired execution public keys, including receipt-derived history.
   The private payload contains active material only. The manifest and
   [custody check](../runbooks/control-plane-backup-schedule.md#key-bundle-check)
-  use the same identity. Active-only exports retain v1 compatibility.
+  use the same identity. Exports without overlap or excluded signers retain v1 compatibility.
 - **Old bundles hold the old keys.** A bundle is a wrapped copy of the key. "C1 destroyed"
   (R4) and "K1 destroyed" (E4) are true only once every bundle that wraps it is destroyed
   too. Today a bundle is kept as long as the backups that name it

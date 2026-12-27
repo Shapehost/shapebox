@@ -16693,3 +16693,21 @@ With the new pin and the key excluded, it verified the restored database
 and reached TLS readiness. Unit tests checked preservation of both files
 and unrelated retired keys. This synthetic review exercised no production
 receipt, granted no approval and changed no installed trust.
+
+### 27 December 2026 · Signer exclusions across repeated restores
+
+At `1705d6adf` the new three-installation regression accepted a previously
+compromised signer after another fenced restore or takeover. Custody also
+accepted an identity stripped of the exclusion. The recovery changes in
+`internal/cprecovery` bind the exclusion to the manifest and authenticated
+bundle. `TestInheritedSignerAcrossClusters` used two disposable PostgreSQL
+16.16 clusters. The third installation refused the first signer before
+changing the target, then backed up successfully with the second signer
+retained and the first still excluded.
+
+`TestBackupReceiptSnapshot` accepted a matching migration prefix with newer
+migrations present. A wrong pin, schema or prefix failed before the dump.
+Receipt byte changes and signer replacement prevented publication of the
+manifest. Neither the schema nor its migration history proves unique
+database provenance. The [operator check](../../runbooks/control-plane-backup-schedule.md#backups-of-a-restored-installation)
+still applies. No installed restore or independent custody drill ran.

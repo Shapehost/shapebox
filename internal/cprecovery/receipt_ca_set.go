@@ -39,6 +39,9 @@ func (r Receipt) CheckKeySet(activeCACertPEM []byte, verifyOnlyCACertPEMs [][]by
 		if err != nil {
 			return errStartup
 		}
+		if list, err := r.excludedSigners(); err != nil || !id.acceptsExclusions(list) {
+			return errStartup
+		}
 		if r.SourceKeys != nil && id.sharesKey(*r.SourceKeys) {
 			return errStartup
 		}

@@ -17,13 +17,14 @@ const encodedExecutionKeySize = 43 // 32 bytes, unpadded base64url
 // VerificationIdentity records only public material. A canonical comma-separated
 // list keeps KeyIdentity comparable. Unpadded base64url never contains commas.
 type VerificationIdentity struct {
+	ExcludedSignerSPKIs  string `json:"excluded_execution_spki_sha256,omitempty"`
 	VerifyCACertSHA256   string `json:"node_ca_verify_cert_sha256,omitempty"`
 	VerifyCASPKISHA256   string `json:"node_ca_verify_spki_sha256,omitempty"`
 	RetiredExecutionKeys string `json:"execution_retired_public_keys,omitempty"`
 }
 
 func verificationIdentity(active KeyIdentity, verifyPEMs [][]byte, retired []string) (VerificationIdentity, error) {
-	var v VerificationIdentity
+	v := VerificationIdentity{ExcludedSignerSPKIs: active.ExcludedSignerSPKIs}
 	if len(verifyPEMs) > nodepki.MaxVerifyOnlyCAs || len(retired) > maxRetiredExecutionKeys {
 		return v, errors.New("too many verification-only authorities")
 	}
@@ -57,6 +58,9 @@ func verificationIdentity(active KeyIdentity, verifyPEMs [][]byte, retired []str
 func (k KeyIdentity) validVerification() bool {
 	if k.VerificationIdentity == (VerificationIdentity{}) {
 		return true // Legacy active-only identity.
+	}
+	if (k.ExcludedSignerSPKIs != "" && k.ExecutionSigningPublicKey == "") || !k.acceptsExclusions(k.ExcludedSignerSPKIs) {
+		return false
 	}
 	if k.NodeCACertSHA256 != "" || k.NodeCASPKISHA256 != "" {
 		if !hex64.MatchString(k.NodeCACertSHA256) || !hex64.MatchString(k.NodeCASPKISHA256) {
@@ -93,17 +97,21 @@ func (k KeyIdentity) validVerification() bool {
 
 // Compare canonical SPKIs so a CA key cannot double as an execution key.
 func (k KeyIdentity) distinctExecutionKey(key string) bool {
+	spki := executionSPKI(key)
+	return spki != "" && spki != k.NodeCASPKISHA256 && spki != k.VerifyCASPKISHA256
+}
+
+func executionSPKI(key string) string {
 	if len(key) != encodedExecutionKeySize || executiongrant.KeyIDFor(key) == "" {
-		return false
+		return ""
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(key)
 	if err != nil {
-		return false
+		return ""
 	}
 	der, err := x509.MarshalPKIXPublicKey(ed25519.PublicKey(raw))
 	if err != nil {
-		return false
+		return ""
 	}
-	spki := sha256Hex(der)
-	return spki != k.NodeCASPKISHA256 && spki != k.VerifyCASPKISHA256
+	return sha256Hex(der)
 }

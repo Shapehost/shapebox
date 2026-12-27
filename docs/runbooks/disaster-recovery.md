@@ -843,6 +843,18 @@ The retained disposition adds only the immediate source execution signer.
 Review any older verification history separately before configuring it
 within the four-key limit. Never add a compromised key.
 
+New backups also carry the public key fingerprints of previously excluded
+execution signers. A takeover keeps those exclusions. A fenced restore
+inherits them even when its immediate source signer is retained. The
+`excluded_execution_spki_sha256` field uses a sorted comma-separated list
+of SHA-256 digests of canonical public key encodings. Each exclusion also
+applies if the same key appears in a CA certificate. Export a fresh v2
+bundle and custody identity after each change. At 256 exclusions a restore
+or receipt change requiring another exclusion stops for review. Preserve
+the history. Older backups cannot establish exclusions added later or
+omitted by an older writer. Consult the independent incident record before
+selecting a recovery point.
+
 ## Suspected source signer after fenced restore
 
 Use this procedure only for a completed fenced v2 restore that retained

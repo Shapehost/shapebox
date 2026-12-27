@@ -47,6 +47,10 @@ func installationVerification(cfg config.Config, active KeyIdentity, activePEM [
 		if err != nil || r.CheckKeySet(activePEM, verify, active.ExecutionSigningPublicKey) != nil {
 			return VerificationIdentity{}, errStartup
 		}
+		active.ExcludedSignerSPKIs, err = r.excludedSigners()
+		if err != nil {
+			return VerificationIdentity{}, err
+		}
 		retired, err = r.ExecutionRetiredKeys(retired)
 		if err != nil {
 			return VerificationIdentity{}, err

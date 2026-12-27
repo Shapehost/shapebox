@@ -234,7 +234,7 @@ entry's manifest with the file. It uses the same comparison a takeover
 makes when it opens the bundle. Re-export on each change to the active CA,
 execution signer, verification CA or retired execution keys. The v2 bundle
 and custody identity record any overlap, including public keys retained
-through a restore receipt. Keep the public CA certificate separately for
+through a restore receipt. Excluded signers also require v2. Keep the public CA certificate separately for
 takeover. A change in the order of retired keys alone needs no new export.
 The result goes into `status.json` as
 `key_identity.result`:
@@ -541,3 +541,16 @@ unknown, the owner differs or the identifiers disagree, investigate with
 the database administrator. Never follow a rename automatically or drop a
 database by name alone. Only remove the confirmed scratch database, then
 repeat the query to verify both identifiers are absent.
+
+## Backups of a restored installation
+
+The job checks the receipt against the schema and migration prefix within
+the exported database snapshot. These checks cannot distinguish copies
+with identical schema names and migration history. Independently confirm
+the database selection. Keep the receipt and authority files stable
+throughout the backup. The job compares them again before publishing the
+manifest. For legacy receipts without an installed pin, the job uses a
+digest for that attempt only. It cannot certify the initial file.
+
+If the final check fails, keep the previous verified recovery point.
+Verify the installation and repeat the backup in a new directory.

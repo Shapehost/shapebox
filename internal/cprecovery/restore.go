@@ -263,7 +263,11 @@ func (o RestoreOptions) targetConfig(v VerifiedBackup) (config.Config, error) {
 		// The same rule the control plane applies at startup, checked now so a
 		// restore cannot complete into an installation that refuses to start.
 		src := k
-		if _, err = (Receipt{SourceKeys: &src, SourceExecutionKey: disposition}).ExecutionRetiredKeys(cfg.ExecutionRetiredPublicKeys); err != nil {
+		candidate := Receipt{SourceKeys: &src, SourceExecutionKey: disposition}
+		if _, err = candidate.excludedSigners(); err != nil {
+			return cfg, errors.New("cannot preserve the complete signer exclusion history")
+		}
+		if _, err = candidate.ExecutionRetiredKeys(cfg.ExecutionRetiredPublicKeys); err != nil {
 			if disposition == SourceExecutionKeyCompromised {
 				return cfg, errors.New("target configuration lists the compromised source execution key as a retired key")
 			}
@@ -298,7 +302,7 @@ func freshAuthority(source KeyIdentity) (keyMaterial, KeyIdentity, error) {
 	if err != nil {
 		return keyMaterial{}, KeyIdentity{}, err
 	}
-	if !id.sameComponents(source) || id.sharesKey(source) {
+	if !id.sameComponents(source) || id.sharesKey(source) || !id.acceptsExclusions(source.ExcludedSignerSPKIs) {
 		return keyMaterial{}, KeyIdentity{}, errors.New("fresh authority keys do not replace every source key")
 	}
 	return m, id, nil

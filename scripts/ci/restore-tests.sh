@@ -94,6 +94,8 @@ run_cases ./internal/serviceinstall 'UpgradeIssuer(CheckpointRestoreDrift|Public
   UpgradeIssuerPublicationAcrossClusters/reservation_{reserved,uncommitted,committed}_{outage,restart} \
   UpgradeIssuerPublicationAcrossClusters/reservation_{restored_genesis,restored_history,reconciled_history} \
   UpgradeIssuerPublicationAcrossClusters/reservation_{stale,divergent,locked,unlocked}_checkpoint
+run_cases ./internal/cprecovery 'BackupReceiptSnapshot|InheritedSignerAcrossClusters' \
+  InheritedSignerAcrossClusters BackupReceiptSnapshot{,/wrong_pin,/wrong_schema,/wrong_prefix,/unpinned_receipt_drift,/active_signer_drift,/unpinned,/pinned}
 run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
   RoleSplitBackupRestoreRoundTrip{,/pruned_outbox_replay,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
 # Build the control plane only for the loopback startup drill. Both

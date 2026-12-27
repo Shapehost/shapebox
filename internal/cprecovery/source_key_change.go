@@ -51,6 +51,10 @@ func PrepareSourceKeyCompromise(cfg config.Config, output string) (SourceKeyChan
 	if proposed.Validate() != nil || reservedReceiptPath(cfg, output) || r.CheckConfig(proposed) != nil {
 		return reject("provide a distinct valid receipt output path")
 	}
+	before.ExcludedSignerSPKIs, err = r.excludedSigners()
+	if err != nil {
+		return reject("cannot preserve the complete signer exclusion history")
+	}
 	if err = createPrivateFile(output, raw); err != nil {
 		return reject("cannot create new protected receipt, preserve any existing file")
 	}
