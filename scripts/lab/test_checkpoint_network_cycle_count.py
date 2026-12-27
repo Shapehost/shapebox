@@ -7,13 +7,18 @@ from test_checkpoint_network_witness_controller import fixture
 
 class CycleCountTests(unittest.TestCase):
     def test_backing_check_required_on_each_joint_cycle(self):
-        for fault in ('missing', 'boolean', 'duration'):
+        for fault in ('missing', 'boolean', 'duration', 'missing_pair', 'alias'):
             report = json.loads(fixture()['report_raw'])
             managed = report['linux_product_candidate']['managed_checkpoint']
             if fault == 'missing':
                 del managed['backing_check']
             elif fault == 'boolean':
                 managed['cycles'][0]['backing_rehashed'] = 1
+            elif fault == 'missing_pair':
+                del managed['cycles'][0]['current_backing']
+            elif fault == 'alias':
+                pair = managed['cycles'][1]['current_backing']
+                pair['checkpoint-state.bin']['inode'] = pair['checkpoint-memory.bin']['inode']
             else:
                 managed['cycles'][1]['timing_seconds']['backing_rehash'] = -1
             with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, 'checkpoint collection'):

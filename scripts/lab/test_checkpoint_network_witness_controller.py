@@ -144,6 +144,10 @@ def fixture(count=2):
         cycle['checkpoint_id'] = f'{1000-i:032x}'
         cycle['machine'].update(generation=i+2, assignment_id=f'{500+i:032x}', observed_state='running',
                                 current_operation_id=runtime['operation_id'])
+        cycle['current_backing'] = {
+            'checkpoint-memory.bin': dict(device=3, inode=200+i, bytes=4096, mode=0o444),
+            'checkpoint-state.bin': dict(device=3, inode=400+i, bytes=512, mode=0o444),
+        }
         cycle['backing_rehashed'] = True
         cycle.setdefault('timing_seconds', {})['backing_rehash'] = 1.0
         managed['cycles'].append(cycle)

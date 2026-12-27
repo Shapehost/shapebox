@@ -1,5 +1,6 @@
 """Managed historical-collection loop checks using owned local stubs only."""
 import json
+import os
 import hashlib
 import tempfile
 import unittest
@@ -28,6 +29,8 @@ class HistoricalLoopTests(unittest.TestCase):
                 path.write_bytes(data)
                 path.chmod(0o444)
                 artifacts[kind]=dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
+            if failure == 'linked_before':
+                os.link(files['memory'], base/'alias')
             def suspend(cycle,cli,current):
                 tick(11)
                 active['cycle']=cycle
@@ -66,6 +69,8 @@ class HistoricalLoopTests(unittest.TestCase):
                 requests.append((route,body))
                 if route.endswith('/collect'):
                     cid=route.split('/')[-2];active['collected']=True
+                    if failure == 'linked_during' and not (base/'alias').exists():
+                        os.link(files['state'], base/'alias')
                     if failure in ('backing_replaced','memory_replaced'):
                         # Replace on both admission and replay with identical bytes.
                         target=files['state' if failure=='backing_replaced' else 'memory']
@@ -190,6 +195,11 @@ class HistoricalLoopTests(unittest.TestCase):
         for kind in ('memory','state'):
             with self.subTest(kind=kind), self.assertRaisesRegex(RuntimeError,'backing digest'):
                 self.run_loop(kind)
+
+    def test_backing_alias_refused_before_and_after_collection(self):
+        for failure in ('linked_before', 'linked_during'):
+            with self.subTest(failure=failure), self.assertRaisesRegex(RuntimeError,'Current immutable backing'):
+                self.run_loop(failure)
 
     def test_current_backing_replacement_rejected(self):
         for failure in ('backing_replaced','memory_replaced'):

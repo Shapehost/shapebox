@@ -212,18 +212,25 @@ def process(sample):
     return number(sample['pid'], 2), number(sample['start_ticks'], 1), sample['boot_id']
 
 
+def check_current_backing(backing):
+    names = ('checkpoint-memory.bin', 'checkpoint-state.bin')
+    check(type(backing) is dict and backing.keys() == set(names))
+    identities = set()
+    for name in names:
+        file = backing[name]
+        check(type(file) is dict and number(file['mode']) == 0o444)
+        identities.add((number(file['device']), number(file['inode'], 1)))
+        number(file['bytes'], 1)
+    check(len(identities) == len(names))
+
+
 def measurements(cycle):
     memory = cycle['runtime_memory']
     runtime = cycle['resume_runtime']
     for key in ('pid', 'start_ticks', 'cgroup_device', 'cgroup_inode'):
         check(number(memory[key], 1) == number(runtime[key], 1))
     check(number(memory['memory.peak']) >= number(memory['memory.current']))
-    for name in ('checkpoint-memory.bin', 'checkpoint-state.bin'):
-        file = cycle['current_backing'][name]
-        check(number(file['mode']) == 0o444)
-        number(file['inode'], 1)
-        number(file['device'])
-        number(file['bytes'], 1)
+    check_current_backing(cycle['current_backing'])
     event = cycle['suspend_timing']
     if event['available'] is False:
         check(event['reason'] in ('no_event', 'journal_unreadable', 'ambiguous'))

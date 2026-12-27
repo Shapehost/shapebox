@@ -172,7 +172,7 @@ class DiskProgressTests(unittest.TestCase):
             self.read()
 
     def test_gaps_and_regressions(self):
-        for kind in ('gap', 'duplicate', 'generation', 'writer', 'time', 'ack', 'digest', 'ram', 'budget', 'memory', 'backing'):
+        for kind in ('gap', 'duplicate', 'generation', 'writer', 'time', 'ack', 'digest', 'ram', 'budget', 'memory', 'backing', 'alias'):
             with self.subTest(kind=kind):
                 self.fixture()
                 workload = self.snapshot['workload']
@@ -196,6 +196,9 @@ class DiskProgressTests(unittest.TestCase):
                     row['before']['value'] += 1
                 elif kind == 'memory':
                     row['runtime_memory']['pid'] += 1
+                elif kind == 'alias':
+                    pair = row['current_backing']
+                    pair['checkpoint-state.bin']['inode'] = pair['checkpoint-memory.bin']['inode']
                 elif kind == 'backing':
                     row['current_backing']['checkpoint-memory.bin']['mode'] = 0o666
                 elif kind == 'budget':

@@ -180,7 +180,7 @@ def _cleanup_evidence(report, product, managed):
 def _collection_evidence(managed):
     # The joint strategy collects the previous backing after every successor.
     # Final cleanup still pins all manifests, including the retired checkpoints.
-    from checkpoint_disk_progress import Gap, check, check_verification_intervals, confirmed, scalar
+    from checkpoint_disk_progress import Gap, check, check_current_backing, check_verification_intervals, confirmed, scalar
 
     try:
         cycles = managed['cycles']
@@ -188,6 +188,7 @@ def _collection_evidence(managed):
         check(managed['backing_check'] == 'sha256-v1')
         for cycle in cycles:
             confirmed(cycle, 'backing_rehashed')
+            check_current_backing(cycle['current_backing'])
             scalar(cycle['timing_seconds']['backing_rehash'])
         cleanup = managed['cleanup_receipt']['command']
         pins = cleanup['checkpoints']
