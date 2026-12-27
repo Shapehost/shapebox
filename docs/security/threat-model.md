@@ -83,16 +83,11 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 
 ### B1 Browser → HTTP API
 
-A [terminal metadata read](../architecture/terminal-sessions.md#browser-metadata-reads)
-without an Origin must pass the secure host, browser fetch metadata,
-authenticated cookie and session CSRF checks. This exception is limited
-to the read. Mutations and socket attachment still require exact Origin.
-
 | STRIDE | Threat | Status | Mitigation / evidence |
 |---|---|---|---|
 | S | Forged or stolen session token | M | 256-bit tokens, only hashes stored, 12 h absolute expiry, revocation, disabled users fail (`internal/auth/README.md`). Matrix: no cookie and a forged token on all 111 non-public routes → 401 (the three browser attach sockets answer 403 `*_denied` for a forged token) |
 | S | Node certificate used as browser identity | M | Browser routes require the cookie; matrix sends a verified node client cert with exact Origin to every browser route → 401 |
-| T | CSRF / login CSRF | M | Mutations require exact `Origin`, reject `Sec-Fetch-Site: cross-site`, require `application/json`, then `X-CSRF-Token` = HMAC(session) (`server.go` mutation gate and CSRF compare). Matrix: missing/wrong/foreign/raw-token CSRF, missing Origin, 5 hostile Origins, cross-site metadata and `text/plain` on every mutation (including `/v1/login`, `/v1/bootstrap`) |
+| T | CSRF / login CSRF | M | Mutations require exact `Origin`, reject `Sec-Fetch-Site: cross-site`, require `application/json`, then `X-CSRF-Token` = HMAC(session) (`server.go` mutation gate and CSRF compare). Matrix: missing/wrong/foreign/raw-token CSRF, missing Origin, 5 hostile Origins, cross-site metadata and `text/plain` on every mutation (including `/v1/login`, `/v1/bootstrap`). A [terminal metadata read](../architecture/terminal-sessions.md#browser-metadata-reads) without Origin requires secure host, browser fetch metadata, authenticated cookie and session CSRF checks. Socket attachment still requires exact Origin. |
 | T | Cross-project mutation (IDOR) | M | Store methods recheck membership in SQL (`internal/machines/store.go` `member`, `admin`). Matrix: foreign owner and non-member platform admin refused on all 87 project routes; DB digest unchanged across all refusal phases |
 | T | Viewer mutation | M | `member(..., write=true)` requires owner/admin/operator. Matrix: viewer refused with 403 on 61 of 64 project mutations; the other 3 refuse at structural input validation before authorization, byte-identically to the owner (see §5 item 12) |
 | T | Platform admin bypassing membership | M | Matrix: admin with no membership in project A refused on every project route; 20 recovery/transition routes additionally require admin **and** write membership and refuse a non-admin owner |

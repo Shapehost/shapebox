@@ -545,17 +545,21 @@ var authzNodeSockets = map[string]string{
 // authzNonRouteTokens are lowercase literals compared against identifiers in
 // the dispatcher sources that are not path segments. Each must be justified.
 var authzNonRouteTokens = map[string]string{
-	"after": "node and machine inventory page query parameter",
-	"id":    "machine inventory exact lookup query parameter (machines.go)",
-	"view":  "machine inventory page query parameter (machines.go)",
-	"code":  "OIDC callback query parameter (oidc.go), not a path segment",
-	"error": "OIDC callback query parameter (oidc.go), not a path segment",
-	"iss":   "OIDC callback query parameter (oidc.go), not a path segment",
-	"limit": "node and machine inventory page query parameter",
-	"node":  "publication credential holder listing query parameter (publication_holders.go), not a path segment",
-	"true":  "value of the holder listing's rotation_due query parameter (publication_holders.go), not a path segment",
-	"state": "OIDC callback query parameter (oidc.go), not a path segment",
-	"write": "file stream relay attachment action (file_stream.go), not a path segment",
+	"cors":        "terminal metadata Sec-Fetch-Mode value",
+	"empty":       "terminal metadata Sec-Fetch-Dest value",
+	"same-origin": "terminal metadata Sec-Fetch-Site value",
+	"cross-site":  "rejected terminal Sec-Fetch-Site value",
+	"after":       "node and machine inventory page query parameter",
+	"id":          "machine inventory exact lookup query parameter (machines.go)",
+	"view":        "machine inventory page query parameter (machines.go)",
+	"code":        "OIDC callback query parameter (oidc.go), not a path segment",
+	"error":       "OIDC callback query parameter (oidc.go), not a path segment",
+	"iss":         "OIDC callback query parameter (oidc.go), not a path segment",
+	"limit":       "node and machine inventory page query parameter",
+	"node":        "publication credential holder listing query parameter (publication_holders.go), not a path segment",
+	"true":        "value of the holder listing's rotation_due query parameter (publication_holders.go), not a path segment",
+	"state":       "OIDC callback query parameter (oidc.go), not a path segment",
+	"write":       "file stream relay attachment action (file_stream.go), not a path segment",
 }
 
 type authzSources struct {
