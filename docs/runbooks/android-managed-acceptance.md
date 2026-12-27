@@ -177,9 +177,11 @@ characters. The placeholders below cannot authorize a run.
 
 Build and pin both durable APKs from the reviewed fixture sources. Earlier
 APKs can show a readable record after a failed commit or directory sync.
-The updated apps display `bad` for the rest of that activity after a failed
-write. Two identical `bad` readings for the expected app fail the assertion
-even if a later activity can read the new generation.
+A failed write stays visible across activities in the same process and
+when Android restores the saved failure flag. An unsaved failure can be
+lost on process death. One fully decoded `bad` screen from the expected
+app fails the assertion immediately. Success still takes two matching
+readings. Rebuild and sign both fixtures before the installed run.
 
 The [fork and viewer regression cases](../reports/s31-android-fork-write-2026-12-14.md)
 give the per-package generation and check bytes for comparing screenshots.
@@ -310,6 +312,10 @@ Known limits of the M6-04 evidence:
     `concurrent_viewers` value derived from it.
 
 ## Release readback before credentials
+
+The release driver requires the launcher APK digest from the
+[reviewed bundle](../reports/android-acceptance-bundle-feb90b5.md).
+A matching digest in the local configuration alone is insufficient.
 
 For installed credit use one clean, approved revision for the control
 plane, guest build, driver and observer. Keep the prior candidate

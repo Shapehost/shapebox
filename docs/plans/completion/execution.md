@@ -14733,3 +14733,22 @@ the normal one-minute reporting reserve. Tests require both the deadline
 and a combined collection error with the original refusals. These tests
 await CI. No latency guarantee follows from context deadlines. The SNP-01
 reference now points to paged assembly. Its status and severity are unchanged.
+
+## Android durable writes and retained review on 27 December
+
+At `d849acb74` GitHub recorded 22 successful checks and skipped the
+infrastructure pilot. The [replacement unit job](https://github.com/Shapehost/shapebox/actions/runs/52054113762/job/160951791272)
+also passed at `35cedfcc7`.
+
+At `e7dfddf81` one decoded failure from the expected package ends the
+durable assertion. At `de0537f7d` both apps preserve failed writes in
+process memory and saved activity state. The [hosted job](../../../scripts/ci/android-durable-models.sh)
+at `efad288cd` exercises both JVM models and compiles the activities.
+M6-04 still requires rebuilt samples and device evidence, including
+cold reads. Unsaved failures can be lost when the process dies.
+
+At `c14640d09` the release driver checks the reviewed launcher pin.
+The locked teardown review also refuses cancellation during DATA
+validation before the second disclosure or final return. The two
+local cancellation cases use synthetic disclosures. Hosted execution
+is pending. Neither change authorizes installation or marker removal.

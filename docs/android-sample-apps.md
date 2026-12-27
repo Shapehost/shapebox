@@ -62,10 +62,10 @@ these values.
 
 A write goes to a temporary file, then fsync, rename and a directory fsync. The
 Kotlin app then commits SharedPreferences synchronously. Both activities display a failed write as `bad`
-even if a subsequent read succeeds. This error survives `onResume` in
-that activity. Recreating the activity can clear the error before the
-driver sees it. After a cold boot the driver must check the record read
-from storage again.
+even if a subsequent read succeeds. The failure survives activity recreation
+within the process. Restoring saved activity state also restores a recorded
+failure. Process death before state is saved can still lose the error.
+After a cold boot the driver must check storage again.
 
 ## Pinned offline builder
 

@@ -339,5 +339,8 @@ The locked review now repeats the journal and archive comparisons
 after each disclosure before requesting the next one. The pair fixture
 replaces the next receipt or the first archive owner with equal bytes
 during the first disclosure and requires refusal before the second.
+The reviewer checks cancellation again after validating the DATA lock.
+Cancellation during that lookup must prevent the next disclosure or,
+after both disclosures, prevent a successful return.
 Each additional comparison costs a full walk under the same deadline.
 A two-installation fixture cannot establish timing for a full prefix.
