@@ -435,12 +435,20 @@ func (c *Client) admitPublication(ctx context.Context, records map[string]public
 // Report only an explicit storage refusal on this pass. A deferred retry
 // makes no write and carries no fresh evidence of the provider's capacity.
 func (c *Client) RunPublicationWorker(ctx context.Context, onError func(storageFull bool)) {
+	c.publicationWorkers.Add(1)
+	defer c.publicationWorkers.Add(-1)
 	for ctx.Err() == nil {
 		run, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		e := c.ReconcilePublications(run)
 		cancel()
-		if e != nil && ctx.Err() == nil && onError != nil {
-			onError(errors.Is(e, snapshotstore.ErrStorageFull))
+		if e != nil && ctx.Err() == nil {
+			full := errors.Is(e, snapshotstore.ErrStorageFull)
+			if full {
+				c.publicationStorageFull.Add(1)
+			}
+			if onError != nil {
+				onError(full)
+			}
 		}
 		timer := time.NewTimer(2 * time.Second)
 		select {

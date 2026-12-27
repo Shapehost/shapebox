@@ -132,6 +132,8 @@ type Client struct {
 	// interval, as of the last publication poll (nil before it). It is read
 	// lock-free by metrics, because publicationMu is held for a whole export.
 	publicationJournalObserved atomic.Pointer[publicationJournalObservation]
+	publicationWorkers         atomic.Int64
+	publicationStorageFull     atomic.Uint64
 	// publicationJournalFault is a test seam called at each durable boundary
 	// of journal retirement; nil in production.
 	publicationJournalFault func(point, publicationID string) error
@@ -1004,7 +1006,7 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 	// The sequence was persisted before posting. Ordinary heartbeats may
 	// advance after a lost reply. An upgrade requires this exact sequence.
 	post := time.Now()
-	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, reply, true); err != nil {
+	if err := c.post(ctx, "/v1/nodes/heartbeat", c.heartbeatEnvelope(sequence, caps), reply, true); err != nil {
 		if (upgrade != nil || hold != nil) && !errors.Is(err, ErrNodeRevoked) {
 			return errUpgradeHeartbeat
 		}
@@ -1092,4 +1094,18 @@ func copyRuntimeProfiles(caps map[string]any, g hostruntime.GenerationObservatio
 		caps["runtime_profiles"] = append([]string{}, g.RuntimeProfiles...)
 		caps["runtime_profiles_generation_sha256"] = g.SHA256
 	}
+}
+
+// Optional node diagnostics never displace a required capability or an
+// upgrade report. Measure the complete request with the same encoder as post.
+func (c *Client) heartbeatEnvelope(sequence int64, caps map[string]any) map[string]any {
+	envelope := map[string]any{"sequence": sequence, "capabilities": caps}
+	if c.publicationWorkers.Load() > 0 {
+		const key = "publication_storage_full_total"
+		caps[key] = c.publicationStorageFull.Load()
+		if data, err := json.Marshal(envelope); err != nil || len(data) > 16384 {
+			delete(caps, key)
+		}
+	}
+	return envelope
 }
