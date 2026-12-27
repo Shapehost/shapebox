@@ -200,6 +200,9 @@ func TestHeartbeatAdvertisesDamageFence(t *testing.T) {
 		if e := c.Heartbeat(context.Background()); e != nil {
 			t.Fatal(e)
 		}
+		if _, present := reports[i][machines.CheckpointDamageRecoveryCapability]; present {
+			t.Fatal("premature recovery advertisement", step.name)
+		}
 		v, ok := reports[i][machines.CheckpointDamageFenceCapability]
 		if ok != step.want || ok && string(v) != "1" {
 			t.Fatalf("%s: advertised %v %s", step.name, ok, v)

@@ -10,6 +10,10 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
+// Fence support alone cannot deliver a recovered machine. No installed
+// client advertises recovery until both execution and lookup are available.
+const CheckpointDamageRecoveryCapability = "checkpoint_damage_recovery"
+
 // Only the operation ID from the tenant view crosses the request boundary.
 // Resolve the immutable receipt and disk evidence inside the transaction.
 type damageRecoveryRequest struct {
@@ -62,6 +66,13 @@ func lockedDamageCandidate(ctx context.Context, tx *sql.Tx, project string, requ
 	}
 	if err := lockAdmissionNode(ctx, tx, node); err != nil {
 		return zero, err
+	}
+	var capable bool
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(capabilities->($2::text)='1'::jsonb,false) FROM nodes WHERE id=$1`, node, CheckpointDamageRecoveryCapability).Scan(&capable); err != nil {
+		return zero, err
+	}
+	if !capable {
+		return zero, ErrNoCapacity
 	}
 	var maintenance, drain bool
 	if err := tx.QueryRowContext(ctx, `SELECT maintenance,drain_only,vcpus,memory_mib,disk_mib FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&maintenance, &drain, &capacity.VCPUs, &capacity.MemoryMiB, &capacity.DiskMiB); err != nil {

@@ -54,6 +54,12 @@ func checkDamageCandidate(t *testing.T, s *Store, ctx context.Context, db *sql.D
 		return checkpointDamageCandidate(ctx, tx, "operator", execProject, damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: operation, Source: pair, AcknowledgeProcessLoss: ack})
 	}
 	pin := view.CheckpointDamage.FenceOperationID
+	if _, err = propose(pin, source, true); !errors.Is(err, ErrNoCapacity) {
+		t.Fatal("fence alone allowed recovery", err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET capabilities=capabilities||'{"checkpoint_damage_recovery":1}'::jsonb WHERE id=$1`, current.NodeID); err != nil {
+		t.Fatal(err)
+	}
 	raw, err := json.Marshal(view.CheckpointDamage)
 	if err != nil || strings.Contains(string(raw), receipt.SHA256()) || strings.Contains(string(raw), receipt.Diagnosis.ManifestSHA256) {
 		t.Fatal("host receipt exposed in tenant view", err)
