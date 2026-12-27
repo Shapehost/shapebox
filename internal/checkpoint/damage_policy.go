@@ -126,7 +126,7 @@ type DamageTenantNotice struct {
 }
 
 // DamageTenantReason maps a class to its tenant-visible reason. An intact
-// diagnosis has none. A damaged ownership journal (unclassified, Q10 open)
+// diagnosis has none. A damaged ownership journal (unclassified, Q10)
 // and an extra unexplained name are reported as integrity_suspect, the
 // stronger signal.
 func DamageTenantReason(d DamageDiagnosis) (string, bool) {
@@ -251,11 +251,16 @@ func DamagePreclaimOwnership(d DamageDiagnosis) bool {
 		d.OwnershipPhase == "source_exited" && d.OwnershipRevision == 1
 }
 
+// DamageJournalHold identifies the Q10 operator-only hold without changing
+// the class or hash of a v1 diagnosis. It grants no disposal authority.
+func DamageJournalHold(d DamageDiagnosis) bool {
+	return d.Class == DamageUnclassified && d.Objects[6].State != ObjectIntact && d.Valid()
+}
+
 // DamageFenceable reports whether a damage fence (S2, §2.2) may act on d: a
 // valid diagnosis of a damage class. An intact checkpoint has nothing to
-// fence, and an unclassified one (a damaged ownership journal, §6 Q10 still
-// open) stays held with no path: the fence must prove the ownership phase,
-// which a damaged journal cannot give.
+// fence. A damaged ownership journal stays on a separate operator-only
+// hold (Q10) because the fence cannot prove the ownership phase.
 func DamageFenceable(d DamageDiagnosis) bool {
 	switch d.Class {
 	case DamageIntact, DamageUnclassified:

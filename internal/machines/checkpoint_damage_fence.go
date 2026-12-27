@@ -118,7 +118,7 @@ func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOpera
 	if r.State != "resuming" || r.RefusalObservation != nil || r.ResumeCommand == nil || r.ResumeCommand.CheckpointResume == nil {
 		return o, false, false, nil
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT observation FROM checkpoint_damage_diagnoses WHERE checkpoint_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, r.ID, checkpointDamageDiagnosisLimit)
+	rows, e := tx.QueryContext(ctx, `SELECT observation FROM checkpoint_damage_diagnoses WHERE checkpoint_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, r.ID, checkpointDamageDiagnosisLimit+1)
 	if e != nil {
 		return o, false, false, e
 	}
@@ -133,6 +133,14 @@ func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOpera
 		var x hostruntime.CheckpointDamageObservation
 		if json.Unmarshal(raw, &x) != nil || !x.ValidFor(x.Probe) {
 			return o, false, false, ErrConflict
+		}
+		// Q10 survives later diagnoses, including an apparently repaired
+		// journal. Never decide from a truncated checkpoint history.
+		if len(all) >= checkpointDamageDiagnosisLimit {
+			return o, false, false, ErrConflict
+		}
+		if checkpoint.DamageJournalHold(x.Diagnosis) {
+			return o, false, false, nil
 		}
 		if first {
 			o, first = x, false

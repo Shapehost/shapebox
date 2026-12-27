@@ -32,6 +32,9 @@ func damageDiagnosisKind(t *testing.T, m checkpoint.Manifest, trigger string, at
 	d := transitiontest.DamageDiagnosis(m, trigger, at)
 	d.Objects[2].State = checkpoint.ObjectIntact
 	switch kind {
+	case "journal":
+		d.Objects[6].State = checkpoint.ObjectDigestMismatch
+		d.OwnershipPhase, d.OwnershipRevision = "", 0
 	case "d1":
 		d.Objects[2].State = checkpoint.ObjectDigestMismatch
 	case "d2-lost":
@@ -102,6 +105,33 @@ func damageMachineState(t *testing.T, ctx context.Context, db *sql.DB, machine s
 		t.Fatal(e)
 	}
 	return out
+}
+
+func TestCheckpointDamageJournalHoldSurvivesLaterDiagnoses(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	for i, kind := range []string{"journal", "d1", "d4"} {
+		o := recordDamage(t, s, db, ctx, cert, current, kind)
+		report, err := s.CheckpointDamageDiagnoses(ctx, "admin", current.MachineID)
+		if err != nil || len(report.Diagnoses) != i+1 || len(report.Checkpoints) != 1 || len(report.Fences) != 0 {
+			t.Fatal("missing history or unexpected fence", kind, err)
+		}
+		v := report.Checkpoints[0]
+		if !v.JournalHold || v.LatestClass != o.Diagnosis.Class || v.RecoverySource != "" || v.TenantNotice != nil {
+			t.Fatalf("unexpected operator summary after %s: %+v", kind, v)
+		}
+		list, err := s.List(ctx, "viewer", execProject)
+		if err != nil || len(list) != 1 || list[0].CheckpointDamage != nil {
+			t.Fatal("operator hold exposed to tenant", kind, err)
+		}
+		if _, _, err := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, kind); !errors.Is(err, ErrConflict) {
+			t.Fatal("expected journal hold to block fence", kind, err)
+		}
+		if got := damageMachineState(t, ctx, db, current.MachineID); got != "running/resuming/resuming/false/true/1" {
+			t.Fatal("journal hold changed state or released reservations", got)
+		}
+	}
 }
 
 func TestCheckpointDamageFenceRequiresSourceExitedRevisionOne(t *testing.T) {

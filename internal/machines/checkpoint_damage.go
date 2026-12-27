@@ -226,6 +226,7 @@ type CheckpointDamageRecord struct {
 // read failure, the disk pair a cold restart could use, and the notice S2
 // will show the tenant (Q1). It is evidence, not authority.
 type CheckpointDamageSummary struct {
+	JournalHold    bool                           `json:"journal_hold,omitempty"`
 	CheckpointID   string                         `json:"checkpoint_id"`
 	Diagnoses      int                            `json:"diagnoses"`
 	LatestClass    string                         `json:"latest_class"`
@@ -285,24 +286,33 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 	} else if e != nil {
 		return CheckpointDamageReport{}, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT challenge_id,checkpoint_id,node_id,trigger,class,diagnosis_sha256,observation,recorded_at FROM checkpoint_damage_diagnoses WHERE machine_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, machine, checkpointDamageReadLimit)
+	// A machine-wide page may omit an older Q10 observation. Check the
+	// whole history of each checkpoint shown. In v1 only journal damage
+	// can produce a valid unclassified diagnosis (named foreign states
+	// fail validation).
+	rows, e := tx.QueryContext(ctx, `SELECT challenge_id,checkpoint_id,node_id,trigger,class,diagnosis_sha256,observation,recorded_at,
+		EXISTS (SELECT 1 FROM checkpoint_damage_diagnoses h WHERE h.checkpoint_id=d.checkpoint_id AND h.class=$3)
+		FROM checkpoint_damage_diagnoses d WHERE machine_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, machine, checkpointDamageReadLimit, checkpoint.DamageUnclassified)
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
 	defer rows.Close()
 	out.Diagnoses = []CheckpointDamageRecord{}
 	byCheckpoint := map[string][]checkpoint.DamageDiagnosis{}
+	journalHolds := map[string]bool{}
 	var order []string
 	for rows.Next() {
 		var r CheckpointDamageRecord
 		var raw []byte
-		if e = rows.Scan(&r.ChallengeID, &r.CheckpointID, &r.NodeID, &r.Trigger, &r.Class, &r.DiagnosisSHA256, &raw, &r.RecordedAt); e != nil {
+		var journalHold bool
+		if e = rows.Scan(&r.ChallengeID, &r.CheckpointID, &r.NodeID, &r.Trigger, &r.Class, &r.DiagnosisSHA256, &raw, &r.RecordedAt, &journalHold); e != nil {
 			return CheckpointDamageReport{}, e
 		}
 		var o hostruntime.CheckpointDamageObservation
 		if json.Unmarshal(raw, &o) != nil || !o.Diagnosis.Valid() || o.Diagnosis.Class != r.Class || o.Diagnosis.CheckpointID != r.CheckpointID || o.Diagnosis.SHA256() != r.DiagnosisSHA256 {
 			return CheckpointDamageReport{}, ErrConflict
 		}
+		journalHolds[r.CheckpointID] = journalHold
 		r.Diagnosis, r.RecordedAt = o.Diagnosis, r.RecordedAt.UTC()
 		out.Diagnoses = append(out.Diagnoses, r)
 		if _, ok := byCheckpoint[r.CheckpointID]; !ok {
@@ -348,7 +358,10 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 		diagnoses := byCheckpoint[id]
 		latest := diagnoses[0] // rows are newest first
 		summary := CheckpointDamageSummary{CheckpointID: id, Diagnoses: len(diagnoses), LatestClass: latest.Class, D5Persistent: checkpoint.DamageD5Persistent(diagnoses, policy), RecoverySource: checkpoint.DamageRecoverySource(latest)}
-		if notice, ok := checkpoint.DamageTenantNoticeFor(latest); ok {
+		if journalHolds[id] {
+			summary.JournalHold = true
+			summary.RecoverySource = ""
+		} else if notice, ok := checkpoint.DamageTenantNoticeFor(latest); ok {
 			summary.TenantNotice = &notice
 		}
 		out.Checkpoints = append(out.Checkpoints, summary)
