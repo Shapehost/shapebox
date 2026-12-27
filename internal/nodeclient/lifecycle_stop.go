@@ -101,16 +101,36 @@ func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 // Read only this assignment's stop proof. Observation replay does not
 // reserve a new stop slot or perform cleanup of other journal entries.
 func readStopRecordAt(dir *os.File, command machines.Command) (stopState, bool, error) {
+	return readBoundStopAt(dir, command.OperationID, func(s stopState) bool { return validStopState(s, command) })
+}
+
+// Only inspect an existing record. No pruning, slot allocation or helper calls.
+func (c *Client) readDamageStop(r hostruntime.CheckpointDamageRecoveryResult, stop string) (stopState, bool, error) {
+	if !r.ValidFor(r.Command) || !qualificationHex32.MatchString(stop) || stop == r.Status.OperationID {
+		return stopState{}, false, errors.New("invalid recovery stop identity")
+	}
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "runtime-stops"))
+	if os.IsNotExist(e) {
+		return stopState{}, false, nil
+	}
+	if e != nil {
+		return stopState{}, false, e
+	}
+	defer dir.Close()
+	return readBoundStopAt(dir, r.Status.OperationID, func(s stopState) bool { return validDamageStopState(s, r, stop) })
+}
+
+func readBoundStopAt(dir *os.File, op string, valid func(stopState) bool) (stopState, bool, error) {
 	var s stopState
-	raw, e := readCommandFileAt(dir, command.OperationID+".json")
+	raw, e := readCommandFileAt(dir, op+".json")
 	if os.IsNotExist(e) {
 		return s, false, nil
 	}
 	if e != nil {
 		return s, false, e
 	}
-	if decodeCommandFile(raw, &s) != nil || !validStopState(s, command) {
-		return s, false, errors.New("invalid stop journal binding")
+	if decodeCommandFile(raw, &s) != nil || !valid(s) {
+		return stopState{}, false, errors.New("invalid stop journal binding")
 	}
 	return s, true, syncJournal(dir)
 }

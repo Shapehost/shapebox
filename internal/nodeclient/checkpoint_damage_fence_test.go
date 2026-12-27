@@ -257,6 +257,20 @@ func TestDamageStopJournal(t *testing.T) {
 	if !validDamageStopState(s, r, stop) {
 		t.Fatal("receipt")
 	}
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { t.Error("unexpected stop request") }))
+	client := open()
+	if err := client.saveStop(s); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	client = open()
+	defer client.Close()
+	if got, ok, err := client.readDamageStop(r, id.AssignmentID); err == nil || ok || got.Status != nil {
+		t.Fatal("unbound journal", err)
+	}
+	if got, ok, err := client.readDamageStop(r, stop); err != nil || !ok || got.Completion == nil || !got.Completion.ComputeReleased {
+		t.Fatal("reopen", err)
+	}
 	d.ReservationsHeld = false
 	if validDamageStopState(s, r, stop) {
 		t.Fatal("lost disk hold")
