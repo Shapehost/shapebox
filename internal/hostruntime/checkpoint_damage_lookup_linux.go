@@ -169,7 +169,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 		return err
 	}
 	if handoff != nil {
-		return withPinnedPreparedDamageTarget(call, target, cmd, current, first.record, func(root *os.File, jail int, pins [2]coldDiskPin, pinned func() error) error {
+		return withPinnedPreparedDamageTarget(call, target, cmd, current, first.record, func(root *os.File, jail int, pins [2]coldDiskPin, pinned func() error, publish func(time.Time, time.Time) error) error {
 			validate := func(ctx context.Context) error {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -235,6 +235,45 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 					return err
 				}
 				return action.Err()
+			}
+			if err = authorized(); err != nil {
+				return err
+			}
+			// Serialize the final capacity and route slot check with the
+			// exclusive publication. Do not retain the fleet lock for use.
+			err = f.withDamageFleetLock(func() error {
+				if err := check(action); err != nil {
+					return err
+				}
+				if err := f.rootHistoryAdmission(); err != nil {
+					return err
+				}
+				fleet, err := f.pinFleet()
+				if err != nil {
+					return err
+				}
+				defer fleet.Close()
+				obj, _, err := ownershipObjectFD(int(fleet.Fd()))
+				if err != nil || obj != first.fleet || sameJournalEntry(fleet, id, root) != nil {
+					return ErrRecoveryRequired
+				}
+				names, err := listJournalAt(fleet, 2048)
+				if err != nil || len(names) >= 2048 {
+					return ErrRecoveryRequired
+				}
+				if err = pinned(); err != nil {
+					return err
+				}
+				if err = verify(); err != nil {
+					return err
+				}
+				if err = action.Err(); err != nil {
+					return err
+				}
+				return publish(grant.Payload.IssuedAt, grant.Payload.ExpiresAt)
+			})
+			if err != nil {
+				return err
 			}
 			if err = authorized(); err != nil {
 				return err

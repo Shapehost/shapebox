@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"golang.org/x/sys/unix"
@@ -66,7 +67,20 @@ func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDa
 
 // Only the private handoff takes the target lifecycle lock. All pins
 // remain borrowed for the duration of the callback.
-type preparedDamageConsumer func(*os.File, int, [2]coldDiskPin, func() error) error
+type preparedDamageConsumer func(*os.File, int, [2]coldDiskPin, func() error, func(time.Time, time.Time) error) error
+
+// This is evidence of a possible launch, never proof that a process
+// started or permission to try again. Store no reusable credential.
+type damageLaunchIntent struct {
+	Version       int             `json:"version"`
+	OperationID   string          `json:"operation_id"`
+	CommandSHA256 string          `json:"command_sha256"`
+	ProfileSHA256 string          `json:"profile_sha256"`
+	HostBootID    string          `json:"host_boot_id"`
+	Prepared      damageRecordPin `json:"prepared"`
+	IssuedAt      time.Time       `json:"issued_at"`
+	ExpiresAt     time.Time       `json:"expires_at"`
+}
 
 func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDamageRecoveryCommand, current checkpoint.Compatibility, claim damageRecordPin, use preparedDamageConsumer) error {
 	if err := ctx.Err(); err != nil {
@@ -148,12 +162,21 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 		expected[name+".create.json"] = receipt
 		receipt.Object = obj
 		expected[name+".created.json"] = receipt
-	}
+	} // Only this call can acquire the eighth record. Never populate its
+	// pin from a record left by an interrupted predecessor.
+	var launch damageRecordPin
 	check := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if names, e := listJournalAt(journal, 8); e != nil || len(names) != 7 {
+		count := 7
+		if launch.valid() {
+			count++
+			if _, pin, e := readDamageRecord(journal, "launch.json"); e != nil || pin != launch {
+				return ErrRecoveryRequired
+			}
+		}
+		if names, e := listJournalAt(journal, count+1); e != nil || len(names) != count {
 			return ErrRecoveryRequired
 		}
 		for name, want := range expected {
@@ -231,5 +254,24 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 	if err := recheck(); err != nil || use == nil {
 		return err
 	}
-	return use(root, jail, pins, recheck)
+	publish := func(issued, expires time.Time) error {
+		if launch.valid() {
+			return ErrRecoveryRequired
+		}
+		intent := damageLaunchIntent{Version: 1, OperationID: id, CommandSHA256: hash, ProfileSHA256: prepared.ProfileSHA256, HostBootID: current.HostBootID, Prepared: marker, IssuedAt: issued, ExpiresAt: expires}
+		raw, e := json.Marshal(intent)
+		if e != nil {
+			return e
+		}
+		var stamp unix.Stat_t
+		if e = writeExclusivePinnedAt(journal, "launch.json", intent, &stamp); e != nil {
+			return e
+		}
+		launch = damagePin(stamp, raw)
+		if !launch.valid() {
+			return ErrRecoveryRequired
+		}
+		return recheck()
+	}
+	return use(root, jail, pins, recheck, publish)
 }
