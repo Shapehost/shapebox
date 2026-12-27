@@ -869,6 +869,27 @@ func jointComparator(t *testing.T, history jointHistory) {
 					locked: locked, unlocked: unlocked, lockCount: func() int { return locks },
 					send: send, receive: receive, replies: replies,
 				}
+				receive(&next.transport)
+				if !bytes.Equal(scanner.Bytes(), dvJSON(t, next.transport)) {
+					t.Fatal("invalid service transport selection")
+				}
+				if next.transport.Direct {
+					deadline, _ := ctx.Deadline()
+					next.output = jointServiceWriter(t, deadline)
+					defer next.output.Close()
+					next.send = func(v any) {
+						t.Helper()
+						_, err := fmt.Fprintf(next.output, "%s%s\n", jointtest.Prefix, dvJSON(t, v))
+						must(err)
+					}
+					next.receive = func(v any) {
+						t.Helper()
+						receive(v)
+						if !bytes.Equal(scanner.Bytes(), dvJSON(t, v)) {
+							t.Fatal("invalid service frame")
+						}
+					}
+				}
 				next.compare(t, ctx)
 				// Two additional locks separate the final comparison from
 				// input substitutions and from restoration. Host checks bracket it.
