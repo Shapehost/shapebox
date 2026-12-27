@@ -79,6 +79,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				t.Fatal(err)
 			}
 			recovery := CheckpointDamageRecoveryCommand{Version: 1, MachineCommandSHA256: strings.Repeat("a", 64), Candidate: c}
+			t.Run("successor", func(t *testing.T) { checkDamageSuccessor(t, f.fleet, recovery) })
 			trust := func() damageGrantTrust {
 				return damageGrantTrust{signer.PublicKey(), f.resume.Manifest.Source.NodeID, next.NodeGenerationSHA256}
 			}
@@ -480,4 +481,55 @@ func TestDamagePreparedReaderChild(t *testing.T) {
 		return
 	}
 	t.Log("damage-target-verified")
+}
+
+func checkDamageSuccessor(t *testing.T, f *PersistentFleet, cmd CheckpointDamageRecoveryCommand) {
+	entries, err := f.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := f.planDamageSuccessor(entries, cmd)
+	resume := cmd.Candidate.Fence.Command.Resume()
+	start := resume.Manifest.Source.StartOperationID
+	id := cmd.Candidate.Identity.OperationID
+	if err != nil || !f.validRouteRecord(next, id) || next.Owner != id || next.CommandSHA256 != cmd.SHA256() ||
+		next.RestoreManifestSHA256 != "" || next.RuntimeUID != entries[start].RuntimeUID+1 ||
+		next.NetworkMode != resume.Manifest.Source.NetworkMode || next.RuntimeProfile == nil || *next.RuntimeProfile != resume.Manifest.Resources {
+		t.Fatal("incorrect successor", err)
+	}
+	refuse := func() {
+		t.Helper()
+		if _, err := f.planDamageSuccessor(entries, cmd); err == nil {
+			t.Fatal("accepted inconsistent fleet")
+		}
+	}
+	entries[id] = next
+	refuse()
+	delete(entries, id)
+	alias := entries[resume.Identity.OperationID]
+	delete(entries, alias.OperationID)
+	refuse()
+	entries[alias.OperationID] = alias
+	bad := alias
+	bad.CommandSHA256 = cmd.SHA256()
+	entries[alias.OperationID] = bad
+	refuse()
+	entries[alias.OperationID] = alias
+	prior := entries[start]
+	prior.CommandSHA256 = cmd.SHA256()
+	entries[start] = prior
+	entries[alias.OperationID] = warmResumeRoute(prior, resume)
+	refuse()
+	last := strings.Repeat("ed", 16)
+	next.Owner = last
+	next.OperationID = last
+	next.RuntimeUID = f.limits.UIDBase + 1023
+	next.RuntimeGID = f.limits.GIDBase + 1023
+	fresh, err := f.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries = fresh
+	entries[last] = next
+	refuse()
 }
