@@ -311,3 +311,71 @@ func TestCheckpointColdSourceChangedDuringIntent(t *testing.T) {
 		t.Fatal("lost partial root allocation", err)
 	}
 }
+
+func TestCheckpointColdChangedAfterAllocation(t *testing.T) {
+	for _, kind := range []string{"source", "target", "nonempty", "cancel"} {
+		t.Run(kind, func(t *testing.T) {
+			p, m, source := checkpointCleanupFileFixture(t)
+			p.UID, p.GID = 61011, 61012
+			c, _ := coldRecoveryFixture()
+			c.Abort.Command.Resume.Manifest = m
+			records := filepath.Join(p.Workspace, "checkpoint-cold-recovery")
+			if err := os.Mkdir(records, 0700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(p.Workspace, filepath.Join(coldDiskComponents(c.Identity.OperationID)...), checkpoint.DataFileName)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			hook, clone := durableHook, checkpointColdDiskClone
+			defer func() { durableHook, checkpointColdDiskClone = hook, clone }()
+			calls := 0
+			checkpointColdDiskClone = func(dst, src int) error { calls++; return clone(dst, src) }
+			changed := false
+			durableHook = func(op durableOp) error {
+				if !op.Done || op.Err != nil || op.Kind != "fsync" || op.Label != "exclusive:data.ext4.created.json" {
+					return nil
+				}
+				changed = true
+				switch kind {
+				case "cancel":
+					cancel()
+					return nil
+				case "nonempty":
+					return os.WriteFile(target, []byte("x"), 0600)
+				}
+				path := target
+				if kind == "source" {
+					path = filepath.Join(source, checkpoint.DataFileName)
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				if err = os.Rename(path, path+".original"); err != nil {
+					return err
+				}
+				return os.WriteFile(path, raw, 0600)
+			}
+			_, err := prepareCheckpointColdDisks(ctx, p, c, filepath.Dir(source))
+			want := ErrRecoveryRequired
+			if kind == "cancel" {
+				want = context.Canceled
+			}
+			if !changed || calls != 1 || !errors.Is(err, want) {
+				t.Fatal("DATA clone after receipt change", changed, calls, err)
+			}
+			if kind == "target" {
+				target += ".original"
+			}
+			st, err := os.Stat(target)
+			if err != nil || kind != "nonempty" && st.Size() != 0 || kind == "nonempty" && st.Size() != 1 {
+				t.Fatal("DATA changed", err)
+			}
+			for _, marker := range []string{"prepared.json", "launch.json"} {
+				if _, err = os.Stat(filepath.Join(records, marker)); !os.IsNotExist(err) {
+					t.Fatal("unexpected marker", marker, err)
+				}
+			}
+		})
+	}
+}
