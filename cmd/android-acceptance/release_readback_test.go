@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/androidacceptance"
 )
 
 func TestReleaseReadback(t *testing.T) {
@@ -154,5 +156,33 @@ func TestReleaseReadback(t *testing.T) {
 			short := change("rev", rev[:12])
 			reject("matching_short_rev", short, sum(short), review, 2, &build)
 		}
+	}
+}
+
+func TestReleaseCoverage(t *testing.T) {
+	kotlin := androidacceptance.App{Package: "com.agentscloud.kotlindurable", Kind: androidacceptance.AppDurable}
+	jni := androidacceptance.App{Package: "com.agentscloud.jnidurable", Kind: androidacceptance.AppDurable}
+	mislabeled := jni
+	mislabeled.Kind = androidacceptance.AppABIRefused
+	if err := requireReleaseCoverage(nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		apps []androidacceptance.App
+		ok   bool
+	}{
+		{"both", []androidacceptance.App{kotlin, jni}, true},
+		{"reversed", []androidacceptance.App{jni, kotlin}, true},
+		{"missing_jni", []androidacceptance.App{kotlin}, false},
+		{"missing_kotlin", []androidacceptance.App{jni}, false},
+		{"relabeled", []androidacceptance.App{kotlin, mislabeled}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := requireReleaseCoverage(&androidacceptance.M604{Apps: tc.apps})
+			if (err == nil) != tc.ok {
+				t.Fatalf("want accepted=%t, got error %v", tc.ok, err)
+			}
+		})
 	}
 }

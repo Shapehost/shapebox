@@ -344,6 +344,9 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		}
 	})
 	if bound {
+		if err := requireReleaseCoverage(cfg.m604); err != nil {
+			return err
+		}
 		info, ok := debug.ReadBuildInfo()
 		if !ok || !cleanAbs(*readbackPath) || !hex64.MatchString(*readbackPin) || !hex64.MatchString(*reviewPin) {
 			return errReleaseReadback

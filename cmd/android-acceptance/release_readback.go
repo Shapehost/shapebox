@@ -8,6 +8,8 @@ import (
 	"errors"
 	"regexp"
 	"runtime/debug"
+
+	"github.com/shapehost/shapebox/internal/androidacceptance"
 )
 
 // Match the canonical offline receipt from android_release_readback.py.
@@ -67,4 +69,28 @@ func verifyReleaseReadback(raw []byte, pin, review, probe string, cycles int, in
 		return zero, errReleaseProbe
 	}
 	return r, nil
+}
+
+// loadM604 already checked the APK bytes and package uniqueness. The
+// installed M6-04 drill needs both storage implementations when selected.
+func requireReleaseCoverage(set *androidacceptance.M604) error {
+	if set == nil {
+		return nil
+	}
+	var kotlin, jni bool
+	for _, app := range set.Apps {
+		if app.Kind != androidacceptance.AppDurable {
+			continue
+		}
+		switch app.Package {
+		case "com.agentscloud.kotlindurable":
+			kotlin = true
+		case "com.agentscloud.jnidurable":
+			jni = true
+		}
+	}
+	if !kotlin || !jni {
+		return errors.New("release M6-04 requires both Kotlin and JNI durable fixtures")
+	}
+	return nil
 }
