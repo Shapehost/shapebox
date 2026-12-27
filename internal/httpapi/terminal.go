@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -70,7 +69,7 @@ func (h *Handler) terminalRequestOrigin(r *http.Request, parts []string) bool {
 	cookies := r.CookiesNamed(h.cookie)
 	return len(mode) == 1 && mode[0] == "cors" && len(dest) == 1 && dest[0] == "empty" &&
 		len(csrf) == 1 && len(cookies) == 1 && cookies[0].Value != "" &&
-		subtle.ConstantTimeCompare([]byte(csrf[0]), []byte(auth.CSRF(cookies[0].Value))) == 1
+		auth.ValidateCSRF(cookies[0].Value, csrf[0])
 }
 
 func (h *Handler) terminalRequest(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {

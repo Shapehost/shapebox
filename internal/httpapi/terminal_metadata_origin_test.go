@@ -11,8 +11,15 @@ import (
 func TestTerminalMetadataOrigin(t *testing.T) {
 	const origin = "https://control.example"
 	const path = "/v1/projects/project/machines/machine/terminals/terminal"
-	const token = "test-session"
-	for _, name := range []string{"same origin", "explicit", "post", "ticket", "attach", "upgrade", "cross site", "same site", "none", "no site", "duplicate site", "wrong mode", "no mode", "duplicate mode", "navigation", "duplicate dest", "no dest", "no csrf", "other csrf", "duplicate csrf", "no cookie", "duplicate cookie", "empty origin", "duplicate origin", "wrong origin", "host", "tls", "insecure"} {
+	token, err := auth.GenerateToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := auth.GenerateToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"same origin", "explicit", "post", "ticket", "attach", "upgrade", "cross site", "same site", "none", "no site", "duplicate site", "wrong mode", "no mode", "duplicate mode", "navigation", "duplicate dest", "no dest", "no csrf", "other csrf", "duplicate csrf", "malformed session", "no cookie", "duplicate cookie", "empty origin", "duplicate origin", "wrong origin", "host", "tls", "insecure"} {
 		t.Run(name, func(t *testing.T) {
 			h := &Handler{secure: true, host: "control.example", origin: origin, cookie: "__Host-shapebox"}
 			r := httptest.NewRequest(http.MethodGet, origin+path, nil)
@@ -58,9 +65,12 @@ func TestTerminalMetadataOrigin(t *testing.T) {
 			case "no csrf":
 				r.Header.Del("X-CSRF-Token")
 			case "other csrf":
-				r.Header.Set("X-CSRF-Token", auth.CSRF("other-session"))
+				r.Header.Set("X-CSRF-Token", auth.CSRF(other))
 			case "duplicate csrf":
 				r.Header.Add("X-CSRF-Token", auth.CSRF(token))
+			case "malformed session":
+				r.Header.Set("Cookie", h.cookie+"=invalid")
+				r.Header.Set("X-CSRF-Token", "")
 			case "no cookie":
 				r.Header.Del("Cookie")
 			case "duplicate cookie":

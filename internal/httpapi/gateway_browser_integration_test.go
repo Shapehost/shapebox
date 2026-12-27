@@ -100,7 +100,9 @@ func TestA1GatewayBrowser(t *testing.T) {
 
 	type attempt struct{ Path, Protocol string }
 	var attempts []attempt
-	type denial struct{ protocol, body string }
+	type denial struct{ method, protocol, body string }
+	var controls []string
+	const rejected = "{\"error\":\"unauthorized\"}\n"
 	expected := make(map[string]denial)
 	base := "/v1/projects/" + f.project + "/machines/" + machine + "/"
 	var checks []func()
@@ -124,10 +126,14 @@ func TestA1GatewayBrowser(t *testing.T) {
 		}
 		check()
 		checks = append(checks, check)
+		controls = append(controls, base+surface.collection+"/"+surface.id)
 		for _, id := range []string{surface.id, absent} {
-			path := base + surface.collection + "/" + id + "/" + surface.suffix
+			resource := base + surface.collection + "/" + id
+			expected[resource] = denial{"GET", "", rejected}
+			expected[resource+"/tickets"] = denial{"POST", "", rejected}
+			path := resource + "/" + surface.suffix
 			attempts = append(attempts, attempt{path, surface.protocol})
-			expected[path] = denial{surface.protocol, "{\"error\":\"" + surface.denial + "\"}\n"}
+			expected[path] = denial{"GET", surface.protocol, "{\"error\":\"" + surface.denial + "\"}\n"}
 		}
 	}
 	var mu sync.Mutex
@@ -144,10 +150,46 @@ func TestA1GatewayBrowser(t *testing.T) {
 			return
 		}
 		cookies := r.CookiesNamed("__Host-shapebox")
-		if r.Method != "GET" || r.URL.RawQuery != "" || r.Header.Get("Origin") != origin ||
-			r.Header.Get("Upgrade") != "websocket" || r.Header.Get("Sec-WebSocket-Protocol") != want.protocol ||
-			len(cookies) != 1 || cookies[0].Value != login.SessionToken {
+		if r.Method != want.method || r.URL.RawQuery != "" || len(cookies) != 1 {
 			t.Error("unexpected gateway browser request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if want.protocol != "" {
+			if r.Header.Get("Origin") != origin || r.Header.Get("Upgrade") != "websocket" ||
+				r.Header.Get("Sec-WebSocket-Protocol") != want.protocol {
+				t.Error("unexpected upgrade metadata")
+			}
+		} else {
+			if r.Header.Get("Sec-Fetch-Site") != "same-origin" || r.Header.Get("Sec-Fetch-Mode") != "cors" ||
+				r.Header.Get("Sec-Fetch-Dest") != "empty" {
+				t.Error("unexpected native fetch metadata")
+			}
+			if r.Method == "GET" {
+				if len(r.Header.Values("Origin")) != 0 {
+					t.Error("native same-origin read unexpectedly included Origin")
+				}
+				key := "operator "
+				if _, terminalRead := terminalPath(r.URL.Path); terminalRead {
+					if cookies[0].Value == token && len(r.Header.Values("X-CSRF-Token")) == 0 {
+						key = "missing csrf "
+					} else if r.Header.Get("X-CSRF-Token") != auth.CSRF(cookies[0].Value) {
+						t.Error("unexpected terminal read binding")
+					}
+				}
+				if cookies[0].Value == token {
+					mu.Lock()
+					seen[key+r.URL.Path]++
+					mu.Unlock()
+					api.ServeHTTP(w, r)
+					return
+				}
+			} else if r.Header.Get("Origin") != origin || r.Header.Get("X-CSRF-Token") != auth.CSRF(login.SessionToken) {
+				t.Error("unexpected ticket request binding")
+			}
+		}
+		if cookies[0].Value != login.SessionToken {
+			t.Error("foreign session changed")
 		}
 		writer := &gatewayBrowserWriter{ResponseWriter: w, Hijacker: w.(http.Hijacker)}
 		api.ServeHTTP(writer, r)
@@ -163,6 +205,7 @@ func TestA1GatewayBrowser(t *testing.T) {
 	input, err := json.Marshal(map[string]any{
 		"origin": origin, "pin": base64.StdEncoding.EncodeToString(pin[:]), "token": login.SessionToken,
 		"user": user.UserID, "foreign": project.ProjectID, "target": f.project, "attempts": attempts,
+		"operatorToken": token, "operator": operator.User.ID, "controls": controls,
 	})
 	must(err)
 	cmd := exec.CommandContext(ctx, "node", "../../scripts/ci/a1-gateway-browser.mjs")
@@ -173,7 +216,7 @@ func TestA1GatewayBrowser(t *testing.T) {
 	}
 	cmd.Stdin = bytes.NewReader(input)
 	out, err := cmd.Output()
-	if err != nil || string(out) != "six refused\n" {
+	if err != nil || string(out) != "three controls, eighteen refused\n" {
 		t.Fatal("Chromium gateway verification failed")
 	}
 	for _, check := range checks {
@@ -181,12 +224,17 @@ func TestA1GatewayBrowser(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) != 6 {
+	if len(expected) != 18 || len(seen) != 22 || seen["missing csrf "+base+"terminals/"+terminal.ID] != 1 {
 		t.Fatal("incomplete browser gateway coverage")
 	}
-	for _, request := range attempts {
-		if seen[request.Path] != 1 {
-			t.Fatal("missing or repeated browser upgrade")
+	for path := range expected {
+		if seen[path] != 1 {
+			t.Fatal("missing or repeated foreign request")
+		}
+	}
+	for _, path := range controls {
+		if seen["operator "+path] != 1 {
+			t.Fatal("missing or repeated operator control")
 		}
 	}
 }
