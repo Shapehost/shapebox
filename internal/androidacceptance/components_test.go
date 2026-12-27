@@ -483,3 +483,76 @@ func TestExposureRequiresNonLoopbackDropsOnTheExpectedChain(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalObserverHostListeners(t *testing.T) {
+	ref := MachineRef{ID: "m1", OperationID: "o", CurrentOperationID: "c"}
+	x := goodExposure(ref.ID)
+	x.RuntimeOperations = RuntimeOperations{ref.OperationID, ref.CurrentOperationID}
+	x.HostListeners = ""
+	raw, err := json.Marshal(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const field = `,"host_listeners":""`
+	if !strings.Contains(string(raw), field) {
+		t.Fatal("missing host listener fixture")
+	}
+	for _, tc := range []struct {
+		name, replacement string
+	}{
+		{"missing", ""},
+		{"null", `,"host_listeners":null`},
+		{"wrong_type", `,"host_listeners":[]`},
+		{"duplicate", field + field},
+		{"case_alias", field + `,"HOST_LISTENERS":""`},
+		{"malformed", `,"host_listeners":"truncated"`},
+		{"empty", field},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Replace(string(raw), field, tc.replacement, 1)
+			got, err := observerScript(t, "printf '%s' '"+body+"'").Exposure(t.Context(), ref)
+			if tc.name == "empty" {
+				if err != nil || got.HostListeners != "" || len(ExposureVerdict(got)) != 0 {
+					t.Fatal("explicit empty evidence refused", err)
+				}
+			} else if err == nil {
+				t.Fatal("accepted invalid host listener evidence")
+			}
+		})
+	}
+}
+
+func TestHostListenerRows(t *testing.T) {
+	const row = "LISTEN 0 128 127.0.0.1:22 0.0.0.0:*"
+	x := goodExposure("m")
+	for _, raw := range []string{
+		"", row + "\n", row + "\n LISTEN\t1 32 *:443 *:*  ",
+		"LISTEN 0 5 127.0.0.1%lo:8443 0.0.0.0:65535",
+		"LISTEN 0 5 [fe80::1%eth0]:443 [::]:*",
+		"LISTEN 0 5 [fe80::1]%eth0:443 [::]:*",
+	} {
+		x.HostListeners = raw
+		if bad := ExposureVerdict(x); len(bad) != 0 {
+			t.Errorf("rejected %q: %v", raw, bad)
+		}
+	}
+	for _, raw := range []string{
+		" ", "\n", row + "\n\n", row + "\ntruncated", "LISTEN 0 1 *:22", row + " extra",
+		"CLOSED 0 1 *:22 *:*", "LISTEN -1 0 *:22 *:*", "LISTEN 0 ١ *:22 *:*",
+		"LISTEN 0 1 ::1:22 *:*", "LISTEN 0 1 localhost:22 *:*", "LISTEN 0 1 *:0 *:*", "LISTEN 0 1 *:65536 *:*",
+		"LISTEN 0 1 *:+22 *:*", "LISTEN 0 1 *:* *:*", "LISTEN 0 1 *:22 *:0",
+		"LISTEN 0 1 *:22 malformed", "LISTEN 0 1 [[::]]:22 *:*", "LISTEN 0 1 [::%]:22 *:*",
+		"LISTEN 0 1 [127.0.0.1]:22 *:*", "LISTEN 0 1 *:22\u00a0*:*",
+	} {
+		x.HostListeners = raw
+		if bad := ExposureVerdict(x); len(bad) != 1 || bad[0] != "invalid node host listener evidence" {
+			t.Errorf("unexpected verdict for %q: %v", raw, bad)
+		}
+	}
+	for _, port := range []int{androidruntime.ADBDevicePort, androidruntime.ADBServerPort} {
+		x.HostListeners = fmt.Sprintf("%s\nLISTEN 0 10 *:0%d *:*\n", row, port)
+		if bad := ExposureVerdict(x); len(bad) != 1 || !strings.Contains(bad[0], "node host listens") {
+			t.Errorf("missed host listener on %d: %v", port, bad)
+		}
+	}
+}

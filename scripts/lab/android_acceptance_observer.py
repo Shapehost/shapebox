@@ -16,6 +16,7 @@ Usage (all identities are the control plane's machine row fields):
 """
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -110,7 +111,10 @@ def inspect_json(rt, template):
 
 
 def host_listeners():
-    return subprocess.run(['ss', '-H', '-ltn'], check=True, capture_output=True, text=True, timeout=10).stdout
+    result = subprocess.run(['ss', '-H', '-ltn'], check=True, capture_output=True, text=True, timeout=10)
+    if result.stderr:
+        raise RuntimeError('Incomplete host listener scan')
+    return result.stdout
 
 
 def exposure(rt, proof):
@@ -120,6 +124,8 @@ def exposure(rt, proof):
         raise RuntimeError('Invalid PublishAllPorts observation') from exc
     if type(publish_all) is not bool:
         raise RuntimeError('Missing or non-boolean PublishAllPorts observation')
+    listeners = host_listeners()
+    adb_listeners(listeners)  # Reject incomplete host evidence before handing it to the driver.
     return {
         'guest_listeners': out(rt, '/usr/bin/ss', '-H', '-ltn'),
         'container_ports': inspect_json(rt, '{{json .NetworkSettings.Ports}}') or {},
@@ -131,7 +137,7 @@ def exposure(rt, proof):
         'firewall_docker_user': out(rt, '/usr/sbin/iptables', '-S', 'DOCKER-USER'),
         'guest_interfaces': sorted(out(rt, '/usr/bin/ls', '/sys/class/net').split()),
         'runtime_network_mode': proof['prepared'].get('network_mode', ''),
-        'host_listeners': host_listeners(),
+        'host_listeners': listeners,
     }
 
 
@@ -278,14 +284,47 @@ def cpu(current, *, cgroups=HELPER_CGROUP, monotonic_ns=time.monotonic_ns):
     return {'cgroup': HELPER_CGROUP_REL + '/' + current, 'usage_usec': usage, 'host_monotonic_ns': monotonic_ns()}
 
 
+def listener_port(endpoint, *, peer=False):
+    """Parse numeric ss endpoints, including device bindings and wildcard peers."""
+    host, _, port = endpoint.rpartition(':')
+    if host != '*':
+        if host.startswith('['):
+            match = re.fullmatch(r'\[([^\]]+)\](%[a-zA-Z0-9_.-]+)?', host)
+            if not match:
+                raise ValueError
+            host = match[1] + (match[2] or '')
+            family = ipaddress.IPv6Address
+        else:
+            family = ipaddress.IPv4Address
+        address, marker, zone = host.partition('%')
+        if marker and not re.fullmatch(r'[a-zA-Z0-9_.-]+', zone):
+            raise ValueError
+        family(address)
+    if peer and port == '*':
+        return None
+    if not re.fullmatch(r'[0-9]+', port) or not 1 <= int(port) <= 65535:
+        raise ValueError
+    return int(port)
+
+
 def adb_listeners(raw):
     found = []
-    for line in raw.splitlines():
+    if raw == '':
+        return found
+    for line in raw.removesuffix('\n').split('\n'):
+        if not re.fullmatch(r'[ -~\t]+', line):
+            raise RuntimeError('Invalid host listener observation')
         fields = line.split()
-        if len(fields) >= 4 and ':' in fields[3]:
-            port = fields[3].rsplit(':', 1)[1]
-            if port.isdigit() and int(port) in ADB_PORTS:
-                found.append(fields[3])
+        try:
+            if len(fields) != 5 or fields[0] != 'LISTEN' or not all(
+                    re.fullmatch(r'[0-9]+', queue) for queue in fields[1:3]):
+                raise ValueError
+            port = listener_port(fields[3])
+            listener_port(fields[4], peer=True)
+        except ValueError:
+            raise RuntimeError('Invalid host listener observation') from None
+        if port in ADB_PORTS:
+            found.append(fields[3])
     return found
 
 
@@ -303,23 +342,18 @@ def lineage(proc, pid):
     return {str(p) for p in seen}
 
 
-def owned_process(entry, argv, operations):
+def owned_process(name, argv, cgroup, operations):
     """The operation a runtime process belongs to, or None.
 
     A process is owned when it sits in the operation's helper cgroup, or when a
     runtime binary (jailer, firecracker) names the operation as a whole argument
     or path component. Any other process merely mentioning the ID (an operator's
     grep, this observer) is not a runtime process."""
-    try:
-        for line in (entry / 'cgroup').read_text().splitlines():
-            path = line.split(':', 2)[-1]
-            if path.startswith(HELPER_CGROUP_REL + '/'):
-                op = path[len(HELPER_CGROUP_REL) + 1:].split('/', 1)[0]
-                if op in operations:
-                    return op
-    except OSError:
-        pass
-    if not argv or os.path.basename(argv[0]) not in RUNTIME_BINARIES:
+    if cgroup.startswith(HELPER_CGROUP_REL + '/'):
+        op = cgroup[len(HELPER_CGROUP_REL) + 1:].split('/', 1)[0]
+        if op in operations:
+            return op
+    if name not in RUNTIME_BINARIES and (not argv or os.path.basename(argv[0]) not in RUNTIME_BINARIES):
         return None
     for arg in argv[1:]:
         for part in [arg, *arg.split('/'), *arg.split('=', 1)[1:]]:
@@ -336,12 +370,9 @@ def leaks(workspace, operations, *, proc=Path('/proc'), cgroups=HELPER_CGROUP, n
     for entry in proc.iterdir():
         if not entry.name.isdigit() or entry.name in exclude:
             continue
-        try:
-            argv = [a.decode(errors='replace') for a in (entry / 'cmdline').read_bytes().split(b'\0') if a]
-        except OSError:
-            continue
-        if owned_process(entry, argv, ops):
-            live.append(entry.name + ' ' + ' '.join(argv)[:200])
+        process = host_process(entry)
+        if process is not None and owned_process(*process, ops):
+            live.append(entry.name)
     fleet = Path(workspace) / 'fleet'
     owners = [p for p in fleet.iterdir()] if fleet.is_dir() else []
     for op in operations:
