@@ -92,12 +92,12 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}
 			dest := t.TempDir()
 			used := false
-			if err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin) error {
+			if err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin, authorized func() error) error {
 				if _, ok := call.Deadline(); !ok {
 					t.Fatal("missing action deadline")
 				}
 				used = true
-				return cloneDamageFixture(call, dir, pins, dest, c)
+				return cloneDamageFixture(call, dir, pins, dest, recovery, authorized)
 			}); err != nil || !used {
 				t.Fatal("pinned fixture clone", err)
 			}
@@ -151,7 +151,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				err := f.fleet.withAuthorizedDamagePair(call, recovery, f.sameBoot, trust, func(wait context.Context, id, hash string) (executiongrant.Grant, error) {
 					requested = true
 					return request(wait, id, hash)
-				}, func(context.Context, int, [2]coldDiskPin) error { consumed = true; return nil })
+				}, func(context.Context, int, [2]coldDiskPin, func() error) error { consumed = true; return nil })
 				if err == nil || !requested || consumed {
 					t.Fatal(name, requested, consumed, err)
 				}
@@ -202,38 +202,52 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 	}
 }
 
-// Disposable files outside the owner tree. No command, journal, grant or
-// production target workspace is fabricated by this test.
-func cloneDamageFixture(ctx context.Context, dir int, pins [2]coldDiskPin, dest string, c CheckpointDamageCandidate) error {
-	d, err := os.Open(dest)
+// The trial workspace is independent of the source fleet. This does
+// not register a new machine or publish a launch receipt.
+func cloneDamageFixture(ctx context.Context, dir int, pins [2]coldDiskPin, dest string, cmd CheckpointDamageRecoveryCommand, authorized func() error) error {
+	id := cmd.Candidate.Identity.OperationID
+	shape := cmd.Candidate.Fence.Command.Resume().Manifest.Resources
+	p := Profile{Workspace: filepath.Join(dest, id), UID: 61011, GID: 61012, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
+	if err := os.Mkdir(p.Workspace, 0700); err != nil {
+		return err
+	}
+	ws, err := os.Open(p.Workspace)
 	if err != nil {
 		return err
 	}
-	defer d.Close()
-	fd := int(d.Fd())
-	target := Profile{UID: 61011, GID: 61012}
-	m := c.Fence.Command.Resume().Manifest
-	var copies [2]coldDiskPin
-	for i, artifact := range []checkpoint.Artifact{m.Artifacts.Root, m.Artifacts.Data} {
-		name := checkpoint.DamageObjectNames[i]
-		file, e := os.OpenFile(filepath.Join(dest, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-		if e != nil {
-			return e
-		}
-		defer file.Close()
-		obj, st, e := ownershipObjectFD(int(file.Fd()))
-		if e != nil {
-			return e
-		}
-		a := checkpointColdFileAllocation{Name: name, Artifact: artifact, Object: obj, UID: st.Uid, GID: st.Gid}
-		copies[i], e = clonePinnedColdDisk(ctx, target, dir, pins[i], fd, file, a)
-		if e != nil {
-			return e
-		}
-		defer copies[i].file.Close()
+	defer ws.Close()
+	disks, err := allocateDamageDisks(ctx, p, ws, cmd, dir, pins, authorized)
+	if err != nil {
+		return err
 	}
-	if !copies[0].current(fd) || !copies[1].current(fd) {
+	if _, err = allocateDamageDisks(ctx, p, ws, cmd, dir, pins, authorized); !errors.Is(err, ErrRecoveryRequired) {
+		return ErrInvalid
+	}
+	journal, err := openPrivateJournalBeneath(ws, damageAllocationJournal)
+	if err != nil {
+		return err
+	}
+	defer journal.Close()
+	raw, err := readJournalAt(journal, "intent.json", true)
+	var intent damageAllocationIntent
+	if err != nil || decode(raw, &intent) != nil || intent.CommandSHA256 != cmd.SHA256() || intent.OperationID != id || intent.ProfileSHA256 != profileHash(p) {
 		return ErrRecoveryRequired
+	}
+	for i, seal := range []retainedDiskSeal{disks.Root, disks.Data} {
+		name := checkpoint.DamageObjectNames[i]
+		var create, created checkpointColdFileAllocation
+		raw, err = readJournalAt(journal, name+".create.json", true)
+		if err != nil || decode(raw, &create) != nil || create.Object != (ObjectIdentity{}) || create.Name != name || create.CommandSHA256 != cmd.SHA256() {
+			return ErrRecoveryRequired
+		}
+		raw, err = readJournalAt(journal, name+".created.json", true)
+		if err != nil || decode(raw, &created) != nil || created.Object.Device != seal.Device || created.Object.Inode != seal.Inode || seal.SHA256 != pins[i].seal.SHA256 || seal.Bytes != pins[i].seal.Bytes {
+			return ErrRecoveryRequired
+		}
+		created.Object = ObjectIdentity{}
+		if created != create {
+			return ErrRecoveryRequired
+		}
 	}
 	return nil
 }

@@ -30,7 +30,7 @@ type damageGrantTrust struct{ public, node, generation string }
 
 func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
 	observe func(context.Context, Profile) (checkpoint.Compatibility, error), trust func() damageGrantTrust, request damageGrantRequest,
-	use func(context.Context, int, [2]coldDiskPin) error) error {
+	use pinnedDamagePairConsumer) error {
 	hash := cmd.SHA256()
 	if hash == "" || observe == nil || trust == nil || request == nil || use == nil {
 		return ErrInvalid
@@ -45,14 +45,17 @@ func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd Chec
 		if err = wait.Err(); err != nil {
 			return err
 		}
-		if err = current(); err != nil {
-			return err
+		authorized := func() error {
+			if err := current(); err != nil {
+				return err
+			}
+			live := trust()
+			if cmd.SHA256() != hash {
+				return ErrRecoveryRequired
+			}
+			return cmd.VerifyGrant(live.public, live.node, live.generation, g, time.Now().UTC())
 		}
-		live := trust()
-		if cmd.SHA256() != hash {
-			return ErrRecoveryRequired
-		}
-		if err = cmd.VerifyGrant(live.public, live.node, live.generation, g, time.Now().UTC()); err != nil {
+		if err = authorized(); err != nil {
 			return err
 		}
 		action, stop := context.WithDeadline(call, g.Payload.ExpiresAt)
@@ -60,7 +63,7 @@ func (f *PersistentFleet) withAuthorizedDamagePair(ctx context.Context, cmd Chec
 		if err = action.Err(); err != nil {
 			return err
 		}
-		if err = use(action, dir, pins); err != nil {
+		if err = use(action, dir, pins, authorized); err != nil {
 			return err
 		}
 		return action.Err()

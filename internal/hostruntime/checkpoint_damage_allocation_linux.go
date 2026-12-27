@@ -3,7 +3,9 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 
@@ -13,14 +15,23 @@ import (
 
 const damageAllocationJournal = "checkpoint-damage-recovery"
 
+type damageAllocationIntent struct {
+	Version       int            `json:"version"`
+	OperationID   string         `json:"operation_id"`
+	CommandSHA256 string         `json:"command_sha256"`
+	ProfileSHA256 string         `json:"profile_sha256"`
+	Workspace     ObjectIdentity `json:"workspace"`
+	Journal       ObjectIdentity `json:"journal"`
+}
+
 // allocateDamageDisks runs inside the pinned source callback with an
 // independently allocated, empty successor workspace. Never adopt an
 // interrupted target, remove a record, or use the abort recovery namespace.
-func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd CheckpointDamageRecoveryCommand, dir int, sources [2]coldDiskPin) (checkpointColdDisks, error) {
+func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd CheckpointDamageRecoveryCommand, dir int, sources [2]coldDiskPin, authorized func() error) (checkpointColdDisks, error) {
 	var zero checkpointColdDisks
 	hash := cmd.SHA256()
 	id := cmd.Candidate.Identity.OperationID
-	if hash == "" || ws == nil || filepath.Base(p.Workspace) != id || p.UID == 0 || p.GID == 0 {
+	if hash == "" || ws == nil || authorized == nil || filepath.Base(p.Workspace) != id || p.UID == 0 || p.GID == 0 {
 		return zero, ErrInvalid
 	}
 	m := cmd.Candidate.Fence.Command.Resume().Manifest
@@ -83,6 +94,9 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 		}
 		return child, nil
 	}
+	if err = authorized(); err != nil {
+		return zero, err
+	}
 	journal, err = create(ws, damageAllocationJournal)
 	if err != nil {
 		return zero, err
@@ -92,9 +106,34 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 		if e := check(); e != nil {
 			return e
 		}
-		return writeExclusiveAt(journal, name, v)
+		var stamp unix.Stat_t
+		if e := writeExclusivePinnedAt(journal, name, v, &stamp); e != nil {
+			return e
+		}
+		raw, e := readJournalAt(journal, name, false)
+		if e != nil {
+			return e
+		}
+		want, e := json.Marshal(v)
+		if e != nil || !bytes.Equal(raw, want) {
+			return ErrRecoveryRequired
+		}
+		named, e := lstatJournalAt(journal, name)
+		if e != nil || named.Ino != stamp.Ino || named.Dev != stamp.Dev || named.Nlink != 1 {
+			return ErrRecoveryRequired
+		}
+		return nil
 	}
-	if err = record("intent.json", cmd); err != nil {
+	workspaceID, _, err := ownershipObjectFD(int(ws.Fd()))
+	if err != nil {
+		return zero, err
+	}
+	journalID, _, err := ownershipObjectFD(int(journal.Fd()))
+	if err != nil {
+		return zero, err
+	}
+	intent := damageAllocationIntent{Version: 1, OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(p), Workspace: workspaceID, Journal: journalID}
+	if err = record("intent.json", intent); err != nil {
 		return zero, err
 	}
 	allocation := checkpointColdDirectoryAllocation{Version: 1, CommandSHA256: hash, ProfileSHA256: profileHash(p)}
@@ -146,11 +185,17 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 		if e = check(); e != nil {
 			return zero, e
 		}
+		if e = authorized(); e != nil {
+			return zero, e
+		}
 		targets[i], e = clonePinnedColdDisk(ctx, p, dir, sources[i], int(dest.Fd()), file, receipt)
 		if e != nil {
 			return zero, e
 		}
 		defer targets[i].file.Close()
+	}
+	if err = authorized(); err != nil {
+		return zero, err
 	}
 	if err = syncJournalDir(dest); err != nil {
 		return zero, err
