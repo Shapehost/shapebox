@@ -314,7 +314,7 @@ class Driver:
         rec['snapshot'] = snap['id']
         capture = {k: snap[k] for k in ('id', 'source_machine_id', 'project_id', 'node_id', 'template_id', 'create_operation_id')}
         command = {
-            'action': 'create', 'operation_id': snap['create_operation_id'], 'snapshot_id': snap['id'],
+            'version': 1, 'action': 'create', 'operation_id': snap['create_operation_id'], 'snapshot_id': snap['id'],
             'project_id': o.project, 'source_machine_id': o.machine, 'source_generation': generation,
             'source_node_id': node, 'source_node_generation_sha256': source['node_generation_sha256'],
             'source_assignment_id': source['assignment_id'], 'source_assignment_epoch': source['assignment_epoch'],
@@ -322,18 +322,30 @@ class Driver:
             'stop_operation_id': stop['operation_id'],
         }
         require(matches(snap.get('command'), command), 'snapshot admission does not match the observed stop')
+        admitted = snap['command']
+        require(encoded(admitted.get('disk_owner_operation_id')) and
+                all(encoded(admitted.get(k), DIGEST) for k in ('shutdown_evidence_sha256', 'qualified_profile_sha256',
+                                                                'kernel_sha256', 'initrd_sha256', 'rootfs_sha256',
+                                                                'data_disk_sha256')), 'missing capture inputs')
+        # Compare the complete command, including optional runtime shape.
+        # Decoding JSON before comparison permits different object key order.
+        canonical = json.dumps(admitted, sort_keys=True, allow_nan=False)
+
+        def same_command(value):
+            return matches(value, command) and json.dumps(value, sort_keys=True, allow_nan=False) == canonical
+
         rec['capture_identity'] = command
         while True:
             s = self.cli('snapshot', ['--snapshot', snap['id']])
-            require(matches(s, capture) and matches(s.get('command'), command), 'snapshot identity changed')
+            require(matches(s, capture) and same_command(s.get('command')), 'snapshot identity changed')
             if s.get('state') == 'ready':
                 break
             require(s.get('state') == 'capturing', 'snapshot state %s' % s.get('state'))
             time.sleep(min(POLL_S, self.seconds()))
         m = s.get('manifest')
-        require(matches(m, {'consistency': 'offline', 'durability': 'local_ready'}), 'snapshot manifest is not offline/local_ready')
+        require(matches(m, {'version': 1, 'consistency': 'offline', 'durability': 'local_ready'}), 'snapshot manifest is not offline/local_ready')
         cmd = m.get('command')
-        require(matches(cmd, command), 'snapshot does not match the observed stop')
+        require(same_command(cmd), 'snapshot does not match the observed stop')
         require(encoded(s.get('manifest_sha256'), DIGEST), 'snapshot manifest digest malformed')
         for role in ('root', 'data'):
             disk = m.get(role)

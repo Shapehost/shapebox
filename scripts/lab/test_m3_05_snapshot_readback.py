@@ -162,6 +162,11 @@ elif action == 'snapshot-create':
            'source_assignment_id': '8' * 32, 'source_assignment_epoch': 2, 'source_start_operation_id': '7' * 32,
            'source_start_command_sha256': 'f' * 64, 'source_node_generation_sha256': 'e' * 64,
            'stop_operation_id': 'a' * 32, 'project_id': st['project']}
+    cmd.update(disk_owner_operation_id='6' * 32, shutdown_evidence_sha256='1' * 64,
+               qualified_profile_sha256='2' * 64, kernel_sha256='3' * 64, initrd_sha256='4' * 64,
+               rootfs_sha256='5' * 64, data_disk_sha256='6' * 64)
+    if 'missing_initrd' in flaws:
+        cmd.pop('initrd_sha256')
     drift(cmd, 'capture')
     snap = {'id': '3' * 32, 'source_machine_id': flags['machine'], 'project_id': st['project'],
             'node_id': m['node'], 'template_id': 'd' * 32, 'create_operation_id': 'e' * 32,
@@ -180,7 +185,7 @@ elif action == 'snapshot':
         drift(out, 'ready')
         if 'float_generation' in flaws:
             cmd['source_generation'] = float(cmd['source_generation'])
-        out['manifest'] = {'consistency': 'online' if 'online' in flaws else 'offline', 'durability': 'local_ready',
+        out['manifest'] = {'version': 2 if 'version_drift' in flaws else 1, 'consistency': 'online' if 'online' in flaws else 'offline', 'durability': 'local_ready',
                            'command': cmd, 'root': {'sha256': 'b' * 64, 'bytes': 1},
                            'data': {'sha256': 'c' * 64, 'bytes': 2}}
         out['manifest_sha256'] = None if 'missing_digest' in flaws else 'd' * 64
@@ -343,7 +348,9 @@ class Driver(unittest.TestCase):
                      'command_snapshot_id', 'command_stop_operation_id', 'command_project_id',
                      'capture_source_assignment_id', 'capture_source_assignment_epoch', 'capture_source_start_operation_id',
                      'capture_source_start_command_sha256', 'capture_source_node_generation_sha256',
-                     'ready_create_operation_id', 'ready_template_id', 'bool_bytes', 'huge_bytes'):
+                     'ready_create_operation_id', 'ready_template_id', 'bool_bytes', 'huge_bytes',
+                     'capture_version', 'version_drift', 'missing_initrd', 'command_shutdown_evidence_sha256',
+                     'command_disk_owner_operation_id', 'command_rootfs_sha256', 'command_initrd_sha256'):
             with self.subTest(flaw=flaw):
                 fx = Fixture(self, [flaw])
                 self.assertEqual(run(fx), 4)
