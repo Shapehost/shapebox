@@ -223,6 +223,22 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
+	// Keep the pending stop key available for the exact shutdown proof.
+	if binding.startup != nil {
+		if input.Status.State == "stopped" {
+			if !damageStopReport(input, input.ReportKey) || m.DesiredState != "stopped" || m.ObservedState != "running" {
+				return empty, false, ErrConflict
+			}
+		} else if m.DesiredState == "stopped" {
+			var reserved bool
+			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_stops WHERE create_operation_id=$1 AND operation_id=$2)`, c.OperationID, input.ReportKey).Scan(&reserved); e != nil {
+				return empty, false, e
+			}
+			if reserved {
+				return empty, false, ErrConflict
+			}
+		}
+	}
 	// A recovered runtime has an applied startup report even before its first poll.
 	if binding.startup != nil && (previousObserved == nil || (input.Status.StoppedAt != nil && input.Status.StoppedAt.Before(*previousObserved))) {
 		return empty, false, ErrConflict

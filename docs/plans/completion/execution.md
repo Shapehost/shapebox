@@ -16565,3 +16565,34 @@ passed. The Linux interruption suite now requires restart suppression,
 lost and changed replies, missing management, held and foreign commands
 and stops arriving before or during signing. Execution of those cases
 remains pending in CI. Scheduling stays disabled.
+
+### 27 December 2026 · Recovery stop proof and startup retries
+
+At `5cb8b01f5` the PostgreSQL 16 admission fixture reproduced acceptance
+of a terminal recovery report without shutdown evidence. Both owner-disk
+and checkpoint-disk fixtures now reject it, a reserved key collision,
+changed timestamp or offset and a second terminal report. Corrupting
+the stored report digest blocked compute release. Restoring the fixture
+digest allowed completion, lost-reply replay and retained disk accounting.
+Ordinary stop controls and the damaged journal hold passed.
+
+The private startup sweep selected only matching pending results and
+wrapped the cursor. A lost commit reply advanced the cursor with an
+error and the completed startup disappeared from subsequent passes.
+These checks used disposable databases. Installed recovery, dedicated
+cleanup and release acceptance remain open. Both labs stayed off.
+
+Reducing the checkpoint reservation by 1 MiB reproduced a second
+failure. Completion released compute with only 3263 MiB held. It now
+locks the checkpoint reservation and validates the copy release history.
+Both recovery fixtures passed with 3264 MiB retained after stop across
+the project, node and fleet. Machine vet passed with and without the
+integration tag.
+
+[The Linux source guard](https://github.com/Shapehost/shapebox/actions/runs/52135894446/job/161213296650)
+found a missing directory sync after allocation record reads. Running
+the same Go syntax check on the later source also identified the prepared
+record reader. Both now sync the file and its pinned directory before
+trusting the result. The extracted guard passed locally on the corrected
+allocation and the later combined changes. Linux AMD64 hostruntime vet
+passed. Full Linux execution still needs CI.

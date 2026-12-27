@@ -412,10 +412,14 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 			status.StoppedAt = &end
 			status.Evidence.CleanupVerified = true
 			rejectStop := func(b hostruntime.PersistentStatus) {
+				t.Helper()
+				if b.GuestBootID != "" {
+					b.Shutdown = &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: req.OperationID, StartOperationID: op, StartCommandSHA256: digest, GuestBootID: b.GuestBootID, ProcessExited: true, Forced: true, Outcome: "forced_termination"}
+				}
 				if !b.ValidObservation() {
 					t.Fatal("invalid control")
 				}
-				if e := observe("8", b, end); !errors.Is(e, ErrConflict) {
+				if _, _, e := s.ObserveRuntime(ctx, cert, RuntimeObservation{ReportKey: req.OperationID, OperationID: op, CommandSHA256: digest, ObservedAt: *b.StoppedAt, Status: b}); !errors.Is(e, ErrConflict) {
 					t.Fatal("accepted inconsistent stop", e)
 				}
 			}
@@ -435,6 +439,29 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 			bad.Evidence.GuestBootID = bad.GuestBootID
 			rejectStop(bad)
 			report := RuntimeObservation{ReportKey: req.OperationID, OperationID: op, CommandSHA256: digest, ObservedAt: end, Status: status}
+			collision := report
+			collision.Status = running
+			if _, _, e := s.ObserveRuntime(ctx, cert, collision); !errors.Is(e, ErrConflict) {
+				t.Fatal("running observation consumed stop key", e)
+			}
+			if _, _, e := s.ObserveRuntime(ctx, cert, report); !errors.Is(e, ErrConflict) {
+				t.Fatal("missing recovery shutdown proof accepted", e)
+			}
+			status.Shutdown = &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: req.OperationID, StartOperationID: op, StartCommandSHA256: digest, GuestBootID: status.GuestBootID, ProcessExited: true, Forced: true, Outcome: "forced_termination"}
+			report.Status = status
+			if e := observe("8", status, end); !errors.Is(e, ErrConflict) {
+				t.Fatal("wrong stop key accepted", e)
+			}
+			shifted := report
+			shifted.ObservedAt = end.In(time.FixedZone("other", 3600))
+			if _, _, e := s.ObserveRuntime(ctx, cert, shifted); !errors.Is(e, ErrConflict) {
+				t.Fatal("different stop timestamp encoding accepted", e)
+			}
+			late := report
+			late.ObservedAt = end.Add(time.Nanosecond)
+			if _, _, e := s.ObserveRuntime(ctx, cert, late); !errors.Is(e, ErrConflict) {
+				t.Fatal("changed stop time accepted", e)
+			}
 			if _, _, e := unconfirmedRelease(t, ctx, s, true).ObserveRuntime(ctx, cert, report); !errors.Is(e, errReleaseCommit) {
 				t.Fatal("lost observation", e)
 			}
@@ -446,6 +473,14 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 				}
 			}
 			replayReport()
+			extra := report
+			proof := *status.Shutdown
+			extra.ReportKey = strings.Repeat("8", 32)
+			proof.StopOperationID = extra.ReportKey
+			extra.Status.Shutdown = &proof
+			if _, _, e := s.ObserveRuntime(ctx, cert, extra); !errors.Is(e, ErrConflict) {
+				t.Fatal("second stop report accepted", e)
+			}
 			changed := report
 			changed.ObservedAt = end.Add(time.Nanosecond)
 			if _, _, e := s.ObserveRuntime(ctx, cert, changed); !errors.Is(e, ErrConflict) {
@@ -453,6 +488,36 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 			}
 			checkUsage(t, true)
 			result := StopResult{StopOperationID: req.OperationID, CommandSHA256: digest, Status: status}
+			// A corrupted observation digest must roll back both transitions and the compute release.
+			var original []byte
+			if err := db.QueryRowContext(ctx, `SELECT request_sha256 FROM machine_runtime_observations WHERE operation_id=$1 AND report_key=$2`, op, req.OperationID).Scan(&original); err != nil {
+				t.Fatal(err)
+			}
+			setDigest := func(hash []byte) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, `UPDATE machine_runtime_observations SET request_sha256=$3 WHERE operation_id=$1 AND report_key=$2`, op, req.OperationID, hash); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setDigest(make([]byte, 32))
+			if _, _, e := s.CompleteStop(ctx, cert, result); !errors.Is(e, ErrConflict) {
+				t.Fatal("corrupt report digest accepted", e)
+			}
+			checkUsage(t, true)
+			setDigest(original)
+			adjustCheckpoint := func(delta int) {
+				t.Helper()
+				var held int64
+				if err := db.QueryRowContext(ctx, `UPDATE machine_checkpoint_reservations SET disk_mib=disk_mib+$2 WHERE checkpoint_id=$1 RETURNING disk_mib`, receipt.Command.Resume().Manifest.CheckpointID, delta).Scan(&held); err != nil {
+					t.Fatal(err)
+				}
+			}
+			adjustCheckpoint(-1)
+			if _, _, e := s.CompleteStop(ctx, cert, result); !errors.Is(e, ErrConflict) {
+				t.Fatal("short checkpoint reservation accepted", e)
+			}
+			adjustCheckpoint(1)
+			checkUsage(t, true)
 			if _, _, e := unconfirmedRelease(t, ctx, s, true).CompleteStop(ctx, cert, result); !errors.Is(e, errReleaseCommit) {
 				t.Fatal("lost completion", e)
 			}

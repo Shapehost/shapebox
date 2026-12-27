@@ -1417,3 +1417,10 @@ attempts can return a fresh observation of the original process. A
 reservation alone cannot authorize boot. A partial target, lost process
 handle after launch or damaged ownership journal requires a hold.
 Installing the handler does not schedule a recovery or authorize disposal.
+
+For a recovered checkpoint, the node must report shutdown under the
+pending stop ID with the helper's exact stop timestamp. If an earlier
+terminal report lacks matching evidence, keep the machine on hold and
+preserve its records. Do not rewrite the report or release reservations
+manually. A previously completed stop can still replay its receipt.
+The startup sweep has no production schedule.

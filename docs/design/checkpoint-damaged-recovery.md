@@ -1731,3 +1731,20 @@ changed reply, preserve the original attempt for independent discovery.
 On restart a matching local result suppresses further launch requests.
 Storage alone does not confirm application. The dispatcher has no
 production scheduler pending cleanup and control-plane application.
+
+### Applying stored startup results and confirming shutdown
+
+The private application sweep selects one pending recovery with a stored
+result in the same project. Its two-second budget covers selection and
+the existing locked application transaction. A read failure preserves
+the cursor. A selected owner advances it even on an uncertain commit.
+An empty page resets it so pending work can be retried. The cursor
+cannot acknowledge a startup. Scheduling remains disabled.
+
+For a current recovered runtime, reserve the pending stop ID for the
+terminal report. Require the embedded shutdown for that stop and the
+helper timestamp, including its serialized offset. Exact replays use
+the stored receipt. First completion verifies the applied observation,
+both operation transitions, receipt hashes and retained disks before
+committing compute release. A stopped successor still owns its disks.
+A damaged ownership journal stays on a separate operator-only hold.
