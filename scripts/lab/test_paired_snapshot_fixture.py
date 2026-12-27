@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -85,6 +86,7 @@ class MarkerTests(unittest.TestCase):
             self.assertEqual(progress, {})
 
 
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux guest stat and sync semantics required')
 class ForkQueueTests(unittest.TestCase):
     def setUp(self):
         if not shutil.which('sha256sum'):
@@ -112,6 +114,17 @@ class ForkQueueTests(unittest.TestCase):
             return subprocess.run(['/bin/sh', '-c', 'set -eu; ' + script, 'test', tree/'root', tree/'data'],
                                   check=True, capture_output=True, text=True, timeout=10).stdout
         return execute
+
+    def test_restored_index_is_data_only(self):
+        index = self.source / 'root/fork-queue/pending'
+        index.write_text('0' * 64 + '  unexpected-path\n')
+        def read(script):
+            self.assertNotIn('sha256sum -c', script)
+            self.assertNotIn('sync ', script)
+            return self.guest(self.source)(script)
+        with self.assertRaisesRegex(RuntimeError, 'Fork queue differs'):
+            self.queue.observe(read, 'local_restore', 'captured')
+        self.assertEqual(len(self.progress['application_queue']), 1)
 
     def test_queue_rejects_aliases_before_read_or_write(self):
         for relative in ('root/fork-queue/pending', 'data/fork-uploads/upload.bin'):
