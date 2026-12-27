@@ -101,6 +101,14 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}); err != nil || !used {
 				t.Fatal("pinned fixture clone", err)
 			}
+			if kind == "checkpoint" {
+				err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin, authorized func() error) error {
+					return interruptedDamageAllocation(t, call, dir, pins, recovery, authorized)
+				})
+				if err != nil {
+					t.Fatal("interrupted target", err)
+				}
+			}
 			after := strictDamageTree(t, f.root)
 			if len(after) != len(before) {
 				t.Fatal("candidate changed the workspace")
@@ -233,6 +241,28 @@ func cloneDamageFixture(ctx context.Context, dir int, pins [2]coldDiskPin, dest 
 	if err != nil || decode(raw, &intent) != nil || intent.CommandSHA256 != cmd.SHA256() || intent.OperationID != id || intent.ProfileSHA256 != profileHash(p) {
 		return ErrRecoveryRequired
 	}
+	for held, want := range map[*os.File]ObjectIdentity{ws: intent.Workspace, journal: intent.Journal} {
+		got, _, e := ownershipObjectFD(int(held.Fd()))
+		if e != nil || got != want {
+			return ErrRecoveryRequired
+		}
+	}
+	raw, err = readJournalAt(journal, "directories.json", true)
+	var alloc checkpointColdDirectoryAllocation
+	if err != nil || decode(raw, &alloc) != nil || alloc.CommandSHA256 != cmd.SHA256() || alloc.ProfileSHA256 != profileHash(p) || len(alloc.Directories) != len(coldDiskComponents(id)) {
+		return ErrRecoveryRequired
+	}
+	fds, err := coldOpenDirectories(p, id)
+	if err != nil {
+		return err
+	}
+	defer coldCloseDirectories(fds)
+	for i, fd := range fds[1:] {
+		got, _, e := ownershipObjectFD(fd)
+		if e != nil || got != alloc.Directories[i] {
+			return ErrRecoveryRequired
+		}
+	}
 	for i, seal := range []retainedDiskSeal{disks.Root, disks.Data} {
 		name := checkpoint.DamageObjectNames[i]
 		var create, created checkpointColdFileAllocation
@@ -248,6 +278,60 @@ func cloneDamageFixture(ctx context.Context, dir int, pins [2]coldDiskPin, dest 
 		if created != create {
 			return ErrRecoveryRequired
 		}
+	}
+	return nil
+}
+
+// Preserve the old receipt while substituting identical bytes on another
+// inode during the final authority check before the first clone.
+func interruptedDamageAllocation(t *testing.T, ctx context.Context, dir int, pins [2]coldDiskPin, cmd CheckpointDamageRecoveryCommand, authorized func() error) error {
+	t.Helper()
+	id := cmd.Candidate.Identity.OperationID
+	shape := cmd.Candidate.Fence.Command.Resume().Manifest.Resources
+	p := Profile{Workspace: filepath.Join(t.TempDir(), id), UID: 61011, GID: 61012, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
+	if err := os.Mkdir(p.Workspace, 0700); err != nil {
+		return err
+	}
+	ws, err := os.Open(p.Workspace)
+	if err != nil {
+		return err
+	}
+	defer ws.Close()
+	moved := false
+	receipt := filepath.Join(p.Workspace, damageAllocationJournal, checkpoint.RootFileName+".created.json")
+	disks, err := allocateDamageDisks(ctx, p, ws, cmd, dir, pins, func() error {
+		if err := authorized(); err != nil {
+			return err
+		}
+		raw, e := os.ReadFile(receipt)
+		if os.IsNotExist(e) || moved {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		if e = os.Rename(receipt, filepath.Join(p.Workspace, "saved")); e != nil {
+			return e
+		}
+		if e = os.WriteFile(receipt, raw, 0600); e != nil {
+			return e
+		}
+		moved = true
+		return nil
+	})
+	if !moved || !errors.Is(err, ErrRecoveryRequired) || disks != (checkpointColdDisks{}) {
+		t.Fatal("accepted changed receipt", err)
+	}
+	jail := filepath.Join(p.Workspace, filepath.Join(coldDiskComponents(id)...))
+	st, e := os.Stat(filepath.Join(jail, checkpoint.RootFileName))
+	if e != nil || st.Size() != 0 {
+		t.Fatal("wrote root after receipt change", e)
+	}
+	if _, e = os.Lstat(filepath.Join(jail, checkpoint.DataFileName)); !os.IsNotExist(e) {
+		t.Fatal("allocated DATA after refusal", e)
+	}
+	if _, e = allocateDamageDisks(ctx, p, ws, cmd, dir, pins, authorized); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("adopted interrupted target", e)
 	}
 	return nil
 }
