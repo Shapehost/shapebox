@@ -35,6 +35,9 @@ func (a fakeAPI) suspend(f *fakeMachine) *machines.CheckpointOperation {
 	}
 	cmd := hostruntime.SuspendCommand{Version: 1, CheckpointID: a.w.id(), Source: source, Compatibility: compat, Resources: shape, IssuedAt: now}
 	block := checkpoint.Artifact{Bytes: 4096, SHA256: h}
+	if a.w.on("reverse_checkpoint_ids") && len(a.w.cps) == 0 {
+		cmd.CheckpointID = strings.Repeat("f", 32)
+	}
 	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: cmd.CheckpointID, Source: cmd.ManifestSource(), Compatibility: compat, Resources: shape, CreatedAt: now,
 		Artifacts: checkpoint.Artifacts{Root: block, Data: block, Memory: checkpoint.Artifact{Bytes: shape.MemoryMiB << 20, SHA256: h}, State: block}}
 	result := hostruntime.SuspendResult{Version: 1, Command: cmd, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: runtime, ReceiptSHA256: h, ExitedAt: now}, CompletedAt: now}
@@ -571,5 +574,12 @@ func TestCleanupRequiresEveryAndroidCheckpoint(t *testing.T) {
 				t.Fatal("incomplete or foreign cleanup credited", r.Failures)
 			}
 		})
+	}
+}
+
+func TestCleanupOrdersAndroidCheckpointsByID(t *testing.T) {
+	r := run(t, map[string]int{"reverse_checkpoint_ids": -1}, 2)
+	if !r.Passed || r.Teardown["passed"] != true || len(r.Cycles) != 2 || r.Cycles[0].CheckpointID <= r.Cycles[1].CheckpointID {
+		t.Fatal("out-of-order checkpoint cleanup", r.Failures)
 	}
 }
