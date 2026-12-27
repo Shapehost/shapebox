@@ -15037,3 +15037,12 @@ The [restore job](https://github.com/Shapehost/shapebox/actions/runs/52067409506
 at `f7feab4ed` received HTTP 502 during image acquisition. Its rerun is
 pending. At `865317d86` the managed recovery script bounds retries to the
 pinned downloads before creating any fixture.
+
+### 27 December 2026 · Restore retries and owner review
+
+[M4-02](../../reports/m4-recovery-2026-12-16.md) adds manifest, failure
+history and settlement checks. The [operator hold](../../operator/checkpoint-damage.md#fence)
+at `49aad05e7` keeps a damaged ownership journal separate from D7 across
+later diagnoses. No disposal or record changes are authorized. Hosted
+regressions are pending. The [seven review questions](human-review.md#start-here)
+prepare SEC-01. No review verdict, release or lab change follows.

@@ -71,7 +71,14 @@ delivery lock only for the probe it is waiting on.
 
 ## Fence
 
-When the latest recorded diagnosis of a held resume has a damage class (D1–D7; never
+A damaged ownership journal puts the checkpoint on a separate operator-only
+hold (Q10). The admin summary shows `journal_hold` for a listed checkpoint
+even after later diagnoses. Preserve records and reservations. Do not repair
+or dispose of objects automatically. No release procedure is authorized.
+The hold suppresses the recovery offer and prevents new damage fences.
+It does not revoke a command already issued.
+
+When there is no journal hold and the latest recorded diagnosis of a held resume has a damage class (D1–D7; never
 `intact`, never `unclassified`), a project writer (owner, admin or operator) may fence
 it:
 
@@ -179,8 +186,7 @@ diagnoses, newest first, and one summary per checkpoint:
 
 The design's tenant-visible reasons are `artifact_damaged` (D1, D2), `artifact_missing`
 (D3 with a missing object), `artifact_unreadable` (D5), `legacy_checkpoint` (D6) and
-`integrity_suspect` (D4, D7, a D3 with only an extra name, and an unclassified damaged
-ownership journal). `old_boot_checkpoint` is reserved: old-boot recovery waits for the
+`integrity_suspect` (D4, D7, and a D3 with only an extra name). `old_boot_checkpoint` is reserved: old-boot recovery waits for the
 reboot contract review (§6 Q6).
 
 To match a node log line to a record, look up the machine of the resume operation and

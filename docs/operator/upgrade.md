@@ -1308,6 +1308,21 @@ CREATE INDEX CONCURRENTLY publication_restore_history ON publication_restore_ref
 
 Rerun `upgrade-check` before applying the migration. A conflicting or
 invalid index blocks the upgrade. Inspect its definition and dependencies
-before repair. Declare a minimum schema of 111 for this release. Verify
+before repair. The history index requires schema 111. Verify
 a pre-upgrade backup before rollout. The previous binary refuses a ledger
 containing 0111. Rollback requires the previous database and configuration.
+
+## Publication restore attempts (0112)
+
+[Migration 0112](../../migrations/0112_publication_restore_attempts.sql)
+requires minimum schema 112 for releases using restore attempt history.
+Stop new restores, drain pending failure reports and quiesce older writers.
+Rehearse with a verified backup and representative data. The migration scans
+the failure aggregates and inserts one indexed row per aggregate within the
+30 second migration budget. Only the last attempt ID and class survive from
+each old aggregate. Earlier IDs cannot be reconstructed, so replaying older
+reports could count them again. Counts and terminal decisions stay intact.
+
+Verify the backfill before admitting writers. New attempt IDs are unique
+within a restore and history is immutable. The previous binary rejects 0112.
+Rollback requires the matching pre-upgrade database and configuration.
