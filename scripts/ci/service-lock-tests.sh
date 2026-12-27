@@ -63,7 +63,7 @@ require_pass() {
 
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
 require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply}
-require_pass TestInstalledChildStdio{,/ticket,/response,/no_deadline,/missing_eof,/blocked_output,/disconnected,/identity,/unprovisioned,/suffix,/nil_child}
+require_pass TestInstalledChildStdio{,/ticket,/response,/no_deadline,/missing_eof,/blocked_output,/disconnected,/fifo,/identity,/unprovisioned,/suffix,/nil_child}
 require_pass TestInventoryApplyWindow{,/ordinary,/mixed,/paired}
 require_pass TestInstalledParentTrust{,/mutate,/history,/ca,/node,/listener,/observation,/owner_refused}
 require_pass TestUpgradePlanProjectionElapsed{,/before_expiry,/at_expiry,/at_certificate_margin,/below_certificate_margin}

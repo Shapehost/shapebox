@@ -119,6 +119,18 @@ func TestInstalledChildStdio(t *testing.T) {
 			t.Fatal("accepted disconnected parent")
 		}
 	})
+	t.Run("fifo", func(t *testing.T) {
+		name := t.TempDir() + "/input"
+		journalOK(t, unix.Mkfifo(name, 0600))
+		f, err := os.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK, 0)
+		journalOK(t, err)
+		defer f.Close()
+		called := false
+		err = installedPipeIO(ctx, f, forward, unix.O_RDONLY, func(*os.File) error { called = true; return nil })
+		if err != ErrRecoveryRequired || called {
+			t.Fatal("accepted a filesystem FIFO")
+		}
+	})
 	t.Run("identity", func(t *testing.T) {
 		a, b := pipe(t)
 		c, d := pipe(t)

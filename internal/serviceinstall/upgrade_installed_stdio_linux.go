@@ -48,6 +48,12 @@ func (p *installedChildPipes) separate(image, control, stage *os.File) bool {
 		}
 	}
 	for f, mode := range map[*os.File]int{p.input: unix.O_RDONLY, p.output: unix.O_WRONLY} {
+		// ModeNamedPipe also describes filesystem FIFOs, which can be
+		// reopened by another process after the original writer exits.
+		var fs unix.Statfs_t
+		if unix.Fstatfs(int(f.Fd()), &fs) != nil || fs.Type != unix.PIPEFS_MAGIC {
+			return false
+		}
 		flags, err := unix.FcntlInt(f.Fd(), unix.F_GETFL, 0)
 		if err != nil || flags&unix.O_ACCMODE != mode {
 			return false
@@ -92,7 +98,9 @@ func installedPipeIO(ctx context.Context, f *os.File, forward time.Time, mode in
 		return ErrRecoveryRequired
 	}
 	flags, e := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
-	if err != nil || e != nil || flags&unix.O_ACCMODE != mode || unix.SetNonblock(fd, true) != nil {
+	var fs unix.Statfs_t
+	if err != nil || e != nil || flags&unix.O_ACCMODE != mode ||
+		unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.PIPEFS_MAGIC || unix.SetNonblock(fd, true) != nil {
 		unix.Close(fd)
 		return ErrRecoveryRequired
 	}
