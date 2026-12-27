@@ -410,6 +410,7 @@ grep -q 'wrong receipt and changed decision bytes refused before authority$' "$t
 grep -q 'paired pre-apply refused a rehashed prior plan, wrong hash, confirmation, check and resume before authority$' "$tmp/result"
 grep -q "qualified pre-apply check repeated the retained review under the caller's DATA lock$" "$tmp/result"
 grep -q 'issuer refused unqualified or unknown purpose and a same-nonce review signature$' "$tmp/result"
+grep -q 'verified supervisor approval across separate review and pre-apply issuer restarts$' "$tmp/result"
 grep -q 'matched nine canonical history requests and two purpose-bound service requests$' "$tmp/result"
 grep -q 'fresh pre-apply issuer completed six custody processes and ten witness comparisons$' "$tmp/result"
 grep -q 'pre-apply issuer refused either disabled administrator before request and during signing$' "$tmp/result"
