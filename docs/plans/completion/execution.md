@@ -15956,7 +15956,8 @@ Hosted verification is pending for the fixtures at `5744f555e` and
 `549906298`. Check both manifest cases, ordinary start refusal,
 interruption after claim and workspace creation, claim replacement,
 a conflicting route, unrelated journal damage and the two-slot limit.
-Revision `8cc5ae3cf` also checks an empty held workspace before building
-a manager, including when a conflicting route exists.
+Review of `8cc5ae3cf` found duplicate route syncs. The lookup now
+uses the original route snapshot to check an empty or missing workspace
+for a conflicting claim before constructing its manager.
 This supplies no installed proof. CKP-10 remains open. No recovery
 route, launch or automated disposal is enabled.
