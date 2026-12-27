@@ -140,7 +140,7 @@ def _source_versions(public, hashes):
     return versions
 
 
-def _check_browser_inventory(notices, versions):
+def _check_browser_inventory(notices, versions, release, commit, link):
     rule = b'=' * 78 + b'\n'
     marker = rule + b'COMPONENTS\n' + rule
     if notices.count(marker) != 1:
@@ -148,6 +148,24 @@ def _check_browser_inventory(notices, versions):
     preamble, _, body = notices.partition(marker)
     if any(line.lstrip().startswith(b'THIRD-PARTY NOTICES') for line in preamble.splitlines()[1:]):
         raise ValueError('ambiguous THIRD_PARTY_NOTICES release heading')
+    expected_header = f"""THIRD-PARTY NOTICES for shapebox {release} (source commit {commit})
+
+This archive's binaries link the Go standard library and the third-party Go
+modules below, and the control-plane embeds the vendored browser libraries
+below. The component list is derived from the Go build info embedded in each
+shipped binary and from the vendored-library provenance files; license files
+are copied verbatim from the verified module cache, the Go toolchain and the
+vendored sources. License identifiers are heuristic text matches, not legal
+conclusions. The sbom/*.spdx.json files carry the same inventory per binary.
+The shapebox project itself is licensed under Apache-2.0: see LICENSE and NOTICE
+at the root of this archive.
+
+Source for the locally modified noVNC core/rfb.js (MPL-2.0) in this release
+{link}
+
+""".encode()
+    if preamble != expected_header:
+        raise ValueError('unexpected project licence or source disclosure in THIRD_PARTY_NOTICES')
     inventory = body.partition(rule)[0]
     expected = {
         f'{name} {versions[name]} [vendored-js] license: {licence}; used by: control-plane'.encode()
@@ -337,7 +355,7 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
             comment += ' ES6-module translation bundled inside noVNC at vendor/pako.'
         if packages[name].get('comment') != comment:
             raise ValueError(f'unexpected {name} SPDX comment')
-    _check_browser_inventory(notices, versions)
+    _check_browser_inventory(notices, versions, release, commit, link)
     files = _index(doc.get('files'), 'fileName')
     _check_browser_ownership(doc, packages, files, hashes, versions)
     for path, digest in hashes.items():
