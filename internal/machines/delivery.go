@@ -279,12 +279,17 @@ func (s *Store) AckCommand(ctx context.Context, leaf *x509.Certificate, operatio
 		}
 		return empty, ErrConflict
 	}
-	if e = deliveryAuthority(ctx, tx, leaf, c); e != nil {
+	authorityErr := deliveryAuthority(ctx, tx, leaf, c)
+	if authorityErr != nil {
 		if authErr := authenticate(ctx, tx, leaf, node); authErr != nil {
 			return empty, authErr
 		}
-		return empty, e
+		if !errors.Is(authorityErr, ErrConflict) {
+			return empty, authorityErr
+		}
 	}
+	// An identical ack followed by a running observation may have
+	// committed during the lock wait. Only replay an existing receipt.
 	r, e = replay()
 	if e == nil {
 		if r.CommandSHA256 != hash {
@@ -294,6 +299,9 @@ func (s *Store) AckCommand(ctx context.Context, leaf *x509.Certificate, operatio
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, e
+	}
+	if authorityErr != nil {
+		return empty, authorityErr
 	}
 	r, e = scanCommandReceipt(tx.QueryRowContext(ctx, `INSERT INTO machine_command_receipts(operation_id,machine_id,assignment_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING operation_id,assignment_id,node_id,command_sha256,received_at`, operation, c.MachineID, c.AssignmentID, node, hash))
 	if e != nil {

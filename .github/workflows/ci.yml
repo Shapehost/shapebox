@@ -399,6 +399,16 @@ jobs:
           for name in TestTeardown{SessionHandoff,HTTPSApprovals}{,/ordinary_assignment,/authorized} TestTeardownApprovalSessions{,/future_requester,/future_second,/stale_authentication,/fresh_pair}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+      - name: Require large pool placement and serialized start grants
+        if: matrix.suite == 'machines'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(SchedulingLargePoolStalePrefix|StartGrantWaitsForRunningObservation)$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestSchedulingLargePoolStalePrefix{,/create,/restore} TestStartGrantWaitsForRunningObservation; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require checkpoint ownership refusal and recovery
         if: matrix.suite == 'machines'
         run: |

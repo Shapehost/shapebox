@@ -42,6 +42,17 @@ func TestSchedulingLargePoolStalePrefix(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "restore" {
+				// Fill the first candidate page with Ready but undersized nodes.
+				if _, err := db.ExecContext(ctx, `UPDATE node_capacities SET memory_mib=1 WHERE node_id LIKE 'early-%';
+ UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id IN (SELECT id FROM nodes WHERE id LIKE 'early-%' ORDER BY id LIMIT 128)`); err != nil {
+					t.Fatal(err)
+				}
+				var ready int
+				if err := db.QueryRowContext(ctx, `SELECT count(*) FROM node_inventory WHERE id LIKE 'early-%' AND state='Ready' AND readiness_scope='linux_microvm'`).Scan(&ready); err != nil || ready != 128 {
+					t.Fatal("first page", ready, err)
+				}
+			}
 			m, replay, err := tc.admit()
 			if err != nil || replay || m.NodeID != "node-a" {
 				t.Fatal(m.NodeID, replay, err)

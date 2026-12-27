@@ -93,6 +93,10 @@ func TestStartGrantWaitsForRunningObservation(t *testing.T) {
 	}
 	signed := NewStoreWithSigner(db, signer)
 	digest := c.SHA256()
+	ack, err := s.AckCommand(ctx, cert, c.OperationID, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := signed.AuthorizeStart(ctx, cert, c.OperationID, digest); err != nil {
 		t.Fatal("pending start refused", err)
 	}
@@ -154,6 +158,9 @@ func TestStartGrantWaitsForRunningObservation(t *testing.T) {
 	}
 	if !errors.Is(grantErr, ErrConflict) || grant != (executiongrant.Grant{}) {
 		t.Fatal("start grant failed to respect committed observation", grantErr)
+	}
+	if again, err := s.AckCommand(ctx, cert, c.OperationID, digest); err != nil || again != ack {
+		t.Fatal("historical acknowledgement changed", err)
 	}
 	if again, replayed, err := s.ObserveRuntime(ctx, cert, report); err != nil || !replayed || again != receipt {
 		t.Fatal("observation replay changed", err)
