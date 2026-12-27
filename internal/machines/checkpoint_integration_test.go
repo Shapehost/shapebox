@@ -236,7 +236,7 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHoldCommitFailure(t *te
 }
 
 func TestManagedCheckpointCleanupInspection(t *testing.T) {
-	for _, kind := range []string{"journal", "d1", "uncertain"} {
+	for _, kind := range []string{"journal", "d1", "uncertain", "expired", "misbound"} {
 		t.Run(kind, func(t *testing.T) { testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, false, kind) })
 	}
 }
@@ -321,6 +321,30 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 	receipt := hostruntime.CheckpointCleanupResult{Version: 1, Command: cc, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cc.StartOperationID, CommandSHA256: cc.StartCommandSHA256, DeleteOperationID: cc.OperationID, ProfileSHA256: cc.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}, CompletedAt: now, ArtifactsRemoved: true}
 	if kind != "" {
 		challenge := strings.Repeat("a", 32)
+		checkReport := func(state, class string) {
+			t.Helper()
+			for _, actor := range []string{"operator", "viewer"} {
+				report, err := s.CheckpointDamageDiagnoses(ctx, actor, c.MachineID)
+				if !errors.Is(err, ErrUnauthorized) || report.CleanupHold != nil {
+					t.Fatal("tenant saw cleanup inspection", actor, err)
+				}
+			}
+			report, err := s.checkpointDamagePage(ctx, "admin", c.MachineID, 1)
+			h := report.CleanupHold
+			if err != nil || h == nil || h.CheckpointID != r.ID || h.OperationID != cc.OperationID ||
+				h.State != state || h.Class != class || (h.RecordedAt != nil) != (class != "") ||
+				len(report.Checkpoints)+len(report.Diagnoses)+len(report.Fences) != 0 {
+				t.Fatal("cleanup hold report", state, h, err)
+			}
+			body, err := json.Marshal(report)
+			if err != nil || strings.Contains(string(body), challenge) || strings.Contains(string(body), "source_root") {
+				t.Fatal("unexpected inspection details", err)
+			}
+			report, err = unconfirmedRelease(t, ctx, s, true).CheckpointDamageDiagnoses(ctx, "admin", c.MachineID)
+			if !errors.Is(err, errReleaseCommit) || report.CleanupHold != nil {
+				t.Fatal("unconfirmed read exposed cleanup hold", err)
+			}
+		}
 		checkHold := func() {
 			t.Helper()
 			if _, err := s.AuthorizeCheckpointCleanup(ctx, cert, r.ID, hash); !errors.Is(err, ErrConflict) {
@@ -336,12 +360,38 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 				t.Fatal("usage changed", err)
 			}
 		}
+		if kind == "expired" || kind == "misbound" {
+			// A short, past window exercises expiry without sleeping.
+			q := hostruntime.CleanupInspection{Target: target, Challenge: challenge, IssuedAt: suspended.CompletedAt, ExpiresAt: suspended.CompletedAt.Add(time.Microsecond)}
+			machine := c.MachineID
+			if kind == "misbound" {
+				machine = peer.ID
+			}
+			if _, err := db.ExecContext(ctx, `INSERT INTO checkpoint_cleanup_inspections
+ (checkpoint_id,machine_id,operation_id,challenge,inspection_sha256,issued_at,expires_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7)`, r.ID, machine, cc.OperationID, challenge, q.SHA256(), q.IssuedAt, q.ExpiresAt); err != nil {
+				t.Fatal(err)
+			}
+			checkHold()
+			if kind == "expired" {
+				checkReport("expired", "")
+			} else {
+				for _, id := range []string{c.MachineID, machine} {
+					report, err := s.CheckpointDamageDiagnoses(ctx, "admin", id)
+					if !errors.Is(err, ErrConflict) || report.CleanupHold != nil {
+						t.Fatal("misbound inspection", err)
+					}
+				}
+			}
+			return
+		}
 		if kind == "uncertain" {
 			q, g, err := unconfirmedRelease(t, ctx, s, true).authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge)
 			if !errors.Is(err, errReleaseCommit) || q.SHA256() != "" || g.Payload.Scope != "" {
 				t.Fatal("unconfirmed inspection escaped", err)
 			}
 			checkHold()
+			checkReport("pending", "")
 			return
 		}
 		q, g, err := s.authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge)
@@ -352,6 +402,7 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 			t.Fatal("expired or wrong challenge")
 		}
 		checkHold()
+		checkReport("pending", "")
 		d := damageDiagnosisKind(t, manifest, checkpoint.DamageTriggerCleanup, q.IssuedAt, kind)
 		if kind == "d1" {
 			if err := s.recordCleanupDiagnosis(ctx, cert, q, d); !errors.Is(err, ErrInvalid) {
@@ -385,6 +436,11 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 		var stored checkpoint.DamageDiagnosis
 		if err := db.QueryRowContext(ctx, `SELECT diagnosis FROM checkpoint_cleanup_inspections WHERE checkpoint_id=$1`, r.ID).Scan(&raw); err != nil || json.Unmarshal(raw, &stored) != nil || stored.SHA256() != d.SHA256() || checkpoint.DamageJournalHold(stored) != (kind == "journal") {
 			t.Fatal("retained diagnosis", err)
+		}
+		if kind == "journal" {
+			checkReport("journal_hold", d.Class)
+		} else {
+			checkReport("recorded", d.Class)
 		}
 		checkHold()
 		return

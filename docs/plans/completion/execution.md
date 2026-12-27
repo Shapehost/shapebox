@@ -16833,3 +16833,16 @@ writer expectations for damage startup. After corrections the focused
 migration, transfer, reboot, grant and compatibility tests passed.
 Review added database expiry checks and authenticated replay. A prior
 cleanup grant can still be valid locally. Keep live delivery disabled.
+
+### 27 December 2026 · CKP-10 operator visibility for a held delete
+
+The [administrator report](../../operator/checkpoint-damage.md) now reads
+the direct-delete hold separately from the page of resume observations.
+It distinguishes pending, expired, recorded and operator-only journal
+holds. Review identified a mismatch between the cleanup gate and a
+lookup by machine alone. The read now refuses conflicting identities.
+
+The PostgreSQL fixture adds checks for project access, uncertain reads,
+expiry, conflicting machine IDs and separation from resume evidence.
+Execution of these additions and documentation checks remains pending.
+The earlier race results cover the write path at `28a906cc5` only.

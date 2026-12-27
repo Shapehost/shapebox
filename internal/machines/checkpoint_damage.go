@@ -245,6 +245,7 @@ type CheckpointDamageSummary struct {
 
 // CheckpointDamageReport is the operator read of one machine's diagnoses.
 type CheckpointDamageReport struct {
+	CleanupHold *CheckpointCleanupHold    `json:"cleanup_hold,omitempty"`
 	MachineID   string                    `json:"machine_id"`
 	Policy      checkpoint.DamagePolicy   `json:"policy"`
 	Checkpoints []CheckpointDamageSummary `json:"checkpoints"`
@@ -299,6 +300,10 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1`, machine).Scan(&out.MachineID); errors.Is(e, sql.ErrNoRows) {
 		return out, ErrUnauthorized
 	} else if e != nil {
+		return CheckpointDamageReport{}, e
+	}
+	out.CleanupHold, e = readCheckpointCleanupHold(ctx, tx, machine)
+	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
 	// A machine-wide page may omit an older Q10 observation. Check the

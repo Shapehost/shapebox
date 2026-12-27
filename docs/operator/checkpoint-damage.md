@@ -210,6 +210,15 @@ diagnoses, newest first, and one summary per checkpoint:
 | `fences[]` | The machine's damage fences with class, reason, state and quota attribution. See [recovery history](#recovery-history-after-a-restart) for startup states. |
 | `fences[].retention_reasons` | Current database references for an applied recovery. Omitted when none are reported. |
 | `policy` | The configured periods below |
+| `cleanup_hold` | A separate hold for a direct delete, if present. It identifies the checkpoint and delete operation and gives the inspection deadline. |
+
+For `cleanup_hold`, `pending` means the control plane is waiting for
+an observation. `expired` means the reply window closed without one.
+Both states retain the disks. A recorded observation adds its class
+and recording time. The state is `journal_hold` for a damaged ownership
+journal and `recorded` for other damage. Journal damage requires
+operator review. None of these states permits disposal or a restart.
+The resume diagnosis page limit does not hide this hold.
 
 The design's tenant-visible reasons are `artifact_damaged` (D1, D2), `artifact_missing`
 (D3 with a missing object), `artifact_unreadable` (D5), `legacy_checkpoint` (D6) and
