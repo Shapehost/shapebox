@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
@@ -22,6 +23,18 @@ func PairedHTTPFixture(ctx context.Context, local teardownproof.PairedChallenge,
 				return teardownproof.PairedRevalidation{}, nil, ErrConflict
 			}
 			return local.Expected, bytes.Clone(reply), nil
+		})
+	})
+}
+
+// PairedRelayFixture retains the HTTP validation and signature check.
+// Only the test supervisor can forward matching bytes to the SQL parent.
+func PairedRelayFixture(ctx context.Context, local teardownproof.PairedChallenge, certificate, key [32]byte, relay func(context.Context, []byte) ([]byte, error)) http.Handler {
+	step := pairedHTTPExchange{opening: ctx, local: local, certificate: certificate, responseKey: key, used: new(atomic.Bool)}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		step.serve(w, r, func(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
+			sig, err := relay(ctx, raw)
+			return local.Expected, sig, err
 		})
 	})
 }
