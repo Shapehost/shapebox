@@ -3,6 +3,7 @@ package nodeteardown
 import (
 	"context"
 	"os"
+	"time"
 )
 
 type ordinaryApplyReview struct {
@@ -22,6 +23,44 @@ type pairedApplyReview struct {
 	fetch  qualifiedPlanFetch
 }
 
+type inventoryApplyWindow struct{ issued, expires int64 }
+
+// The caller has selected exactly one history. Take both bounds by value
+// from independent custody before any lock or host callback can reuse it.
+func selectedApplyWindow(ordinary *ordinaryApplyReview, paired *pairedApplyReview, mixed *mixedApplyReview) inventoryApplyWindow {
+	var assignment *inventoryRevalidation
+	switch {
+	case ordinary != nil:
+		assignment = ordinary.review.review.revalidation
+	case mixed != nil:
+		assignment = mixed.review.review.revalidation
+	case paired != nil && paired.review.pairedRefresh != nil:
+		e := paired.review.pairedRefresh.expected
+		return inventoryApplyWindow{e.IssuedAt, e.ExpiresAt}
+	}
+	if assignment == nil {
+		return inventoryApplyWindow{}
+	}
+	return inventoryApplyWindow{assignment.expected.IssuedAt, assignment.expected.ExpiresAt}
+}
+
+// The final locked host and journal observations can outlast the signed
+// window even while a shorter monotonic caller deadline remains live.
+func (w inventoryApplyWindow) confirm(ctx context.Context, fresh func() bool, clock func() time.Time) bool {
+	if ctx == nil || w.issued <= 0 || w.expires <= w.issued {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok || deadline.After(time.Unix(w.expires, 0)) {
+		return false
+	}
+	live := func() bool {
+		now := clock()
+		return ctx.Err() == nil && now.Before(deadline) && w.issued <= now.Unix() && now.Unix() < w.expires
+	}
+	return live() && fresh() && live()
+}
+
 // compareInventoryBeforeApply exercises only the read-only part of apply.
 // The caller supplies independent custody for exactly one history. Neither
 // a receipt nor permission to continue survives release of the DATA lock.
@@ -35,6 +74,7 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 		env.heldData != nil || env.InventoryRequest != nil || env.InventoryRequestSHA256 != "" || in.Decision == nil {
 		return errInventoryPreview
 	}
+	window := selectedApplyWindow(ordinary, paired, mixed)
 	request, err := freezeInventoryApplyRequest(in)
 	if err != nil {
 		return errInventoryPreview
@@ -63,7 +103,7 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 	// The evidence selects no authority. Require agreement with the
 	// independent choice before asking either verifier for a response.
 	_, inventory := a.plan.inventoryEvidencePath()
-	if inventory != (paired != nil || mixed != nil) {
+	if inventory != (paired != nil || mixed != nil) || window != selectedApplyWindow(ordinary, paired, mixed) {
 		return errInventoryPreview
 	}
 	if ordinary != nil {
@@ -73,7 +113,7 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 	} else {
 		err = checkRetainedPairedBeforeApply(ctx, env, request, paired.record, paired.signed, paired.review, paired.fetch)
 	}
-	if err != nil || !fresh() {
+	if err != nil || !window.confirm(ctx, fresh, time.Now) {
 		return errInventoryPreview
 	}
 	return nil

@@ -46,3 +46,74 @@ func TestMixedApplySelection(t *testing.T) {
 		})
 	}
 }
+
+func TestInventoryApplyWindow(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	expiry := start.Add(3 * time.Minute)
+	for _, name := range []string{"ordinary", "mixed", "paired"} {
+		t.Run(name, func(t *testing.T) {
+			var ordinary *ordinaryApplyReview
+			var mixed *mixedApplyReview
+			var paired *pairedApplyReview
+			var assignment inventoryRevalidation
+			var journal pairedInventoryRevalidation
+			switch name {
+			case "ordinary":
+				ordinary = &ordinaryApplyReview{}
+				ordinary.review.review.revalidation = &assignment
+			case "mixed":
+				mixed = &mixedApplyReview{}
+				mixed.review.review.revalidation = &assignment
+			case "paired":
+				paired = &pairedApplyReview{}
+				paired.review.pairedRefresh = &journal
+			}
+			selectWindow := func() inventoryApplyWindow { return selectedApplyWindow(ordinary, paired, mixed) }
+			if selectWindow() != (inventoryApplyWindow{}) {
+				t.Fatal("unexpected initial bounds")
+			}
+			assignment.expected.IssuedAt, assignment.expected.ExpiresAt = start.Unix(), expiry.Unix()
+			journal.expected.IssuedAt, journal.expected.ExpiresAt = start.Unix(), expiry.Unix()
+			window := selectWindow()
+			// Widen the caller's copy after selection. The final callback
+			// must still be bounded by the original signed seconds.
+			assignment.expected.IssuedAt--
+			assignment.expected.ExpiresAt++
+			journal.expected.IssuedAt--
+			journal.expected.ExpiresAt++
+			if window == selectWindow() {
+				t.Fatal("missed changed authority")
+			}
+			for _, tc := range []struct {
+				name            string
+				deadline, after time.Time
+				called, want    bool
+			}{
+				{"issued", expiry, start, true, true},
+				{"last instant", expiry, expiry.Add(-time.Nanosecond), true, true},
+				{"rollback", expiry, start.Add(-time.Nanosecond), true, false},
+				{"expired", expiry, expiry, true, false},
+				{"caller deadline", start.Add(time.Minute), start.Add(time.Minute), true, false},
+				{"extended deadline", expiry.Add(time.Nanosecond), start, false, false},
+				{"canceled", expiry, start, true, false},
+				{"journal changed", expiry, start, true, false},
+			} {
+				ctx, cancel := context.WithDeadline(t.Context(), tc.deadline)
+				now, calls := start, 0
+				fresh := func() bool {
+					calls++
+					now = tc.after
+					if tc.name == "canceled" {
+						cancel()
+					}
+					return tc.name != "journal changed"
+				}
+				got := window.confirm(ctx, fresh, func() time.Time { return now })
+				cancel()
+				if got != tc.want || calls > 1 || (calls == 1) != tc.called {
+					t.Errorf("%s: got %t with %d final observations", tc.name, got, calls)
+				}
+			}
+		})
+	}
+}
