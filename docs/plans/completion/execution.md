@@ -13965,3 +13965,15 @@ At `1797c3c24` and `daf96da1f` the private child adapter checks exact ticket
 bytes and EOF, descriptor separation and canonical output. Only anonymous
 pipes qualify. Hosted tests are pending for both additions. The writer
 fixture uses a synthetic receipt. No installed command is registered.
+
+## LW7 supervisor fixture on 27 December
+
+At `b98776d17` the [Python job](https://github.com/Shapehost/shapebox/actions/runs/52034650039/job/160889044431)
+passed all eight metrics capture tests and 46 LW5 payload tests with
+no skips in those files. LW7 reported a missing limit file during restore
+despite a successful restart. The fake system manager exposed the kill
+before deletion finished. At `4d6f1a976` it moves the simulated group
+after the lower limit readback and supplies the replacement on the next
+status read after restore. Both runbooks pin the same reviewed test bytes.
+The host payload and refusal on restore failure are unchanged. Hosted
+replay remains pending.
