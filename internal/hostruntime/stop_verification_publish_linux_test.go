@@ -20,6 +20,7 @@ func TestStopVerificationPublish(t *testing.T) {
 	for _, name := range []string{
 		"exact", "missing_key", "other_grant_key", "other_approval_key", "wrong_stop", "wrong_generation",
 		"early_grant", "early_approval", "key_drift", "closed", "canceled", "expired", "cancel_intent",
+		"rewrite_intent", "rewrite_terminal",
 		"intent_create", "intent_write", "intent_fsync", "intent_dirfsync",
 		"terminal_create", "terminal_write", "terminal_fsync", "terminal_dirfsync",
 	} {
@@ -127,6 +128,17 @@ func TestStopVerificationPublish(t *testing.T) {
 					}
 					check(op.Err)
 					completed = append(completed, step)
+					if op.Kind == "fsync" && name == "rewrite_"+stage {
+						path := intent
+						if stage == "terminal" {
+							path = terminal
+						}
+						raw, err := os.ReadFile(path)
+						check(err)
+						raw[0] = ' '
+						check(os.WriteFile(path, raw, 0600))
+						injected = true
+					}
 					if step == "intent_create" && name == "cancel_intent" {
 						cancel()
 					}
@@ -158,6 +170,15 @@ func TestStopVerificationPublish(t *testing.T) {
 						if !injected {
 							t.Fatal("missed lifecycle fault")
 						}
+					}
+				}
+				if name == "rewrite_intent" || name == "rewrite_terminal" {
+					if !injected {
+						t.Fatal("missed record rewrite")
+					}
+					want = 4
+					if name == "rewrite_terminal" {
+						want = 8
 					}
 				}
 				if success {

@@ -1,7 +1,9 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"time"
@@ -74,11 +76,12 @@ func (f *PersistentFleet) verifyAndPublishStopLocked(ctx context.Context, m *Per
 	terminal := m.active
 	terminal.State, terminal.StoppedAt, terminal.Shutdown = "stopped", &now, &a.proof
 	terminal.Evidence.CleanupVerified = true
-	if !terminal.ValidObservation() || !authorized() {
+	if !terminal.ValidObservation() || currentKey() != public || !route.namedLocked() || !authorized() {
 		return ErrRecoveryRequired
 	}
 	// Once the first exclusive write starts, finish durability independently
 	// of the delivery context. Never adopt an existing intent or terminal.
+	expected := make(map[string][]byte, 2)
 	published := map[string]unix.Stat_t{s.id + ".intent.json": p.journals.start.records[0], s.id + ".started.json": p.journals.start.records[1]}
 	for _, record := range []struct {
 		name   string
@@ -86,12 +89,17 @@ func (f *PersistentFleet) verifyAndPublishStopLocked(ctx context.Context, m *Per
 	}{
 		{s.id + ".stop-intent.json", m.active}, {s.id + ".stopped.json", terminal},
 	} {
+		raw, err := json.Marshal(record.status)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		expected[record.name] = raw
 		var stamp unix.Stat_t
 		if writeExclusivePinnedAt(dir, record.name, record.status, &stamp) != nil {
 			return ErrRecoveryRequired
 		}
 		published[record.name] = stamp
-		if !p.publicationCurrentLocked(root, dir, route, published) {
+		if !p.publicationCurrentLocked(root, dir, route, published, expected) {
 			return ErrRecoveryRequired
 		}
 	}
@@ -111,7 +119,7 @@ func (f *PersistentFleet) verifyAndPublishStopLocked(ctx context.Context, m *Per
 // The start directory changes on each create. Compare its original inode
 // and every expected record, including the files just synced. The shutdown
 // directory and both original shutdown records must remain unchanged.
-func (p *stopVerificationPin) publicationCurrentLocked(root, dir *os.File, route *stopRoutePin, published map[string]unix.Stat_t) bool {
+func (p *stopVerificationPin) publicationCurrentLocked(root, dir *os.File, route *stopRoutePin, published map[string]unix.Stat_t, expected map[string][]byte) bool {
 	id := p.request.OperationID
 	if !p.currentLocked() || !p.attempt.original.matchesLocked(p.session) || !p.recheckLaunchLocked() || p.owner.recheckLocked() != nil || !route.namedLocked() {
 		return false
@@ -134,6 +142,14 @@ func (p *stopVerificationPin) publicationCurrentLocked(root, dir *os.File, route
 	}
 	for _, name := range names {
 		if _, ok := published[name]; !ok && strings.HasPrefix(name, id) {
+			return false
+		}
+	}
+	// A write to the same inode before its first stamp would escape
+	// metadata comparison. Check exact bytes including the prior intent.
+	for name, want := range expected {
+		raw, err := readJournalAt(dir, name, true)
+		if err != nil || !bytes.Equal(raw, want) {
 			return false
 		}
 	}
