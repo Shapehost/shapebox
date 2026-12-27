@@ -991,5 +991,9 @@ the database actually committed.
 
 The 30 second execution grant cannot cover an unbounded preparation
 phase. The helper must preserve the owner lock and verified descriptors
-through the handoff to launch. Durable issuance and result records,
-installed verification, launch and crash recovery remain open.
+through the handoff to launch. Schema 115 records the first committed
+authorization time on the same immutable recovery request. A retry
+rechecks eligibility and keeps that time even when the first response
+was lost. No signature is stored. The timestamp alone proves neither
+delivery nor execution. Durable result records, installed verification,
+launch and crash recovery remain open.

@@ -1355,3 +1355,16 @@ Existing records stay unchanged. A pending recovery keeps both disk
 charges and compute reserved. Preserve the fence, source and checkpoint.
 Do not clear fields, uncordon a node or retry with a different key to
 resolve a pending operation. No installed recovery path is enabled.
+
+### Checkpoint recovery authorization
+
+Schema 115 adds a nullable first authorization time to the damage
+fence and preserves existing requests. Stop older writers and verify
+a restorable backup before migration. Rehearse the table lock and
+check constraint scan within the 30 second migration limit. A schema
+114 binary rejects 0115. Rollback requires the matching backup,
+configuration and binary.
+
+Never backfill an authorization from a request, fence or heartbeat.
+An authorization can commit before the node receives a reply. Preserve
+all holds until the outcome is independently established.

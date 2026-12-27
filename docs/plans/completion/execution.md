@@ -15791,3 +15791,14 @@ route is enabled.
 A read-only capacity check found no hourly EM-I220E-NVME availability
 across the six approved zones in Paris, Amsterdam and Warsaw. No rental started.
 Both labs remain off.
+
+### 27 December 2026 · First recovery authorization
+
+Schema 115 at `3e99f6d4d` and the signer at `2c57bc65d` retain the
+first committed authorization time against the immutable recovery
+operation. The fixtures at `3e446803a` distinguish rollback, loss of a
+commit acknowledgement and a confirmed first response. Independent
+static review found no migration blocker. The existing checkpoint scope
+check in `validPayload` applies the 30 second ceiling before the general
+grant lifetime check. The migration and machines jobs still need hosted
+results. No execution or release is claimed.
