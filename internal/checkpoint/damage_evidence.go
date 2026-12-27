@@ -32,7 +32,7 @@ type DamageObjectEvidence struct {
 // with the command observation. The helper's rerun is never another sample.
 func (s *Reader) InspectDamageEvidence(ctx context.Context, m Manifest, exit ExitProof, fenceSHA string, fenced DamageDiagnosis, history []DamageDiagnosis, policy DamagePolicy) (DamageEvidence, error) {
 	var zero DamageEvidence
-	if !storeHash.MatchString(fenceSHA) || !DamageSourceExitMatches(fenced, m, exit) || !damageEvidenceHistory(fenced, history, policy) {
+	if !storeHash.MatchString(fenceSHA) || !DamageSourceExitMatches(fenced, m, exit) || !DamageEvidenceHistory(fenced, history, policy) {
 		return zero, ErrRecoveryRequired
 	}
 	raw, err := manifestBytes(m)
@@ -89,7 +89,9 @@ func (s *Reader) InspectDamageEvidence(ctx context.Context, m Manifest, exit Exi
 	return evidence, nil
 }
 
-func damageEvidenceHistory(fenced DamageDiagnosis, history []DamageDiagnosis, p DamagePolicy) bool {
+// DamageEvidenceHistory checks the accepted series and publication identities
+// both before issuing a read-only grant and under the helper store lock.
+func DamageEvidenceHistory(fenced DamageDiagnosis, history []DamageDiagnosis, p DamagePolicy) bool {
 	// Match the control plane's complete-history limit. Never trim away Q10.
 	if !p.Valid() || len(history) == 0 || len(history) > 64 || !DamagePreclaimOwnership(fenced) || !DamageFenceable(fenced) || DamageOperatorDisposal(fenced) {
 		return false

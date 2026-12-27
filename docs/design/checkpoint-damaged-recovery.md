@@ -1828,7 +1828,7 @@ The private Linux adapter requires a separate
 the receipt, the ordered hashes of all accepted observations, the
 effective policy, the helper challenge and a window of at most 30 seconds.
 Hashing each bounded observation separately keeps the digest input small
-even with 64 observations. The full history still needs transport.
+even with 64 observations. Delivery carries the full history alongside the grant.
 
 The helper compares its independently trusted node, generation and
 challenge and verifies the grant before inspection and again before
@@ -1837,8 +1837,26 @@ collection command cannot use this scope. The caller guard allows only
 the private adapter into inspection and allows no product caller into
 the adapter.
 
-The PostgreSQL fixture signs the history returned by the reader. A live
-issuer, one-use challenge tracking and bounded delivery are still open.
-Before enabling them, recheck the complete history and effective policy
-under lock. The signature cannot prove that the issuer included every
-row. No grant here permits a launch, collection or quota change.
+### One response per inspection
+
+The helper selects the checkpoint and receipt digest locally and generates
+a random 128-bit challenge for one synchronous exchange. A retry generates
+another challenge even after cancellation or an invalid reply. A single
+30-second deadline covers delivery and inspection. The response reader
+closes on cancellation and reads at most one byte past the body limit.
+The canonical JSON representation permits at most 64 individually bounded
+observations, a fence receipt, a grant and framing. Duplicate fields,
+additional fields and trailing data invalidate the response.
+
+The private issuer authenticates the node certificate and checks the
+locked assignment, boot, generation, reservations, accepted fence and
+source exit. It loads the full history and effective policy itself. The
+issuer and the store use the same test for publication identity and D5
+persistence. Neither a valid signature nor a complete series proves the
+files still match. The helper must inspect the original publication.
+
+The exchange runs through a callback in tests. No network route or live
+scheduler invokes it. The private issuer handles only the original
+suspended assignment before recovery or a deletion request. Later
+assignments and historical triggers still need their own checks. No
+grant here permits a launch, collection or quota change.

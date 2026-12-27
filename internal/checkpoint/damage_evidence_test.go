@@ -132,29 +132,29 @@ func TestDamageEvidencePersistence(t *testing.T) {
 		return h
 	}
 	h := run(d)
-	if !damageEvidenceHistory(d, h, p) || damageEvidenceHistory(d, h[1:], p) {
+	if !DamageEvidenceHistory(d, h, p) || DamageEvidenceHistory(d, h[1:], p) {
 		t.Fatal("persistence count")
 	}
 	h[1].ObservedAt = h[0].ObservedAt.Add(time.Second)
-	if damageEvidenceHistory(d, h, p) {
+	if DamageEvidenceHistory(d, h, p) {
 		t.Fatal("short spacing")
 	}
 	h = run(d)
 	h[1].Objects[0].Errno++
-	if damageEvidenceHistory(d, h, p) {
+	if DamageEvidenceHistory(d, h, p) {
 		t.Fatal("changed errno")
 	}
 	replaced := d
 	wrong := id
 	wrong.Inode++
 	replaced.Objects[0].Observed = &wrong
-	if damageEvidenceHistory(replaced, run(replaced), p) {
+	if DamageEvidenceHistory(replaced, run(replaced), p) {
 		t.Fatal("unreadable inode replaced")
 	}
 	for _, prior := range []*ObjectIdentity{nil, &wrong} {
 		h = run(d)
 		h[0].Objects[0].Observed = prior
-		if !h[0].Valid() || damageEvidenceHistory(d, h, p) {
+		if !h[0].Valid() || DamageEvidenceHistory(d, h, p) {
 			t.Error("counted an earlier unknown or changed unreadable inode")
 		}
 	}
@@ -162,7 +162,7 @@ func TestDamageEvidencePersistence(t *testing.T) {
 	mixed.Objects[1].State = ObjectMissing
 	mixed.Objects[1].Observed = nil
 	mixed.Class = DeriveDamageClass(mixed.Objects, mixed.Directory)
-	if mixed.Class != DamageD3 || damageEvidenceHistory(mixed, run(mixed), p) {
+	if mixed.Class != DamageD3 || DamageEvidenceHistory(mixed, run(mixed), p) {
 		t.Fatal("mixed absence and read failure")
 	}
 	if _, err := s.InspectDamageEvidence(t.Context(), m, sourceProof(m), strings.Repeat("f", 64), d, run(d), p); err == nil {

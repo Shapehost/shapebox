@@ -4,11 +4,11 @@ package hostruntime
 
 import (
 	"context"
-	"github.com/shapehost/shapebox/internal/executiongrant"
 	"path/filepath"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 // inspectDamageEvidence checks one publication without issuing a collection
@@ -86,14 +86,20 @@ func (f *PersistentFleet) inspectDamageEvidence(ctx context.Context, cmd Checkpo
 	return evidence, nil
 }
 
-// The caller must own the challenge and supply independently trusted
-// identity. There is no route or product caller for this inspection.
-func (f *PersistentFleet) inspectGrantedDamageEvidence(ctx context.Context, c CheckpointDamageInspection, public, node, generation, challenge string, g executiongrant.Grant, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (checkpoint.DamageEvidence, error) {
+// Keep the helper challenge and the inspection inside one time budget.
+// No product route invokes this adapter.
+func (f *PersistentFleet) inspectGrantedDamageEvidence(ctx context.Context, target damageInspectionTarget, fetch fetchDamageInspection, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (checkpoint.DamageEvidence, error) {
 	var zero checkpoint.DamageEvidence
-	if ctx == nil || c.VerifyGrant(public, node, generation, challenge, g, time.Now().UTC()) != nil {
+	if ctx == nil || observe == nil || f == nil {
 		return zero, ErrInvalid
 	}
-	call, cancel := context.WithDeadline(ctx, g.Payload.ExpiresAt)
+	window, finish := context.WithTimeout(ctx, 30*time.Second)
+	defer finish()
+	c, g, err := target.requestDamageInspection(window, fetch)
+	if err != nil {
+		return zero, err
+	}
+	call, cancel := context.WithDeadline(window, g.Payload.ExpiresAt)
 	defer cancel()
 	history := make([]checkpoint.DamageDiagnosis, len(c.History))
 	for i, o := range c.History {
@@ -106,7 +112,7 @@ func (f *PersistentFleet) inspectGrantedDamageEvidence(ctx context.Context, c Ch
 	if err = call.Err(); err != nil {
 		return zero, err
 	}
-	if err = c.VerifyGrant(public, node, generation, challenge, g, time.Now().UTC()); err != nil {
+	if err = c.VerifyGrant(target.public, target.node, target.generation, c.Challenge, g, time.Now().UTC()); err != nil {
 		return zero, err
 	}
 	if err = call.Err(); err != nil {

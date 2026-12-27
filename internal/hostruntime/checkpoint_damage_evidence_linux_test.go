@@ -3,8 +3,10 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,8 +38,7 @@ func TestCheckpointDamageEvidence(t *testing.T) {
 			}
 			before := strictDamageTree(t, f.root)
 			sha := out.Result.SHA256()
-			now := time.Now().UTC()
-			inspection := CheckpointDamageInspection{Fence: out.Result, History: []CheckpointDamageObservation{cmd.Observation}, Policy: policy, Challenge: strings.Repeat("cd", 16), IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
+
 			key, err := executiongrant.GenerateKey()
 			if err != nil {
 				t.Fatal(err)
@@ -47,11 +48,27 @@ func TestCheckpointDamageEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			node, gen := f.resume.Manifest.Source.NodeID, f.resume.Identity.NodeGenerationSHA256
-			grant, err := signer.SignCheckpoint(executiongrant.CheckpointDamageEvidenceScope, inspection.SHA256(), node, gen, cmd.OperationID, now, inspection.ExpiresAt)
-			if err != nil {
-				t.Fatal(err)
+			target := damageInspectionTarget{signer.PublicKey(), node, gen, f.resume.Manifest.CheckpointID, sha}
+			var raw []byte
+			fetch := func(ctx context.Context, challenge string) (io.ReadCloser, error) {
+				if raw == nil {
+					now := time.Now().UTC()
+					inspection := CheckpointDamageInspection{Fence: out.Result, History: []CheckpointDamageObservation{cmd.Observation}, Policy: policy, Challenge: challenge, IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
+					grant, err := signer.SignCheckpoint(executiongrant.CheckpointDamageEvidenceScope, inspection.SHA256(), node, gen, cmd.OperationID, now, inspection.ExpiresAt)
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw, err = EncodeDamageInspection(inspection, grant)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				return io.NopCloser(bytes.NewReader(raw)), nil
 			}
-			evidence, err := f.fleet.inspectGrantedDamageEvidence(t.Context(), inspection, signer.PublicKey(), node, gen, inspection.Challenge, grant, f.sameBoot)
+			evidence, err := f.fleet.inspectGrantedDamageEvidence(t.Context(), target, fetch, f.sameBoot)
+			if replay, e := f.fleet.inspectGrantedDamageEvidence(t.Context(), target, fetch, f.sameBoot); e == nil || replay != (checkpoint.DamageEvidence{}) {
+				t.Fatal("replayed delivery")
+			}
 			switch tc.class {
 			case checkpoint.DamageD1, checkpoint.DamageD2:
 				if err != nil || evidence.FenceSHA256 != sha || evidence.DiagnosisSHA256 != out.Result.Diagnosis.SHA256() || evidence.ManifestSHA256 != f.resume.ManifestSHA256 {

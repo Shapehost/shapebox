@@ -31,6 +31,8 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
 		"inspectDamageEvidence":            {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
 		"inspectGrantedDamageEvidence":     {},
+		"requestDamageInspection":          {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
+		"decodeDamageInspection":           {{"requestDamageInspection", "damageInspectionTarget"}},
 		"checkpointDamageProbeManager":     {{"inspectPreparedDamage", "PersistentFleet"}, {"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
 		"readDamageFenceLocked":            {{"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
 		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"readDamageFenceLocked", "PersistentManager"}},

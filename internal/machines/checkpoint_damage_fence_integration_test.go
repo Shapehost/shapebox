@@ -64,6 +64,14 @@ func recordDamage(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert 
 		t.Fatal("damage probe", e)
 	}
 	o := hostruntime.CheckpointDamageObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Diagnosis: damageDiagnosisKind(t, q.Resume.Manifest, q.Trigger, q.IssuedAt, kind)}
+	if kind == "d2-lost" {
+		for i := range o.Diagnosis.Objects[:5] {
+			obj := &o.Diagnosis.Objects[i]
+			obj.Expected = *obj.Observed
+		}
+		o.Diagnosis.Objects[0].Expected.SHA256 = strings.Repeat("d", 64)
+		bindCandidateJournal(t, ctx, db, &o.Diagnosis)
+	}
 	if _, _, e = s.ObserveCheckpointDamage(ctx, cert, o); e != nil {
 		t.Fatal("diagnosis", e)
 	}
@@ -422,11 +430,15 @@ func testCheckpointDamageFenceTyped(t *testing.T, inject bool) {
 	if e != nil || f.OperatorDisposal || f.Notice != (checkpoint.DamageTenantNotice{Reason: checkpoint.DamageReasonArtifactDamaged, DiskDataPreserved: false}) {
 		t.Fatal("lost fence", e, f.Notice)
 	}
-	completeDamageFence(t, s, ctx, cert, inject)
+	if _, _, err := s.authorizeDamageInspection(ctx, cert, f.CheckpointID, strings.Repeat("c", 64), strings.Repeat("cd", 16)); !errors.Is(err, ErrConflict) {
+		t.Fatal("pending fence inspection", err)
+	}
+	_, receipt := completeDamageFence(t, s, ctx, cert, inject)
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
 		t.Fatal("lost state", got)
 	}
 	if !inject {
+		testDamageInspectionAuthority(t, s, db, ctx, cert, current, receipt, old)
 		testDamageHistoryView(t, s, db, ctx, current, old)
 	}
 	// A typed class is no security incident.
@@ -778,6 +790,40 @@ func TestCheckpointDamageManifestFallback(t *testing.T) {
 	checkReservedDamageRecovery(t, s, db, ctx, cert, current, receipt, checkpoint.DamageSourceCheckpointDisks)
 }
 
+func testDamageInspectionAuthority(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, receipt hostruntime.CheckpointDamageFenceResult, old hostruntime.CheckpointDamageObservation) {
+	t.Helper()
+	onCheckpointBoot(t, ctx, db, current.NodeID, current.CheckpointResume.Manifest.Compatibility)
+	id, sha, challenge := receipt.Diagnosis.CheckpointID, receipt.SHA256(), strings.Repeat("cd", 16)
+	other := damageOtherNode(t, ctx, db)
+	refuse := func(leaf *x509.Certificate, checkpointID, pin, nonce string, want error) {
+		t.Helper()
+		c, g, err := s.authorizeDamageInspection(ctx, leaf, checkpointID, pin, nonce)
+		if !errors.Is(err, want) || c.History != nil || c.Challenge != "" || g.Signature != "" {
+			t.Fatal("unexpected inspection authority", err)
+		}
+	}
+	refuse(other, id, sha, challenge, ErrUnauthorized)
+	refuse(cert, strings.Repeat("9", 32), sha, challenge, ErrUnauthorized)
+	refuse(cert, id, receipt.CommandSHA256, challenge, ErrConflict)
+	refuse(cert, id, sha, old.Probe.ChallengeID, ErrConflict)
+	refuse(cert, id, sha, "", ErrInvalid)
+	policy := checkpoint.DefaultDamagePolicy()
+	policy.D5SpacingSeconds++
+	if err := s.SetCheckpointDamagePolicy(policy); err != nil {
+		t.Fatal(err)
+	}
+	inspection, grant, err := s.authorizeDamageInspection(ctx, cert, id, sha, challenge)
+	gen := current.CheckpointResume.Identity.NodeGenerationSHA256
+	if err != nil || len(inspection.History) != 3 || inspection.History[0].SHA256() != old.SHA256() || inspection.Fence.SHA256() != sha || inspection.Policy != policy ||
+		inspection.VerifyGrant(s.signer.PublicKey(), current.NodeID, gen, challenge, grant, time.Now().UTC()) != nil {
+		t.Fatal("retained inspection", err)
+	}
+	inspection.History = inspection.History[1:]
+	if inspection.VerifyGrant(s.signer.PublicKey(), current.NodeID, gen, challenge, grant, time.Now().UTC()) == nil {
+		t.Fatal("accepted truncated inspection")
+	}
+}
+
 // Simulate inconsistent retained rows in a disposable transaction only.
 // Even a valid latest observation cannot repair an earlier journal hold.
 func testDamageHistoryView(t *testing.T, s *Store, db *sql.DB, ctx context.Context, c Command, old hostruntime.CheckpointDamageObservation) {
@@ -828,17 +874,6 @@ func testDamageHistoryView(t *testing.T, s *Store, db *sql.DB, ctx context.Conte
 			if kind == "valid" {
 				if err != nil || len(history) != 3 || history[0].SHA256() != old.SHA256() || history[2].SHA256() != f.Command.Observation.SHA256() {
 					t.Fatal("wrong accepted history", err)
-				}
-				now := time.Now().UTC()
-				inspection := hostruntime.CheckpointDamageInspection{Fence: *f.Result, History: history, Policy: s.checkpointDamagePolicy().WithDefaults(), Challenge: strings.Repeat("cd", 16), IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
-				gen := f.Command.Resume().Identity.NodeGenerationSHA256
-				grant, err := s.signer.SignCheckpoint(executiongrant.CheckpointDamageEvidenceScope, inspection.SHA256(), f.NodeID, gen, f.OperationID, now, inspection.ExpiresAt)
-				if err != nil || inspection.VerifyGrant(s.signer.PublicKey(), f.NodeID, gen, inspection.Challenge, grant, now) != nil {
-					t.Fatal("retained inspection", err)
-				}
-				inspection.History = history[1:]
-				if inspection.VerifyGrant(s.signer.PublicKey(), f.NodeID, gen, inspection.Challenge, grant, now) == nil {
-					t.Fatal("accepted truncated inspection")
 				}
 			} else if !errors.Is(err, ErrConflict) || history != nil {
 				t.Fatal("partial or accepted history", err)

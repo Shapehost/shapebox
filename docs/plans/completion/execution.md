@@ -16760,3 +16760,22 @@ cases passed under the race detector. Execution grant tests, the isolated
 caller guard, vet and Linux amd64 cross-builds passed. Native Linux
 inspection and route replay await CI. Issuance and delivery remain
 disabled. No disposal authority was added.
+
+### 27 December 2026 · CKP-10 one-use inspection delivery
+
+At `ca84792fb` the adapter took the expected challenge from its caller.
+The [private exchange](../../design/checkpoint-damaged-recovery.md#one-response-per-inspection)
+now creates it locally. The PostgreSQL issuer checks the node certificate,
+retained assignment, source exit and receipt before signing the recorded
+series. Review found that the issuer could accept missing publication
+identities. It now shares the store predicate. The positive D2 fixture
+supplies original identities alongside the observed digest mismatch.
+
+Race tests passed for the typed fence on PostgreSQL 16, store evidence
+and `TestDamageInspectionExchange`. Delivery accepted 64 observations
+and refused a replay, a different target, malformed or oversized data,
+an expired grant and an invalid signature. Cancellation interrupted a
+blocked read. The caller guard, Linux amd64 cross-build and machine vet
+checks passed. Native Linux inspection awaits CI. The database and
+delivery fixtures exercised separate boundaries. There is no live
+route, cleanup authority or change to the operator-only journal hold.
