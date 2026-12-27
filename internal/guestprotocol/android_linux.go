@@ -124,7 +124,7 @@ func (b *linuxAndroidBackend) container(ctx context.Context, p AndroidProfile, q
 	var c androidContainer
 	raw, e := b.run(ctx, "/usr/bin/docker", "inspect", "--type", "container", p.Container)
 	var list []androidContainer
-	if e != nil || json.Unmarshal(raw, &list) != nil || len(list) != 1 {
+	if e != nil || !androidruntime.InspectPublicationDisabled(raw) || json.Unmarshal(raw, &list) != nil || len(list) != 1 {
 		return c, errAndroid
 	}
 	c = list[0]

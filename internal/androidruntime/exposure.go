@@ -1,6 +1,8 @@
 package androidruntime
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -18,6 +20,46 @@ const (
 	ADBServerPort    = 5037
 	ADBDevicePort    = 5555
 )
+
+// InspectPublicationDisabled checks the raw one-container Docker inspect
+// response before typed decoding can conflate absent or null with false,
+// or merge repeated HostConfig objects. Unrelated Docker fields may vary.
+func InspectPublicationDisabled(raw []byte) bool {
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil || len(list) != 1 {
+		return false
+	}
+	host := inspectField(list[0], "HostConfig")
+	return string(inspectField(host, "PublishAllPorts")) == "false"
+}
+
+// inspectField accepts exactly one canonical occurrence. Reject alternate
+// casing too because encoding/json also maps it onto the typed field.
+// Each input is a complete JSON value from the enclosing decoder.
+func inspectField(object json.RawMessage, name string) json.RawMessage {
+	d := json.NewDecoder(bytes.NewReader(object))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	var found json.RawMessage
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return nil
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return nil
+		}
+		if k, ok := key.(string); ok && strings.EqualFold(k, name) {
+			if k != name || found != nil {
+				return nil
+			}
+			found = value
+		}
+	}
+	return found
+}
 
 // PortBinding mirrors one Docker inspect HostConfig.PortBindings or
 // NetworkSettings.Ports entry.
