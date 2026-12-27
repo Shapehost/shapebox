@@ -16503,3 +16503,19 @@ Hosted Linux must run `TestDamageStartupDiscovery` across reopen and
 after helper loss, no repeated handoff after local publication and no
 acceptance from lookup alone. Initial boot scheduling, application,
 helper restart reconciliation and installed qualification remain open.
+
+### 27 December 2026 · Recovery grant delivery
+
+PostgreSQL 16 recovery admission, pagination and held-writer tests
+passed. Demotion withheld the command and blocked signing while the
+next owner remained reachable. The 177-route authorization matrix
+passed. A foreign certificate received 403 on grant requests. The
+node callback passed five runs under race with mutual TLS, including
+substituted challenges, wrong scope, wrong generation, an extended
+lifetime and repeated fresh requests. The callback still requires
+the production helper exchange. No launch or release gate changed.
+
+The frozen G5 observer covers cold source disks. The updated source
+parity test also checks the recovery charge in product accounting.
+The test file awaits its reviewed merge pin. The migration references
+now name the functions and constants that enforce schema compatibility.

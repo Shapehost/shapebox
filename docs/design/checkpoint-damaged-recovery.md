@@ -952,8 +952,8 @@ The recovery grant scope is `linux_checkpoint_damage_recovery`. Its
 maximum lifetime is 30 seconds. Verify the operation and digest against
 the trusted node and current generation. A grant issued before the
 proposal cannot be used. The existing fence, resume and abort-based
-recovery scopes remain separate. No live signer or helper route issues
-or consumes the new command yet.
+recovery scopes remain separate. The control plane signs only after a locked eligibility check.
+The production helper still needs the late grant exchange.
 
 ### Project writer request
 
@@ -993,7 +993,7 @@ saved command and request under lock and returns the same identity
 after commit. Compute and the extra disk are already charged.
 
 Discovery and preparation grant no execution authority. No production
-client advertises this capability. The internal signer repeats the locked
+client advertises this capability. The node grant route repeats the locked
 lookup and matches the supplied digest to the complete recovery command.
 After acquiring the operation lock it checks the certificate, generation
 and current inventory again. A failed commit returns no grant even if
@@ -1639,3 +1639,23 @@ repeat both checks against that manager. Neither request can launch
 a process. A restarted helper, an interrupted shutdown or missing
 ownership leaves the attempt held. A stored result still needs
 separate control-plane application.
+
+### Recovery command delivery and fresh grants
+
+The authenticated `damage-recovery-next` route selects one operation
+after the cursor. Return its ID alone if the writer lost access or
+eligibility changed. The node advances past that ID and wraps on an
+empty page. On success it receives the recovery command. The private
+machine preimage stays in the control plane.
+
+The [node callback](../../internal/nodeclient/checkpoint_damage_authority.go)
+captures the original command digest, operation, node and generation.
+A different challenge cannot reach the signer. Each matching challenge
+requests a new grant from `damage-recovery-authorize` using the
+checkpoint, operation and digest. The [store](../../internal/machines/checkpoint_damage_delivery.go)
+checks checkpoint ownership and its assigned recovery before repeating
+the locked command and eligibility checks. The node checks the returned
+scope, identifiers and time window. The helper must independently check
+the signature and live generation before use. Production scheduling and
+capability advertisement remain disabled pending the helper exchange,
+interruption recovery and dedicated cleanup.

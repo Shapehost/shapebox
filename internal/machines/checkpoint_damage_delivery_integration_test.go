@@ -101,8 +101,14 @@ func TestCheckpointDamageRecoveryHeldWriter(t *testing.T) {
 	if got, e := s.loadDamageRecovery(ctx, cert, ids[0]); !errors.Is(e, ErrUnauthorized) || got != nil {
 		t.Fatal("demoted writer", e)
 	}
-	if g, e := s.authorizeDamageRecovery(ctx, cert, ids[0], first.Recovery.SHA256()); !errors.Is(e, ErrUnauthorized) || g != (executiongrant.Grant{}) {
+	if g, e := s.AuthorizeDamageRecovery(ctx, cert, first.Recovery.Candidate.Fence.Command.Resume().Manifest.CheckpointID, ids[0], first.Recovery.SHA256()); !errors.Is(e, ErrUnauthorized) || g != (executiongrant.Grant{}) {
 		t.Fatal("signed after writer demotion", e)
+	}
+	if held, e := s.NextDamageRecovery(ctx, cert, ""); e != nil || held == nil || held.OperationID != ids[0] || held.Command != nil {
+		t.Fatal("held command disclosed", e)
+	}
+	if next, e := s.NextDamageRecovery(ctx, cert, ids[0]); e != nil || next == nil || next.OperationID != ids[1] || next.Command == nil {
+		t.Fatal("held writer blocked delivery", e)
 	}
 	tail, err := s.pendingDamageIDs(ctx, cert, ids[0])
 	if err != nil || len(tail) != 1 || tail[0] != ids[1] {

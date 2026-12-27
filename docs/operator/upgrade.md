@@ -1396,3 +1396,11 @@ The root helper must support both `damage-startup-lookup` and
 `damage-startup-manage`. A helper restart loses the live session
 required for this handoff. Preserve all records and disks and keep
 the owner on hold. Never reissue a boot to recover a missing reply.
+
+### Recovery preparation and authorization
+
+Upgrade the control plane before using `damage-recovery-next` and
+`damage-recovery-authorize`. A held operation may return only a cursor.
+Missing routes, missing commands or expired grants permit no launch.
+Preserve existing reservations and the damaged journal. No operator
+action to enable recovery follows from installing these routes.

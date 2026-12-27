@@ -89,15 +89,43 @@ func (s *Store) loadDamageRecovery(ctx context.Context, leaf *x509.Certificate, 
 	return confirmedResult(e, tx.Commit())
 }
 
-// authorizeDamageRecovery is internal until the helper can verify the
-// source under lock and persist a launch result. Never sign from the
-// result of a previous poll or use this as a preparation grant.
-func (s *Store) authorizeDamageRecovery(ctx context.Context, leaf *x509.Certificate, operation, hash string) (executiongrant.Grant, error) {
+// DamageRecoveryDelivery carries a cursor even when the owner is held.
+// No private machine preimage or execution grant leaves this lookup.
+type DamageRecoveryDelivery struct {
+	OperationID string                                       `json:"operation_id"`
+	Command     *hostruntime.CheckpointDamageRecoveryCommand `json:"command,omitempty"`
+}
+
+func (s *Store) NextDamageRecovery(ctx context.Context, leaf *x509.Certificate, after string) (*DamageRecoveryDelivery, error) {
+	ids, err := s.pendingDamageIDs(ctx, leaf, after)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	out := &DamageRecoveryDelivery{OperationID: ids[0]}
+	e, err := s.loadDamageRecovery(ctx, leaf, out.OperationID)
+	if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrConflict) || errors.Is(err, ErrNoCapacity) {
+		// A writer may have lost access, or the machine may have
+		// changed. Reauthenticate before returning even the cursor.
+		if _, check := s.pendingDamageIDs(ctx, leaf, out.OperationID); check != nil {
+			return nil, check
+		}
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out.Command = &e.Recovery
+	return out, nil
+}
+
+// AuthorizeDamageRecovery repeats eligibility checks inside the signing
+// transaction. Request a new grant only at a helper verification boundary.
+func (s *Store) AuthorizeDamageRecovery(ctx context.Context, leaf *x509.Certificate, checkpointID, operation, hash string) (executiongrant.Grant, error) {
 	var zero executiongrant.Grant
 	if s.signer == nil {
 		return zero, ErrNoCapacity
 	}
-	if !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
+	if !commandID.MatchString(checkpointID) || !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
 		return zero, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -105,11 +133,28 @@ func (s *Store) authorizeDamageRecovery(ctx context.Context, leaf *x509.Certific
 		return zero, err
 	}
 	defer tx.Rollback()
+	node, err := resolveNode(ctx, tx, leaf)
+	if err != nil {
+		return zero, err
+	}
+	var assigned sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT f.recovery_operation_id FROM machine_checkpoints k
+ LEFT JOIN checkpoint_damage_fences f ON f.checkpoint_id=k.id AND f.node_id=k.node_id
+ WHERE k.id=$1 AND k.node_id=$2`, checkpointID, node).Scan(&assigned)
+	if err != nil {
+		return zero, nodeRecord(err)
+	}
+	if !assigned.Valid {
+		return zero, ErrConflict
+	}
+	if assigned.String != operation {
+		return zero, ErrUnauthorized
+	}
 	e, err := lockedDamageRecovery(ctx, tx, leaf, operation)
 	if err != nil {
 		return zero, err
 	}
-	if e.Recovery.SHA256() != hash {
+	if e.Recovery.Candidate.Fence.Command.Resume().Manifest.CheckpointID != checkpointID || e.Recovery.SHA256() != hash {
 		return zero, ErrConflict
 	}
 	// lockedDamageRecovery already holds the fence row. A retry may
