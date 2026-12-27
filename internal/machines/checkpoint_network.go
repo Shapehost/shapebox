@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/runtimeprofile"
 )
 
 // Network policy qualification alone does not establish the guest's ability to
@@ -24,7 +25,7 @@ func checkpointNetworkQualified(ctx context.Context, tx *sql.Tx, c Command) erro
 	if err != nil {
 		return err
 	}
-	if !qualificationRebindProof(raw) {
+	if !qualificationRebindProof(raw, c.Template.EffectiveRuntimeProfile()) {
 		return ErrNoCapacity
 	}
 	return nil
@@ -45,7 +46,7 @@ func checkpointNetworkSource(ctx context.Context, tx *sql.Tx, c Command) error {
 	if err != nil {
 		return err
 	}
-	if !sessionRebindProof(raw) {
+	if !sessionRebindProof(raw, c.Template.EffectiveRuntimeProfile()) {
 		return ErrNoCapacity
 	}
 	return nil
@@ -54,14 +55,14 @@ func checkpointNetworkSource(ctx context.Context, tx *sql.Tx, c Command) error {
 // qualificationRebindProof checks the node's accepted qualification
 // evidence. Its smoke may have retried one allow probe; Passed checks the
 // record's consistency (docs/renewal-smoke-probe-retry.md).
-func qualificationRebindProof(raw []byte) bool {
+func qualificationRebindProof(raw []byte, shape runtimeprofile.Shape) bool {
 	var evidence hostruntime.Evidence
-	return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed()
+	return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.PassedForProfile(shape)
 }
 
 // sessionRebindProof checks a running session's evidence. A session never
 // retries an allow probe, so its evidence refuses a retry record.
-func sessionRebindProof(raw []byte) bool {
+func sessionRebindProof(raw []byte, shape runtimeprofile.Shape) bool {
 	var evidence hostruntime.Evidence
-	return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed() && evidence.Network.AllowRetry == nil
+	return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.PassedForProfile(shape) && evidence.Network.AllowRetry == nil
 }
