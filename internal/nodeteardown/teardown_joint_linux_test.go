@@ -1106,6 +1106,65 @@ func jointComparator(t *testing.T, history jointHistory) {
 		compareInventoryBeforeApply(ctx, env, request, &comparison, &pairedApplyReview{}) != errInventoryPreview || locks != 2 {
 		t.Fatal("missing or ambiguous history acquired DATA")
 	}
+	// Run against the same valid inputs as the positive comparison below.
+	// These local refusals must not spend any SQL or witness challenges.
+	for _, fault := range []string{"late pin", "replacement lock"} {
+		probe := f.env
+		selected := comparison
+		if fault == "late pin" {
+			selected.record.pin = [32]byte{}
+		}
+		var acquired *os.File
+		replaced := false
+		probe.Lock = func(path string) (io.Closer, error) {
+			if acquired != nil {
+				t.Fatal("comparison requested another DATA lock", fault)
+			}
+			lock, err := f.env.Lock(path)
+			must(err)
+			acquired = lock.(*os.File)
+			// An absent pin may be refused even before this callback.
+			// Restoring it here must never repair the original selection.
+			if fault == "late pin" {
+				selected.record.pin = ordinaryRecordPin
+			}
+			return acquired, nil
+		}
+		probe.Facts = func(step context.Context, plan serviceinstall.Plan) (HostFacts, error) {
+			locked()
+			if fault == "replacement lock" && !replaced {
+				// Keep the same descriptor number, directory inode and mount.
+				// Only the open file description owning the flock changes.
+				fd := int(acquired.Fd())
+				next, err := os.Open(q.Root.AllowedParent.Path)
+				must(err)
+				defer next.Close()
+				must(unix.Flock(fd, unix.LOCK_UN))
+				must(unix.Flock(int(next.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+				must(unix.Dup3(int(next.Fd()), fd, unix.O_CLOEXEC))
+				replaced = true
+				locked()
+			}
+			return f.env.Facts(step, plan)
+		}
+		if fault == "replacement lock" {
+			probe.Drain = func(context.Context, hostruntime.Profile) error {
+				t.Fatal("replacement lock reached drain")
+				return errInventoryPreview
+			}
+		}
+		selected.review.review.observe = func(context.Context) (inventoryAuthority, error) {
+			t.Fatal("invalid selection reached authority", fault)
+			return inventoryAuthority{}, errInventoryPreview
+		}
+		if err := compareInventoryBeforeApply(ctx, probe, request, &selected, nil); err != errInventoryPreview ||
+			ctx.Err() != nil || fault == "replacement lock" && !replaced ||
+			reads != 6 || checkpoints != 8 || refreshes != 3 || bound != 3 || len(challenges) != 6 {
+			t.Fatal("wrong local comparison refusal", fault, err, replaced)
+		}
+		released()
+	}
+	t.Log("ordinary comparison refused late record pin and replacement DATA lock before authority")
 	must(compareInventoryBeforeApply(ctx, env, request, &comparison, nil))
 	released()
 	if locks != 3 || builds != 8+localBuilds || drains != 15+localBuilds || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {

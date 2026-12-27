@@ -407,6 +407,8 @@ grep -q 'pre-apply issuer refused either disabled administrator before request a
 grep -q 'pre-apply issuer refused plan signatures, replay and loss of either administrator during signing$' "$tmp/result"
 grep -q 'retained review refused busy DATA before authority and preserved the competing lock$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
+grep -q 'ordinary comparison refused late record pin and replacement DATA lock before authority$' "$tmp/result"
+grep -q 'original pre-apply DATA descriptor held through issuer exchange and final host observations$' "$tmp/result"
 grep -q 'retained review reacquired DATA independently after record creation and released it after every attempt$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
 for name in overlapping_anchor older_selection_with_newer_acceptance; do

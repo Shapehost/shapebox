@@ -7,12 +7,15 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"io"
 	"os"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 	"golang.org/x/sys/unix"
@@ -108,6 +111,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	exchange := func(c jointtest.Challenge) (teardownproof.PairedRevalidation, []byte, error) {
 		r.locked()
 		r.send(c)
+		r.locked()
 		var response jointtest.PairedRefreshResponse
 		r.receive(&response)
 		r.locked()
@@ -383,7 +387,79 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	release()
 	r.unlocked()
 	paired := pairedApplyReview{record: record, signed: r.signed, review: review, fetch: fetch}
-	must(compareInventoryBeforeApply(ctx, r.env, request, nil, &paired))
+	// A competing open proves contention but cannot identify the owner.
+	// Track the exact file returned by this preflight, including through
+	// the three history walks and both sides of the issuer exchange.
+	func() {
+		original, contended := r.env, r.locked
+		var held *os.File
+		var fd uintptr
+		defer func() {
+			r.env, r.locked = original, contended
+			// A failed assertion must not block the restoration lock.
+			if held != nil && held.Fd() != ^uintptr(0) {
+				held.Close()
+			}
+		}()
+		r.locked = func() {
+			t.Helper()
+			var st unix.Stat_t
+			if held == nil || held.Fd() != fd || unix.Fstat(int(fd), &st) != nil ||
+				uint64(st.Dev) != host.DataDevice || st.Ino != host.DataInode || !fsidentity.ExclusiveFlockHeld(int(fd), host.DataInode) {
+				t.Fatal("lost original pre-apply DATA descriptor or exclusive lock")
+			}
+			contended()
+		}
+		r.env.Lock = func(path string) (io.Closer, error) {
+			if held != nil || path != host.DataDir {
+				t.Fatal("repeated or misdirected pre-apply lock")
+			}
+			owner, err := original.Lock(path)
+			must(err)
+			held = owner.(*os.File)
+			fd = held.Fd()
+			r.locked()
+			return held, nil
+		}
+		var replied, beforeHost, afterHost, beforeUUID, afterUUID bool
+		r.env.Facts = func(step context.Context, plan serviceinstall.Plan) (HostFacts, error) {
+			r.locked()
+			facts, err := original.Facts(step, plan)
+			r.locked()
+			if replied {
+				afterHost = true
+			} else {
+				beforeHost = true
+			}
+			return facts, err
+		}
+		r.env.FilesystemUUID = func(data int) (string, error) {
+			r.locked()
+			uuid, err := original.FilesystemUUID(data)
+			r.locked()
+			if replied && afterHost {
+				afterUUID = true
+			} else if !replied && beforeHost {
+				beforeUUID = true
+			}
+			return uuid, err
+		}
+		paired.fetch = func(step context.Context, purpose teardownproof.QualifiedPurpose, nonce [32]byte, plan teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+			if purpose != teardownproof.QualifiedPreApply || !beforeUUID || replied {
+				t.Fatal("unexpected pre-apply challenge order")
+			}
+			r.locked()
+			observation, signature, err := fetch(step, purpose, nonce, plan, client)
+			r.locked()
+			replied = true
+			return observation, signature, err
+		}
+		must(compareInventoryBeforeApply(ctx, r.env, request, nil, &paired))
+		if !replied || !afterUUID || held == nil || held.Fd() != ^uintptr(0) {
+			t.Fatal("missing final host comparison or DATA descriptor release")
+		}
+	}()
+	t.Log("original pre-apply DATA descriptor held through issuer exchange and final host observations")
 	r.unlocked()
 	if r.lockCount() != before+2 || reads != 9 || walks != 9 || answers != 2 || ctx.Err() != nil {
 		t.Fatal("incomplete pre-apply comparison", reads, walks, answers)
