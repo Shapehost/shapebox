@@ -645,6 +645,7 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		after.diskMiB != before.diskMiB+shape.DiskBudgetMiB() || after.damaged != before.damaged {
 		t.Fatal("claim accounting", err, after.diskMiB)
 	}
+	t.Run("startup_result", func(t *testing.T) { checkDamageStartupResult(t, f.fleet, *after.damageClaim) })
 	t.Run("reopened_fleet", func(t *testing.T) {
 		fresh := &PersistentFleet{p: f.fleet.p, limits: f.fleet.limits, dir: f.fleet.dir, ctx: t.Context(), managers: map[string]*PersistentManager{}}
 		target := after.damageClaim.Target

@@ -54,7 +54,7 @@ type CheckpointDamageRecoveryResult struct {
 
 func (r CheckpointDamageRecoveryResult) ValidFor(c CheckpointDamageRecoveryCommand) bool {
 	h := c.SHA256()
-	if h == "" || r.Version != 1 || !r.ProcessStateLost || r.Command.SHA256() != h || !checkpointDamageFenceBounded(r) {
+	if h == "" || r.Version != 1 || !r.ProcessStateLost || r.Command.SHA256() != h || !checkpointPrelaunchBounded(r) {
 		return false
 	}
 	m := c.Candidate.Fence.Command.Resume().Manifest
