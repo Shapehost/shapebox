@@ -106,6 +106,7 @@ func activeUnitPolicy(name string, values map[string]string) bool {
 	// NRestarts describes the past. Check what the manager would do
 	// after the next exit and which processes would survive a stop.
 	if values["Group"] != "61002" || values["Restart"] != "on-failure" ||
+		values["StartLimitIntervalUSec"] != "5min" || values["StartLimitBurst"] != "5" ||
 		values["RestartUSec"] != "10s" || values["KillMode"] != "control-group" ||
 		values["KillSignal"] != "15" || values["RestartKillSignal"] != "15" ||
 		values["FinalKillSignal"] != "9" || values["SendSIGHUP"] != "no" ||
