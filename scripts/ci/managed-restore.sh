@@ -11,7 +11,17 @@ export SHAPEBOX_DR_GO="$(command -v go)"
 export SHAPEBOX_DR_POSTGRES_IMAGE=mirror.gcr.io/library/postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
 export SHAPEBOX_DR_S3_IMAGE=chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
 for image in "$SHAPEBOX_DR_POSTGRES_IMAGE" "$SHAPEBOX_DR_S3_IMAGE"; do
-  docker pull --quiet "$image"
+  # Retry only the pinned download, before creating any fixture state.
+  for attempt in 1 2 3; do
+    if docker pull --quiet "$image"; then
+      break
+    fi
+    if (( attempt == 3 )); then
+      echo 'Pinned recovery image download failed after three attempts' >&2
+      exit 1
+    fi
+    sleep "$((attempt * 5))"
+  done
 done
 private=$(mktemp -d "${RUNNER_TEMP:?}/managed-dr.XXXXXXXX")
 trap 'rm -rf -- "$private"' EXIT
