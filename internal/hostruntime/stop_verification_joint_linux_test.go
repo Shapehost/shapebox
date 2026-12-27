@@ -135,6 +135,23 @@ func TestStopVerificationJointFixture(t *testing.T) {
 			}
 			if op.Done {
 				ownershipMust(t, op.Err)
+				if op.Kind != "create" {
+					var actual, named unix.Stat_t
+					ownershipMust(t, unix.Fstat(op.FD, &actual))
+					path := filepath.Join(m.p.Workspace, persistentJournalName)
+					if op.Kind == "dirfsync" {
+						original := a.storage.journals.start.dir
+						if actual.Dev != original.Dev || actual.Ino != original.Ino {
+							t.Fatal("different lifecycle directory")
+						}
+					} else {
+						path = filepath.Join(path, strings.TrimPrefix(op.Label, "exclusive:"))
+					}
+					ownershipMust(t, unix.Lstat(path, &named))
+					if !inventorySameStat(actual, named) {
+						t.Fatal("publication descriptor differs from named entry", op)
+					}
+				}
 				publication = append(publication, op.Kind+" "+op.Label)
 			}
 			return nil
@@ -292,6 +309,21 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		terminal := encode(running)
 		if !bytes.Equal(encode(m.active), terminal) {
 			t.Fatal("published terminal differs from original shutdown")
+		}
+		// Model a lost response. An empty manager must recover the exact
+		// timestamp and proof through ordinary history without another write.
+		fresh := &PersistentManager{p: m.p}
+		replay, err := fresh.StopAuthorized(t.Context(), start.Start, start.Command, start.Stop)
+		ownershipMust(t, err)
+		if !bytes.Equal(encode(replay), terminal) || guest.calls != 1 {
+			t.Fatal("lost response changed terminal")
+		}
+		other := strings.Repeat("0", 32)
+		for i := 1; other == start.Start || other == start.Stop; i++ {
+			other = strings.Repeat(fmt.Sprint(i), 32)
+		}
+		if _, err := fresh.StopAuthorized(t.Context(), start.Start, start.Command, other); err != ErrProfileConflict {
+			t.Fatal("replayed different stop", err)
 		}
 		for suffix, want := range map[string][]byte{".stop-intent.json": intent, ".stopped.json": terminal} {
 			raw, err := os.ReadFile(filepath.Join(m.p.Workspace, persistentJournalName, s.id+suffix))
