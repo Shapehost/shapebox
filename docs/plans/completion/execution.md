@@ -15829,3 +15829,18 @@ The reboot reader and required Q6 refusal check at `629034f5d` and
 `d8298ffad` cover the new directory. Static review passed after the
 corrections. Hosted evidence remains pending. These are disposable
 target fixtures without a production fleet route, launch or disposal.
+
+### 27 December 2026 · Prepared target verification
+
+At `87ab41b83` the restore history step of job `161081836531` passed.
+Its named checks require the user-abort cases with and without history
+and the journal hold after later diagnoses. The full machines job was
+still running at this check.
+
+The [damage target reader](../../design/checkpoint-damaged-recovery.md#damage-target-allocation)
+at `4571468f6`, `2f347d665` and `c0e09a5ee` verifies both copies
+against the six pinned allocation records. At `79e3661fb` each Linux
+case also starts a separate test process to reopen a prepared target
+and refuse a missing marker. Static review passed. Hosted tests are
+pending. Fixture boot data cannot prove installed restart behavior.
+Neither lab was used.

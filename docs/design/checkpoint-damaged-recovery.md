@@ -1023,5 +1023,14 @@ record contents and identities before using the target. An interruption
 leaves the workspace intact. A new allocation refuses that workspace.
 Reboot inventory refuses the journal under Q6. There is no implicit
 adoption, rollback, cleanup or authorization to boot from an old host
-session. Installed use still needs fleet assignment, a durable prepared
-result, verification after restart and launch under fresh authority.
+session. The allocator writes `prepared.json` only after both verified copies
+and the directory sync. It records the command, profile, boot, disk
+seals and six earlier receipt identities, timestamps and digests.
+A fresh reader checks the exact workspace and journal contents, verifies
+each receipt against the command and live paths, hashes both disks
+and walks the directories again. A missing marker or any launch record
+prevents this prepared-only check from succeeding. The reader never
+reconstructs evidence or grants execution authority.
+
+Installed use still needs fleet assignment, live boot observation on
+restart and a launch under fresh authority.
