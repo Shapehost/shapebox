@@ -256,6 +256,7 @@ type CheckpointDamageReport struct {
 
 // CheckpointDamageFenceSummary is the operator's view of one fence.
 type CheckpointDamageFenceSummary struct {
+	RetentionReasons    []string   `json:"retention_reasons,omitempty"`
 	CheckpointID        string     `json:"checkpoint_id"`
 	OperationID         string     `json:"operation_id"`
 	ChallengeID         string     `json:"challenge_id"`
@@ -285,8 +286,9 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	if limit < 1 || limit > checkpointDamageReadLimit || !text(actor, 128) || !commandID.MatchString(machine) {
 		return out, ErrInvalid
 	}
-	// Not read-only: admin() locks the administrator's row FOR SHARE.
-	tx, e := s.db.BeginTx(ctx, nil)
+	// Read diagnoses, applications and retained references in one snapshot.
+	// admin() also takes a share lock on the administrator row.
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
@@ -398,7 +400,12 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 			}
 			return CheckpointDamageReport{}, err
 		}
-		out.Fences[index].State = "recovery_applied"
+		f := &out.Fences[index]
+		f.State = "recovery_applied"
+		f.RetentionReasons, e = damageRetentionReasons(ctx, tx, machine, f.CheckpointID, target.op)
+		if e != nil {
+			return CheckpointDamageReport{}, e
+		}
 	}
 	policy := s.checkpointDamagePolicy()
 	out.Policy = policy

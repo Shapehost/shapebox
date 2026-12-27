@@ -38,7 +38,19 @@ func verifyDamageStop(ctx context.Context, tx *sql.Tx, m Machine, b runtimeBindi
 	if err != nil {
 		return err
 	}
-	if err = checkpointJournalClear(ctx, tx, id); err != nil {
+	// Rebind the live fence to the accepted startup before using its
+	// retained disk charge. The startup alone is historical evidence.
+	fence, err := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE checkpoint_id=$1 AND recovery_operation_id=$2`, id, c.OperationID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if fence.Result == nil || fence.Deletion != "" || !fence.Notice.DiskDataPreserved || fence.Result.SHA256() != recovery.Candidate.FenceSHA256 {
+		return ErrConflict
+	}
+	if err = checkpointDamageFenceBound(ctx, tx, cp, fence); err != nil {
 		return err
 	}
 	envelope := damageRecoveryEnvelope{Machine: c, Recovery: recovery}

@@ -1,0 +1,71 @@
+//go:build integration
+
+package machines
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestCheckpointDamageRetentionReasons(t *testing.T) {
+	_, db, ctx, _, _, _ := execStoreFixture(t)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Keep real production queries and isolate each reference from unrelated
+	// fixture state. These temporary rows grant no lifecycle authority.
+	for _, table := range []string{"checkpoint_resume_attempts", "disk_snapshots", "snapshot_publications", "snapshot_restore_references", "publication_restore_references", "file_transfers", "terminal_sessions", "node_qualifications", "node_recovery_registrations", "machine_checkpoint_cold_recoveries", "checkpoint_transition_preparations", "checkpoint_ordinary_resume_recoveries", "machine_checkpoints"} {
+		exec("CREATE TEMP TABLE " + table + " ON COMMIT DROP AS SELECT * FROM " + table + " WITH NO DATA")
+	}
+	check := func(want ...string) {
+		t.Helper()
+		got, err := damageReferenceReasons(ctx, tx, "m", "n", "g", "op", "cp")
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("holds %v want %v: %v", got, want, err)
+		}
+	}
+	check("resume_receipt_missing")
+	exec("INSERT INTO checkpoint_resume_attempts(machine_id,node_id,operation_id,resume_receipt,checkpoint_id) VALUES('m','n','op','{}','other')")
+	check("resume_receipt_missing")
+	exec("UPDATE checkpoint_resume_attempts SET checkpoint_id='cp'")
+	check()
+	exec("INSERT INTO disk_snapshots(id,source_machine_id,state) VALUES('source','m','ready'),('peer','other','ready')")
+	exec("INSERT INTO snapshot_publications(id,snapshot_id) VALUES('source','source'),('peer','peer')")
+	for _, r := range []struct{ table, key string }{{"snapshot_restore_references", "snapshot_id"}, {"publication_restore_references", "publication_id"}} {
+		insert := "INSERT INTO " + r.table + "(machine_id," + r.key + ") VALUES"
+		exec(insert + "('other','peer')")
+		check()
+		for _, pair := range []string{"('other','source')", "('m','peer')"} {
+			exec(insert + pair)
+			check("restore_reference")
+			exec("UPDATE " + r.table + " SET released_at=clock_timestamp()")
+			check()
+		}
+	}
+	for _, c := range []struct{ reason, seed string }{
+		{"resume_receipt_missing", "INSERT INTO checkpoint_resume_attempts(machine_id,node_id,operation_id) VALUES('m','n','older')"},
+		{"file_transfer", "INSERT INTO file_transfers(machine_id,body) VALUES('m','{}')"},
+		{"terminal_session", "INSERT INTO terminal_sessions(machine_id,phase) VALUES('m','running')"},
+		{"qualification", "INSERT INTO node_qualifications(node_id,generation_sha256,expires_at) VALUES('n','g',now()+interval '1 minute')"},
+		{"reboot", "INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{}')"},
+		{"snapshot_capture", "UPDATE disk_snapshots SET state='capturing' WHERE id='source'"},
+		{"cold_recovery", "INSERT INTO machine_checkpoint_cold_recoveries(machine_id) VALUES('m')"},
+		{"transition", "INSERT INTO checkpoint_transition_preparations(machine_id,expires_at) VALUES('m',now()+interval '1 minute')"},
+		{"ordinary_recovery", "WITH c AS (INSERT INTO machine_checkpoints(id,machine_id) VALUES('cp','m') RETURNING id) INSERT INTO checkpoint_ordinary_resume_recoveries(checkpoint_id) SELECT id FROM c"},
+	} {
+		exec("SAVEPOINT reason")
+		exec(c.seed)
+		check(c.reason)
+		exec("ROLLBACK TO reason")
+		exec("RELEASE reason")
+		check()
+	}
+}

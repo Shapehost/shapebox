@@ -207,7 +207,8 @@ diagnoses, newest first, and one summary per checkpoint:
 | `checkpoints[].d5_persistent` | Whether a read failure is persistent under the configured rule (§6 Q4e) |
 | `checkpoints[].recovery_source` | `owner_disks` when the source owner's pair matches the manifest, `checkpoint_disks` when the checkpoint's own root and data were read intact and the class is not a tamper signal, empty when no authentic pair exists |
 | `checkpoints[].tenant_notice` | What the tenant is shown: the class-level `reason` and `disk_data_preserved` |
-| `fences[]` | The machine's damage fences: class, reason, state (`fencing`, `fenced`, `awaiting_operator_disposal`) and `quota_attribution` |
+| `fences[]` | The machine's damage fences with class, reason, state and quota attribution. See [recovery history](#recovery-history-after-a-restart) for startup states. |
+| `fences[].retention_reasons` | Current database references for an applied recovery. Omitted when none are reported. |
 | `policy` | The configured periods below |
 
 The design's tenant-visible reasons are `artifact_damaged` (D1, D2), `artifact_missing`
@@ -270,3 +271,22 @@ disk charges. An existing receipt can still replay without issuing a new
 grant. If local evidence changes during a retry, keep both sides of the
 record for investigation. The server may already have completed the stop.
 None of these states authorizes deletion or overrides a journal hold.
+
+### Why disks remain held
+
+A verified recovery can still have an unfinished earlier resume. If
+`resume_receipt_missing` appears, keep the checkpoint and source disks.
+An accepted fence, successful recovery startup and completed stop do
+not supply the original resume receipt. Never manufacture a receipt.
+
+`stop_unconfirmed` means the current machine lacks a matching completed
+stop in the report. `owner_changed` means the recovery no longer matches
+the current assignment. Other entries identify activity such as a
+snapshot or publication restore, transfer, terminal session, transition,
+recovery, reboot registration or qualification. Check both ends of a
+restore before investigating a retained reference. The report shows
+no peer identifiers.
+
+An empty list cannot authorize collection. The helper must independently
+check its live work, pinned objects and ownership journal. Preserve every
+operator and forensic hold.

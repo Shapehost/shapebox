@@ -362,6 +362,14 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 		if err != nil || len(report.Fences) != 1 || report.Fences[0].State != want || report.Fences[0].RecoveryOperationID != op || report.Fences[0].QuotaAttribution != "project" {
 			t.Fatal("wrong recovery history", want, err)
 		}
+		reasons := report.Fences[0].RetentionReasons
+		if want == "recovery_applied" {
+			if !slices.Contains(reasons, "resume_receipt_missing") || slices.Contains(reasons, "stop_unconfirmed") == stopped {
+				t.Fatal("unexpected recovery holds", reasons)
+			}
+		} else if len(reasons) != 0 {
+			t.Fatal("unverified hold claims", reasons)
+		}
 	}
 	checkHistory(t, "recovery_pending")
 	t.Run("apply_startup", func(t *testing.T) {

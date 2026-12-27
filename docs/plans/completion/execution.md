@@ -16618,3 +16618,19 @@ Linux execution and installed acceptance remain pending.
 At 17:10 UTC the hourly EM-I220E-NVME offer showed empty stock in
 fr-par-1, fr-par-2, nl-ams-1, nl-ams-2, pl-waw-2 and pl-waw-3.
 No rental or lab activation occurred.
+
+### 27 December 2026 · Retained references after recovery
+
+Both PostgreSQL 16 recovery fixtures retained a resume attempt without
+a receipt after the successor stopped. The administrator report now
+identifies this [retention reason](../../operator/checkpoint-damage.md#why-disks-remain-held)
+in the same database snapshot as the startup evidence. The stop check
+also compares the accepted fence with the one bound to startup.
+
+Temporary PostgreSQL tables isolated missing, older and mismatched
+attempts, both ends of each restore reference, released and unrelated
+controls, capture, transfer, session, cold recovery, transition,
+ordinary recovery, qualification and reboot registration. The six
+targeted integration tests and both forms of machine vet passed.
+The helper checks and full live-reference review in design section
+5.1 remain open. No cleanup authority or release follows from this read.
