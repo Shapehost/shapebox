@@ -268,8 +268,12 @@ type CheckpointDamageFenceSummary struct {
 // diagnoses carry object identities and errno classes that tenants never
 // see (§4.3). It changes nothing.
 func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine string) (CheckpointDamageReport, error) {
+	return s.checkpointDamagePage(ctx, actor, machine, checkpointDamageReadLimit)
+}
+
+func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string, limit int) (CheckpointDamageReport, error) {
 	var out CheckpointDamageReport
-	if !text(actor, 128) || !commandID.MatchString(machine) {
+	if limit < 1 || limit > checkpointDamageReadLimit || !text(actor, 128) || !commandID.MatchString(machine) {
 		return out, ErrInvalid
 	}
 	// Not read-only: admin() locks the administrator's row FOR SHARE.
@@ -292,7 +296,7 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 	// fail validation).
 	rows, e := tx.QueryContext(ctx, `SELECT challenge_id,checkpoint_id,node_id,trigger,class,diagnosis_sha256,observation,recorded_at,
 		EXISTS (SELECT 1 FROM checkpoint_damage_diagnoses h WHERE h.checkpoint_id=d.checkpoint_id AND h.class=$3)
-		FROM checkpoint_damage_diagnoses d WHERE machine_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, machine, checkpointDamageReadLimit, checkpoint.DamageUnclassified)
+		FROM checkpoint_damage_diagnoses d WHERE machine_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, machine, limit, checkpoint.DamageUnclassified)
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
@@ -323,7 +327,7 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 	if e = rows.Err(); e != nil {
 		return CheckpointDamageReport{}, e
 	}
-	fences, e := tx.QueryContext(ctx, `SELECT checkpoint_id,operation_id,challenge_id,class,reason,disk_data_preserved,operator_disposal,requested_at,completed_at,COALESCE(deletion_operation_id,'') FROM checkpoint_damage_fences WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, checkpointDamageReadLimit)
+	fences, e := tx.QueryContext(ctx, `SELECT checkpoint_id,operation_id,challenge_id,class,reason,disk_data_preserved,operator_disposal,requested_at,completed_at,COALESCE(deletion_operation_id,'') FROM checkpoint_damage_fences WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, limit)
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}

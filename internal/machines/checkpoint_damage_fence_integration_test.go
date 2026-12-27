@@ -121,6 +121,20 @@ func TestCheckpointDamageJournalHoldSurvivesLaterDiagnoses(t *testing.T) {
 		if !v.JournalHold || v.LatestClass != o.Diagnosis.Class || v.RecoverySource != "" || v.TenantNotice != nil {
 			t.Fatalf("unexpected operator summary after %s: %+v", kind, v)
 		}
+		if i > 0 {
+			// The original journal observation is outside this page.
+			page, err := s.checkpointDamagePage(ctx, "admin", current.MachineID, 1)
+			if err != nil || len(page.Diagnoses) != 1 || page.Diagnoses[0].Class != o.Diagnosis.Class || len(page.Checkpoints) != 1 {
+				t.Fatal("wrong latest diagnosis page", kind, err)
+			}
+			summary := page.Checkpoints[0]
+			if !summary.JournalHold || summary.RecoverySource != "" || summary.TenantNotice != nil {
+				t.Fatal("journal hold lost outside page", kind)
+			}
+		}
+		if _, err := s.CheckpointDamageDiagnoses(ctx, "viewer", current.MachineID); !errors.Is(err, ErrUnauthorized) {
+			t.Fatal("tenant could read operator evidence", err)
+		}
 		list, err := s.List(ctx, "viewer", execProject)
 		if err != nil || len(list) != 1 || list[0].CheckpointDamage != nil {
 			t.Fatal("operator hold exposed to tenant", kind, err)
