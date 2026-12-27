@@ -226,6 +226,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	if readFirst().Valid {
 		t.Fatal("refusal recorded as authorization")
 	}
+	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=clock_timestamp(),recovery_recorded_at=clock_timestamp(),recovery_result='{}'::jsonb WHERE recovery_operation_id=$1`, op)
 	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=clock_timestamp()+interval '1 day' WHERE recovery_operation_id=$1`, op)
 	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at='-infinity' WHERE recovery_operation_id=$1`, op)
 	refuse(unconfirmedRelease(t, ctx, s, false), cert, op, digest, errReleaseCommit)
@@ -291,6 +292,14 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	}
 	reject(`UPDATE checkpoint_damage_fences SET deletion_operation_id=operation_id,deletion_requested_at=clock_timestamp() WHERE recovery_operation_id=$1`, op)
 	reject(`INSERT INTO checkpoint_damage_fences SELECT * FROM checkpoint_damage_fences WHERE recovery_operation_id=$1`, op)
+	checkDamageStartupStorage(t, s, db, ctx, cert, current, delivered.Recovery, g.Payload.IssuedAt, lost, reject)
+	refuse(s, cert, op, digest, ErrUnauthorized)
+	if ids, e := s.pendingDamageIDs(ctx, cert, ""); e != nil || len(ids) != 0 {
+		t.Fatal("redelivered startup", e)
+	}
+	if got, e := s.loadDamageRecovery(ctx, cert, op); !errors.Is(e, ErrUnauthorized) || got != nil {
+		t.Fatal("prepared after startup", e)
+	}
 	checkUsage(true)
 	counts, err := s.ObservabilitySnapshot(ctx)
 	if err != nil {
@@ -316,4 +325,69 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 		}
 	}
 	t.Fatal("revoke missed recovery hold")
+}
+
+func checkDamageStartupStorage(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, c hostruntime.CheckpointDamageRecoveryCommand, at time.Time, lost bool, reject func(string, string)) {
+	t.Helper()
+	op, h := c.Candidate.Identity.OperationID, c.SHA256()
+	m := c.Candidate.Fence.Command.Resume().Manifest
+	status := runtimeReport(current, "running", true).Status
+	status.OperationID, status.CommandSHA256, status.StartedAt = op, h, at
+	status.RuntimeProfile, status.RuntimeProfileSHA256 = &m.Resources, m.Resources.SHA256()
+	status.Evidence.RuntimeUID = 65537
+	status.GuestBootID = "21234567-89ab-cdef-0123-456789abcdee"
+	status.Evidence.GuestBootID = status.GuestBootID
+	r := hostruntime.CheckpointDamageRecoveryResult{Version: 1, Command: c, Status: status, CurrentCompatibility: m.Compatibility, CompletedAt: at, ProcessStateLost: true,
+		Runtime: checkpoint.RuntimeIdentity{OperationID: op, CommandSHA256: h, HostBootID: m.Compatibility.HostBootID, PID: 303, StartTicks: 3, CgroupDevice: 1, CgroupInode: 3}}
+	if !r.ValidFor(c) {
+		t.Fatal("startup fixture")
+	}
+	expect := func(store *Store, leaf *x509.Certificate, result hostruntime.CheckpointDamageRecoveryResult, wantReplay bool, want error) {
+		t.Helper()
+		replay, err := store.recordDamageStartup(ctx, leaf, result)
+		if replay != wantReplay || !errors.Is(err, want) {
+			t.Fatal("startup receipt", replay, err, wantReplay, want)
+		}
+	}
+	expect(s, nil, r, false, ErrUnauthorized)
+	bad := r
+	bad.ProcessStateLost = false
+	expect(s, cert, bad, false, ErrInvalid)
+	bad = r
+	bad.CompletedAt = at.Add(time.Hour)
+	expect(s, cert, bad, false, ErrConflict)
+	reject(`UPDATE checkpoint_damage_fences SET recovery_result='{}'::jsonb,recovery_recorded_at=clock_timestamp() WHERE recovery_operation_id=$1`, op)
+	reject(`UPDATE checkpoint_damage_fences SET recovery_recorded_at=clock_timestamp() WHERE recovery_operation_id=$1`, op)
+	expect(unconfirmedRelease(t, ctx, s, false), cert, r, false, errReleaseCommit)
+	read := func() sql.NullTime {
+		t.Helper()
+		var recorded sql.NullTime
+		if err := db.QueryRowContext(ctx, `SELECT recovery_recorded_at FROM checkpoint_damage_fences WHERE recovery_operation_id=$1`, op).Scan(&recorded); err != nil {
+			t.Fatal(err)
+		}
+		return recorded
+	}
+	if read().Valid {
+		t.Fatal("rolled back startup persisted")
+	}
+	if lost {
+		expect(unconfirmedRelease(t, ctx, s, true), cert, r, false, errReleaseCommit)
+	} else {
+		expect(s, cert, r, false, nil)
+	}
+	first := read()
+	if !first.Valid || first.Time.Before(at) {
+		t.Fatal("startup time")
+	}
+	expect(s, cert, r, true, nil)
+	expect(s, nil, r, false, ErrUnauthorized)
+	bad = r
+	bad.Runtime.PID++
+	expect(s, cert, bad, false, ErrConflict)
+	reject(`UPDATE checkpoint_damage_fences SET recovery_result=NULL,recovery_recorded_at=NULL WHERE recovery_operation_id=$1`, op)
+	reject(`UPDATE checkpoint_damage_fences SET recovery_result=jsonb_set(recovery_result,'{runtime,pid}','304') WHERE recovery_operation_id=$1`, op)
+	reject(`UPDATE checkpoint_damage_fences SET recovery_recorded_at=recovery_recorded_at+interval '1 microsecond' WHERE recovery_operation_id=$1`, op)
+	if !read().Time.Equal(first.Time) {
+		t.Fatal("receipt replay moved time")
+	}
 }
