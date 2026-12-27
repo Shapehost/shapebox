@@ -927,3 +927,20 @@ journal stays on the separate operator hold without automated disposal.
 The check closes its descriptors before returning. Its result cannot be
 used as a launch grant. A future launcher must repeat verification under
 the lock, clone through the verified descriptors and verify both copies.
+
+### Successor command and execution grant
+
+The control plane derives a version 8 machine preimage from the saved
+version 5 resume. It binds the old operation and hash, new assignment,
+generation, disk owner, artifacts, template and reservation sizes. The
+generic machine dispatcher continues to refuse this preimage. Only the
+dedicated recovery command digest covers both that preimage and the
+candidate with its completed fence. A retry or prior cold origin needs
+separate lineage handling and remains refused by this constructor.
+
+The recovery grant scope is `linux_checkpoint_damage_recovery`. Its
+maximum lifetime is 30 seconds. Verify the operation and digest against
+the trusted node and current generation. A grant issued before the
+proposal cannot be used. The existing fence, resume and abort-based
+recovery scopes remain separate. No live signer or helper route issues
+or consumes the new command yet.

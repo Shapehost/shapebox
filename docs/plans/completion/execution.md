@@ -15688,3 +15688,12 @@ is pending for missing and co-located records, loss during flush and
 retention of the spent marker. Recipient confirmation remains a separate
 HTTPS fixture assertion. No installed teardown was attempted. Both labs
 remain off and all 32 retained markers stay in place.
+
+### 27 December 2026 · Damage recovery command binding
+
+CKP-10 at `d0bf08189` and `2e18da7e9` separates the [successor command](../../design/checkpoint-damaged-recovery.md#successor-command-and-execution-grant)
+from the completed fence and generic start. Static review checked the
+scope inventories and refusal cases at `80fba5026`. Hosted checks are
+pending for cross-scope rejection, the machine envelope and the D4 and
+D6 PostgreSQL cases. No execution route, grant issuance, durable
+reservation or launch is enabled. Both labs remain off.
