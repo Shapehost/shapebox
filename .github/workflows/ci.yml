@@ -518,8 +518,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestCheckpointDamageFenceRequiresSourceExitedRevisionOne$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestCheckpointDamageFenceRequiresSourceExitedRevisionOne{,/claimed,/advanced,/missing}; do
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestCheckpointDamage(FenceRequiresSourceExitedRevisionOne|ManifestFallback)$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestCheckpointDamageManifestFallback TestCheckpointDamageFenceRequiresSourceExitedRevisionOne{,/claimed,/advanced,/missing}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require authenticated upgrade and rollback operator flows

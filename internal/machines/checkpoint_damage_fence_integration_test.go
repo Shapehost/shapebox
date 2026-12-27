@@ -687,3 +687,58 @@ func TestCheckpointDamageFenceStoredBinding(t *testing.T) {
 		t.Fatal("receipt replay", err)
 	}
 }
+
+func TestCheckpointDamageManifestFallback(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	q, _, err := s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := damageObservationFor(q)
+	d := &o.Diagnosis
+	d.SourceData = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskMissing}
+	d.Objects[5] = checkpoint.ObjectObservation{Name: checkpoint.ProvenanceObjectName, State: checkpoint.ObjectMissing}
+	d.Class = checkpoint.DeriveDamageClass(d.Objects, d.Directory)
+	m := q.Resume.Manifest
+	for i, a := range []checkpoint.Artifact{m.Artifacts.Root, m.Artifacts.Data} {
+		id := checkpoint.ObjectIdentity{Bytes: a.Bytes, SHA256: a.SHA256}
+		d.Objects[i].Expected = id
+		id.Device, id.Inode, id.Mode, id.Links = 1, uint64(10+i), 0100600, 1
+		d.Objects[i].Observed = &id
+	}
+	// A syntactically valid "intact" report with the wrong DATA length
+	// cannot consume the challenge or create a recovery offer.
+	d.Objects[1].Observed.Bytes++
+	if !o.ValidFor(q) || d.Class != checkpoint.DamageD6 {
+		t.Fatal("invalid fallback fixture")
+	}
+	if _, _, err = s.ObserveCheckpointDamage(ctx, cert, o); !errors.Is(err, ErrInvalid) {
+		t.Fatal("accepted conflicting disk size", err)
+	}
+	var recorded bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_damage_diagnoses WHERE challenge_id=$1)`, q.ChallengeID).Scan(&recorded); err != nil || recorded {
+		t.Fatal("invalid observation retained", err)
+	}
+	d.Objects[1].Observed.Bytes--
+	if _, replay, err := s.ObserveCheckpointDamage(ctx, cert, o); err != nil || replay {
+		t.Fatal("valid legacy pair", err)
+	}
+	report, err := s.CheckpointDamageDiagnoses(ctx, "admin", current.MachineID)
+	if err != nil || len(report.Checkpoints) != 1 || report.Checkpoints[0].RecoverySource != checkpoint.DamageSourceCheckpointDisks {
+		t.Fatal("operator source", err)
+	}
+	list, err := s.List(ctx, "viewer", execProject)
+	if err != nil || len(list) != 1 || list[0].CheckpointDamage == nil || !list[0].CheckpointDamage.DiskDataPreserved || !list[0].CheckpointDamage.FenceAvailable {
+		t.Fatal("tenant notice", err)
+	}
+	f, _, err := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "legacy")
+	if err != nil || !f.OperatorDisposal || !f.Notice.DiskDataPreserved {
+		t.Fatal("legacy policy", err)
+	}
+	completeDamageFence(t, s, ctx, cert, false)
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
+		t.Fatal("legacy holds", got)
+	}
+}
