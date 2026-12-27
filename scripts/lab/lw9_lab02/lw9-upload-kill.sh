@@ -211,6 +211,9 @@ class S3:
         try:
             conn.request(method, url, body=body if method == 'PUT' else None, headers=headers)
             r = conn.getresponse()
+            if method == 'GET' and any(len(r.headers.get_all(k, [])) > 1
+                                       for k in ('Content-Length', 'Transfer-Encoding')):
+                raise S3Error('duplicate GET framing header')
             data = r.read(limit + 1) if method != 'HEAD' else b''
             if len(data) > limit:
                 raise S3Error('%s response exceeds %d bytes' % (method, limit))

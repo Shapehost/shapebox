@@ -218,7 +218,8 @@ class FakeS3:
                 if not vs or vs[-1][1] is None:
                     error = ('<Error><Code>NoSuchKey</Code><Key>%s</Key><BucketName>%s</BucketName></Error>'
                              % (escape(key), escape(bucket))).encode()
-                    return 404, {}, getattr(self, 'missing_body', error)
+                    headers = {'Content-Length': str(len(error))} if getattr(self, 'duplicate_length', False) else {}
+                    return 404, headers, getattr(self, 'missing_body', error)
                 return 200, {'x-amz-version-id': vs[-1][0]}, vs[-1][1]
             prefix = q.get('prefix', '')
             limit = min(int(q.get('max-keys', '1000')), self.page)
@@ -558,6 +559,15 @@ class Store(StoreFixture):
             doc = self.store('verify', 3, pin=pin)
             self.assertNotIn('target', doc)
             self.assertIn(str(status), doc['failure'])
+        self.assertEqual(self.puts(), [])
+
+    def test_duplicate_lengths_do_not_prove_object_absence(self):
+        pin, stored, base = self.publish()
+        self.s3.put_object(base + next(iter(stored)), None)
+        self.s3.duplicate_length = True
+        doc = self.store('verify', 3, pin=pin)
+        self.assertIn('duplicate GET framing header', doc['failure'])
+        self.assertNotIn('target', doc)
         self.assertEqual(self.puts(), [])
 
     def test_verify_rejects_ambiguous_missing_object(self):
