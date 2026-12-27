@@ -19,7 +19,7 @@ import (
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
-	for _, kind := range []string{"checkpoint", "legacy", "owner_incident"} {
+	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			f := newDamageFenceFixture(t, false)
@@ -44,6 +44,10 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 					}
 				}
 				if err := os.WriteFile(f.dir()+".provenance.json", []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if kind == "claim_missing_manifest" {
+				if err := os.Remove(filepath.Join(f.dir(), "manifest.json")); err != nil {
 					t.Fatal(err)
 				}
 			} else if kind == "legacy" {
@@ -93,6 +97,10 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}
 			grant := func(call context.Context, id, hash string) (executiongrant.Grant, error) {
 				return issue(executiongrant.CheckpointDamageRecoveryScope, time.Now().UTC())(call, id, hash)
+			}
+			if kind == "claim" || kind == "claim_missing_manifest" {
+				checkDamageClaim(t, f, recovery, trust, grant, kind == "claim_missing_manifest")
+				return
 			}
 			dest := t.TempDir()
 			used := false
@@ -532,4 +540,68 @@ func checkDamageSuccessor(t *testing.T, f *PersistentFleet, cmd CheckpointDamage
 	entries = fresh
 	entries[last] = next
 	refuse()
+}
+
+func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, missing bool) {
+	ctx := t.Context()
+	entries, err := f.fleet.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := f.fleet.ownerProfile(entries[f.resume.Manifest.Source.StartOperationID])
+	read := func() (checkpointProjection, error) { return readCheckpointDamageProjection(ctx, p, f.resume) }
+	before, err := read()
+	if err != nil || before.damageClaim != nil {
+		t.Fatal("before claim", err)
+	}
+	shape := f.resume.Manifest.Resources
+	if missing && (before.damaged != f.resume.Manifest.Source.SuspendOperationID || before.diskMiB != 3*(shape.MemoryMiB+shape.DiskMiB+64)) {
+		t.Fatal("missing capture hold", before.diskMiB)
+	}
+	perform := func(c CheckpointDamageRecoveryCommand, request damageGrantRequest) error {
+		return f.fleet.withAuthorizedDamagePair(ctx, c, f.sameBoot, trust, request, func(call context.Context, _ int, _ [2]coldDiskPin, authorized func() error) error {
+			return f.fleet.claimDamageSuccessor(call, entries, c, authorized)
+		})
+	}
+	if err = perform(cmd, grant); err != nil {
+		t.Fatal("claim", err)
+	}
+	// Reopen with no target workspace and no in-memory claim state.
+	after, err := read()
+	if err != nil || after.damageClaim == nil || !after.active || after.damageClaim.Command.SHA256() != cmd.SHA256() ||
+		after.diskMiB != before.diskMiB+shape.DiskBudgetMiB() || after.damaged != before.damaged {
+		t.Fatal("claim accounting", err, after.diskMiB)
+	}
+	if _, err = readCheckpointProjection(ctx, p); err == nil {
+		t.Fatal("legacy projection admitted a claim")
+	}
+	strict, err := readCheckpointAccountingProjection(ctx, p)
+	if missing && err == nil || !missing && (err != nil || strict.diskMiB != after.diskMiB || !strict.active) {
+		t.Fatal("strict accounting", err)
+	}
+	other := cmd
+	other.Candidate.Identity.OperationID = strings.Repeat("ec", 16)
+	if !other.Valid() {
+		t.Fatal("invalid alternate fixture")
+	}
+	for _, attempt := range []CheckpointDamageRecoveryCommand{cmd, other} {
+		requested := false
+		err = perform(attempt, func(context.Context, string, string) (executiongrant.Grant, error) {
+			requested = true
+			return executiongrant.Grant{}, ErrInvalid
+		})
+		if err == nil || requested {
+			t.Fatal("duplicate claim reached signer", err)
+		}
+	}
+	id := f.resume.Identity.OperationID
+	if _, err = os.Stat(filepath.Join(f.root, "fleet", cmd.Candidate.Identity.OperationID)); !os.IsNotExist(err) {
+		t.Fatal("allocated workspace")
+	}
+	if err = os.Remove(filepath.Join(f.journal(), id+checkpointDamageFenceSuffix)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = read(); err == nil || checkpointResumeFence(f.journal(), id) == nil {
+		t.Fatal("orphaned claim allowed resume")
+	}
 }
