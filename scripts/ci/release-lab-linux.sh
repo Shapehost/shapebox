@@ -197,7 +197,7 @@ compared = dict(scope='offline-android-qualification-comparison', applicable=Fal
                 receipt_sha256=receipt_pin, review_sha256=pin,
                 target_sha256=hashlib.sha256(b'android-target-v1\n'+b'a'*32+b'\n'+b'b'*64+b'\n').hexdigest())
 foreign = ('1' if rev[0] == '0' else '0') + rev[1:]
-for case in ('substitute_probe', 'revision', 'scope', 'applicable', 'review', 'receipt', 'target', 'comparison_pin', 'receipt_pin', 'missing'):
+for case in ('development', 'substitute_probe', 'revision', 'scope', 'applicable', 'review', 'receipt', 'target', 'comparison_pin', 'receipt_pin', 'missing'):
     doc = dict(version=1, rev=foreign if case == 'revision' else rev, cycles=2, qualified=False, control_plane_sha256=pin,
                data_disk_sha256=pin, guest_agent_sha256=pin, root_sha256=pin, review_sha256=pin)
     receipt.write_text(json.dumps(doc, sort_keys=True, separators=(',', ':')) + '\n')
@@ -210,13 +210,15 @@ for case in ('substitute_probe', 'revision', 'scope', 'applicable', 'review', 'r
         '--qualification-review-sha256', pin if case == 'comparison_pin' else comparison_pin,
         '--qualification-receipt-sha256', pin if case == 'receipt_pin' else receipt_pin]
     state, out = root / 'driver-state', root / 'driver-output'
-    p = subprocess.run([root / 'driver', '--config', cfg, '--state-dir', state, '--output', out,
-                        '--release-readback', receipt, '--review-sha256', pin, '--release-readback-sha256',
-                        hashlib.sha256(receipt.read_bytes()).hexdigest(), *extra], stdin=subprocess.DEVNULL,
-                       capture_output=True, timeout=15)
-    expected = {'substitute_probe': b'Android launcher APK differs from the reviewed acceptance bundle',
-                'revision': b'Android release readback does not match'}.get(case, b'Android qualification comparison does not match')
-    if p.returncode != 1 or expected not in p.stderr or p.stdout or state.exists() or out.exists():
+    args = [root / 'driver', '--config', cfg, '--state-dir', state, '--output', out]
+    if case != 'development':
+        args.extend(['--release-readback', receipt, '--review-sha256', pin, '--release-readback-sha256',
+                     hashlib.sha256(receipt.read_bytes()).hexdigest(), *extra])
+    p = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+    expected = {'development': b'standard input must hold exactly two lines: operator password, foreign password',
+                'substitute_probe': b'Android launcher APK differs from the reviewed acceptance bundle',
+                'revision': b'Android release readback does not match review, driver or cycle budget'}.get(case, b'Android qualification comparison does not match release review or receipt')
+    if p.returncode != 1 or p.stderr != b'android-acceptance: ' + expected + b'\n' or p.stdout or state.exists() or out.exists():
         sys.exit('unexpected release binding result for ' + case + ': ' + repr(p.stderr[:256]))
 print('Verified driver revision and qualification checks, refused the synthetic launcher before login')
 PYTHON

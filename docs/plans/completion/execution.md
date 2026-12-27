@@ -14792,3 +14792,10 @@ nanoseconds early for two and 100 cycles. At `39698d47f` the driver
 refuses ambiguous configuration fields and readiness timeout overflow.
 All new tests await hosted execution. M0-10 still requires 100 installed
 cycles after a successful pilot.
+
+At `53ce4d970` the release driver checks the launcher after both offline
+receipts and before credentials. The hosted fixture has a synthetic
+launcher. A development control must reach the empty credential input.
+The same input in release mode must stop at the launcher check when
+both receipts agree. The revision and qualification refusals remain
+separate. Hosted confirmation and use of the reviewed APK are pending.
