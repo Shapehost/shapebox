@@ -70,7 +70,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		}
 	}
 	checkUsage(false)
-	if got, e := s.nextDamageRecovery(ctx, cert); e != nil || got != nil {
+	if got, e := s.pendingDamageIDs(ctx, cert, ""); e != nil || len(got) != 0 {
 		t.Fatal("delivered before admission", e)
 	}
 	reject := func(query, id string) {
@@ -120,11 +120,26 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	if e != nil || len(list) != 1 || list[0].CurrentOperationID != current.OperationID || list[0].LifecycleOperationID != op || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.DeleteAvailable || list[0].CheckpointDamage.State != "recovery_pending" {
 		t.Fatal("pending state", e)
 	}
-	if got, e := s.nextDamageRecovery(ctx, nil); !errors.Is(e, ErrUnauthorized) || got != nil {
+	if ids, e := s.pendingDamageIDs(ctx, cert, ""); e != nil || len(ids) != 1 || ids[0] != op {
+		t.Fatal("pending page", e)
+	}
+	if ids, e := s.pendingDamageIDs(ctx, cert, op); e != nil || len(ids) != 0 {
+		t.Fatal("cursor repeated operation", e)
+	}
+	if ids, e := s.pendingDamageIDs(ctx, nil, ""); !errors.Is(e, ErrUnauthorized) || ids != nil {
+		t.Fatal("anonymous discovery", e)
+	}
+	if ids, e := s.pendingDamageIDs(ctx, cert, "invalid"); !errors.Is(e, ErrInvalid) || ids != nil {
+		t.Fatal("invalid cursor", e)
+	}
+	if got, e := s.loadDamageRecovery(ctx, cert, current.OperationID); !errors.Is(e, ErrUnauthorized) || got != nil {
+		t.Fatal("other operation", e)
+	}
+	if got, e := s.loadDamageRecovery(ctx, nil, op); !errors.Is(e, ErrUnauthorized) || got != nil {
 		t.Fatal("anonymous delivery", e)
 	}
 	for _, committed := range []bool{false, true} {
-		if got, e := unconfirmedRelease(t, ctx, s, committed).nextDamageRecovery(ctx, cert); !errors.Is(e, errReleaseCommit) || got != nil {
+		if got, e := unconfirmedRelease(t, ctx, s, committed).loadDamageRecovery(ctx, cert, op); !errors.Is(e, errReleaseCommit) || got != nil {
 			t.Fatal("unconfirmed delivery", e)
 		}
 	}
@@ -136,7 +151,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	}
 	for _, value := range []string{"null", "true", `"1"`, "2"} {
 		setCapability(value)
-		if got, e := s.nextDamageRecovery(ctx, cert); !errors.Is(e, ErrNoCapacity) || got != nil {
+		if got, e := s.loadDamageRecovery(ctx, cert, op); !errors.Is(e, ErrNoCapacity) || got != nil {
 			t.Fatal("unsupported recovery", value, e)
 		}
 	}
@@ -156,13 +171,13 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	}
 	const charged = 768 + 1728 + 768
 	setDisk(charged - 1)
-	if got, e := s.nextDamageRecovery(ctx, cert); !errors.Is(e, ErrNoCapacity) || got != nil {
+	if got, e := s.loadDamageRecovery(ctx, cert, op); !errors.Is(e, ErrNoCapacity) || got != nil {
 		t.Fatal("overcommitted recovery", e)
 	}
 	setDisk(charged)
 	var digest string
 	for range 2 {
-		got, e := s.nextDamageRecovery(ctx, cert)
+		got, e := s.loadDamageRecovery(ctx, cert, op)
 		if e != nil || got == nil || !got.validFor(current) || got.Machine.OperationID != op || got.Recovery.Candidate.Source != source || got.Recovery.Candidate.FenceSHA256 != receipt.SHA256() {
 			t.Fatal("dedicated delivery", e)
 		}

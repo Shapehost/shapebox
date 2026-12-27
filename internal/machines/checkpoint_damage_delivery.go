@@ -15,9 +15,59 @@ type pendingDamageRecovery struct {
 	envelope damageRecoveryEnvelope
 }
 
-// nextDamageRecovery returns preparation data only. It cannot authorize
+// pendingDamageIDs lists only this node's operation IDs. A caller advances
+// after the last ID even when one request is on hold, then starts a new
+// pass after an empty page. Each delivery takes its own transaction.
+func (s *Store) pendingDamageIDs(ctx context.Context, leaf *x509.Certificate, after string) ([]string, error) {
+	if after != "" && !commandID.MatchString(after) {
+		return nil, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	node, err := resolveNode(ctx, tx, leaf)
+	if err != nil {
+		return nil, err
+	}
+	if err = authenticate(ctx, tx, leaf, node); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT f.recovery_operation_id FROM checkpoint_damage_fences f
+ JOIN operations o ON o.id=f.recovery_operation_id AND o.project_id=f.project_id
+ WHERE f.node_id=$1 AND f.recovery_operation_id>$2 AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
+ ORDER BY f.recovery_operation_id LIMIT 32`, node, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if !commandID.MatchString(id) {
+			return nil, ErrConflict
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// loadDamageRecovery returns preparation data only. It cannot authorize
 // execution. A later grant must repeat the locked checks for the exact ID.
-func (s *Store) nextDamageRecovery(ctx context.Context, leaf *x509.Certificate) (*damageRecoveryEnvelope, error) {
+func (s *Store) loadDamageRecovery(ctx context.Context, leaf *x509.Certificate, operation string) (*damageRecoveryEnvelope, error) {
+	if !commandID.MatchString(operation) {
+		return nil, ErrInvalid
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -37,9 +87,9 @@ func (s *Store) nextDamageRecovery(ctx context.Context, leaf *x509.Certificate) 
  f.recovery_command,f.recovery_sha256,f.recovery_source_disk_mib,o.desired_state
  FROM checkpoint_damage_fences f JOIN operations o ON o.id=f.recovery_operation_id AND o.project_id=f.project_id
  WHERE f.node_id=$1 AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
- ORDER BY f.requested_at,f.checkpoint_id LIMIT 1`, node).Scan(&op, &project, &actor, &machine, &fence, &raw, &digest, &held, &desired)
+ AND f.recovery_operation_id=$2`, node, operation).Scan(&op, &project, &actor, &machine, &fence, &raw, &digest, &held, &desired)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, tx.Commit()
+		return nil, ErrUnauthorized
 	}
 	if err != nil {
 		return nil, err
