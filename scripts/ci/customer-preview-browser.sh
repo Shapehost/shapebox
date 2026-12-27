@@ -35,3 +35,13 @@ grep -Eq '^--- PASS: TestA1GatewayBrowser [(]' "$tmp/a1" || {
   echo "Missing native A1 gateway browser pass" >&2
   exit 1
 }
+
+# No dashboard polling or terminal read traffic during these idle checks.
+SHAPEBOX_A2_BROWSER=1 TMPDIR="$tmp" "$1" -test.v -test.timeout=3m \
+  -test.run='^TestA2GatewayBrowser$' | tee "$tmp/a2"
+for suffix in '' /terminal /desktop; do
+  grep -Eq "^[[:space:]]*--- PASS: TestA2GatewayBrowser$suffix [(]" "$tmp/a2" || {
+    echo "Missing native idle A2 browser pass for TestA2GatewayBrowser$suffix" >&2
+    exit 1
+  }
+done
