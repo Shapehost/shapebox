@@ -103,17 +103,18 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
-	c, e := loadCommand(ctx, tx, node, input.OperationID)
+	binding, e := loadRuntimeBinding(ctx, tx, node, input.OperationID)
+	c := binding.machine
 	if e != nil {
 		return empty, false, e
 	}
-	if c.SHA256() != input.CommandSHA256 || !c.MatchesRuntimeObservation(input.Status) {
+	if binding.digest != input.CommandSHA256 || !binding.matchesStatus(input.Status, false) {
 		return empty, false, ErrConflict
 	}
 	// Dedicated completion inserts the first authoritative observation under
 	// the operation ID. Exact replays already returned above.
-	warmResume := c.CheckpointResume != nil || c.CheckpointTransition != nil
-	if warmResume && input.ReportKey == c.OperationID {
+	dedicatedStartup := binding.startup != nil || c.CheckpointResume != nil || c.CheckpointTransition != nil
+	if dedicatedStartup && input.ReportKey == c.OperationID {
 		return empty, false, ErrConflict
 	}
 	spec := c.Template
@@ -166,14 +167,14 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	}
 	// JSON retains the exact helper timestamp; PostgreSQL timestamptz rounds to microseconds.
 	var originalJSON []byte
-	// Only dedicated completion can establish the warm runtime identity.
+	// Only dedicated completion can establish the original runtime identity.
 	// An early generic report stays pending on the node for retry.
 	originalQuery := `SELECT report FROM machine_runtime_observations WHERE operation_id=$1 ORDER BY received_at,report_key LIMIT 1`
-	if warmResume {
+	if dedicatedStartup {
 		originalQuery = `SELECT report FROM machine_runtime_observations WHERE operation_id=$1 AND report_key=$1 AND applied_revision IS NOT NULL`
 	}
 	e = tx.QueryRowContext(ctx, originalQuery, c.OperationID).Scan(&originalJSON)
-	if warmResume && errors.Is(e, sql.ErrNoRows) {
+	if dedicatedStartup && errors.Is(e, sql.ErrNoRows) {
 		return empty, false, ErrConflict
 	}
 	if e == nil {
@@ -181,7 +182,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 		if json.Unmarshal(originalJSON, &original) != nil {
 			return empty, false, ErrConflict
 		}
-		if warmResume && original.Status.GuestBootID != input.Status.GuestBootID {
+		if dedicatedStartup && original.Status.GuestBootID != input.Status.GuestBootID {
 			return empty, false, ErrConflict
 		}
 		if original.Status.ProfileSHA256 != input.Status.ProfileSHA256 || !original.Status.StartedAt.Equal(input.Status.StartedAt) {
@@ -190,7 +191,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
-	if !warmResume && input.Status.StartedSuccessfully() {
+	if !dedicatedStartup && input.Status.StartedSuccessfully() {
 		var boot string
 		e = tx.QueryRowContext(ctx, `SELECT report->'status'->>'guest_boot_id' FROM machine_runtime_observations WHERE operation_id=$1 AND COALESCE(report->'status'->>'guest_boot_id','')<>'' ORDER BY received_at,report_key LIMIT 1`, c.OperationID).Scan(&boot)
 		if e == nil && boot != input.Status.GuestBootID {

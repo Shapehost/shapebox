@@ -95,7 +95,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if (m.ObservedState != "running" && m.ObservedState != "stopped") || m.DesiredState != "running" {
 		return empty, false, ErrConflict
 	}
-	c, e := loadCommand(ctx, tx, m.NodeID, m.CurrentOperationID)
+	binding, e := loadRuntimeBinding(ctx, tx, m.NodeID, m.CurrentOperationID)
 	if e != nil {
 		return empty, false, e
 	}
@@ -113,7 +113,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.stop',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
 		return empty, false, e
 	}
-	d, e := scanStop(tx.QueryRowContext(ctx, `INSERT INTO machine_stops(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+stopColumns, machine, op, m.CurrentOperationID, m.NodeID, c.SHA256()))
+	d, e := scanStop(tx.QueryRowContext(ctx, `INSERT INTO machine_stops(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+stopColumns, machine, op, m.CurrentOperationID, m.NodeID, binding.digest))
 	if e != nil {
 		return empty, false, e
 	}
@@ -150,11 +150,12 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return empty, e
 	}
-	c, e := loadCommand(ctx, tx, node, operation)
+	binding, e := loadRuntimeBinding(ctx, tx, node, operation)
+	c := binding.machine
 	if e != nil {
 		return empty, e
 	}
-	if c.SHA256() != hash {
+	if binding.digest != hash {
 		return empty, ErrConflict
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))
@@ -210,11 +211,12 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return empty, false, e
 	}
-	c, e := loadCommand(ctx, tx, node, r.Status.OperationID)
+	binding, e := loadRuntimeBinding(ctx, tx, node, r.Status.OperationID)
+	c := binding.machine
 	if e != nil {
 		return empty, false, e
 	}
-	if c.SHA256() != r.CommandSHA256 || !commandRuntimeProfileMatches(c, r.Status) {
+	if binding.digest != r.CommandSHA256 || !binding.matchesStatus(r.Status, true) {
 		return empty, false, ErrConflict
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))

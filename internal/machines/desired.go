@@ -39,11 +39,12 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return DesiredState{}, e
 	}
-	c, e := loadCommand(ctx, tx, node, operation)
+	binding, e := loadRuntimeBinding(ctx, tx, node, operation)
+	c := binding.machine
 	if e != nil {
 		return DesiredState{}, e
 	}
-	if c.SHA256() != hash {
+	if binding.digest != hash {
 		return DesiredState{}, ErrConflict
 	}
 	e = tx.QueryRowContext(ctx, `SELECT i.operation_id,r.command_sha256,m.id,i.assignment_id,i.node_id,CASE WHEN i.operation_id=m.current_operation_id THEN m.desired_state ELSE 'superseded' END,m.desired_revision,COALESCE(s.operation_id,''),COALESCE(d.operation_id,''),m.current_operation_id FROM machine_incarnations i JOIN machines m ON m.id=i.machine_id JOIN machine_command_receipts r ON r.operation_id=i.operation_id AND r.node_id=i.node_id AND r.assignment_id=i.assignment_id LEFT JOIN machine_stops s ON s.create_operation_id=i.operation_id LEFT JOIN machine_deletions d ON d.create_operation_id=i.operation_id WHERE m.id=$1 AND i.node_id=$2 AND i.operation_id=$3`, c.MachineID, node, operation).Scan(&out.OperationID, &out.CommandSHA256, &out.MachineID, &out.AssignmentID, &out.NodeID, &out.DesiredState, &out.DesiredRevision, &out.StopOperationID, &out.DeleteOperationID, &out.CurrentOperationID)
@@ -74,7 +75,7 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 			if err != nil {
 				return DesiredState{}, err
 			}
-			if current, hash := checkpointCleanupMachineCommand(anchor, command); current != c.OperationID || hash != c.SHA256() {
+			if current, hash := checkpointCleanupMachineCommand(anchor, command); current != c.OperationID || hash != binding.digest {
 				return DesiredState{}, ErrConflict
 			}
 			out.DesiredState = "superseded"
