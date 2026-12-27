@@ -210,14 +210,17 @@ and compares 14 pairs. The offline comparator alone cannot verify the login.
 Neither helper provisions resources or grants installed acceptance.
 
 The separate [A2 Chromium fixture](../../scripts/ci/a2-gateway-browser.mjs)
-uses a simulated node and idle native sockets. Its Go coordinator removes
-an operator or viewer conditionally and checks the committed request
-before restoring the original role from absence. Require an unsolicited
+uses a simulated node and idle native sockets. CI builds `shapebox`
+beside `httpapi.test` from the same source. The Go coordinator logs in
+with a separate private CLI profile and uses conditional `member-remove`
+and `member-set` commands over loopback HTTPS. It checks each CLI receipt
+against the operation committed under its persisted request key. It
+requires a matching removal and current absence before restoration. Require an unsolicited
 4401 within ten seconds of invoking removal, a refused ticket and the
 same login before and after restoration. Dashboard inventory polling can
 dispose a panel before gateway reauthorization, and the terminal panel
 issues reads. A client close cannot demonstrate idle gateway revocation.
-The fixture leaves installed dashboard and administrator CLI evidence open.
+The installed dashboard and administrator CLI rehearsal remains open.
 
 For A2 use the [browser observer](../../scripts/lab/m3_fm_a2_browser.mjs)
 only in an approved fixture window. Prepare a fresh dashboard page under

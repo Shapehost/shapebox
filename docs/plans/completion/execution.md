@@ -14407,3 +14407,30 @@ The following changes await hosted execution.
   changed.
 - S20 at `74ff59abe` adds [A2 idle transport checks](../../runbooks/m3-installed-fault-matrix.md)
   in Chromium with conditional restoration. L03 remains held.
+
+## Review of supervisor and upgrade boundaries on 27 December
+
+At `cef64e47d` the [isolated stage job](https://github.com/Shapehost/shapebox/actions/runs/52048230291/job/160932812317)
+failed before exercising the parent because its fixture tried to create
+a directory on the read-only root filesystem. The parent now uses a
+private temporary directory with mode 0700. At `146440af9` the
+[source guard](https://github.com/Shapehost/shapebox/actions/runs/52052489951/job/160946589687)
+reported an unclassified lock. The guard now pins the one nonblocking
+exclusive acquisition of the dedicated supervisor lease and checks
+mutations of that call. Ordinary workspace writers still require the
+reboot fence. Hosted retests are pending.
+
+- S03 at `c70f71efd` carries the locked heartbeat and certificate deadlines
+  through the audit wait. Require refusal without committed history or
+  audit changes, byte-identical retained replay and successful retry
+  with renewed evidence.
+- S04 at `2d3e0b626` checks the export marker and exact request at signing
+  and checks custody around HTTP delivery. No route was registered.
+- S08 at `2add447eb` adds [offline comparison](../../runbooks/resilience-drills.md#compare-a-class-ii-rollback-offline).
+  Review identified missing qualification artifacts and identical source
+  and target binaries as invalid even with recomputed hashes.
+- S20 at `380126723` and `e3274f884` uses the compiled CLI for both
+  conditional changes. Both Chromium cases must report matching
+  receipts. The close bound includes the administrator call.
+
+These changes await hosted execution. The installed holds remain in force.
