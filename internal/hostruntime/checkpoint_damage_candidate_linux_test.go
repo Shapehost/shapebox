@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
-	"golang.org/x/sys/unix"
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
