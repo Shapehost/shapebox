@@ -87,6 +87,8 @@ async function exercise(browser, h, cli) {
     }
     await page.locator('#identity').filter({hasText: email}).waitFor();
     await page.locator('#projects li').first().waitFor();
+    // The dashboard loads admin inventory after projects. Finish that request before revoking sessions.
+    if (email === h.email) await page.locator('#nodes-message').filter({hasText: 'No hosts have enrolled.'}).waitFor();
   }
 
   stage = 'initial logins';

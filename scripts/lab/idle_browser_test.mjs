@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {checks, readFixture, runFixture} from './idle_browser.mjs';
+import {checks, readFixture, runFixture, signedOutVisit} from './idle_browser.mjs';
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'idle-ui-'));
@@ -27,8 +27,11 @@ async function fixture(t) {
 test('fixture binds the loopback origin, inputs and exact acceptance contract', async t => {
   const {h, path, save} = await fixture(t);
   assert.deepEqual(await readFixture(path), h);
+  const ipv6 = 'https://[::1]:8123';
+  await save({origin: ipv6});
+  assert.equal((await readFixture(path)).origin, ipv6);
   for (const patch of [
-    ...['http://127.0.0.1:8123', 'https://127.1:8123', 'https://localhost:8123',
+    ...['https://127.0.0.1:0', 'http://127.0.0.1:8123', 'https://127.1:8123', 'https://localhost:8123',
       'https://127.0.0.1:8123/?x', 'https://foo@127.0.0.1:8123', 'https://example.test:8123'].map(origin => ({origin})),
     {ca_file: path}, {completion_file: path}, {nonce: ''}, {scope: 'live'},
     {machines: {...h.machines, user: 'c'}}, {project_id: '../other'},
@@ -37,6 +40,31 @@ test('fixture binds the loopback origin, inputs and exact acceptance contract', 
     await save(patch);
     await assert.rejects(readFixture(path));
   }
+});
+
+test('session probes finish before login and cleanup, refusing live or interrupted sessions', async () => {
+  const origin = 'https://127.0.0.1:8123';
+  const visit = async (status, error, hidden) => {
+    const order = [];
+    const page = {
+      waitForResponse(url) {
+        assert.equal(url, origin + '/v1/session');
+        order.push('listen');
+        return {status: () => status, finished: async () => { order.push('finished'); return error; }};
+      },
+      locator(name) {
+        if (name === '#auth-form') return {waitFor: async () => order.push('form')};
+        assert.equal(name, '#workspace');
+        return {isHidden: async () => hidden};
+      },
+    };
+    await signedOutVisit(page, origin, () => order.push('navigate'));
+    return order;
+  };
+  assert.deepEqual(await visit(401, null, true), ['listen', 'navigate', 'finished', 'form']);
+  await assert.rejects(visit(200, null, true));
+  await assert.rejects(visit(401, Error('interrupted'), true));
+  await assert.rejects(visit(401, null, false));
 });
 
 test('rejects shared paths and symlinked CA files', async t => {
