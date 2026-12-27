@@ -7,6 +7,9 @@ on:
     paths:
       - .github/workflows/restore.yml
       - scripts/ci/restore-tests.sh
+      - scripts/ci/managed-restore.sh
+      - scripts/lab/control_plane_dr_drill*.sh
+      - scripts/lab/check_dr_custody.py
       - scripts/lab/android-qualification-review/**
       - scripts/lab/android_qualification_capture.py
       - internal/nodeteardown/**
@@ -55,7 +58,7 @@ jobs:
     name: PostgreSQL 16 separate-cluster restores
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -84,3 +87,6 @@ jobs:
         run: |
           test "$(go env GOVERSION)" = go1.27.3
           bash scripts/ci/restore-tests.sh --hosted-disks
+      - name: Exercise managed recovery and verify fixture cleanup
+        shell: bash
+        run: bash scripts/ci/managed-restore.sh
