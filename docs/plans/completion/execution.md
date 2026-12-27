@@ -15666,3 +15666,15 @@ The historical 0096 assertion at `38bc7558c` runs before upgrading.
 Hosted upgrade, guard and machine tests remain pending. No schema was
 applied to an installation. No launch, general maintenance exception,
 release or removal of retained data is authorized.
+
+### 27 December 2026 · Cloning after the allocation receipt
+
+CKP-10 at `1767ac182` checks the pinned source and the named empty
+allocation again after the creation receipt sync. The [clone checks](../../design/checkpoint-damaged-recovery.md#23-authentic-disk-pair)
+at `82a8ddfff` require interrupted DATA creation to stop after one root
+clone. Fixtures at `68ae6f8e6` and `cea01697f` exercise owner and
+checkpoint pairs under the lifecycle lock in disposable directories.
+Only the tests supply a consumer. Hosted Linux execution is pending.
+The test copy fallback cannot establish installed reflink support.
+Production damage recovery still requires a separate command, grant,
+workspace, durable intent and crash handling before launch.
