@@ -6,7 +6,33 @@ import tempfile
 import unittest
 
 from paired_snapshot_fixture import read_fork_identity, restore_binding, validate_identity
-from publication_restore_fixture import assert_pair_absent
+from publication_restore_fixture import assert_pair_absent, released_origin
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_release_binding(self):
+        identity = dict(publication_id='a'*32, operation_id='b'*32)
+        ready = dict(id='c'*32, manifest_sha256='d'*64, manifest={'captured': True})
+        published = dict(id='a'*32, operation_id='b'*32, project_id='project', source={},
+                         backend=dict(id='lab', scope='local', config_sha256='e'*64),
+                         source_manifest_sha256='d'*64)
+        command = dict(identity, backend_id='lab', backend_scope='local', backend_config_sha256='e'*64,
+                       snapshot_id='c'*32, project_id='project', source={}, snapshot_manifest_sha256='d'*64)
+        decision = dict(identity, version=1, outcome='verified', manifest_sha256='f'*64, command_sha256='1'*64)
+        release = dict(identity, state='released', command_sha256='1'*64, decision=decision, released_at='now')
+        record = dict(command=command, release=release, manifest='f'*64, hash='1'*64)
+        origin = released_origin(lambda _: json.dumps(record), published, ready)
+        self.assertEqual(origin, dict(publication_id='a'*32, publication_manifest_sha256='f'*64,
+                                     backend_id='lab', backend_scope='local', backend_config_sha256='e'*64,
+                                     snapshot=ready['manifest']))
+        for key, value in [('manifest', 'd'*64), ('hash', '2'*64), ('release', dict(release, state='verified')),
+                           ('release', dict(release, operation_id='0'*32)), ('command', dict(command, backend_id='other')),
+                           ('command', dict(command, publication_format={'version': 2})),
+                           ('release', dict(release, decision=dict(decision, version=True)))]:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                released_origin(lambda _: json.dumps(dict(record, **{key: value})), published, ready)
+        with self.assertRaises(RuntimeError):
+            released_origin(lambda _: '', published, ready)
 
 
 def host_key(raw):
