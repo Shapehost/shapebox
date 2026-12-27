@@ -120,6 +120,8 @@ func TestCheckpointColdCloneIdentity(t *testing.T) {
 		{"earlier_target", 2, false, checkpoint.RootFileName},
 		{"later_source", 1, true, checkpoint.DataFileName},
 		{"earlier_source", 2, true, checkpoint.RootFileName},
+		{"source_directory", 2, true, ""},
+		{"target_directory", 2, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, m, source := checkpointCleanupFileFixture(t)
@@ -148,6 +150,15 @@ func TestCheckpointColdCloneIdentity(t *testing.T) {
 				if calls != tc.at {
 					return nil
 				}
+				if tc.disk == "" {
+					if err := os.Rename(dir, original); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					return nil
+				}
 				data, err := os.ReadFile(name)
 				if err != nil {
 					t.Fatal(err)
@@ -174,7 +185,7 @@ func TestCheckpointColdCloneIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			b, err := os.Stat(name)
-			if err != nil || os.SameFile(a, b) || a.Size() != b.Size() {
+			if err != nil || os.SameFile(a, b) || tc.disk != "" && a.Size() != b.Size() {
 				t.Fatal("original or substitute changed", err)
 			}
 			for _, marker := range []string{"prepared.json", "launch.json"} {

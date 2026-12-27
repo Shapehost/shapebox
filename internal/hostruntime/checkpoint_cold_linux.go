@@ -32,7 +32,7 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 	if err := trusted(sourceRoot, true); err != nil {
 		return out, err
 	}
-	root, err := unix.Open(sourceRoot, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	root, err := openOwnershipPath(sourceRoot, unix.O_RDONLY|unix.O_DIRECTORY)
 	if err != nil {
 		return out, err
 	}
@@ -117,8 +117,26 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 		}
 		defer targets[i].file.Close()
 	}
+	liveRoot, err := openOwnershipPath(sourceRoot, unix.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		return out, err
+	}
+	defer unix.Close(liveRoot)
+	liveSource, err := deleteOpen(liveRoot, m.CheckpointID)
+	if err != nil {
+		return out, err
+	}
+	defer unix.Close(liveSource)
+	liveDest, err := openRetainedJail(p.Workspace, c.Identity.OperationID)
+	if err != nil {
+		return out, err
+	}
+	defer unix.Close(liveDest)
+	if !sameColdDirectory(root, liveRoot) || !sameColdDirectory(dir, liveSource) || !sameColdDirectory(dest, liveDest) {
+		return out, ErrRecoveryRequired
+	}
 	for i := range items {
-		if !sources[i].current(dir) || !targets[i].current(dest) {
+		if !sources[i].current(liveSource) || !targets[i].current(liveDest) {
 			return out, ErrRecoveryRequired
 		}
 	}
@@ -128,6 +146,13 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 	}
 	return out, syncDir(filepath.Join(p.Workspace, "persistent-disks"))
 }
+
+func sameColdDirectory(a, b int) bool {
+	first, _, e := ownershipObjectFD(a)
+	second, _, err := ownershipObjectFD(b)
+	return e == nil && err == nil && first == second
+}
+
 func verifyCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointColdRecoveryCommand, seals checkpointColdDisks) error {
 	plan, err := validateColdAllocation(p, c)
 	if err != nil || len(plan.Files) != 2 {
@@ -160,7 +185,20 @@ func verifyCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointColdR
 			return ErrRecoveryRequired
 		}
 	}
-	if !pins[0].current(jail) || !pins[1].current(jail) {
+	// Rewalk from the workspace. A renamed directory can still hold
+	// both pinned files while the launch path names different disks.
+	live, err := coldOpenDirectories(p, c.Identity.OperationID)
+	if err != nil {
+		return err
+	}
+	defer coldCloseDirectories(live)
+	for i, fd := range live {
+		if !sameColdDirectory(fd, fds[i]) {
+			return ErrRecoveryRequired
+		}
+	}
+	current := live[len(live)-1]
+	if !pins[0].current(current) || !pins[1].current(current) {
 		return ErrRecoveryRequired
 	}
 	return ctx.Err()
