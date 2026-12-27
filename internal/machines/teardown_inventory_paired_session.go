@@ -1,0 +1,130 @@
+//go:build unix
+
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"sync"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/teardownproof"
+)
+
+// The supervisor supplies these pins independently of the challenge.
+// It must re-admit the same retained review under the final DATA lock.
+type serviceReviewBinding struct {
+	plan               teardownproof.PairedPlan
+	selector, approved [32]byte
+}
+
+// A single export supports three walks to create the record, three to
+// review it and three before the final comparison. Only the supervisor
+// can admit either plan phase. There is no apply operation here.
+type pairedServiceSession struct {
+	mu        sync.Mutex
+	opening   context.Context
+	expected  teardownproof.PairedRevalidation
+	client    teardownproof.QualifiedClient
+	key       [32]byte
+	binding   serviceReviewBinding
+	phase     teardownproof.QualifiedPurpose
+	seen      [11][32]byte
+	completed int
+	failed    bool
+}
+
+func newPairedServiceSession(ctx context.Context, e teardownproof.PairedRevalidation, c teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, error) {
+	s := &pairedServiceSession{opening: ctx, expected: e, client: c, key: key}
+	if !s.live() || !c.Valid() || c.NodeID != e.NodeID || c.GenerationSHA256 != e.GenerationSHA256 || c.ChallengeID != e.QualificationChallengeID || c.ReceiptSHA256 != e.QualificationReceiptSHA256 || key == [32]byte{} || key == e.InventoryKey {
+		return nil, ErrConflict
+	}
+	return s, nil
+}
+
+func (s *pairedServiceSession) live() bool {
+	if s == nil || s.failed || !pairedCustodyLive(s.opening) {
+		return false
+	}
+	e := s.expected
+	return teardownExportLive(s.opening, e.IssuedAt, e.ExpiresAt, time.Now().Unix()) && e.ExpiresAt-e.IssuedAt <= 300
+}
+
+func (s *pairedServiceSession) admit(purpose teardownproof.QualifiedPurpose, b serviceReviewBinding) error {
+	if s == nil || !s.mu.TryLock() {
+		return ErrConflict
+	}
+	defer s.mu.Unlock()
+	if !s.live() || b.selector == [32]byte{} || b.approved == [32]byte{} || b.plan.ResponseKey != s.key {
+		return ErrConflict
+	}
+	switch purpose {
+	case teardownproof.QualifiedReview:
+		if s.completed != 3 || s.phase != "" {
+			return ErrConflict
+		}
+		if _, err := s.expected.QualifiedPlanCommitment(b.plan, s.client); err != nil {
+			return ErrConflict
+		}
+	case teardownproof.QualifiedPreApply:
+		if s.completed != 7 || s.phase != teardownproof.QualifiedReview || b != s.binding {
+			return ErrConflict
+		}
+	default:
+		return ErrConflict
+	}
+	s.phase, s.binding = purpose, b
+	return nil
+}
+
+// The callback must use the live issuer or a supervised restart. A
+// matched nonce is spent before signing. Failure or an ambiguous reply
+// retires the whole session, including for a different signing domain.
+func (s *pairedServiceSession) respond(raw []byte, issue func(context.Context, teardownproof.PairedChallenge, [32]byte, serviceReviewBinding, []byte) ([]byte, error)) ([]byte, error) {
+	if s == nil || !s.mu.TryLock() {
+		return nil, ErrConflict
+	}
+	defer s.mu.Unlock()
+	if !s.live() || issue == nil || s.completed >= len(s.seen) || len(raw) > teardownproof.MaxPairedChallengeBytes {
+		return nil, ErrConflict
+	}
+	local := teardownproof.PairedChallenge{Expected: s.expected}
+	if s.completed >= 7 && s.phase != teardownproof.QualifiedPreApply || s.completed >= 3 && s.phase == "" {
+		return nil, ErrConflict
+	}
+	var pins serviceReviewBinding
+	if s.completed == 6 || s.completed == 10 {
+		local.Purpose, local.Plan, local.Client = s.phase, s.binding.plan, s.client
+		pins = s.binding
+	}
+	msg := bytes.Clone(raw)
+	nonce, err := local.Match(msg)
+	if err != nil || nonce == [32]byte{} {
+		return nil, ErrConflict
+	}
+	for _, prior := range s.seen[:s.completed] {
+		if prior == nonce {
+			return nil, ErrConflict
+		}
+	}
+	s.seen[s.completed] = nonce
+	s.failed = true
+	ctx, cancel := context.WithDeadline(s.opening, time.Unix(s.expected.ExpiresAt, 0))
+	defer cancel()
+	signature, err := issue(ctx, local, nonce, pins, bytes.Clone(msg))
+	if err != nil || len(signature) != ed25519.SignatureSize || !pairedCustodyLive(ctx) {
+		return nil, ErrConflict
+	}
+	reply := bytes.Clone(signature)
+	if !ed25519.Verify(s.key[:], msg, reply) || !pairedCustodyLive(ctx) {
+		return nil, ErrConflict
+	}
+	s.failed = false
+	if !s.live() {
+		s.failed = true
+		return nil, ErrConflict
+	}
+	s.completed++
+	return reply, nil
+}
