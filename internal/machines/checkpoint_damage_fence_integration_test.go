@@ -661,6 +661,27 @@ func TestCheckpointDamageFenceStoredBinding(t *testing.T) {
 		t.Fatal("changed reservation", got)
 	}
 	_, receipt := completeDamageFence(t, s, ctx, cert, false)
+	// A stale assignment must not transfer the retained charges, even if
+	// the operation ID still matches. Leave the persisted machine intact.
+	stale, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stale.Rollback()
+	m, err := scanMachine(stale.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 FOR UPDATE`, current.MachineID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !damageResumeAssigned(m, r.ResumeCommand) {
+		t.Fatal("missing fenced assignment")
+	}
+	m.AssignmentEpoch++
+	if _, _, err = s.deleteDamagedCheckpointMachine(ctx, stale, execProject, "stale", nil, nil, m); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale quota transfer", err)
+	}
+	if err = stale.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	check()
 	if _, replay, err := s.CompleteCheckpointDamageFence(ctx, cert, receipt); err != nil || !replay {
 		t.Fatal("receipt replay", err)

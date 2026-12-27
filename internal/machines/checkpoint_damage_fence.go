@@ -187,6 +187,10 @@ func checkpointDamageFenceBound(ctx context.Context, tx *sql.Tx, r CheckpointOpe
 	return checkpointJournalClear(ctx, tx, r.ID)
 }
 
+func damageResumeAssigned(m Machine, c *Command) bool {
+	return c != nil && m.CurrentOperationID == c.OperationID && m.AssignmentID == c.AssignmentID && m.Generation == c.Generation && m.AssignmentEpoch == c.Epoch && m.NodeGenerationSHA256 == c.NodeGeneration
+}
+
 // checkpointDamageFenceCurrent is checkpointPrelaunchCurrent for a fencing
 // row: the machine still runs nothing and holds its pre-claim compute.
 func checkpointDamageFenceCurrent(ctx context.Context, tx *sql.Tx, r CheckpointOperation, f CheckpointDamageFenceOperation) (Machine, error) {
@@ -202,7 +206,7 @@ func checkpointDamageFenceCurrent(ctx context.Context, tx *sql.Tx, r CheckpointO
 	if e != nil {
 		return zero, e
 	}
-	if m.CurrentOperationID != c.OperationID || m.AssignmentID != c.AssignmentID || m.Generation != c.Generation || m.AssignmentEpoch != c.Epoch || m.NodeGenerationSHA256 != c.NodeGeneration || m.DesiredState != "running" || m.ObservedState != "resuming" {
+	if !damageResumeAssigned(m, c) || m.DesiredState != "running" || m.ObservedState != "resuming" {
 		return zero, ErrConflict
 	}
 	var held, stop bool
@@ -578,7 +582,7 @@ func (s *Store) deleteDamagedCheckpointMachine(ctx context.Context, tx *sql.Tx, 
 	if err := checkpointDamageFenceBound(ctx, tx, r, f); err != nil {
 		return zero, "", err
 	}
-	if r.State != "damage_fenced" || r.MachineID != m.ID || r.ProjectID != project || f.Notice.DiskDataPreserved != (m.ObservedState == "checkpoint_damaged") {
+	if !damageResumeAssigned(m, r.ResumeCommand) || r.State != "damage_fenced" || r.MachineID != m.ID || r.ProjectID != project || f.Notice.DiskDataPreserved != (m.ObservedState == "checkpoint_damaged") {
 		return zero, "", ErrConflict
 	}
 	op, e := id()
