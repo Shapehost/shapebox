@@ -211,6 +211,28 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			if f.fleet.checkpointActivities[f.owner] != nil {
 				t.Fatal("leaked owner activity")
 			}
+			t.Run("retired_successor", func(t *testing.T) {
+				entries, err := f.fleet.entries()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = f.fleet.planDamageSuccessor(entries, recovery); err != nil {
+					t.Fatal("fresh successor", err)
+				}
+				priorAlias := entries[f.resume.Identity.OperationID]
+				id := next.OperationID
+				priorAlias.OperationID = id
+				retired := fleetRetiredRoutePath(f.fleet.dir, priorAlias.Owner, id)
+				if err = os.MkdirAll(filepath.Dir(retired), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err = writeExclusive(filepath.Dir(retired), filepath.Base(retired), priorAlias); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = f.fleet.planDamageSuccessor(entries, recovery); !errors.Is(err, ErrProfileConflict) {
+					t.Fatal("retired successor", err)
+				}
+			})
 		})
 	}
 }
@@ -502,20 +524,6 @@ func checkDamageSuccessor(t *testing.T, f *PersistentFleet, cmd CheckpointDamage
 		if _, err := f.planDamageSuccessor(entries, cmd); err == nil {
 			t.Fatal("accepted inconsistent fleet")
 		}
-	}
-	// Exercise a retired alias without mutating the source fleet.
-	shadow := &PersistentFleet{p: f.p, limits: f.limits, dir: t.TempDir()}
-	priorAlias := entries[resume.Identity.OperationID]
-	priorAlias.OperationID = id
-	retired := fleetRetiredRoutePath(shadow.dir, priorAlias.Owner, id)
-	if err := os.MkdirAll(filepath.Dir(retired), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeExclusive(filepath.Dir(retired), filepath.Base(retired), priorAlias); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := shadow.planDamageSuccessor(entries, cmd); !errors.Is(err, ErrProfileConflict) {
-		t.Fatal("retired successor", err)
 	}
 	entries[id] = next
 	refuse()
