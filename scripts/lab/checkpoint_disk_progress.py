@@ -243,6 +243,15 @@ def runtime_identity(runtime):
         number(runtime[key], 1)
 
 
+def check_runtime_transition(source, resumed):
+    runtime_identity(source)
+    runtime_identity(resumed)
+    # The replacement VMM starts after source exit on the same host boot.
+    # Linux reports whole clock ticks, so different PIDs can share a tick.
+    check(source['host_boot_id'] == resumed['host_boot_id']
+          and source['start_ticks'] <= resumed['start_ticks'])
+
+
 def sequence(managed, workload, verified):
     # Rebuild the acknowledged prefixes once, incrementally, across all
     # observations, using checkpoint_io_reliability_fixture.record's format.
@@ -261,8 +270,7 @@ def sequence(managed, workload, verified):
         # A progressing guest counter alone cannot identify the host VMM.
         # Each exit must name the previous resume, starting at the fleet owner.
         source, resumed = cycle['source_exit']['runtime'], cycle['resume_runtime']
-        runtime_identity(source)
-        runtime_identity(resumed)
+        check_runtime_transition(source, resumed)
         digest(cycle['source_exit']['receipt_sha256'])
         if previous_runtime is None:
             check(source['operation_id'] == owner)
@@ -276,7 +284,6 @@ def sequence(managed, workload, verified):
         check(isinstance(placement[0], str) and placement[0] and (node is None or placement == node))
         check(machine['operation_id'] == owner and machine['observed_state'] == 'running'
               and machine['current_operation_id'] == resumed['operation_id']
-              and source['host_boot_id'] == resumed['host_boot_id']
               and resumed['operation_id'] not in operations)
         operations.add(resumed['operation_id'])
         previous_runtime, node = resumed, placement

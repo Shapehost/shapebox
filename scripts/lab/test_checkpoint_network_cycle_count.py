@@ -334,7 +334,7 @@ class CycleCountTests(unittest.TestCase):
         for count in (2, 100):
             values = fixture(count)
             raw = values['report_raw']
-            for fault in ('stopped', 'missing', 'initial', 'previous', 'first_resume', 'boot', 'ticks', 'owner', 'source_digest'):
+            for fault in ('stopped', 'missing', 'initial', 'previous', 'first_resume', 'boot', 'ticks', 'earlier_start', 'owner', 'source_digest'):
                 report = json.loads(raw)
                 cycles = report['linux_product_candidate']['managed_checkpoint']['cycles']
                 final = cycles[-1]
@@ -354,6 +354,8 @@ class CycleCountTests(unittest.TestCase):
                     collection['collection']['ownership']['resume_exit'] = final['source_exit']
                 elif fault == 'ticks':
                     runtime['start_ticks'] = True
+                elif fault == 'earlier_start':
+                    runtime['start_ticks'] = final['source_exit']['runtime']['start_ticks'] - 1
                 else:
                     prior = {'initial': cycles[0]['source_exit']['runtime'],
                              'previous': cycles[-2]['resume_runtime'],
@@ -365,6 +367,14 @@ class CycleCountTests(unittest.TestCase):
                         validate_cycle_count(report, count)
                     with self.assertRaisesRegex(ValueError, 'joint runtime'):
                         validate_acceptance(**values, expected_cycles=count)
+
+    def test_joint_runtime_distinct_pid_same_tick(self):
+        values = fixture()
+        report = json.loads(values['report_raw'])
+        final = report['linux_product_candidate']['managed_checkpoint']['cycles'][-1]
+        final['resume_runtime']['start_ticks'] = final['source_exit']['runtime']['start_ticks']
+        values['report_raw'] = json.dumps(report).encode()
+        validate_acceptance(**values)
 
     def test_joint_runtime_pid_reuse_with_new_start(self):
         values = fixture()

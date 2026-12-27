@@ -68,7 +68,7 @@ def _disk_evidence(product, network, expected):
 def _runtime_evidence(managed):
     # The guest processes survive each restore, but their host VMM must
     # change. Include the first exited process in the set of used identities.
-    from checkpoint_disk_progress import Gap, check, digest, runtime_identity
+    from checkpoint_disk_progress import Gap, check, check_runtime_transition, digest
 
     try:
         previous = None
@@ -78,8 +78,7 @@ def _runtime_evidence(managed):
             source = cycle['source_exit']['runtime']
             resumed = cycle['resume_runtime']
             digest(cycle['source_exit']['receipt_sha256'])
-            runtime_identity(source)
-            runtime_identity(resumed)
+            check_runtime_transition(source, resumed)
             if previous is None:
                 owner = source['operation_id']
                 operations.add(owner)
@@ -89,8 +88,7 @@ def _runtime_evidence(managed):
             machine = cycle['machine']
             check(machine['operation_id'] == owner and machine['observed_state'] == 'running'
                   and machine['current_operation_id'] == resumed['operation_id']
-                  and resumed['operation_id'] not in operations
-                  and source['host_boot_id'] == resumed['host_boot_id'])
+                  and resumed['operation_id'] not in operations)
             process = (resumed['pid'], resumed['start_ticks'])
             check(process not in processes)
             operations.add(resumed['operation_id'])

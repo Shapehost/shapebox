@@ -205,7 +205,7 @@ class DiskProgressTests(unittest.TestCase):
 
     def test_disk_resume_chain_across_one_hundred_cycles(self):
         for kind in ('source_pid', 'source_ticks', 'source_command', 'source_owner', 'resume_operation',
-                     'runtime_reused', 'process_reused', 'wrong_boot', 'wrong_node', 'wrong_generation', 'not_running'):
+                     'runtime_reused', 'process_reused', 'earlier_start', 'wrong_boot', 'wrong_node', 'wrong_generation', 'not_running'):
             with self.subTest(kind=kind):
                 self.fixture(100)
                 cycles = self.managed['cycles']
@@ -229,6 +229,10 @@ class DiskProgressTests(unittest.TestCase):
                 elif kind == 'process_reused':
                     for sample_row in (resumed, row['runtime_memory'], cycles[50]['source_exit']['runtime']):
                         sample_row['pid'] = cycles[0]['resume_runtime']['pid']
+                elif kind == 'earlier_start':
+                    # Keep both observations and the next source consistent.
+                    for sample_row in (resumed, row['runtime_memory'], cycles[50]['source_exit']['runtime']):
+                        sample_row['start_ticks'] = source['start_ticks'] - 1
                 elif kind == 'wrong_boot':
                     resumed['host_boot_id'] = cycles[50]['source_exit']['runtime']['host_boot_id'] = row['after']['boot_id']
                 elif kind == 'wrong_node':
