@@ -105,19 +105,97 @@ func TestCleanupEventsBeforeFinal(t *testing.T) {
 			a, b := soakPair()
 			a.events = []Event{
 				{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Outcome: "success"},
-				{Time: at(a.drain + tc.offset), Phase: tc.phase, Action: tc.action, Outcome: tc.outcome},
+				{Time: at(a.drain + tc.offset), Machine: "m00001", Phase: tc.phase, Action: tc.action, Outcome: tc.outcome},
 			}
 			if tc.action == "drain_resume" {
-				a.events = append(a.events, Event{Time: at(a.drain + 1), Phase: PhaseDrain, Action: "drain_delete", Outcome: "success"})
+				a.events = append(a.events, Event{Time: at(a.drain + 1), Machine: "m00001", Phase: PhaseDrain, Action: "drain_delete", Outcome: "success"})
 			}
 			checkDrainReports(t, a, b, tc.pass)
 		})
 	}
 }
 
+func TestDrainResumeNeedsOwnMachineDelete(t *testing.T) {
+	a, b := soakPair()
+	create := Event{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Outcome: "success"}
+	resume := Event{Time: at(a.drain), Phase: PhaseDrain, Machine: "m00001", Action: "drain_resume", Outcome: "success"}
+	del := resume
+	del.Action = "drain_delete"
+	b.events = []Event{
+		{Time: at(b.steady), Phase: PhaseSteady, Action: "create", Outcome: "success"},
+		{Time: at(b.drain), Phase: PhaseDrain, Machine: del.Machine, Action: del.Action, Outcome: "success"},
+	}
+	failed, later, other, snapshot, unnamed, malformed := resume, resume, del, del, resume, del
+	failed.Outcome = "failure"
+	later.Time = later.Time.Add(time.Second)
+	other.Machine = "m00002"
+	snapshot.Action = "drain_snapshot_delete"
+	unnamed.Machine = ""
+	malformed.Machine = "m1"
+	for _, tc := range []struct {
+		name   string
+		events []Event
+		pass   bool
+	}{
+		{"interleaved equal timestamps", []Event{resume, other, del}, true},
+		{"failed then deleted", []Event{failed, del}, true},
+		{"peer only", []Event{resume}, false},
+		{"failure without deletion", []Event{failed}, false},
+		{"different machine", []Event{resume, other}, false},
+		{"snapshot only", []Event{resume, snapshot}, false},
+		{"reversed rows", []Event{del, resume}, false},
+		{"reversed timestamps", []Event{later, del}, false},
+		{"duplicate resume", []Event{resume, resume, del}, false},
+		{"duplicate delete", []Event{resume, del, del}, false},
+		{"no label", []Event{unnamed, del}, false},
+		{"bad label", []Event{malformed}, false},
+		{"unknown action", []Event{{Time: del.Time, Machine: del.Machine, Phase: PhaseDrain, Action: "drain_deltee", Outcome: "failure"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := a
+			run.events = append([]Event{create}, tc.events...)
+			checkDrainReports(t, run, b, tc.pass)
+		})
+	}
+
+	// Legacy readers tolerate a torn last row. The visible resume still
+	// requires cleanup even when the summary claims no machines remain.
+	a.events = []Event{create, resume, del}
+	da := writeRun(t, a)
+	path := filepath.Join(da, EventsFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, int64(len(raw)-2)); err != nil {
+		t.Fatal(err)
+	}
+	checkDrainFiles(t, da, writeRun(t, b), false, false)
+}
+
+func TestDrainPreservedResume(t *testing.T) {
+	info := RunInfo{DrainStart: at(1), Finished: at(2), PreserveOnFailure: true, PreservedFailure: true, Preserved: []string{"m00001"}}
+	e := Event{Time: at(1), Phase: PhaseDrain, Machine: "m00001", Action: "drain_resume", Outcome: "failure"}
+	if problem := info.drainProblem(nil, []Event{e}); problem != "" {
+		t.Fatal(problem)
+	}
+	e.Machine = "m00002"
+	if info.drainProblem(nil, []Event{e}) == "" {
+		t.Fatal("preserved another machine")
+	}
+	e.Machine, e.Outcome = "m00001", "success"
+	if info.drainProblem(nil, []Event{e}) == "" {
+		t.Fatal("preserved successful resume")
+	}
+}
+
 func checkDrainReports(t *testing.T, a, b fakeRun, pass bool) {
 	t.Helper()
-	da, db := writeRun(t, a), writeRun(t, b)
+	checkDrainFiles(t, writeRun(t, a), writeRun(t, b), a.interrupted, pass)
+}
+
+func checkDrainFiles(t *testing.T, da, db string, interrupted, pass bool) {
+	t.Helper()
 	single, err := BuildReport(da)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +209,7 @@ func checkDrainReports(t *testing.T, a, b fakeRun, pass bool) {
 		if c == nil || c.Target != "A" || c.Status != statusOf(pass) || rep.Pass != pass {
 			t.Errorf("wrong verdict for %s: pass=%v recorded_run=%+v", rep.RunID, rep.Pass, c)
 		}
-		if a.interrupted && (check(rep, "run_complete").Status != "fail" || check(rep, "drain_complete").Status != "pass") {
+		if interrupted && (check(rep, "run_complete").Status != "fail" || check(rep, "drain_complete").Status != "pass") {
 			t.Error("interruption and drain must be independent")
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -461,6 +462,8 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 		}
 	}
 	failedDeletes := 0
+	// Workers can interleave, but a given machine is drained exactly once.
+	last := make(map[string]Event)
 	for _, e := range events {
 		if !strings.HasPrefix(e.Action, "drain_") {
 			continue
@@ -471,8 +474,27 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 		if e.Outcome != "failure" && (e.Outcome != "success" || e.Error != "") {
 			return "invalid drain action outcome"
 		}
+		if e.Action != "drain_resume" && e.Action != "drain_delete" && e.Action != "drain_snapshot_delete" {
+			return "unknown drain action"
+		}
+		if e.Action != "drain_snapshot_delete" {
+			if !validMachineLabel(e.Machine) {
+				return "invalid drain machine label"
+			}
+			if prev, ok := last[e.Machine]; ok {
+				if prev.Action != "drain_resume" || e.Action != "drain_delete" || e.Time.Before(prev.Time) {
+					return "invalid machine drain order"
+				}
+			}
+			last[e.Machine] = e
+		}
 		if e.Outcome == "failure" && (e.Action == "drain_delete" || e.Action == "drain_snapshot_delete") {
 			failedDeletes++
+		}
+	}
+	for machine, e := range last {
+		if e.Action == "drain_resume" && !(info.PreservedFailure && e.Outcome == "failure" && slices.Contains(info.Preserved, machine)) {
+			return "drain resume missing machine delete"
 		}
 	}
 	// Failed resumes can be followed by successful deletes. Preserved

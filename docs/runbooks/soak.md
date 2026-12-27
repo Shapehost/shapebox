@@ -955,7 +955,12 @@ The [drain evidence checks](../reports/s35-soak-evidence-2026-12-14.md#interrupt
 require an explicit nonnegative `drain_remaining` in each `run.json`,
 including older archives. A missing count means cleanup is unknown.
 Each tenant's final scrapes must fall between its drain start and finish.
-Its drain actions must complete by its first final scrape. A passing
+Its drain actions must complete by its first final scrape. Machine resumes
+and deletes require a runner label such as `m00001`. Each `drain_resume`
+must be followed in that tenant's event file by one `drain_delete` for the
+same machine at the same or a later time. A snapshot delete cannot satisfy
+this check. Only a failed resume explicitly preserved for that machine may
+omit the delete, and preservation still fails qualification. A passing
 `drain_complete` alone cannot establish that the run was uninterrupted
 or that no resources were preserved for recovery.
 
