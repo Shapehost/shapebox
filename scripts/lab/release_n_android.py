@@ -451,9 +451,21 @@ def registration_v4(args, runner):
     require(ANDROID_INITRD_SHA, 'managed Android requires a pinned initrd')
     require(SHA.fullmatch(args.replay_sha256) and SHA.fullmatch(args.approval_sha256),
             'independent approval and review digests required')
+    archive, prior = args.prior_archive_sha256, args.prior_archive_review_sha256
+    require((archive is None and prior is None) or
+            all(value and SHA.fullmatch(value) and value != '0' * 64 for value in (archive, prior)),
+            'prior archive and review SHA256 required together')
     try:
         rows = candidate_rows_v4(args.candidate_metadata)
         plan = v4.review(args, runner or v4.build.Runner())
+        require('android_archive_sha256' not in plan, 'registration requires a loose disk review')
+        if prior is not None:
+            # Reconstruct the prior review digest from the independent loose replay.
+            # Only the compressed transport pin may differ between the two passes.
+            projected = dict(plan, android_archive_sha256=archive)
+            del projected['review_sha256']
+            require(v4.digest(v4.build.record_text(projected).encode()) == prior,
+                    'loose disk review differs from prior archive review')
         require('service_plan' in plan and plan['restore'] is True and 'android' in plan,
                 'complete Android service plan with restore required')
         require(plan['record_sha256'] == ANDROID_RECORD_SHA, 'Android candidate belongs to a different release record')
@@ -552,6 +564,8 @@ def main(argv=None, validator=default_validator, runner=None):
         p.add_argument('--plan-verifier', type=Path, required=True)
         p.add_argument('--openssl')
         p.add_argument('--linux-go', help='absolute Go path selecting the Linux AMD64 B.1 verifier')
+        p.add_argument('--prior-archive-sha256', help='independently retained Android runtime archive digest')
+        p.add_argument('--prior-archive-review-sha256', help='full service review digest for that archive')
     for p in (specs, template, specs_v4, template_v4):
         p.add_argument('--out', required=True, help='new absolute directory')
     for p in (specs, specs_v4):

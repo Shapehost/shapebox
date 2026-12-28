@@ -13293,3 +13293,219 @@ to change the manifest. The test now changes archive size. Candidate
 limits and modern rollback history tests passed twice. Linux AMD64 vet
 and test compilation passed. The installation still needs reviewed
 release evidence, independent observation and exclusive service control.
+
+## S08 independent prefix review on 26 December
+
+Linux AMD64 vet and test compilation passed for the [journal reader](../../design/upgrade-interruption-review.md#independent-rollback-journal-review-on-26-december).
+Fourteen cases await Linux execution, including a second attempt after
+rollback, identical-byte replacement of the prior receipt during issuer
+refresh, and attempted repair of an invalid issuer key or row by the
+first guard callback. These checks do not authorize a restart.
+
+The full hosted runs for `af840206a`, `de9488df2` and `dae77682c`
+each finished with 21 successes and one skipped infrastructure check.
+The required checks on `18e31160f` passed. Installed recovery and real
+systemd interruption tests remain open.
+
+## S08 independent registration on 26 December
+
+The [corrected unit run](https://github.com/Shapehost/shapebox/actions/runs/51975337882/job/160699419411)
+on `7427b389d` passed. The log shows two successful localhelper package
+runs and the candidate limits comparison cases. The earlier route guard
+failure is resolved on this revision.
+
+The [stopped rollback constructor](../../design/upgrade-interruption-review.md#deriving-a-stopped-rollback-registration-on-26-december)
+passed Linux AMD64 vet and test compilation. Fourteen cases await Linux
+execution. The two positive cases compare the independently derived
+registration with the writer's after swap intent and helper start. The
+remaining cases include an identical-byte identity replacement and a
+changed cgroup inode. No installed heartbeat or release was exercised.
+
+## S04 independent enrollment reads on 26 December
+
+The [extended cold comparison](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
+now provisions separate plan witnesses before disclosure. Each must
+answer 144 challenges through the initial comparison and another twelve
+during the final successful response after the fault probes. The runner
+requires separate evidence for both scenarios. Local assignment replay
+tests, shell syntax and Linux AMD64 integration test compilation passed.
+The joint Linux run and actual challenge totals remain pending. The
+extended issuer and direct enrollment observer still use simulated keys.
+
+The [machines job](https://github.com/Shapehost/shapebox/actions/runs/51971766704/job/160688092966)
+on `18e31160f` passed. That revision finished with 21 successful checks
+and one infrastructure skip.
+
+## S04 direct and qualified witness separation on 26 December
+
+The extended cold drill now provisions independent direct and qualified
+enrollment witnesses before disclosure. Each successful plan or pre-apply
+control must use eight fresh challenges. Direct observation must stay idle
+during qualified probes. The assignment issuer remains simulated. Local
+replay tests and Linux AMD64 integration test compilation passed. The
+joint run must establish actual challenge counts and timing.
+
+The [corrected unit job](https://github.com/Shapehost/shapebox/actions/runs/51975932775/job/160701197740)
+on `d987987ee` passed both localhelper runs. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51976515354/job/160703009626)
+on `a4a9b4fd5` passed all 17 hierarchy transitions, three dispatch
+refusals, 12 startup generation rechecks and 20 candidate limit cases.
+These are fixture results. Installed interruption proof remains open.
+
+## S08 listener integration on 26 December
+
+The [startup job](https://github.com/Shapehost/shapebox/actions/runs/51976157533/job/160701931970)
+on `268e605e6` passed both localhelper runs and all twelve generation
+rechecks. The [release review job](https://github.com/Shapehost/shapebox/actions/runs/51976950338/job/160704389797)
+on `91df349c6` passed all 22 release support cases.
+
+Both [listener paths](../../design/upgrade-interruption-review.md#two-rollback-readiness-signals-on-26-december)
+now derive registration using the stopped observer. Linux AMD64 vet
+and test compilation passed. Eight source readiness and four single-use
+capture cases await Linux execution. The registration fixture now scans
+the same underlying replacement files on both sides and requires the
+complete attempt to match. No installed supervisor or restart was run.
+
+## S08 rollback stage observation on 26 December
+
+The [candidate limits job](https://github.com/Shapehost/shapebox/actions/runs/51975705994/job/160700501851)
+on `e07dc81f8` passed both localhelper runs. The [rollback job](https://github.com/Shapehost/shapebox/actions/runs/51978368548/job/160708876148)
+on `bfaf2e89e` passed 14 prefix and 14 capture cases. The
+[listener job](https://github.com/Shapehost/shapebox/actions/runs/51980037096/job/160714148613)
+on `5f4f21d88` passed eight source readiness, four single-use capture
+and 14 restored capture cases.
+
+The [stage observer](../../design/upgrade-interruption-review.md#synchronous-rollback-stage-observation-on-26-december)
+binds both rollback branches to the writer's exact stage times and
+the original journal files. The Linux suite requires 24 observer cases,
+11 clock cases and two additional capture refusals. Installed exclusion,
+dispatch timing, rollback heartbeat and interruption drills remain open.
+
+## S04 independent enrollment counts on 26 December
+
+The [first paired run](https://github.com/Shapehost/shapebox/actions/runs/51978756973/job/160710115488)
+passed on `dc55b0d23`. With separate direct and qualified enrollment
+witnesses, [the next run](https://github.com/Shapehost/shapebox/actions/runs/51979147797/job/160711371931)
+on `ed9f47bb1` and [the repeat](https://github.com/Shapehost/shapebox/actions/runs/51980037081/job/160714148939)
+on `5f4f21d88` both recorded 228 and 226 challenges for the two plan
+observers after fault injection, 202 for direct enrollment and 64 for
+qualified enrollment. The service observer reached 72 at the initial
+comparison, 74 after demotion and 122 after restoration. The previous
+closing message reported the initial 72. The assertions already required
+122. The extended drill used a simulated assignment issuer.
+
+Two [additional disclosures](../../design/teardown-freshness.md#detached-issuer-fault-tests-on-26-december)
+require detached assignment witnesses for the selector and qualified
+issuer probes separately. Both preserve the 256-challenge ceiling.
+The Linux wrapper checks both subtests and the observed counts from
+the previous full comparisons. The machines package took 492 seconds
+before adding the two disclosures. Its aggregate timeout is now 16
+minutes within the existing 25-minute job. Child deadlines are unchanged.
+
+The [Linux comparison](https://github.com/Shapehost/shapebox/actions/runs/51984108034/job/160727100173)
+on `499c01318` passed both additional disclosures. The extended case
+repeated the 228 and 226 plan counts, 202 direct and 64 qualified
+enrollments, and service counts of 72, 74 and 122. The fixture still
+requires independently controlled custody for installed use.
+
+| Probe | Issuer | Direct | First plan | Second plan | Qualified |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `selector_custody` | 239 | 162 | 96 | 94 | 0 |
+| `qualified_issuer` | 105 | 38 | 14 | 12 | 64 |
+
+## S08 and Android verification on 26 December
+
+The [Linux rollback job](https://github.com/Shapehost/shapebox/actions/runs/51982436257/job/160721777666)
+on `24de56d5d` passed 24 stage observer, 11 clock and 16 restored
+capture cases. Dispatch timing and installed continuity remain open.
+The [fresh Android build and independent receiver](../../reports/android-builder-2026-12-26.md)
+verified the same revision through offline disk readback. L15 remains held.
+
+## S04 extended fixture deadline on 26 December
+
+The [joint Linux job](https://github.com/Shapehost/shapebox/actions/runs/52004822411/job/160793234356)
+at `389edec71` reached 228 and 226 plan observations before its SQL
+context expired during administrator restoration. The subtest ran for
+120.98 seconds. The extended case now verifies the final export and waits
+for the Linux child immediately after the service comparison. Its SQL
+context allows three minutes for the complete run, including subsequent
+issuer faults. The child retains its two-minute deadline. Individual
+challenge deadlines, witness counts and the 16-minute package limit
+remain unchanged. This change affects the isolated test only.
+
+## S08 restored dispatch on 26 December
+
+The modern writer uses its [stage observer](../../design/upgrade-interruption-review.md#synchronous-rollback-stage-observation-on-26-december)
+for the restored helper dispatch after either rollback prefix. The writer
+brackets the one-use monotonic observation. Health verification must
+succeed before the observer can return the timestamp and journal to either
+consumer. Both consumers independently reject a dispatch at or before
+their original source capture. The Linux suite requires refusal cases
+for changed files, repeated calls, stale timing and lost protection.
+Installed provisioning, uninterrupted exclusion, protected replacement
+files and the restored heartbeat drill remain open.
+
+## S04 and Android staging results on 26 December
+
+The [rerun](https://github.com/Shapehost/shapebox/actions/runs/52004822411/job/160799727379)
+of the original extended case passed in 89.02 seconds. The
+[revised Linux run](https://github.com/Shapehost/shapebox/actions/runs/52007105005/job/160800531524)
+on `d868dc412` passed the extended case in 106.03 seconds. Both
+independent disclosures repeated the counts recorded for `499c01318`
+and [confirmed on the intervening revision](https://github.com/Shapehost/shapebox/actions/runs/52005872526/job/160796601287).
+The test now requires each witness count separately and retains the
+256-challenge ceiling. Independent custody remains open.
+
+The [offline preparation](../../reports/android-builder-2026-12-26.md#offline-runtime-preparation)
+matched all seven inputs and verified the runtime archive. The separate
+workload, browser and registration gates remain held.
+
+The [service lock job](https://github.com/Shapehost/shapebox/actions/runs/52009019483/job/160806869258)
+at `367270ede` recorded 16 dispatch boundary, 25 restored helper,
+47 stage observer, 19 restored capture, four single-use capture and
+11 stage clock passes. This includes rejecting an invocation that
+started before dispatch even when its state changed later. After
+verified health, a publication timeout leaves the rollback pending
+without a false source failure. The tests cover the local protocol.
+They do not establish installed exclusion or heartbeat acceptance.
+
+## S04, S08 and L15 follow-up on 26 December
+
+The [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/52010156853/job/160810406706)
+passed at `40bb28985`. The selector custody counts were 239/162/96/94/0
+and the qualified issuer counts were 105/38/14/12/64. This is fixture
+evidence. Independent installed custody remains open.
+
+The next S08 cases check stopped units after the supervisor responds
+and include the final journal scan in the release deadline. For L15,
+[registration replay](../../runbooks/release-n-lab02-install-tooling.md)
+can compare the loose service review with a prior compressed review.
+The retained build still needs fresh installed qualification, effective
+initrd review and independently approved registration pins.
+
+## Android and rollback verification on 26 December
+
+At `d46bca9bc` the [Python job](https://github.com/Shapehost/shapebox/actions/runs/52013512555/job/160821212839)
+passed all 50 Android registration tests and 11 install checksum tests
+after both tool checksums were updated. The registration pins remain
+unchanged. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/52013512555/job/160821212845)
+reported 3,387 distinct required passes, including 21 dispatch boundary,
+26 restored helper and 56 stage observer cases. This predates the
+independent reader file checks. Installed qualification and rollback
+remain open.
+
+## Custodian lifetime and independent checks
+
+At `d46bca9bc` the [extended inventory test](https://github.com/Shapehost/shapebox/actions/runs/52013512481/job/160821242222)
+ran for 137.57 seconds. Both custodians reached their two-minute
+limit during later SQL probes. The fixture now closes their inputs
+and checks both exits immediately after the final custody challenge.
+Cleanup remains a fallback on early return. The process limits and
+witness counts are unchanged. A passing rerun alone would miss this
+lifetime mismatch.
+
+At `ecf8bce42` the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/52014146173/job/160823200969)
+reported 3,456 distinct required passes including 61 stage observer
+and 12 source readiness cases. At `79caa23df` the [PostgreSQL machines job](https://github.com/Shapehost/shapebox/actions/runs/52014905442/job/160825705377)
+passed the required checkpoint ownership step under race detection,
+including claimed, advanced and missing ownership. These checks do
+not establish installed rollback or a disposal policy.

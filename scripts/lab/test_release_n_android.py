@@ -702,11 +702,11 @@ class Format4Registration(unittest.TestCase):
         path.write_bytes(raw)
         path.chmod(0o600)
 
-    def invoke(self, command='specs-v4', refused=False, directory='out'):
+    def invoke(self, command='specs-v4', refused=False, directory='out', extra=()):
         target = self.root / directory
         argv = [command, '--candidate-metadata', str(self.meta), '--out', str(target), '--tools', str(self.root),
                 '--fixture', str(self.root / 'fixture'), '--plan-verifier', str(self.root / 'verifier'),
-                '--approval-sha256', H('c'), '--replay-sha256', H('b')]
+                '--approval-sha256', H('c'), '--replay-sha256', H('b'), *extra]
         if command == 'specs-v4':
             argv += ['--android-node', self.node, '--android-project', 'project', '--standalone-install',
                      '--nodes', str(self.nodes)]
@@ -730,6 +730,35 @@ class Format4Registration(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(ra.sha_text(path.read_bytes()), result['spec_sha256'][path.name])
         return result
+
+    def test_bind_loose_replay_to_prior_archive_review(self):
+        projected = dict(self.plan, android_archive_sha256=H('d'))
+        del projected['review_sha256']
+        digest = hashlib.sha256((json.dumps(projected, sort_keys=True, indent=2) + '\n').encode()).hexdigest()
+        flags = ['--prior-archive-sha256', H('d'), '--prior-archive-review-sha256', digest]
+        result = self.invoke(directory='archive-specs', extra=flags)
+        policy = ra.read_json(self.root / 'archive-specs/artifact-policy.json')
+        policy.update(id='policy', manifest_sha256=result['manifest_sha256'])
+        self.write(self.receipt, json.dumps(policy).encode())
+        self.invoke('template-v4', directory='archive-template', extra=flags)
+        for call in self.review.call_args_list:
+            self.assertIsNone(getattr(call.args[0], 'android_archive', None))
+            self.assertEqual(call.args[0].replay_sha256, H('b'))
+        for command in ('specs-v4', 'template-v4'):
+            self.invoke(command, refused=True, extra=[flags[0], H('e'), *flags[2:]])
+            self.invoke(command, refused=True, extra=flags[:-1] + [H('a')])
+            with patch.dict(self.plan['service_plan'], plan_sha256=H('e')):
+                self.invoke(command, refused=True, extra=flags)
+
+    def test_prior_archive_requires_pair_and_loose_review(self):
+        flags = ['--prior-archive-sha256', H('d'), '--prior-archive-review-sha256', H('e')]
+        for command in ('specs-v4', 'template-v4'):
+            for extra in (flags[:2], flags[2:], flags[:-1] + ['bad'], flags[:-1] + [H('0')]):
+                self.invoke(command, refused=True, extra=extra)
+        self.review.assert_not_called()
+        self.plan['android_archive_sha256'] = H('d')
+        self.invoke(refused=True)
+        self.invoke(refused=True, extra=flags)
 
     def test_same_artifacts_from_another_record_refuse(self):
         self.plan['record_sha256'] = H('a')

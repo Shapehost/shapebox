@@ -26,6 +26,8 @@ type Start struct {
 	Fork bool
 	// Warm inserts discovery, suspend and resume before the source stop.
 	Warm bool
+	// ProbeOnly ends the cold comparison after the first reopened plan.
+	ProbeOnly bool
 }
 type Stop struct{ OperationID string }
 type Delete struct{ OperationID string }

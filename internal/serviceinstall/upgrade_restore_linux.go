@@ -40,16 +40,21 @@ func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files u
 		}
 		return nil
 	}
-	held, err := recordRollbackIntent(ctx, in.stage, authenticated, proof, plan, func(step context.Context) error {
+	guard := func(step context.Context) error {
 		if owned(step) != nil || revalidate(step) != nil {
 			return ErrRecoveryRequired
 		}
 		return review(step)
-	}, (*os.File).Sync)
+	}
+	held, err := recordRollbackIntent(ctx, in.stage, authenticated, proof, plan, guard, (*os.File).Sync)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	return restoreAfterIntent(ctx, time.Now().UTC(), in, roots, files, mixed, proof, held, stopped, owned, revalidate, review, manager)
+	intentAt, err := in.recordedTime(ctx, "rollback_intent", held, guard)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	return restoreAfterIntent(ctx, intentAt, in, roots, files, mixed, proof, held, stopped, owned, revalidate, review, manager)
 }
 
 func restoreAfterIntent(ctx context.Context, intentAt time.Time, in upgradeCompletionInput, roots *upgradeServiceRoots, files upgradeFormFiles, mixed upgradeFormScan, proof upgradeHistoricalProof, held *upgradeJournalSnapshot, stopped rollbackUnits, owned, revalidate, review func(context.Context) error, manager upgradeSwapReload) (*restoredSwap, error) {

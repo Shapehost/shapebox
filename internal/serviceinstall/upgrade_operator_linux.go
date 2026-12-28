@@ -13,12 +13,14 @@ import (
 // the peer pin and independent local observation sources outside the plan.
 // This type carries no control-plane session or operator credentials.
 type installedOperator struct {
-	enrolled [32]byte
-	listener UpgradeListener
-	witness  rollbackWitnessArchive
-	observer func(context.Context) (modernRestartObserver, error)
-	load     func(context.Context) (rollbackWitnessEvidence, error)
-	used     atomic.Bool
+	localStages *stageObserver
+	source      restoredFleetSource
+	enrolled    [32]byte
+	listener    UpgradeListener
+	witness     rollbackWitnessArchive
+	observer    func(context.Context) (modernRestartObserver, error)
+	load        func(context.Context) (rollbackWitnessEvidence, error)
+	used        atomic.Bool
 }
 
 func (o *installedOperator) available() bool {

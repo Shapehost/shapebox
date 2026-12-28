@@ -3,41 +3,78 @@ package serviceinstall
 import (
 	"context"
 	"crypto/sha256"
+	"sync"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // Run in the independent supervisor before permitting source shutdown.
-// await receives no process or lease data. It waits for the independently
-// reviewed rollback registration and restored helper, or returns an error
-// on abort. Cancel the lifetime if the candidate succeeds without rollback.
-func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, generation string, await func(context.Context) (modernRestartObserver, error), listener UpgradeListener, ready func(context.Context) error) (result error) {
-	if ready == nil || await == nil || upgradeReviewExpired(ctx) || installed.Config.Runtime == nil || ValidatePlan(installed) != nil {
+// sourceReady permits shutdown after the original fleet sample. The later
+// ready signal belongs to the restored helper. Cancel the bounded lifetime
+// on forward success so waiting for rollback cannot outlive this attempt.
+func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, generation string, input installedObservationInput, sourceReady func(context.Context) error, listener UpgradeListener, ready func(context.Context) error) (result error) {
+	if ready == nil || sourceReady == nil || upgradeReviewExpired(ctx) || installed.Config.Runtime == nil || ValidatePlan(installed) != nil {
 		return ErrRecoveryRequired
 	}
 	if _, bounded := ctx.Deadline(); !bounded {
+		return ErrRecoveryRequired
+	}
+	pinned, err := input.pin(reviewed)
+	if err != nil {
 		return ErrRecoveryRequired
 	}
 	lease, err := hostruntime.PinFleetHandoff(installed.Config.Runtime.Capacity)
 	if err != nil {
 		return ErrRecoveryRequired
 	}
+	// The packet server and listening goroutine share this pin after
+	// readiness. Even Intact updates the handoff's permanent failure bit.
+	var mu sync.Mutex
+	intact := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return lease.Intact()
+	}
 	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
 		if lease.Close() != nil || upgradeReviewExpired(ctx) {
 			result = ErrRecoveryRequired
 		}
 	}()
 	owns := func(step context.Context, process upgradeHelperProcess) bool {
+		mu.Lock()
+		defer mu.Unlock()
 		return !upgradeReviewExpired(ctx) && process.holdsFleet(step, lease.HeldBy) && !upgradeReviewExpired(ctx)
 	}
 	live := runningReportReview{observeRunningUpgrade, runningHelperGeneration}
 	source, err := captureRestoredFleetSource(ctx, installed, reviewed, generation, live, owns, nodeHealthUsec)
-	if err != nil || !lease.Intact() || upgradeReviewExpired(ctx) {
+	if err != nil || !intact() || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	o, err := await(ctx)
-	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !lease.Intact() {
+	signal := func(step context.Context) error {
+		if !pinned.roots.intact() || !pinned.stages.roots.intact() || !intact() {
+			return ErrRecoveryRequired
+		}
+		return pinned.stages.sourceReady(step, source, func(current context.Context) error {
+			live := func(c context.Context) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(c) && pinned.roots.intact() && lease.Intact() && pinned.protected(c) == nil
+			}
+			if pinned.stages.bindSource(current, source, live) != nil {
+				return ErrRecoveryRequired
+			}
+			if sourceReady(current) != nil || !live(current) {
+				pinned.stages.fail()
+				return ErrRecoveryRequired
+			}
+			return nil
+		})
+	}
+	o, err := observeAfterCapture(ctx, source, signal, intact, pinned.observe)
+	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !intact() {
 		return ErrRecoveryRequired
 	}
 	o.reader = nodeHealthReader{readNodeHealthJournal, nodeHealthUsec}

@@ -1391,3 +1391,141 @@ intent publication, while staging before shutdown and after thaw.
 This comparison assumes trusted provisioning of the review digest.
 It cannot authenticate the reviewer or establish observed behavior.
 No release pair has been qualified here. Both installed holds remain.
+
+## Independent rollback journal review on 26 December
+
+The [observer reader](../../internal/serviceinstall/upgrade_restore_prefix_linux.go)
+uses its own DATA and service-agent descriptors while the supervisor
+protects the writer's locks and stopped services. It copies issuer and
+catalog pins and rows before callbacks. Both witnesses must authenticate
+the install, settled attempts, consumed grants and reviewed plan. Only
+rollback intent immediately following swap intent or helper start is
+eligible. The reader checks the entire journal again, including file
+identity, and rejects pending, acknowledgement and reopen records.
+
+This reader supplies one input to the future stopped observer. Independent
+capture must still supply the historical proof, stage times, backup and
+executable identities. Journal file times cannot establish those facts.
+The installed path still lacks a supervisor proving exclusion and a
+producer binding the restored identity and generation to the restart.
+
+## Deriving a stopped rollback registration on 26 December
+
+The [observer constructor](../../internal/serviceinstall/upgrade_restore_capture_linux.go)
+takes independent stage observations and the fleet sample captured
+before shutdown. At admission closure the supervisor must pin the agent
+directory, identity file and content digest while the writer owns the
+stopped agent. The observer reopens the identity under that protection,
+checks its certificate against the enrolled node and derives the next
+sequence. It closes the file and clears the private bytes before any
+witness callback.
+
+The constructor verifies the restored helper invocation, stopped stack
+and resource continuity, derives the expected generation from the new
+helper cgroup inode and rechecks the journal and restored forms. It
+receives no proposed registration. The operator must still confirm the
+running restart independently. A supervisor must supply exclusion,
+trusted stage times and captured file identities before either installed
+listener can use this path. No installed hold changes.
+
+## Two rollback readiness signals on 26 December
+
+Before shutdown, the invocation listener checks the running source
+against its own fleet lease and signals source capture. Only then can
+the supervisor proceed to shutdown. On forward success it must cancel
+the waiting listener. On rollback, each supervisor waits independently
+for the stopped observations. Neither wait may depend on the operator
+connection, selector publication or node dispatch.
+
+The [installed inputs](../../internal/serviceinstall/upgrade_restore_input_linux.go)
+freeze issuer, catalog, enrollment and CA pins before waiting. A single
+wait can supply stage evidence and original file identities. Its result
+has no registration, fleet sample, enrolled certificate or CA field.
+Each path uses its original source sample, real helper probes and the
+authenticated journal prefix to derive the registration. The invocation
+listener can then answer the coordinator's separate readiness request.
+The coordinator checks this response before contacting the installer.
+
+The supervisor still needs to capture stage events and enforce service
+exclusion for the lifetime of the attempt. The entry points remain
+internal. Installed resource-envelope upgrades remain disabled.
+
+## Synchronous rollback stage observation on 26 December
+
+The [supervisor](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+takes only a stage name from the writer. It reads the reviewed plan from
+its own DATA descriptor and reserves the intent time before publication.
+The durable intent must confirm that reservation. Later times follow
+the corresponding appends. The [writer](../../internal/serviceinstall/upgrade_stage_clock_linux.go)
+checks each new sample against its local UTC clock and the previous
+stage, with ownership checks around the call.
+
+Each append must preserve the install records, prior attempts, earlier
+stage files and attempt directory identity. The observer pins the node
+identity at admission closure. Rollback intent after swap intent
+or helper start closes the UTC timeline. The supervisor must still
+observe the restored helper dispatch and confirm health before making
+the timeline available. Both consumers get independent
+copies and check the same journal before and after authenticating the
+prefix. File timestamps cannot supply missed events.
+
+Before starting the restored helper, the writer rechecks stopped units
+and authority after the supervisor responds. The final writer check and
+supervisor release share the remaining helper budget. The supervisor
+checks exclusion and identity on both sides of each journal scan and
+samples the monotonic clock again after the last scan. A lost guard,
+clock regression or expired budget withholds the timeline even when
+the helper passed its health check.
+
+Modern preflight requires the clock. Installed operation still needs
+supervisor provisioning, continuous exclusion, protected replacement
+files and installed dispatch and interruption tests.
+Stage capture alone grants no restart or release authority.
+
+### Delivery to independent readers
+
+The installed supervisor observes backups and original files with the
+published plan, checks both executables when staging completes and
+keeps their identities through rollback. Live files can change during
+the swap. After restoration and reload the dispatch boundary requires
+the originals again and records the new file identities. The final
+release checks those identities again.
+
+The [reader](../../internal/serviceinstall/upgrade_restore_input_linux.go)
+waits for the reviewed plan under a deadline. Terminal failure wakes
+waiters without exposing a partial journal. On forward success the
+supervisor must cancel the attempt context. Each reader receives a
+private copy of the timeline and journal and uses its own directory
+descriptors to reopen backups, hash both executables and compare
+restored files. It repeats the identity checks after deriving the
+registration. The supervisor retains the original directory descriptors
+and excludes namespace changes throughout.
+
+The [installer channel](../../internal/serviceinstall/upgrade_stage_channel_linux.go)
+uses a second Linux sequence packet socket. The inherited image and
+one-packet supervision channel remain separate. The launcher retains
+the child until it finishes serving requests. Each exchange checks
+the sending process, executable identities, reviewed plan, boot,
+attempt nonce, sequence and expiry. The writer names a stage. Only
+the supervisor supplies wall time or the dispatch boundary. A verified
+forward append retires unused readers. A lost acknowledgement after
+release requires recovery because a reader may already have the result.
+
+Each process retains its own observer. Before shutdown the invocation
+listener and the installer-side operator reader must each bind a live
+source capture. The installer compares the launcher's digest with its
+own and the locked helper identity. The digest includes the executable
+stamp, PID, start ticks, invocation, boot, plan, installation, generation
+and capacity. Capture times can differ. The writer also checks the
+source against its current service observation.
+
+The installer-side observer reopens each append before the writer can
+advance, using the supervisor's times and monotonic boundary. Each
+observer releases only its own readers. Once the parent publishes,
+loss of the reply or a failed local check requires recovery. Neither
+side can retract evidence seen by the other.
+
+The exec test exercises the transport with a fixture handler. Installed
+launch, independent operator and listener access to the observed files,
+continuous service exclusion, trust provisioning and the interruption
+drill remain open. Keep the installed restrictions in place.

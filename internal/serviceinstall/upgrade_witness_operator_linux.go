@@ -10,7 +10,32 @@ import (
 // The supervisor supplies independent restored-source pins and a reader for
 // the operator's committed confirmation. The installer never selects the
 // archive path or supplies proposed heartbeat values to either callback.
-func newInstalledOperator(ctx context.Context, channels witnessChannels, await func(context.Context) (modernRestartObserver, error)) (*installedOperator, error) {
+func newInstalledOperator(ctx context.Context, channels witnessChannels, source restoredFleetSource, input installedObservationInput) (*installedOperator, error) {
+	if upgradeReviewExpired(ctx) || source.reviewed != channels.plan || input.catalog.NodeID != channels.node || input.enrolled != channels.enrolled || !source.process.pinned() || source.captured == 0 || !validHash(source.generation) {
+		return nil, ErrRecoveryRequired
+	}
+	pinned, err := input.pin(channels.plan)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	op, err := bindWitnessOperator(ctx, channels, func(step context.Context) (modernRestartObserver, error) {
+		return pinned.observe(step, source)
+	})
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	live := func(c context.Context) bool {
+		return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(c) && pinned.roots.intact() && pinned.protected(c) == nil
+	}
+	if pinned.stages.sourceReady(ctx, source, func(step context.Context) error { return pinned.stages.bindSource(step, source, live) }) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	op.localStages, op.source = pinned.stages, source
+	return op, nil
+}
+
+// Bind only an independently prepared observer to archive and operator readers.
+func bindWitnessOperator(ctx context.Context, channels witnessChannels, await func(context.Context) (modernRestartObserver, error)) (*installedOperator, error) {
 	archive, bind, err := channels.prepare(ctx)
 	if err != nil || await == nil {
 		return nil, ErrRecoveryRequired

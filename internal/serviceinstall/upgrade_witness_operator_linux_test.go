@@ -121,7 +121,7 @@ func TestInstalledWitnessOperator(t *testing.T) {
 				reject = false
 			}
 			channels.listener = listener
-			op, err := newInstalledOperator(ctx, channels, await)
+			op, err := bindWitnessOperator(ctx, channels, await)
 			if calls != 0 {
 				t.Fatal("constructor awaited a restart")
 			}

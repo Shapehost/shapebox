@@ -713,16 +713,34 @@ from that control plane as `NODES`. For a shared control plane replace
 `--standalone-install` with `--linux-node "$LINUX_NODE" --linux-project "$LW_PROJECT"`.
 Use private 0600 inputs, fresh absolute output directories and a trusted
 parent with no concurrent writers. In Bash, using the default OpenSSL path,
-prepare the policy, capacity and quota together. For a Linux AMD64
+prepare the policy, capacity and quota together. Initialize the array once.
+
+```bash
+umask 077
+review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
+        --replay-sha256 "$REVIEW_SHA256" --tools "$TOOLS"
+        --plan-verifier "$PLAN_VERIFIER" --candidate-metadata "$META")
+```
+
+For a Linux AMD64
 release, append `review+=(--linux-go "$LINUX_GO")` after defining the
 array and before invoking either command. Use the same trusted Go path
 as for B.1. Both commands require a separate loose disk review. A
 different build record still requires independently reviewed Android pins.
 
+If qualification used the compressed runtime, keep its full service review
+digest and the compressed file digest independently. Repeat the service
+review with both loose disks on the authorized Linux host. Use the new
+loose review digest for `$REVIEW_SHA256`. Append the following arguments to
+`review` before either command so both checks reproduce the previous
+archive review from the loose plan. Any other difference stops the replay.
+
 ```bash
-review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
-        --replay-sha256 "$REVIEW_SHA256" --tools "$TOOLS"
-        --plan-verifier "$PLAN_VERIFIER" --candidate-metadata "$META")
+review+=(--prior-archive-sha256 "$RUNTIME_SHA256"
+         --prior-archive-review-sha256 "$ARCHIVE_REVIEW_SHA256")
+```
+
+```bash
 python3 -IB scripts/lab/release_n_android.py specs-v4 "${review[@]}" \
   --nodes "$NODES" --android-node "$ANDROID_NODE" --android-project "$ANDROID_PROJECT" \
   --standalone-install --out "$SPECS"
@@ -760,8 +778,8 @@ needs its own current qualification and an independent plan review.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `9e7f98d78657d8078668712eba67d071cf7deee2a7d23b167a8d60d89e4542e3` |
-| `scripts/lab/test_release_n_android.py` (M6-S5) | `5adbfad85d977dfde05e96f53e766ceaa895057078c8ec17c37ebb65d53670f5` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `ba10f34b54d8b4530b2e62ef9f0a8601eae1e0a4d54c46405696e7384bd56e1a` |
+| `scripts/lab/test_release_n_android.py` (M6-S5) | `79025c9ab7beb6193d520bb3e422b0f26eef66db14eeda93ece7a30519630194` |
 
 ## Tests
 

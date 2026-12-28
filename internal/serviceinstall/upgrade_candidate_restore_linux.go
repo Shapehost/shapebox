@@ -64,9 +64,17 @@ func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, fi
 		if e != nil || updated == nil {
 			return nil, ErrRecoveryRequired
 		}
-		intentAt = time.Now().UTC()
-		held = updated
 		expected = updated
+		intentAt, e = in.recordedTime(step, "rollback_intent", updated, func(current context.Context) error {
+			if revalidate(current) != nil {
+				return ErrRecoveryRequired
+			}
+			return stable(current)
+		})
+		if e != nil {
+			return nil, ErrRecoveryRequired
+		}
+		held = updated
 		return func(current context.Context) error {
 			live, e := scanUpgradeRecords(roots.data)
 			if e != nil || !reflect.DeepEqual(live, held) || upgradeReviewExpired(current) {

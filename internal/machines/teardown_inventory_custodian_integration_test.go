@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
 )
@@ -71,6 +72,7 @@ type restartCustodian struct {
 	pins        *os.File
 	qualified   bool
 	cancel      context.CancelFunc
+	finish      func()
 	trust       restartTrust
 	send        *json.Encoder
 	receive     *json.Decoder
@@ -186,12 +188,14 @@ func startRestartCustodian(t *testing.T, anchor pairedIssuerAnchor, enrollment *
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	c.finish = sync.OnceFunc(func() {
+		defer cancel()
 		in.Close()
 		if err := cmd.Wait(); err != nil {
 			t.Error("custodian exit", err)
 		}
 	})
+	t.Cleanup(c.finish)
 	c.send, c.receive = json.NewEncoder(in), json.NewDecoder(io.LimitReader(out, 2<<20))
 	var publication custodianPublication
 	if c.send.Encode(custodianBootstrap{anchor, enrollment}) != nil || c.receive.Decode(&publication) != nil ||

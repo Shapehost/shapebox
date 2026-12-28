@@ -150,11 +150,7 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 	var result upgradeDisposition
 	var settled upgradeReplayHistory
 	scan := func(snapshot upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
-		if hash([]byte(before.install["intent.json"])) != snapshot.InstallIntentSHA256 ||
-			hash([]byte(before.install["complete.json"])) != snapshot.InstallReceiptSHA256 || proof.HeadReceiptSHA256 != snapshot.HeadSHA256 {
-			return nil, ErrRecoveryRequired
-		}
-		h, err := before.settledHistory(snapshot.InstallReceiptSHA256, before.attempts[:last], verify)
+		h, err := before.settledPrefix(snapshot, proof.HeadReceiptSHA256, verify)
 		if err != nil {
 			return nil, ErrRecoveryRequired
 		}
@@ -281,4 +277,14 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		releases.present = initial.targetPresent
 	}
 	return result, forms, nil
+}
+
+// Authenticate every settled attempt before interpreting the last directory.
+func (before *interruptedJournal) settledPrefix(snapshot upgradeSnapshot, head string, verify verifyUpgradeRecords) (upgradeReplayHistory, error) {
+	last := len(before.attempts) - 1
+	if last < 0 || hash([]byte(before.install["intent.json"])) != snapshot.InstallIntentSHA256 ||
+		hash([]byte(before.install["complete.json"])) != snapshot.InstallReceiptSHA256 || head != snapshot.HeadSHA256 {
+		return upgradeReplayHistory{}, ErrRecoveryRequired
+	}
+	return before.settledHistory(snapshot.InstallReceiptSHA256, before.attempts[:last], verify)
 }
