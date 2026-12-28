@@ -13,7 +13,8 @@ import (
 	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
-func TestCleanupInspectionResponse(t *testing.T) {
+func cleanupInspectionTargetFixture(t *testing.T) CleanupDamageTarget {
+	t.Helper()
 	s, m, r := checkpointCommandFixture()
 	src := m.Source
 	exit := checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(src.StartOperationID, src.StartCommandSHA256, s.Compatibility.HostBootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: m.CreatedAt.Add(time.Second)}
@@ -23,6 +24,12 @@ func TestCleanupInspectionResponse(t *testing.T) {
 	if !target.Valid() {
 		t.Fatal("invalid inspection fixture")
 	}
+	return target
+}
+
+func TestCleanupInspectionResponse(t *testing.T) {
+	target := cleanupInspectionTargetFixture(t)
+	c := target.Cleanup
 	key, err := executiongrant.GenerateKey()
 	if err != nil {
 		t.Fatal(err)

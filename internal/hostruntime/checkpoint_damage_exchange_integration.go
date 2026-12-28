@@ -20,3 +20,10 @@ func RequestDamageInspectionFixture(ctx context.Context, public, node, generatio
 func ReceiveCleanupInspectionFixture(ctx context.Context, t CleanupDamageTarget, public, challenge, first, previous string, fetch func(context.Context, string) (io.ReadCloser, error)) (CleanupInspection, error) {
 	return receiveCleanupInspection(ctx, t, public, challenge, first, previous, fetch)
 }
+
+// ReceiveCleanupProgressFixture exercises the helper decoder over the
+// test transport without exposing a production route.
+func ReceiveCleanupProgressFixture(ctx context.Context, t CleanupDamageTarget, first string, fetch func(context.Context, []byte) (io.ReadCloser, error)) (string, string, bool, error) {
+	p, err := receiveCleanupProgress(ctx, t, first, fetch)
+	return p.LatestChallenge, p.State, p.D5Due, err
+}

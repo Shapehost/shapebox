@@ -17048,3 +17048,24 @@ field, one microsecond of missing spacing and continuation after mixed
 journal damage. The Linux AMD64 helper tests cross-compiled. Installed
 execution, real elapsed spacing and safe replacement of an unanswered
 grant remain open.
+
+### 28 December · Lab inventory and restart lookup
+
+The read-only hypervisor check found lab01 and lab02 off. The lab02
+domain identity matched the prior inventory. It has four vCPUs, 16 GiB
+of configured memory and a 96 GiB DATA disk. Even before overhead these
+fall short of the [Android minimum](README.md#lab-sequence-and-external-dependencies). The
+host-side VM identity and capacity files do not contain installation
+histories or administrator reviews. The guest disks were neither mounted
+nor modified. This check cannot establish what records remain inside the
+guest or verify independent custody of the [32 markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check).
+
+The private helper now reopens the original marker under the workspace
+lock and releases the lock before fetching status. Only a recorded
+observation reported due can suggest a continuation. A new signed
+grant is still required. The 20 status decoder cases passed, including
+cancellation, oversize responses, mixed states and a different marker.
+The two PostgreSQL 16 mutual TLS reply-loss cases passed under the race
+detector through the helper decoder. The Linux AMD64 test binary compiled.
+The restart, process loss and duplicate marker cases still need Linux
+execution. No installed recovery or release authority is claimed.

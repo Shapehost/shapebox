@@ -39,7 +39,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 		}
 	})
 
-	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "process_loss", "held_intent", "corrupt_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold"} {
+	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "process_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold"} {
 		t.Run(kind, func(t *testing.T) {
 			q, s, r, _, _ := inventoryCheckpointFixtureClaim(t, nil, false, kind == "claim")
 			root := q.FleetProfile.Workspace
@@ -61,7 +61,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 			}
 			base := filepath.Join(workspace, "checkpoint-artifacts", s.Manifest.CheckpointID)
 			switch kind {
-			case "lost_reply", "process_loss", "held_intent", "corrupt_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold":
+			case "lost_reply", "process_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold":
 				testCleanupInspectionHold(t, f, workspace, target, kind)
 				return
 			}
@@ -71,6 +71,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 			want := ""
 			switch kind {
 			case "before":
+				checkReopenedCleanupHold(t, f, workspace, target, false)
 				want = checkpoint.DamageD1
 			case "intent", "wrong_intent":
 				if kind == "intent" {
@@ -232,10 +233,26 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 			t.Fatal("inspection request", calls, err)
 		}
 	}
+	if kind == "duplicate_hold" {
+		raw, err := os.ReadFile(path)
+		if err != nil || len(raw) == 0 {
+			t.Fatal("reading marker", err)
+		}
+		raw = append([]byte(`{"Challenge":"discarded",`), raw[1:]...)
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if kind == "corrupt_hold" {
 		if err = os.WriteFile(path, []byte("{"), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	switch kind {
+	case "process_loss", "held_intent", "lost_reply":
+		checkReopenedCleanupHold(t, f, workspace, target, true)
+	case "corrupt_hold", "duplicate_hold", "occupied_hold", "changed_hold":
+		checkReopenedCleanupHold(t, f, workspace, target, false)
 	}
 	before := strictDamageTree(t, workspace)
 	if _, _, err = f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), nil, func(context.Context, string) (io.ReadCloser, error) {

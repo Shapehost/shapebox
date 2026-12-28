@@ -40,7 +40,12 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 		"readCleanupDamageLocked":          {{"inspectCleanupDamage", "PersistentFleet"}, {"inspectGrantedCleanupDamage", "PersistentFleet"}},
 		"inspectCleanupDamage":             {},
 		"borrowCheckpointSourceLocked":     {{"checkpointPrelaunchManagerWith", "PersistentFleet"}, {"withCleanupDamageTarget", "PersistentFleet"}},
-		"withCleanupDamageTarget":          {{"inspectCleanupDamage", "PersistentFleet"}, {"requestCleanupInspection", "PersistentFleet"}},
+		"withCleanupDamageTarget":          {{"withKnownCleanupDamageTarget", "PersistentFleet"}, {"reopenCleanupHold", "PersistentFleet"}},
+		"withKnownCleanupDamageTarget":     {{"inspectCleanupDamage", "PersistentFleet"}, {"requestCleanupInspection", "PersistentFleet"}},
+		"reopenCleanupHold":                {{"recoverCleanupContinuation", "PersistentFleet"}},
+		"recoverCleanupContinuation":       {},
+		"receiveCleanupProgress":           {{"recoverCleanupContinuation", "PersistentFleet"}, {"ReceiveCleanupProgressFixture", ""}},
+		"ReceiveCleanupProgressFixture":    {},
 		"requestCleanupInspection":         {{"inspectGrantedCleanupDamage", "PersistentFleet"}},
 		"inspectGrantedCleanupDamage":      {},
 		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
@@ -74,7 +79,7 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	}
 	seen := map[string]map[site]int{}
 	for _, h := range hostruntimeFuncs(t) {
-		if (h.fn.Name.Name == "RequestDamageInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupInspectionFixture") && h.file != fixture {
+		if (h.fn.Name.Name == "RequestDamageInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupProgressFixture") && h.file != fixture {
 			t.Fatal("inspection fixture moved outside the guarded file")
 		}
 		ast.Inspect(h.fn.Body, func(n ast.Node) bool {

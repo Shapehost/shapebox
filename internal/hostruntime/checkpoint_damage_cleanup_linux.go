@@ -18,7 +18,7 @@ func (f *PersistentFleet) inspectCleanupDamage(ctx context.Context, t CleanupDam
 		return zero, ErrInvalid
 	}
 	var result checkpoint.DamageDiagnosis
-	err := f.withCleanupDamageTarget(ctx, t, nil, func(call context.Context, p Profile, j *checkpointJournal) error {
+	err := f.withKnownCleanupDamageTarget(ctx, t, nil, func(call context.Context, p Profile, j *checkpointJournal) error {
 		var err error
 		result, err = readCleanupDamageLocked(call, p, j, t, nil, observe)
 		return err
@@ -57,7 +57,18 @@ func readCleanupDamageLocked(call context.Context, p Profile, j *checkpointJourn
 	return d, nil
 }
 
-func (f *PersistentFleet) withCleanupDamageTarget(ctx context.Context, t CleanupDamageTarget, held *cleanupHold, visit func(context.Context, Profile, *checkpointJournal) error) error {
+func (f *PersistentFleet) withKnownCleanupDamageTarget(ctx context.Context, t CleanupDamageTarget, held *cleanupHold, visit func(context.Context, Profile, *checkpointJournal) error) error {
+	return f.withCleanupDamageTarget(ctx, t, func(call context.Context, p Profile, j *checkpointJournal) error {
+		if err := cleanupDamageCurrent(call, p, j, t, held); err != nil {
+			return err
+		}
+		return visit(call, p, j)
+	})
+}
+
+// The visitor holds the workspace lock and must verify the publication
+// and deletion records with cleanupDamageCurrent before using the target.
+func (f *PersistentFleet) withCleanupDamageTarget(ctx context.Context, t CleanupDamageTarget, visit func(context.Context, Profile, *checkpointJournal) error) error {
 	if ctx == nil || !t.Valid() {
 		return ErrInvalid
 	}
@@ -107,9 +118,6 @@ func (f *PersistentFleet) withCleanupDamageTarget(ctx context.Context, t Cleanup
 	defer j.Close()
 	if !m.cleanupLockMatches(j) {
 		return ErrRecoveryRequired
-	}
-	if err = cleanupDamageCurrent(call, m.p, j, t, held); err != nil {
-		return err
 	}
 	return visit(call, m.p, j)
 }

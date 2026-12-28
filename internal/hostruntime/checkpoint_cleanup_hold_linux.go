@@ -39,7 +39,7 @@ func (f *PersistentFleet) requestCleanupInspection(ctx context.Context, t Cleanu
 		}
 		held = &cleanupHold{snapshotHash(t), continuation.First}
 	}
-	return f.withCleanupDamageTarget(ctx, t, held, func(call context.Context, p Profile, j *checkpointJournal) error {
+	return f.withKnownCleanupDamageTarget(ctx, t, held, func(call context.Context, p Profile, j *checkpointJournal) error {
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return err

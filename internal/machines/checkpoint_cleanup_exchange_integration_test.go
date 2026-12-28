@@ -147,15 +147,19 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 		wrong := lookup
 		wrong.FirstChallenge = strings.Repeat("ab", 16)
 		expect(assigned, "/progress", encode(wrong), http.StatusConflict)
-		response, err := post(ctx, assigned, "/progress", query)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		got, err := io.ReadAll(io.LimitReader(response.Body, cleanupRequestLimit+1))
-		want := cleanupProgress{lookup.FirstChallenge, lookup.FirstChallenge, state, false}
-		if err != nil || response.StatusCode != http.StatusOK || !bytes.Equal(got, encode(want)) {
-			t.Fatal("unexpected progress", state, response.StatusCode, err)
+		latest, got, due, err := hostruntime.ReceiveCleanupProgressFixture(ctx, target, lookup.FirstChallenge, func(call context.Context, body []byte) (io.ReadCloser, error) {
+			response, err := post(call, assigned, "/progress", body)
+			if err != nil {
+				return nil, err
+			}
+			if response.StatusCode != http.StatusOK {
+				response.Body.Close()
+				return nil, fmt.Errorf("progress status %d", response.StatusCode)
+			}
+			return response.Body, nil
+		})
+		if err != nil || latest != lookup.FirstChallenge || got != state || due {
+			t.Fatal("unexpected progress", got, due, err)
 		}
 	}
 	expect(foreign, "/grant", raw, http.StatusForbidden)
