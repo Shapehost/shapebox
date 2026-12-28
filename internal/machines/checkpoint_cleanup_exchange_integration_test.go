@@ -63,6 +63,8 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 		}
 		var reply []byte
 		switch r.URL.Path {
+		case "/progress":
+			reply, err = s.cleanupProgressReply(r.Context(), leaf, raw)
 		case "/grant":
 			reply, err = s.cleanupInspectionReply(r.Context(), leaf, raw)
 		case "/report":
@@ -135,10 +137,31 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 	}
 	req := cleanupInspectionRequest{target.Suspended.Manifest.CheckpointID, target.Cleanup.SHA256(), strings.Repeat("cd", 16), ""}
 	raw := encode(req)
+	lookup := cleanupLookup{req.CheckpointID, req.CommandSHA256, req.Challenge}
+	query := encode(lookup)
+	expect(assigned, "/progress", query, http.StatusConflict)
+	expect(assigned, "/progress", append(query, ' '), http.StatusBadRequest)
+	checkProgress := func(state string) {
+		t.Helper()
+		expect(foreign, "/progress", query, http.StatusForbidden)
+		wrong := lookup
+		wrong.FirstChallenge = strings.Repeat("ab", 16)
+		expect(assigned, "/progress", encode(wrong), http.StatusConflict)
+		response, err := post(ctx, assigned, "/progress", query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		got, err := io.ReadAll(io.LimitReader(response.Body, cleanupRequestLimit+1))
+		want := cleanupProgress{lookup.FirstChallenge, lookup.FirstChallenge, state, false}
+		if err != nil || response.StatusCode != http.StatusOK || !bytes.Equal(got, encode(want)) {
+			t.Fatal("unexpected progress", state, response.StatusCode, err)
+		}
+	}
 	expect(foreign, "/grant", raw, http.StatusForbidden)
 	expect(assigned, "/grant", append([]byte(`{"challenge":"bad",`), raw[1:]...), http.StatusBadRequest)
 	expect(assigned, "/grant", bytes.Repeat([]byte(" "), cleanupRequestLimit+1), http.StatusRequestEntityTooLarge)
-	q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, target, s.signer.PublicKey(), req.Challenge, "", func(call context.Context, challenge string) (io.ReadCloser, error) {
+	q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, target, s.signer.PublicKey(), req.Challenge, req.Challenge, "", func(call context.Context, challenge string) (io.ReadCloser, error) {
 		request := req
 		request.Challenge = challenge
 		resp, err := post(call, assigned, "/grant", encode(request))
@@ -157,6 +180,7 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 		}
 		checkHold()
 		checkReport("pending", "")
+		checkProgress("pending")
 		expect(assigned, "/grant", raw, http.StatusConflict)
 		req.Challenge = strings.Repeat("ef", 16)
 		expect(assigned, "/grant", encode(req), http.StatusConflict)
@@ -182,6 +206,7 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 		t.Fatal("expected a lost recording acknowledgement", err)
 	}
 	checkReport("journal_hold", d.Class)
+	checkProgress("journal_hold")
 	expect(assigned, "/report", raw, http.StatusNoContent)
 	changed := d
 	changed.ObservedAt = changed.ObservedAt.Add(time.Microsecond)
@@ -194,6 +219,7 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 	if _, err := db.ExecContext(ctx, "UPDATE node_certificates SET status='retired',overlap_until=NULL WHERE node_id=$1", target.Cleanup.NodeID); err != nil {
 		t.Fatal(err)
 	}
+	expect(assigned, "/progress", query, http.StatusForbidden)
 	after := expect(assigned, "/report", raw, http.StatusForbidden)
 	if before == nil || before != after {
 		t.Fatal("did not reuse the authenticated connection")

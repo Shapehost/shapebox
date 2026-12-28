@@ -1931,7 +1931,10 @@ Production delivery and installed restart and loss tests remain open.
 Migration 118 keeps the original hold as sample one. Only a recorded
 D5 read failure can admit a follow-up. The helper requires the original
 marker and generates a new nonce under the owner lock. The signature
-also binds the previous challenge. The control plane checks the entire
+binds both the first and previous challenges. The issuer requires both
+on a continuation request and derives the first from retained history.
+The stored inspection digest stays unchanged for old observations.
+The control plane checks the entire
 chain for the same delete and suspension. It waits at least the configured
 spacing after the previous recording, with a ten-minute floor. A pending
 or expired grant without an observation cannot be replaced.
@@ -1941,6 +1944,14 @@ the configured consecutive observations, at least three, with the same
 objects, error numbers and ownership state. A changed error breaks the
 run. A persistent finding, any other class or 64 samples stops issuance.
 The finding never releases reservations or permits removal.
+
+A private status lookup takes the checkpoint ID, cleanup command digest
+and first marker challenge. It rechecks the authenticated node and
+locked target, then returns only the first and latest challenge, state
+and whether a D5 follow-up is due. A missing row or mismatched marker
+fails closed. The reply never grants a read. The issuer independently
+rechecks timing and chain position under lock. A lost executable reply
+could conceal an unreported journal hold even after expiry.
 
 Replacement of lost challenges, multiple checkpoints, historical
 collection, transition drain and tenant recovery decisions remain open. Journal damage requires an operator-only hold regardless

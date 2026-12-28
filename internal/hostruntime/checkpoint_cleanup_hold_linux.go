@@ -90,7 +90,7 @@ func (f *PersistentFleet) inspectGrantedCleanupDamage(ctx context.Context, t Cle
 		previous = continuation.Previous
 	}
 	err := f.requestCleanupInspection(ctx, t, continuation, func(call context.Context, p Profile, j *checkpointJournal, hold cleanupHold, challenge string) error {
-		q, err := receiveCleanupInspection(call, t, public, challenge, previous, fetch)
+		q, err := receiveCleanupInspection(call, t, public, challenge, hold.Challenge, previous, fetch)
 		if err != nil {
 			return err
 		}

@@ -15,7 +15,7 @@ import (
 // authorizeCleanupInspection permanently holds this pending delete before
 // returning a read grant. Even an uncertain commit or lost response must
 // never fall back to ordinary cleanup. Only the private exchange uses this issuer.
-func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certificate, id, hash, challenge, previous string) (hostruntime.CleanupInspection, executiongrant.Grant, error) {
+func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certificate, id, hash, challenge, first, previous string) (hostruntime.CleanupInspection, executiongrant.Grant, error) {
 	var zero hostruntime.CleanupInspection
 	var none executiongrant.Grant
 	if s.signer == nil {
@@ -42,7 +42,7 @@ func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certi
 		return zero, none, err
 	}
 	now = now.UTC()
-	if !history.canIssue(previous, now, s.checkpointDamagePolicy()) {
+	if history.first != first || !history.canIssue(previous, now, s.checkpointDamagePolicy()) {
 		return zero, none, ErrConflict
 	}
 	q := hostruntime.CleanupInspection{Target: target, Challenge: challenge, PreviousChallenge: previous, IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
@@ -51,7 +51,14 @@ func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certi
 		return zero, none, ErrConflict
 	}
 	c := target.Cleanup
-	g, err := s.signer.SignCheckpoint(executiongrant.CheckpointCleanupInspectionScope, digest, c.NodeID, c.NodeGenerationSHA256, c.OperationID, now, q.ExpiresAt)
+	if history.count == 0 {
+		first = challenge
+	}
+	grantDigest := q.GrantSHA256(first)
+	if grantDigest == "" {
+		return zero, none, ErrConflict
+	}
+	g, err := s.signer.SignCheckpoint(executiongrant.CheckpointCleanupInspectionScope, grantDigest, c.NodeID, c.NodeGenerationSHA256, c.OperationID, now, q.ExpiresAt)
 	if err != nil {
 		return zero, none, err
 	}

@@ -32,7 +32,7 @@ func TestCleanupInspectionResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	nonce := strings.Repeat("ab", 16)
-	for _, kind := range []string{"valid", "prior_nonce", "other_delete", "ordinary_cleanup", "expired", "future", "signature", "duplicate", "unknown", "newline", "oversize", "blocked", "canceled"} {
+	for _, kind := range []string{"valid", "continuation", "wrong_first", "unbound", "prior_nonce", "other_delete", "ordinary_cleanup", "expired", "future", "signature", "duplicate", "unknown", "newline", "oversize", "blocked", "canceled"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -57,7 +57,22 @@ func TestCleanupInspectionResponse(t *testing.T) {
 			if kind == "ordinary_cleanup" {
 				scope = executiongrant.CheckpointCleanupScope
 			}
-			g, err := signer.SignCheckpoint(scope, q.SHA256(), c.NodeID, c.NodeGenerationSHA256, q.Target.Cleanup.OperationID, issued, q.ExpiresAt)
+			first, previous := nonce, ""
+			if kind == "continuation" || kind == "wrong_first" || kind == "unbound" {
+				first, previous = strings.Repeat("1", 32), strings.Repeat("2", 32)
+				q.PreviousChallenge = previous
+			}
+			digest := q.GrantSHA256(q.Challenge)
+			if previous != "" {
+				digest = q.GrantSHA256(first)
+			}
+			if kind == "wrong_first" {
+				first = strings.Repeat("3", 32)
+			}
+			if kind == "unbound" {
+				digest = q.SHA256()
+			}
+			g, err := signer.SignCheckpoint(scope, digest, c.NodeID, c.NodeGenerationSHA256, q.Target.Cleanup.OperationID, issued, q.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +95,7 @@ func TestCleanupInspectionResponse(t *testing.T) {
 			}
 			reader := bytes.NewReader(raw)
 			calls := 0
-			got, err := receiveCleanupInspection(ctx, target, signer.PublicKey(), nonce, "", func(call context.Context, challenge string) (io.ReadCloser, error) {
+			got, err := receiveCleanupInspection(ctx, target, signer.PublicKey(), nonce, first, previous, func(call context.Context, challenge string) (io.ReadCloser, error) {
 				calls++
 				if deadline, ok := call.Deadline(); !ok || time.Until(deadline) > executiongrant.CheckpointMaxLifetime {
 					t.Fatal("unbounded inspection request")
@@ -102,7 +117,7 @@ func TestCleanupInspectionResponse(t *testing.T) {
 			if kind == "oversize" && reader.Len() != len(raw)-damageInspectionGrantMaxBytes-1 {
 				t.Fatal("unbounded read")
 			}
-			if kind == "valid" {
+			if kind == "valid" || kind == "continuation" {
 				if err != nil || got.SHA256() != q.SHA256() {
 					t.Fatal("grant round trip", err)
 				}

@@ -28,9 +28,23 @@ func (q CleanupInspection) SHA256() string {
 	return checkpointPrelaunchHash("shapebox/checkpoint-cleanup-inspection/v1", q)
 }
 
-func (q CleanupInspection) VerifyGrant(public, node, generation, challenge string, g executiongrant.Grant, now time.Time) error {
+// GrantSHA256 binds a continuation to the durable first marker as well
+// as its immediate predecessor. Keep the stored inspection digest stable
+// so previously recorded samples remain readable.
+func (q CleanupInspection) GrantSHA256(first string) string {
+	digest := q.SHA256()
+	if digest == "" || !operationPattern.MatchString(first) || (q.PreviousChallenge == "") != (first == q.Challenge) {
+		return ""
+	}
+	if q.PreviousChallenge == "" {
+		return digest
+	}
+	return checkpointPrelaunchHash("shapebox/checkpoint-cleanup-continuation/v1", struct{ FirstChallenge, InspectionSHA256 string }{first, digest})
+}
+
+func (q CleanupInspection) VerifyGrant(public, node, generation, challenge, first string, g executiongrant.Grant, now time.Time) error {
 	c := q.Target.Cleanup
-	hash := q.SHA256()
+	hash := q.GrantSHA256(first)
 	if hash == "" || node != c.NodeID || generation != c.NodeGenerationSHA256 || challenge != q.Challenge ||
 		!q.IssuedAt.Equal(g.Payload.IssuedAt) || !q.ExpiresAt.Equal(g.Payload.ExpiresAt) || now.Before(q.IssuedAt) || !now.Before(q.ExpiresAt) {
 		return executiongrant.ErrInvalid
@@ -41,7 +55,7 @@ func (q CleanupInspection) VerifyGrant(public, node, generation, challenge strin
 // Only the signed grant crosses the wire. Rebuild the inspection from
 // the target and nonce already pinned by the helper before contacting
 // the issuer. Never take either identity from the response.
-func receiveCleanupInspection(ctx context.Context, t CleanupDamageTarget, public, challenge, previous string, fetch fetchDamageInspection) (CleanupInspection, error) {
+func receiveCleanupInspection(ctx context.Context, t CleanupDamageTarget, public, challenge, first, previous string, fetch fetchDamageInspection) (CleanupInspection, error) {
 	var zero CleanupInspection
 	if ctx == nil || fetch == nil || public == "" || !t.Valid() || !operationPattern.MatchString(challenge) {
 		return zero, ErrInvalid
@@ -64,7 +78,7 @@ func receiveCleanupInspection(ctx context.Context, t CleanupDamageTarget, public
 	}
 	q := CleanupInspection{Target: t, Challenge: challenge, PreviousChallenge: previous, IssuedAt: g.Payload.IssuedAt, ExpiresAt: g.Payload.ExpiresAt}
 	c := t.Cleanup
-	if q.VerifyGrant(public, c.NodeID, c.NodeGenerationSHA256, challenge, g, time.Now().UTC()) != nil {
+	if q.VerifyGrant(public, c.NodeID, c.NodeGenerationSHA256, challenge, first, g, time.Now().UTC()) != nil {
 		return zero, ErrInvalid
 	}
 	if err = ctx.Err(); err != nil {

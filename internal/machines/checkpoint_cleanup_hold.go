@@ -89,6 +89,7 @@ func (s *Store) readCheckpointCleanupHold(ctx context.Context, tx *sql.Tx, machi
 }
 
 type cleanupHistory struct {
+	first     string
 	count     int
 	latest    hostruntime.CleanupInspection
 	recorded  *time.Time
@@ -123,6 +124,9 @@ func cleanupInspectionHistory(ctx context.Context, tx *sql.Tx, target hostruntim
 		}
 		if h.count > 0 && (h.recorded == nil || h.diagnoses[h.count-1].Class != checkpoint.DamageD5 || q.IssuedAt.Sub(*h.recorded) < checkpoint.DefaultDamagePolicy().D5Spacing()) {
 			return h, ErrConflict
+		}
+		if sample == 1 {
+			h.first = q.Challenge
 		}
 		h.latest, h.count, h.recorded = q, sample, recorded
 		if recorded == nil && raw == nil {

@@ -17024,3 +17024,27 @@ broke the run. Raising the configured threshold to four kept both
 cases below it. These are synthetic timestamps and errors. Installed
 fault injection, real elapsed spacing and Linux helper execution
 remain unverified.
+
+### 28 December · CKP-10 inspection status after reply loss
+
+The private [exchange](../../../internal/machines/checkpoint_cleanup_exchange.go)
+now checks the original marker before issuing a continuation. The
+helper rejected a signed response for another first challenge and a
+response bound only to the predecessor. Initial grants and stored
+inspection digests remain compatible.
+
+The PostgreSQL 16 race run passed all nine inspection cases, both
+cleanup receipt cases, damage retention and delivery acknowledgement.
+The TLS fixture recovered pending and journal hold status after separate
+lost replies. Missing history, another marker, a foreign peer and a
+retired certificate on a reused connection could not retrieve status.
+An expired grant stayed held. A due D5 lookup returned the retained
+first and latest challenges. No production route is registered.
+
+The disposable transaction used synthetic history to verify admission
+at 63 samples and refusal at 64 with alternating errors. It rejected a
+numbering gap, missing report, changed predecessor, extra diagnosis
+field, one microsecond of missing spacing and continuation after mixed
+journal damage. The Linux AMD64 helper tests cross-compiled. Installed
+execution, real elapsed spacing and safe replacement of an unanswered
+grant remain open.

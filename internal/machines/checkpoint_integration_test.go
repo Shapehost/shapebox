@@ -270,7 +270,7 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 	}
 	sc := *r.SuspendCommand
 	if kind == "d5" || kind == "d5_changed" {
-		sc.IssuedAt = sc.IssuedAt.Add(-time.Hour)
+		sc.IssuedAt = sc.IssuedAt.Add(-12 * time.Hour)
 		raw, err := json.Marshal(sc)
 		if err != nil {
 			t.Fatal(err)
@@ -407,6 +407,18 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 			checkHold()
 			if kind == "expired" {
 				checkReport("expired", "")
+				lookup, err := json.Marshal(cleanupLookup{r.ID, hash, challenge})
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := s.cleanupProgressReply(ctx, cert, lookup)
+				var progress cleanupProgress
+				if err != nil || !canonicalCleanupMessage(raw, cleanupRequestLimit, &progress) || progress != (cleanupProgress{challenge, challenge, "expired", false}) {
+					t.Fatal("expired lookup", progress, err)
+				}
+				if _, _, err = s.authorizeCleanupInspection(ctx, cert, r.ID, hash, r.ID, challenge, challenge); !errors.Is(err, ErrConflict) {
+					t.Fatal("replaced expired grant", err)
+				}
 			} else {
 				for _, id := range []string{c.MachineID, machine} {
 					report, err := s.CheckpointDamageDiagnoses(ctx, "admin", id)
@@ -418,7 +430,7 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 			return
 		}
 		if kind == "uncertain" {
-			q, g, err := unconfirmedRelease(t, ctx, s, true).authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge, "")
+			q, g, err := unconfirmedRelease(t, ctx, s, true).authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge, "", "")
 			if !errors.Is(err, errReleaseCommit) || q.SHA256() != "" || g.Payload.Scope != "" {
 				t.Fatal("unconfirmed inspection escaped", err)
 			}
@@ -428,9 +440,9 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 		}
 		var issued hostruntime.CleanupInspection
 		var g executiongrant.Grant
-		q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, hostruntime.CleanupDamageTarget{Cleanup: cc, Suspended: suspended}, s.signer.PublicKey(), challenge, "", func(call context.Context, nonce string) (io.ReadCloser, error) {
+		q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, hostruntime.CleanupDamageTarget{Cleanup: cc, Suspended: suspended}, s.signer.PublicKey(), challenge, challenge, "", func(call context.Context, nonce string) (io.ReadCloser, error) {
 			var issueErr error
-			issued, g, issueErr = s.authorizeCleanupInspection(call, cert, r.ID, hash, nonce, "")
+			issued, g, issueErr = s.authorizeCleanupInspection(call, cert, r.ID, hash, nonce, "", "")
 			if issueErr != nil {
 				return nil, issueErr
 			}
@@ -443,7 +455,7 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 		if err != nil || q.SHA256() == "" || q.SHA256() != issued.SHA256() {
 			t.Fatal("inspection grant round trip", err)
 		}
-		if q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, challenge, g, q.ExpiresAt) == nil || q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, r.ID, g, q.IssuedAt) == nil {
+		if q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, challenge, challenge, g, q.ExpiresAt) == nil || q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, r.ID, challenge, g, q.IssuedAt) == nil {
 			t.Fatal("expired or wrong challenge")
 		}
 		checkHold()
@@ -474,7 +486,7 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 		if err := s.recordCleanupDiagnosis(ctx, cert, q, changed); !errors.Is(err, ErrConflict) {
 			t.Fatal("changed replay", err)
 		}
-		if _, _, err := s.authorizeCleanupInspection(ctx, cert, r.ID, hash, wrong.Challenge, ""); !errors.Is(err, ErrConflict) {
+		if _, _, err := s.authorizeCleanupInspection(ctx, cert, r.ID, hash, wrong.Challenge, "", ""); !errors.Is(err, ErrConflict) {
 			t.Fatal("second inspection", err)
 		}
 		var raw []byte
