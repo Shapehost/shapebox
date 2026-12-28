@@ -240,13 +240,19 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHoldCommitFailure(t *te
 }
 
 func TestManagedCheckpointCleanupInspection(t *testing.T) {
-	for _, kind := range []string{"journal", "d1", "uncertain", "expired", "misbound"} {
+	for _, kind := range []string{"journal", "d1", "uncertain", "expired", "misbound", "mtls", "mtls_lost_grant"} {
 		t.Run(kind, func(t *testing.T) { testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, false, kind) })
 	}
 }
 
 func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, injectCommitFailure bool, kind string) {
-	s, db, ctx, cert, c, template := execStoreFixture(t)
+	useTLS := kind == "mtls" || kind == "mtls_lost_grant"
+	var owner, other processIdentity
+	enroll := deliveryCert
+	if useTLS {
+		enroll = owner.enroll
+	}
+	s, db, ctx, cert, c, template := execStoreFixtureWithCert(t, enroll)
 	peer, _, e := s.Create(ctx, "operator", execProject, "unrelated", template.ID)
 	if e != nil {
 		t.Fatal(e)
@@ -286,7 +292,10 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign := damageOtherNode(t, ctx, db)
+	if useTLS {
+		enroll = other.enroll
+	}
+	foreign := damageOtherNodeWithCert(t, ctx, db, enroll)
 	if target, err := s.cleanupDamageTarget(ctx, foreign, r.ID, hash); !errors.Is(err, ErrUnauthorized) || target.Cleanup.OperationID != "" {
 		t.Fatal("foreign cleanup diagnosis", err)
 	}
@@ -363,6 +372,10 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 			if after, err := usageFor(ctx, db, "project_id", execProject); err != nil || after != before {
 				t.Fatal("usage changed", err)
 			}
+		}
+		if useTLS {
+			testCleanupInspectionTLS(t, ctx, db, s, owner, other, target, kind == "mtls_lost_grant", checkHold, checkReport)
+			return
 		}
 		if kind == "expired" || kind == "misbound" {
 			// A short, past window exercises expiry without sleeping.

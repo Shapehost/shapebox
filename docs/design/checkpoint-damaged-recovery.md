@@ -1917,8 +1917,17 @@ Even an unreadable marker blocks an older grant. A lost request can
 leave a local hold without a matching control-plane row. Keep the owner
 held in that case. No automatic release or replacement is defined.
 
-No live route uses the issuer. The authenticated transport, installed
-restart and lost-reply proof remain outstanding.
+The private exchange accepts the checkpoint ID, cleanup command digest
+and challenge. A report adds the inspection digest, signed time window
+and diagnosis. The control plane looks up the suspension and delete
+from retained records and checks them again under lock before recording
+or acknowledging a retry. The node cannot supply replacement commands.
+
+Only the loopback integration fixture registers HTTP handlers. Both
+test nodes present verified client certificates. The store rechecks
+enrollment for every request, including replay on an existing connection.
+The fixture drops committed replies for issuance and recording separately.
+Production delivery and installed restart and loss tests remain open.
 Replacement challenges, repeated D5 samples, multiple checkpoints,
 historical collection, transition drain and tenant recovery decisions
 remain open. Journal damage requires an operator-only hold regardless

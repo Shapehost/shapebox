@@ -16959,3 +16959,31 @@ issuer's grant. The helper reconstructed the same inspection digest from
 the independently retained delete and suspension. Recording and replay
 used that reconstructed inspection. The fixture uses an in-memory body.
 Authenticated network delivery and installed recovery remain open.
+
+### 28 December · CKP-10 mutual TLS and certificate retirement
+
+The [loopback test](../../../internal/machines/checkpoint_cleanup_exchange_integration_test.go)
+enrolled two nodes with separate client certificates in disposable
+PostgreSQL 16. The assigned node obtained a signed grant over TLS 1.3.
+The other enrolled node received an empty 403 for issuance and reporting.
+The server rejected a duplicate challenge field, an oversized request,
+an unknown diagnosis field and a different inspection digest.
+
+The fixture closed the TLS connection after the grant committed and
+before the response. The helper received no inspection. The pending
+hold remained visible, and the issuer refused both the same challenge
+and a fresh one. In a separate case the server dropped the recording
+acknowledgement after commit. The administrator saw the synthetic
+journal hold before retry. The assigned node replayed it exactly and
+received a conflict for a changed observation. Cleanup delivery,
+authorization and first completion remained denied with usage unchanged.
+After certificate retirement the same TLS connection received a 403 for
+the previously accepted report. A new grant request also received a 403.
+The administrator still saw the journal hold.
+
+The race run passed all seven inspection cases, both cleanup receipt cases,
+damage diagnosis retention and immutable delivery acknowledgement. CI
+requires both mutual TLS cases by name. This fixture registers test-only
+handlers and uses a synthetic observation. The production node route
+remains disabled. Installed helper restart and transport loss still need
+independent evidence.

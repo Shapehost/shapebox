@@ -14,7 +14,7 @@ import (
 
 // authorizeCleanupInspection permanently holds this pending delete before
 // returning a read grant. Even an uncertain commit or lost response must
-// never fall back to ordinary cleanup. No production caller yet.
+// never fall back to ordinary cleanup. Only the private exchange uses this issuer.
 func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certificate, id, hash, challenge string) (hostruntime.CleanupInspection, executiongrant.Grant, error) {
 	var zero hostruntime.CleanupInspection
 	var none executiongrant.Grant
