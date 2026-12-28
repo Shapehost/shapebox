@@ -287,3 +287,31 @@ Manual starts can reset the restart count. Matching samples cover the
 review interval only. They cannot establish uninterrupted service since
 the recorded start, a clean journal, the first accepted heartbeat or the
 stage deadlines in [§3.5](node-service-upgrade.md#35-health-check).
+
+### Journal evidence at node startup
+
+The private [stage two comparison](../../internal/serviceinstall/upgrade_health_stage_linux.go)
+needs a baseline captured while the node is stopped, immediately before
+the planned start. The installer must keep the original DATA lock and
+exclusive service ownership. The baseline binds the boot, exact plan,
+monotonic time, last node unit cursor and a digest of its selected fields.
+The [reader](../../internal/serviceinstall/upgrade_health_reader_linux.go)
+asks for the same cursor inclusively. A nearby entry after rotation cannot
+replace it. The comparison ignores JSON member order.
+
+Within 180 seconds of that baseline, the comparison samples both services,
+checks the helper generation, reviews the journal and samples both services
+again. It requires the same node invocation and executable throughout.
+The [journal check](../../internal/serviceinstall/upgrade_health_journal.go)
+requires output from the observed node PID after its monotonic start. A
+previous stop at the retained cursor is allowed. A later exit, failure,
+revocation, restart, duplicate cursor, attribution change or reported loss
+of messages stops review. The reader rejects command failures, diagnostics,
+streams above 1 MiB, more than 4,096 entries or lines above 64 KiB.
+It returns no raw journal text to the operator.
+
+The check cannot detect every omitted record. It provides no evidence
+of the first accepted heartbeat. The installed apply path still needs
+the independent acknowledgement, continuous ownership and an explicit
+decision on failure before writing `node_verified`. A later first report
+cannot recreate the pre-start baseline or restart the 180-second clock.
