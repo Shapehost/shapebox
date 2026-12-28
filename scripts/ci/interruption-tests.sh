@@ -4,7 +4,7 @@ set -euo pipefail
 case "${1:-}" in
   nodeclient/cleanupwire)
     pattern='^TestCleanupTransport$'
-    required=(TestCleanupTransport{,/grant,/progress,/report,/large_grant,/large_progress,/empty,/redirect,/compressed,/wrong_type,/duplicate_type,/denied,/no_content,/unexpected_content})
+    required=(TestCleanupTransport{,/cancel_body,/truncated,/grant,/progress,/report,/large_grant,/large_progress,/empty,/redirect,/see_other,/compressed,/wrong_type,/duplicate_type,/denied,/no_content,/unexpected_content})
     ;;
   devcompose)
     pattern='^TestInitializationCanceledWithRealOwnership$'

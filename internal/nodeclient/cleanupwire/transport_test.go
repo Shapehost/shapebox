@@ -2,11 +2,13 @@ package cleanupwire
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -41,6 +43,7 @@ func TestCleanupTransport(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(cert)
 	var calls atomic.Int32
+	partial := make(chan struct{}, 1)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || len(r.TLS.VerifiedChains) == 0 || !r.TLS.PeerCertificates[0].Equal(cert) {
@@ -58,6 +61,16 @@ func TestCleanupTransport(t *testing.T) {
 			return
 		}
 		switch string(raw) {
+		case `"cancel_body"`:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("{"))
+			w.(http.Flusher).Flush()
+			partial <- struct{}{}
+			<-r.Context().Done()
+			return
+		case `"truncated"`:
+			// Even a complete JSON value fails if the HTTP body ends early.
+			w.Header().Set("Content-Length", "3")
 		case `"large_grant"`, `"large_progress"`, `"empty"`:
 			w.Header().Set("Content-Type", "application/json")
 			w.(http.Flusher).Flush()
@@ -68,6 +81,11 @@ func TestCleanupTransport(t *testing.T) {
 				}
 				_, _ = w.Write(bytes.Repeat([]byte("x"), size))
 			}
+			return
+		case `"see_other"`:
+			// A 303 can switch to GET even when the POST cannot be replayed.
+			w.Header().Set("Location", "/redirected")
+			w.WriteHeader(http.StatusSeeOther)
 			return
 		case `"redirect"`:
 			w.Header().Set("Location", "/redirected")
@@ -156,13 +174,42 @@ func TestCleanupTransport(t *testing.T) {
 			t.Fatalf("invalid request escaped for %s size %d", tc.path, tc.size)
 		}
 	}
+	t.Run("cancel_body", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			body, err := client.Post(ctx, "/progress", []byte(`"cancel_body"`))
+			if body != nil {
+				body.Close()
+				err = errors.New("returned partial reply")
+			}
+			done <- err
+		}()
+		select {
+		case <-partial:
+			cancel()
+		case err := <-done:
+			t.Fatalf("returned before cancellation: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("server did not start response")
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected cancellation, got %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("reading partial reply ignored cancellation")
+		}
+	})
 	for _, tc := range []struct {
 		name, path string
 		ok         bool
 	}{
 		{"grant", "/grant", true}, {"progress", "/progress", true}, {"report", "/report", true},
-		{"large_grant", "/grant", false}, {"large_progress", "/progress", false}, {"empty", "/grant", false},
-		{"redirect", "/grant", false}, {"compressed", "/progress", false}, {"wrong_type", "/grant", false},
+		{"truncated", "/grant", false}, {"large_grant", "/grant", false}, {"large_progress", "/progress", false}, {"empty", "/grant", false},
+		{"redirect", "/grant", false}, {"see_other", "/report", false}, {"compressed", "/progress", false}, {"wrong_type", "/grant", false},
 		{"duplicate_type", "/progress", false}, {"denied", "/report", false}, {"no_content", "/grant", false}, {"unexpected_content", "/report", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

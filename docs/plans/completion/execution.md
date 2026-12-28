@@ -17111,3 +17111,14 @@ pass but made the CI script fail with a missing pass for
 `TestCleanupTransport/large_progress`. Both PostgreSQL 16 mutual TLS
 reply-loss cases passed under the race detector with the new limits.
 These checks cover the private exchange on loopback.
+
+### 28 December · CKP-10 interrupted response checks
+
+The private node transport passed all 16 loopback cases under the race
+detector through the CI script, then passed ten consecutive runs with
+the race detector. Cancellation after a partial status reply returned
+no bytes. A grant containing complete JSON but shorter than its declared
+HTTP length failed. The 303 and 307 cases each reached the server once.
+The 303 exercises redirect refusal even when Go can switch the POST to
+a GET. These checks cover transport behavior only. Durable recovery
+after helper process loss remains open.

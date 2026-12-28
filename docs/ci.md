@@ -564,9 +564,9 @@ the existing Linux jobs. Before starting Go, the script checks that the
 package selector matches the parent of every required test or subtest.
 It still requires an explicit pass for each full name in the test log.
 The unit job runs the checkpoint inspection transport under the race
-detector and requires the parent and all 13 cases to pass. These include
-empty and oversized chunked replies for which no length is available
-before reading the body.
+detector and requires the parent and all 16 cases to pass. They cover empty and
+oversized chunked replies, cancellation during a partial response,
+a truncated HTTP body containing valid JSON and both 303 and 307 redirects.
 The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
 replacement refusals and successful cleanup of an incomplete entry.
