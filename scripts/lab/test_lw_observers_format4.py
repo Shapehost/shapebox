@@ -118,6 +118,17 @@ if [ -f "$FAKE/once" ]; then echo 778; else echo 777; touch "$FAKE/once"; fi
         profile.parent.mkdir()
         original, = list((f.root / 'etc').glob('*/smoke-profile.json'))
         original.rename(profile)
+        # The historical fixture uses pre-format-4 limit names. Ordinary starts
+        # record host_ifindex and omit both restore-specific TAP identity fields.
+        directory = Path(json.loads(profile.read_text())['workspace']) / 'persistent-network'
+        for index, cid in enumerate((old.ID1, old.ID2), 20):
+            path = directory / (cid + '.active.json')
+            claim = json.loads(path.read_text())
+            del claim['tap_mac']
+            claim['host_ifindex'] = index
+            claim['limits'] = {'egress_kbps': 50000, 'ingress_kbps': 100000, 'egress_packets_per_second': 20000,
+                               'new_connections_per_second': 100, 'max_connections': 1024}
+            path.write_text(json.dumps(claim))
         return f, profile, original
 
     def test_claim_read_requires_a_bounded_regular_file(self):
@@ -148,6 +159,46 @@ if [ -f "$FAKE/once" ]; then echo 778; else echo 777; touch "$FAKE/once"; fi
         profile.symlink_to(original)
         refused = old.LW6Run.observe(self, f, ids, code=3)
         self.assertIsNone(refused['listing']['workspace'])
+
+    def test_duplicate_outer_index(self):
+        f, profile, _ = self.network_fixture()
+        links = f.fake / 'ns/host/ip_link_show.json'
+        rows = json.loads(links.read_text())
+        rows[2]['ifindex'] = rows[1]['ifindex']
+        links.write_text(json.dumps(rows))
+        path = Path(json.loads(profile.read_text())['workspace']) / 'persistent-network' / (old.ID2 + '.active.json')
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), host_ifindex=rows[1]['ifindex'])))
+        doc = old.LW6Run.observe(self, f, (old.ID1, old.ID2), code=3)
+        self.assertEqual(doc['observation'], 'refused')
+
+    def test_network_claim_bindings(self):
+        f, profile, _ = self.network_fixture()
+        path = Path(json.loads(profile.read_text())['workspace']) / 'persistent-network' / (old.ID1 + '.active.json')
+        claim = json.loads(path.read_text())
+        restored = dict(claim, tap_ifindex=3, tap_mac='06:00:fc:00:01:01')
+        path.write_text(json.dumps(restored))
+        observed = old.LW6Run.observe(self, f, (old.ID1,))['claims'][0]['claim']
+        self.assertEqual(observed['limits'], claim['limits'])
+        self.assertEqual(observed['tap_ifindex'], 3)
+        for label, change in (
+                ('wrong link', dict(claim, host_ifindex=21)),
+                ('wrong slot', dict(claim, slot=2)),
+                ('missing index', dict(claim, tap_mac=restored['tap_mac'])),
+                ('missing mac', dict(claim, tap_ifindex=3)),
+                ('wrong mac', dict(restored, tap_mac='06:00:fc:00:02:01')),
+                ('wrong index', dict(restored, tap_ifindex=4)),
+                ('wrong version', dict(claim, version=True)),
+                ('missing limits', dict(claim, limits={})),
+                ('unknown limit', dict(claim, limits=dict(claim['limits'], unknown=1))),
+                ('empty limit', dict(claim, limits=dict(claim['limits'], ingress_kbps=0))),
+                ('boolean limit', dict(claim, limits=dict(claim['limits'], new_connections_per_second=True))),
+                ('oversized limit', dict(claim, limits=dict(claim['limits'], max_connections=65537)))):
+            with self.subTest(case=label):
+                path.write_text(json.dumps(change))
+                ids = (old.ID1, old.ID2) if label == 'wrong slot' else (old.ID1,)
+                self.assertEqual(old.LW6Run.observe(self, f, ids, code=3)['observation'], 'refused')
+        path.write_text('{"slot":2,' + json.dumps(claim)[1:])
+        self.assertEqual(old.LW6Run.observe(self, f, (old.ID1,), code=3)['observation'], 'refused')
 
     def test_incomplete_ip_reads(self):
         f, _, _ = self.network_fixture()

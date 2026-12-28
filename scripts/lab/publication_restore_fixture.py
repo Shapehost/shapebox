@@ -3,14 +3,13 @@
 Uses product admission/import/start flows after source and local copies are gone.
 This remains same-host testing, never independent-storage durability evidence.
 """
-import hashlib
 import json
 from pathlib import Path
 import re
 import secrets
 import stat
 
-from paired_snapshot_fixture import check_initial_restore, observe_markers, read_fork_command, read_fork_identity, restore_binding
+from paired_snapshot_fixture import check_fork_restart, check_initial_restore, fork_record, observe_markers, read_fork_identity, restore_binding
 
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -59,6 +58,24 @@ def released_origin(sql, published, ready):
     return dict(target, publication_id=pid, publication_manifest_sha256=digest, snapshot=ready['manifest'])
 
 
+def prepared_import(path, uid, command, digest):
+    # v4 inbox bytes use the same canonical encoding as Command.SHA256.
+    template = command['template']
+    restore = dict(snapshot_id=command['snapshot_id'], manifest_sha256=command['snapshot_manifest_sha256'],
+                   project_id=command['restore_project_id'], operation_id=command['operation_id'],
+                   command_sha256=digest, network_mode=template.get('network_mode') or 'isolated_no_nic',
+                   identity=command['restore_identity'])
+    if 'runtime_profile' in template:
+        restore['runtime_profile'] = template['runtime_profile']
+    spec = dict(restore=restore, source=command['publication_restore'])
+    expected = dict(version=1, spec=spec, prepared=dict(version=1, state='prepared', spec=spec,
+                                                        command_sha256=digest))
+    journal, pin = fork_record(path, uid)
+    check(json.dumps(journal, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True, allow_nan=False),
+          'Managed restore import journal differs from command')
+    return pin
+
+
 def assert_pair_absent(pair):
     pair = Path(pair)
     try:
@@ -77,7 +94,6 @@ def assert_pair_absent(pair):
 def run(*, queue, published, ready, request, wait, state, execute, endpoint, project,
         source_id, peer_id, prior_machine_id, source_identity, prior_values,
         graceful, verify_peer, sql, command, state_directory, pair_directory, progress, abort_import=None, expected_import_chunk=None):
-    from graceful_shutdown_fixture import private_record
     pid = published.get('id', '')
     sid = ready.get('id', '')
     check(HEX32.fullmatch(pid) and HEX32.fullmatch(sid) and
@@ -123,26 +139,25 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
         return progress
     restored = wait(lambda: state('running', rid), 'Managed publication restore did not run', seconds=1800)
     check_initial_restore(restored, rid, operation)
+    check(restored['node_id'] == ready['node_id'] == admitted['node_id'], 'Unexpected local publication restore node')
     directory = Path(state_directory)
     uid = directory.stat().st_uid
-    initial_command = read_fork_command(directory, operation)
+    initial_command, command_sha = fork_record(directory/'command-inbox'/(operation+'.command.json'), uid)
     binding = restore_binding(initial_command, publication=True, project=project, manifest_sha256=ready['manifest_sha256'],
                               machine_id=rid, snapshot_id=sid, operation_id=operation)
     origin = initial_command.get('publication_restore') or {}
     check(initial_command.get('version') == 4 and initial_command.get('action') == 'machine.restore.publication' and
-          origin == expected_origin,
+          json.dumps(origin, sort_keys=True, allow_nan=False) == json.dumps(expected_origin, sort_keys=True, allow_nan=False),
           'Managed restore command lost immutable publication binding')
     journal_path = directory/'publication-restores'/(operation+'.json')
-    journal = private_record(journal_path, uid)
-    check(journal.get('prepared', {}).get('state') == 'prepared', 'Managed restore lacks durable import receipt')
-    journal_sha = hashlib.sha256(journal_path.read_bytes()).hexdigest()
+    journal_sha = prepared_import(journal_path, uid, initial_command, command_sha)
     def exec_(script):
         return execute(['/bin/sh', '-c', 'set -eu; '+script], machine_id=rid)
     def identity():
         return read_fork_identity(exec_, binding=binding,
                                   source_identity=source_identity, prior_values=prior_values)
     instance, values = identity()
-    observe_markers(exec_, progress, 'publication_restore')
+    observe_markers(exec_, progress, 'publication_restore', run_id=queue.run_id)
     queue.observe(exec_, 'publication_restore', 'captured')
     queue.observe(exec_, 'publication_changed', 'published', write=True)
     verify_peer('managed_publication_restore')
@@ -155,22 +170,17 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
                     publication_manifest_sha256=origin['publication_manifest_sha256'], stage='cold_restart')
     boot = exec_('cat /proc/sys/kernel/random/boot_id').strip()
     graceful.stop(restored, boot, True)
-    check(request(endpoint+'/'+rid+'/start', {'key': secrets.token_hex(16)})[0] == 202,
-          'Managed restore cold start rejected')
+    code, admission = request(endpoint+'/'+rid+'/start', {'key': secrets.token_hex(16)})
+    check(code == 202, 'Managed restore cold start rejected')
     restarted = wait(lambda: state('running', rid), 'Managed restore cold start did not run', seconds=240)
-    current = restarted.get('current_operation_id', '')
-    check(HEX32.fullmatch(current) and current != operation and restarted.get('generation') == 2,
-          'Managed restore cold start did not create a new incarnation')
-    restart_command = read_fork_command(directory, current)
-    check(restart_command.get('version') == 2 and restart_command.get('publication_restore') == origin and
-          restart_command.get('restore_identity') == initial_command.get('restore_identity'),
-          'Cold start lost publication origin or changed bootstrap identity')
-    check(not (directory/'publication-restores'/(current+'.json')).exists() and
-          hashlib.sha256(journal_path.read_bytes()).hexdigest() == journal_sha,
+    current = check_fork_restart(directory, initial_command, command_sha, restored, admission, restarted)
+    restart_journal = directory/'publication-restores'/(current+'.json')
+    check(not restart_journal.exists() and not restart_journal.is_symlink() and
+          prepared_import(journal_path, uid, initial_command, command_sha) == journal_sha,
           'Cold start created or rewrote an import journal')
     check(identity() == (instance, values) and exec_('cat /proc/sys/kernel/random/boot_id').strip() != boot,
           'Managed restore cold start changed identity or reused the guest')
-    observe_markers(exec_, progress, 'publication_restarted')
+    observe_markers(exec_, progress, 'publication_restarted', run_id=queue.run_id)
     queue.observe(exec_, 'publication_restarted', 'published')
     verify_peer('managed_publication_restore_cold_restart')
     progress.update(cold_restart_identity_stable=True, cold_restart_reimported=False, stage='delete')

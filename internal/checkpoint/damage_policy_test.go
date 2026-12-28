@@ -263,6 +263,22 @@ func TestDamageD5Persistence(t *testing.T) {
 	}
 }
 
+func TestDamageJournalHold(t *testing.T) {
+	for _, state := range []string{ObjectMissing, ObjectUnreadable, ObjectDigestMismatch, ObjectMetadataChanged, ObjectSubstituted} {
+		t.Run(state, func(t *testing.T) {
+			d := damageFixture(t, map[string]string{OwnershipObjectName: state, ProvenanceObjectName: ObjectDigestMismatch}, DirectoryObservation{}, SourceDiskMatches, SourceDiskMatches)
+			d.OwnershipPhase, d.OwnershipRevision = "", 0
+			if !DamageJournalHold(d) || DamageFenceable(d) || DamageOperatorDisposal(d) || DamageRecoverySource(d) != "" {
+				t.Fatal("journal damage must take precedence over D7 and matching disks")
+			}
+		})
+	}
+	d := damageFixture(t, map[string]string{ProvenanceObjectName: ObjectDigestMismatch}, DirectoryObservation{}, SourceDiskMatches, SourceDiskMatches)
+	if DamageJournalHold(d) || !DamageOperatorDisposal(d) {
+		t.Fatal("provenance damage alone must retain D7 policy")
+	}
+}
+
 func TestDamagePreclaimOwnership(t *testing.T) {
 	for _, name := range []string{"current", "claimed", "revision", "missing", "damaged", "cleanup"} {
 		t.Run(name, func(t *testing.T) {

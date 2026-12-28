@@ -75,7 +75,8 @@ agent against the signed inventory and compares the initrd program with
 the release bootstrap. It also checks the agent in an unmounted 4 GiB
 ext4 fixture and requires refusal of an incorrect digest. It uses
 disposable signing and starts no guests. No current workflow schedules
-this script. A stamped driver also replays synthetic receipts. The
+this script. The Android driver must match byte for byte
+across two builds with separate caches. It replays synthetic receipts. The
 release invocation must refuse a substitute launcher. The private
 reviewed APK stays outside this rehearsal.
 
@@ -341,6 +342,14 @@ transfer. For bootstrap changes, check the PostgreSQL results for
 `TestDBMigrateCommand` and both the checksum and future-version cases of
 `TestInstallPreflightRefusesIncompatibleBootstrap`.
 
+The [creation crash fixture](../internal/httpapi/machine_create_crash_linux_integration_test.go)
+requires a compiled control plane in `SHAPEBOX_TEST_CREATE_CONTROL_PLANE`
+and an isolated loopback PostgreSQL instance. Run `TestOIDCRestartDatabaseGuard`
+and `TestMachineCreateControlPlaneCrash` and check for the acknowledgement
+replay message. The fixture runs four control-plane processes with one
+schema. A synthetic node certificate exercises mTLS without running a VM
+or an agent. The HTTP job with a service hostname skips the process fixture.
+
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
 The [launcher test](../internal/serviceinstall/upgrade_launcher_linux_test.go)
@@ -529,6 +538,24 @@ requires a fresh GitHub-hosted Ubuntu 24.04 runner and a dedicated
 group. It checks a temporary notify service and its pending start job
 twice. It uses no installed Shapebox service. This test is outside the
 current workflows.
+
+A separate opt-in check for disposable hosted runners starts the compiled
+node agent as an unprivileged user in a transient service. It is also
+outside the current workflows. A loopback mTLS server enrolls the agent and
+refuses its heartbeat with a typed revocation for that identity. The
+stop hook reports the systemd result, exit code, status and invocation
+ID. Require a single success with exit 77 and the revocation message.
+After 30 seconds the manager must have collected the unit. Recreate it
+once under the same name and check the same outcome with a different
+invocation ID. After another 30 seconds require collection again.
+The marker must retain its identity and contents. The combined request
+counts must remain one enrollment and one heartbeat.
+
+The [probe](../cmd/node-agent/revocation_systemd_linux_test.go) uses
+the node restart settings with a shorter runtime and a two-start cap.
+It does not run as the installed node account, reproduce the complete
+sandbox or continuously sample a retained unit. The installed R4 watch
+and 120-second control-plane observation remain separate.
 
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup
@@ -958,16 +985,21 @@ The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the container's 300-second timer starts.
 Before database startup, a separate invocation of the same isolated
 binary checks launch cancellation, guest drain, handoff and torn
-snapshot routes. It requires ten top-level passes and 27 subtest passes
-and rejects skips. The [restart fixture](reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect)
+snapshot routes. It requires the named cases in the runner, including
+four cgroup cancellation boundaries, and rejects skips. The [restart fixture](reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect)
 stops at profile validation.
 
-The stop runner rejects skips and requires all 40 disk sync cases and
-five joint approval cases. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
-must leave all five stops pending with reservations held. In addition
-to `verified`, `interrupted_work` and `failed_route_sync`, it requires
-`rollback_before_ack` and `lost_commit_ack`. Both require an empty
-approval on error and a successful retry on the same live challenge.
+The stop runner rejects skips in disk sync, publication and joint approval.
+At each publication readback it tests a replaced shutdown request, a
+replaced launch record and a disk mode change. Each must preserve the
+unfinished shutdown and prevent another cleanup attempt.
+
+The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
+requires ten outcomes. Only `completed` delivers the terminal and releases
+compute. The other cases keep the stop pending and reservations held.
+A fresh helper must read the journal after process exit following intent
+or terminal publication. Both `rollback_before_ack` and `lost_commit_ack`
+require an empty approval on error and a successful retry on the same live challenge.
 The fixture cancels one attempt after syncing the work directory and fails another at the
 final fleet directory sync. Each must refuse replay under a live context. LNX-24 still needs
 installed recovery and a durable terminal result after interruption.

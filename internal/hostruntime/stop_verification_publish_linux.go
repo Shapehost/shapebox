@@ -133,7 +133,8 @@ func (p *stopVerificationPin) publicationCurrentLocked(root, dir *os.File, route
 		return false
 	}
 	defer shutdown.Close()
-	if !p.journals.shutdown.unchanged(root, persistentShutdownFamily, shutdown, [2]string{id + ".intent.json", id + ".request.json"}) {
+	shutdownNames := [2]string{id + ".intent.json", id + ".request.json"}
+	if !p.journals.shutdown.unchanged(root, persistentShutdownFamily, shutdown, shutdownNames) {
 		return false
 	}
 	before, err := journalStat(dir)
@@ -160,6 +161,20 @@ func (p *stopVerificationPin) publicationCurrentLocked(root, dir *os.File, route
 	// readJournalAt syncs each file. Barrier the same directory after
 	// the last read, then recheck the published names before release.
 	if syncJournalDir(dir) != nil {
+		return false
+	}
+	// Lifecycle readback and directory sync may block. Compare the retained
+	// identities again without starting another round of journal syncs.
+	const family = "persistent-ownership"
+	ownership, err := openPersistentJournal(root, family)
+	if err != nil {
+		return false
+	}
+	defer ownership.Close()
+	if !p.currentLocked() || !p.attempt.original.matchesLocked(p.session) || !p.launchMatchesLocked() ||
+		p.owner.recheckLocked() != nil ||
+		!p.launch.files.unchanged(root, family, ownership, [2]string{id + ".prepared.json", id + ".launched.json"}) ||
+		!p.journals.shutdown.unchanged(root, persistentShutdownFamily, shutdown, shutdownNames) {
 		return false
 	}
 	for name, want := range published {

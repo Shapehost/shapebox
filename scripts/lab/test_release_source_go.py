@@ -32,6 +32,8 @@ def invalid_dependency_metadata(package):
         yield field, 'absent', {k: v for k, v in package.items() if k != field}
         for value in values:
             yield field, value, dict(package, **{field: value})
+    for value in (None, [], [dict(algorithm='SHA256', checksumValue='a' * 64)]):
+        yield 'checksums', value, dict(package, checksums=value)
 
 
 def purl(locator):

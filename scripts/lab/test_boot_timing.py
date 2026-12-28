@@ -260,6 +260,36 @@ class ProfileTests(Fixture):
         if msg_part:
             self.assertIn(msg_part, str(cm.exception))
 
+    def test_profile_hash_uses_parsed_bytes(self):
+        original = sha(self.profile)
+        artifact = bt._artifact
+
+        def swap(*args):
+            self.write_profile(name='replacement')
+            return artifact(*args)
+
+        with patch.object(bt, '_artifact', swap):
+            parsed = bt.load_profile(self.profile, os.getuid())
+        self.assertEqual(parsed['name'], 'linux-minimal')
+        self.assertNotEqual(sha(self.profile), original)
+        self.assertEqual(parsed['sha256'], original)
+
+    def test_ambiguous_profile(self):
+        for version in (True, 1.0):
+            self.refused(version=version)
+        self.refused(name='linux\n')
+        self.refused(kernel={'path': str(self.kernel), 'sha256': sha(self.kernel) + '\n'})
+        self.refused(marks=[['ready\n', 'ready']])
+        drives = self.prof_dict()['drives']
+        drives[0]['id'] += '\n'
+        self.refused(drives=drives)
+        raw = json.dumps(self.prof_dict())
+        for key in ('version', 'path', 'id'):
+            duplicate = raw.replace('"' + key + '":', '"' + key + '": null, "' + key + '":', 1)
+            self.profile.write_text(duplicate)
+            with self.assertRaisesRegex(bt.Refusal, 'duplicate profile key'):
+                bt.load_profile(self.profile, os.getuid())
+
     def test_valid_profile(self):
         p = bt.load_profile(self.profile, os.getuid())
         self.assertEqual(p['kernel'], (self.kernel, sha(self.kernel)))

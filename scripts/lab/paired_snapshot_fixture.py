@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -49,11 +50,63 @@ def unique_fields(pairs):
     return record
 
 
+def fork_record(path, uid):
+    # Parse and hash one bounded read. Do not follow a replacement name
+    # or block on a FIFO where the private record should have been.
+    def stamp(info):
+        return (info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink,
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+              and info.st_uid == uid and info.st_nlink == 1 and 0 < info.st_size <= 65536,
+              'Unsafe fork record')
+        raw = stream.read(65537)
+        check(len(raw) == info.st_size and stamp(info) == stamp(os.fstat(stream.fileno()))
+              == stamp(path.lstat()), 'Fork record changed')
+    return json.loads(raw, object_pairs_hook=unique_fields), hashlib.sha256(raw).hexdigest()
+
+
 def read_fork_command(directory, operation):
-    from graceful_shutdown_fixture import private_record
     check(isinstance(operation, str) and re.fullmatch('[0-9a-f]{32}', operation), 'Invalid fork operation')
-    return private_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid,
-                          object_pairs_hook=unique_fields)
+    return fork_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid)[0]
+
+
+def check_fork_restart(directory, initial, initial_sha, restored, admission, running):
+    # The original operation stays on the machine. Only the current
+    # incarnation, assignment and qualified node generation may advance.
+    machine, operation = initial['machine_id'], initial['operation_id']
+    check_initial_restore(restored, machine, operation)
+    current = running.get('current_operation_id')
+    assignment = running.get('assignment_id')
+    generation = running.get('node_generation_sha256')
+    check(admission.get('replayed') is False and running.get('observed_state') == 'running'
+          and isinstance(current, str) and re.fullmatch('[0-9a-f]{32}', current) and current != operation
+          and isinstance(assignment, str) and re.fullmatch('[0-9a-f]{32}', assignment)
+          and assignment != initial['assignment_id']
+          and isinstance(generation, str) and re.fullmatch('[0-9a-f]{64}', generation),
+          'Expected a fresh running restore incarnation')
+    expected = dict(initial, version=2, action='machine.start', generation=2, operation_id=current,
+                    assignment_id=assignment, node_generation_sha256=generation,
+                    previous_operation_id=operation, previous_command_sha256=initial_sha,
+                    disk_owner_operation_id=operation)
+    for record, command, number in ((restored, initial, 1), (admission.get('machine'), expected, 2),
+                                    (running, expected, 2)):
+        check(isinstance(record, dict) and record.get('id') == machine
+              and record.get('project_id') == initial['restore_project_id']
+              and record.get('operation_id') == operation
+              and record.get('current_operation_id') == command['operation_id']
+              and type(record.get('generation')) is int and record['generation'] == number
+              and type(command.get('generation')) is int and command['generation'] == number
+              and type(record.get('assignment_epoch')) is int and record['assignment_epoch'] == 1
+              and type(command.get('assignment_epoch')) is int and command['assignment_epoch'] == 1
+              and all(record.get(k) == command[k] for k in ('node_id', 'node_generation_sha256', 'assignment_id')),
+              'Restore incarnation disagrees with command')
+    actual = read_fork_command(directory, current)
+    check(json.dumps(actual, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True, allow_nan=False),
+          'Cold start differs from the original restore command')
+    return current
 
 
 def check_initial_restore(restored, machine_id, operation):
@@ -99,9 +152,15 @@ def read_fork_identity(execute, **expected):
     return instance, values
 
 
-def observe_markers(execute, progress, stage, *, diverged=False, write=False):
+def challenge_digest(run_id):
+    check(isinstance(run_id, str) and re.fullmatch('[0-9a-f]{32}', run_id), 'Invalid fork challenge')
+    return hashlib.sha256(run_id.encode('ascii')).hexdigest()
+
+
+def observe_markers(execute, progress, stage, *, run_id, diverged=False, write=False):
     """Check each guest file against its own fixture bytes and filesystem."""
-    label = 'source-new' if diverged else 'snapshot-old'
+    challenge = challenge_digest(run_id)
+    label = run_id + ('-source-new' if diverged else '-snapshot-old')
     paths = ('/snapshot-root', '/data/snapshot-data')
     script = """test -d /data
 test ! -L /data
@@ -126,7 +185,7 @@ sha256sum /snapshot-root /data/snapshot-data
           all(re.fullmatch('[1-9][0-9]{0,19}', device) for device in lines[:4]),
           'Invalid marker observation at ' + stage)
     check(lines[0] != lines[1] and lines[:2] == lines[2:4], 'Marker mount mismatch at ' + stage)
-    observation = dict(stage=stage, synced=write)
+    observation = dict(stage=stage, synced=write, challenge_sha256=challenge)
     for index, role in enumerate(('root', 'data')):
         path = paths[index]
         digest = hashlib.sha256(f'{label}-{role}\n'.encode()).hexdigest()
@@ -147,26 +206,55 @@ class ForkQueue:
         check(generation in ('captured', 'source', 'local', 'published'), 'Unknown upload generation')
         # The guest computes the queue index from the actual upload. Derive
         # both expected hashes independently here, outside the restored disks.
+        challenge = challenge_digest(self.run_id)
         label = self.run_id + '-' + generation
         payload = hashlib.sha256(label.encode() + b'\x00\xff\n').hexdigest()
         index = hashlib.sha256((payload + '  upload.bin\n').encode()).hexdigest()
         script = 'umask 077; queue=/var/lib/fork-queue; uploads=/data/fork-uploads\n'
-        if write:
-            if generation == 'captured':
-                script += 'mkdir "$queue" "$uploads"\n'
-            script += rf'''cd "$uploads"
-printf '%s\000\377\n' '{label}' >upload.bin
-sha256sum upload.bin >"$queue/pending"
+        if write and generation == 'captured':
+            script += 'mkdir "$queue" "$uploads"\n'
+        script += '''test -d "$queue"
+test -d "$uploads"
+test ! -L "$queue"
+test ! -L "$uploads"
+root_dev=$(stat -c %d /)
+data_dev=$(stat -c %d /data)
+test "$root_dev" = "$(stat -c %d "$queue")"
+test "$data_dev" = "$(stat -c %d "$uploads")"
+cd "$uploads"
 '''
-        script += r'''cd "$uploads"
-sha256sum -c "$queue/pending" >/dev/null
-sha256sum <"$queue/pending"
+        if write and generation == 'captured':
+            script += 'set -C\n'
+        else:
+            script += '''for file in "$queue/pending" upload.bin; do
+    test -f "$file"
+    test ! -L "$file"
+    test "$(stat -c %h "$file")" = 1
+done
+test "$root_dev" = "$(stat -c %d "$queue/pending")"
+test "$data_dev" = "$(stat -c %d upload.bin)"
+'''
+        if write:
+            script += rf'''printf '%s\000\377\n' '{label}' >upload.bin
+sha256sum upload.bin >"$queue/pending"
+sync upload.bin "$queue/pending" "$uploads" "$queue"
+'''
+        # Compare both digests outside the guest. Never interpret a restored
+        # index as a list of arbitrary paths to open.
+        script += '''sha256sum <"$queue/pending"
 sha256sum <upload.bin
 '''
         output = run(script)
         check(output == f'{index}  -\n{payload}  -\n', 'Fork queue differs at ' + stage)
         self.observations.append(dict(stage=stage, generation=generation, index_sha256=index,
-                                      upload_sha256=payload))
+                                      upload_sha256=payload, challenge_sha256=challenge))
+
+
+def diverge_source(exec_, progress, queue):
+    observe_markers(exec_, progress, 'source_restarted', run_id=queue.run_id)
+    queue.observe(exec_, 'source_restarted', 'captured')
+    observe_markers(exec_, progress, 'source_changed', diverged=True, write=True, run_id=queue.run_id)
+    queue.observe(exec_, 'source_changed', 'source', write=True)
 
 
 def prepare_initrd(fixture, filename, *, expected_sha256=None):
@@ -186,6 +274,54 @@ def prepare_initrd(fixture, filename, *, expected_sha256=None):
     return {'path': str(path), 'sha256': sha, 'bytes': info.st_size}
 
 
+def host_digest(value):
+    # Use the original Go journal field order. The helper writes UTC
+    # timestamps and encoding/json escapes HTML and line separators.
+    text = json.dumps(value, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+    for char in '<>&\u2028\u2029':
+        text = text.replace(char, '\\u%04x' % ord(char))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def check_capture(first, stopped, admission, ready, replay, node, project, journal, seals):
+    def exact(a, b):
+        return json.dumps(a, sort_keys=True, allow_nan=False) == json.dumps(b, sort_keys=True, allow_nan=False)
+
+    def matches(row, expected):
+        return isinstance(row, dict) and all(k in row and exact(row[k], v) for k, v in expected.items())
+
+    original = admission['snapshot']
+    sid, operation = original['id'], original['create_operation_id']
+    proof = stopped['shutdown']
+    check(admission.get('replayed') is False and original.get('state') == 'capturing'
+          and ready.get('state') == 'ready' and replay.get('replayed') is True
+          and exact(replay.get('snapshot'), ready), 'Capture replay changed snapshot')
+    check(first['node_id'] == node and first['project_id'] == project
+          and first['current_operation_id'] == proof['start_operation_id']
+          and all(type(first[k]) is int and first[k] > 0 for k in ('generation', 'assignment_epoch')),
+          'Capture source differs from stopped machine')
+    command = ready['command']
+    identity = dict(id=sid, create_operation_id=operation, node_id=node, project_id=project,
+                    source_machine_id=first['id'], template_id=first['template_id'], command=command)
+    check(matches(original, identity) and matches(ready, identity)
+          and matches(command, dict(version=1, action='create', operation_id=operation, snapshot_id=sid,
+                                    project_id=project, source_machine_id=first['id'], source_node_id=node,
+                                    source_generation=first['generation'], source_assignment_id=first['assignment_id'],
+                                    source_assignment_epoch=first['assignment_epoch'],
+                                    source_node_generation_sha256=first['node_generation_sha256'],
+                                    disk_owner_operation_id=first['operation_id'], stop_operation_id=proof['stop_operation_id'],
+                                    source_start_operation_id=proof['start_operation_id'],
+                                    source_start_command_sha256=proof['start_command_sha256'],
+                                    shutdown_evidence_sha256=host_digest(proof))), 'Snapshot authority changed')
+    manifest = ready['manifest']
+    check(matches(manifest, dict(version=1, command=command)) and matches(journal, dict(command=command, manifest=manifest))
+          and host_digest(journal['manifest']) == ready['manifest_sha256'] == seals['manifest_sha256'],
+          'Snapshot journal or manifest pin changed')
+    for role in ('root', 'data'):
+        check(matches(journal[role], manifest[role]) and matches(seals[role], manifest[role]),
+              'Source or captured disk seal differs')
+
+
 def validate_manifest(ready, source, initrd_sha):
     manifest = ready['manifest']
     check(manifest['consistency'] == 'offline' and manifest['durability'] == 'local_ready', 'Wrong snapshot consistency')
@@ -200,6 +336,7 @@ def run(*, execute, request, wait, state, roots, state_directory, node_id, endpo
         project, first, peer_id, verify_peer, sql, command, progress, initrd_sha,
         publication=None, verify_published_after_delete=None, managed_publication_restore=False, abort_import=None):
     from graceful_shutdown_fixture import GracefulShutdownFixture
+    from publication_import_abort_fixture import record, source_chunk
     progress.update(completed=False, stage='source_identity_setup', durability='local_ready',
                     application_consistency=False, ssh_source_fixture='sentinel_not_running_ssh_server')
     source = first['id']
@@ -253,14 +390,14 @@ cat /etc/hostname
 """
     source_identity = exec_(script).splitlines()
     check(len(source_identity) == 2, 'Source identity unavailable')
-    observe_markers(exec_, progress, 'before_stop', write=True)
     queue = ForkQueue(progress)
+    observe_markers(exec_, progress, 'before_stop', write=True, run_id=queue.run_id)
     queue.observe(exec_, 'before_stop', 'captured', write=True)
     boot = exec_('cat /proc/sys/kernel/random/boot_id').strip()
     graceful = GracefulShutdownFixture(execute=execute, request=request, wait=wait, state=state,
         roots=roots, state_directory=state_directory, node_id=node_id, endpoint=endpoint,
         progress=progress.setdefault('clean_stop', {}))
-    graceful.stop(first, boot, True)
+    stopped = graceful.stop(first, boot, True)
     verify_peer('snapshot_source_clean_stop')
     check(request('/v1/node-capacities/'+node_id, {'vcpus':2,'memory_mib':3072,'disk_mib':21504,'maintenance':False})[0] == 204, 'Expanded snapshot capacity rejected')
     check(request('/v1/project-quotas/'+project, {'pool':'lab','machines':3,'vcpus':2,'memory_mib':3072,'disk_mib':21504})[0] == 204, 'Expanded snapshot quota rejected')
@@ -268,19 +405,23 @@ cat /etc/hostname
     key = secrets.token_hex(16)
     code, body = request(endpoint+'/'+source+'/snapshots', {'key':key})
     check(code == 202, 'Snapshot admission rejected')
-    sid = body['snapshot']['id']; progress['snapshot_id'] = sid
+    sid = body['snapshot']['id']
+    check(isinstance(sid, str) and re.fullmatch('[0-9a-f]{32}', sid), 'Invalid snapshot identifier')
+    progress['snapshot_id'] = sid
     catalog = '/v1/projects/'+project+'/snapshots/'+sid
     def snapshot(expected):
         status, value = request(catalog)
         return value if status == 200 and value.get('state') == expected else None
     ready = wait(lambda:snapshot('ready'), 'Snapshot did not become ready', seconds=240)
     code, replay = request(endpoint+'/'+source+'/snapshots', {'key':key})
-    check(code == 202 and replay.get('replayed') and replay['snapshot']['id'] == sid, 'Capture replay changed identity')
+    check(code == 202, 'Capture replay rejected')
     manifest = validate_manifest(ready, source, initrd_sha)
+    snapshots = Path(roots).parent/'paired-snapshots'
+    check_capture(first, stopped, body, ready, replay, node_id, project,
+                  record(snapshots/(sid+'.ready.json')), record(snapshots/sid/'seals.json'))
     progress.update(manifest=manifest, manifest_sha256=ready['manifest_sha256'], capture_replay=True, stage='source_divergence')
     expected_import_chunk=None
     if abort_import is not None:
-        from publication_import_abort_fixture import source_chunk
         expected_import_chunk=source_chunk(Path(roots).parent/'paired-snapshots'/sid,ready)
     published = None
     if publication is not None:
@@ -290,9 +431,7 @@ cat /etc/hostname
     check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0] == 202, 'Source restart rejected')
     current = wait(lambda:state('running',source), 'Source did not restart')
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines() == source_identity, 'Normal cold boot changed source identity')
-    observe_markers(exec_, progress, 'source_changed', diverged=True, write=True)
-    queue.observe(exec_, 'source_restarted', 'captured')
-    queue.observe(exec_, 'source_changed', 'source', write=True)
+    diverge_source(exec_, progress, queue)
     progress['source_diverged']=True
     graceful.stop(current, exec_('cat /proc/sys/kernel/random/boot_id').strip(), True)
     # Hold the worker before restore admission: the durable reference must deny
@@ -312,7 +451,9 @@ cat /etc/hostname
         command('systemctl','start','shapebox-node.service')
     restored = wait(lambda:state('running',rid), 'Restored machine did not run', seconds=240)
     check_initial_restore(restored, rid, operation)
-    initial = read_fork_command(Path(state_directory), operation)
+    check(restored['node_id'] == node_id == body['machine']['node_id'], 'Unexpected local restore node')
+    directory = Path(state_directory)
+    initial, initial_sha = fork_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid)
     binding = restore_binding(initial, publication=False, project=project, manifest_sha256=ready['manifest_sha256'],
                               machine_id=rid, snapshot_id=sid, operation_id=operation)
     def fork_exec(script):
@@ -320,7 +461,7 @@ cat /etc/hostname
     def identity():
         return read_fork_identity(fork_exec, binding=binding, source_identity=source_identity)
     instance, values = identity()
-    observe_markers(fork_exec, progress, 'local_restore')
+    observe_markers(fork_exec, progress, 'local_restore', run_id=queue.run_id)
     queue.observe(fork_exec, 'local_restore', 'captured')
     queue.observe(fork_exec, 'local_changed', 'local', write=True)
     verify_peer('snapshot_restore')
@@ -331,17 +472,19 @@ cat /etc/hostname
     # the two-running-guest budget, and prove the copies did not rewind it.
     check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0]==202, 'Source verification start rejected')
     source_current=wait(lambda:state('running',source), 'Source verification start failed')
-    observe_markers(exec_, progress, 'source_after_local_write', diverged=True)
+    observe_markers(exec_, progress, 'source_after_local_write', diverged=True, run_id=queue.run_id)
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines()==source_identity, 'Restore changed source identity')
     queue.observe(exec_, 'source_after_local_write', 'source')
     graceful.stop(source_current,exec_('cat /proc/sys/kernel/random/boot_id').strip(),True)
     progress['source_divergence_preserved_after_restore']=True
     verify_peer('source_verified_after_restore')
-    check(request(endpoint+'/'+rid+'/start', {'key':secrets.token_hex(16)})[0]==202, 'Restored cold start rejected')
-    wait(lambda:state('running',rid), 'Restored cold start failed')
+    code, admission = request(endpoint+'/'+rid+'/start', {'key': secrets.token_hex(16)})
+    check(code == 202, 'Restored cold start rejected')
+    running = wait(lambda:state('running',rid), 'Restored cold start failed')
+    check_fork_restart(directory, initial, initial_sha, restored, admission, running)
     check(identity()==(instance,values), 'Restored cold start regenerated identities')
     check(exec_('cat /proc/sys/kernel/random/boot_id',rid).strip()!=boot, 'Restored cold start reused guest')
-    observe_markers(fork_exec, progress, 'local_restarted')
+    observe_markers(fork_exec, progress, 'local_restarted', run_id=queue.run_id)
     queue.observe(fork_exec, 'local_restarted', 'local')
     progress.update(cold_restart_identity_stable=True, stage='source_delete')
     check(request(endpoint+'/'+source+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Stopped source delete rejected')
@@ -354,7 +497,7 @@ cat /etc/hostname
     queue.observe(fork_exec, 'local_after_snapshot_delete', 'local')
     if managed_publication_restore:
         check(published is not None and published.get('state') == 'released', 'Managed restore requires completed publication')
-        observe_markers(fork_exec, progress, 'after_snapshot_delete')
+        observe_markers(fork_exec, progress, 'after_snapshot_delete', run_id=queue.run_id)
         check(request(endpoint+'/'+rid+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Local restored machine delete rejected before managed restore')
         wait(lambda:state('deleted',rid), 'Local restored machine delete failed before managed restore')
         from publication_restore_fixture import run as run_publication_restore
@@ -376,7 +519,7 @@ cat /etc/hostname
         else:
             progress['publication'].update(remote_reconstruction_verified=True, reconstruction=evidence)
     if not managed_publication_restore:
-        observe_markers(fork_exec, progress, 'after_snapshot_delete')
+        observe_markers(fork_exec, progress, 'after_snapshot_delete', run_id=queue.run_id)
     for machine in ((peer_id,) if managed_publication_restore else (rid,peer_id)):
         check(request(endpoint+'/'+machine+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Final machine delete rejected')
         wait(lambda m=machine:state('deleted',m), 'Final machine delete failed')

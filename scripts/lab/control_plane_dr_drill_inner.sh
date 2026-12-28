@@ -4,6 +4,10 @@
 # plane and checks refusal behavior of the restored installation's startup gate.
 set -euo pipefail
 umask 077
+if [[ ${SHAPEBOX_TEST_DATABASE_URL+x} || ${!SHAPEBOX_TEST_S3_*} ]]; then
+  echo "unexpected source or bucket environment" >&2
+  exit 1
+fi
 # The paths are fixed in the runner; the overrides exist for the unit test only.
 d=${SHAPEBOX_DR_DRILL_DIR:-/drill}; bin=${SHAPEBOX_DR_BIN:-/opt/acdr/bin}; pg=${SHAPEBOX_DR_PG_BIN:-/usr/lib/postgresql/16/bin}
 ts() { date +%s.%N; }
@@ -20,12 +24,18 @@ since() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.3f", b - a }'; }
 
 # Target server credentials reach psql only through its environment.
 [[ $SHAPEBOX_TEST_RESTORE_DATABASE_URL =~ ^postgres://([^:]+):([^@]+)@([^:/]+):([0-9]+)/ ]]
-export PGUSER=${BASH_REMATCH[1]} PGPASSWORD=${BASH_REMATCH[2]} PGHOST=${BASH_REMATCH[3]} PGPORT=${BASH_REMATCH[4]} PGSSLMODE=disable PGPASSFILE=/dev/null
+# Only psql needs these variables. Recovery uses its private URL files.
+export -n SHAPEBOX_TEST_RESTORE_DATABASE_URL PGUSER PGPASSWORD PGHOST PGPORT PGSSLMODE PGPASSFILE
+PGUSER=${BASH_REMATCH[1]} PGPASSWORD=${BASH_REMATCH[2]} PGHOST=${BASH_REMATCH[3]} PGPORT=${BASH_REMATCH[4]} PGSSLMODE=disable PGPASSFILE=/dev/null
 schema=$(sed -n 's/^ *"schema": "\([a-z0-9_]*\)".*/\1/p' "$d/seed.json")
 [[ $schema =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "unexpected drill schema" >&2; exit 1; }
 target_db=shapebox_restored
 [[ $(<"$d/target/database-url") == */"$target_db"\?* ]] || { echo "unexpected drill target database" >&2; exit 1; }
-q() { $pg/psql -X -qAt -v ON_ERROR_STOP=1 -d "$target_db" -c "SET search_path=$schema" -c "$1"; }
+target_psql() (
+  export PGUSER PGPASSWORD PGHOST PGPORT PGSSLMODE PGPASSFILE
+  exec "$pg/psql" "$@"
+)
+q() { target_psql -X -qAt -v ON_ERROR_STOP=1 -d "$target_db" -c "SET search_path=$schema" -c "$1"; }
 
 # The drill is a self-contained fixture. Match the exact withSearchPath URL
 # used by the CLI so a check on a different login or host cannot certify it.
@@ -39,7 +49,7 @@ check_managed() {
      $SHAPEBOX_TEST_RESTORE_DATABASE_URL == "$prefix/postgres?sslmode=disable" &&
      $(<"$d/target/database-url") == "$prefix/$target_db?search_path=$schema&sslmode=disable" ]] ||
     { echo "managed drill target mismatch" >&2; return 1; }
-  result=$("$pg/psql" -X -qAt -w -v ON_ERROR_STOP=1 -d "$database" -c "
+  result=$(target_psql -X -qAt -w -v ON_ERROR_STOP=1 -d "$database" -c "
     SELECT current_user = 'drill' AND session_user = current_user
       AND rolcanlogin AND rolcreatedb AND NOT rolsuper AND NOT rolcreaterole
       AND NOT rolreplication AND NOT rolbypassrls
@@ -84,6 +94,13 @@ verify_scratch() (
 }
 EOF
 )
+# Keep the original installation path absent until the restored service
+# has exited. The negative key probe later needs the original files.
+[[ -d $d/source && ! -L $d/source ]] || exit 1
+held=$(mktemp -d "$d/held.XXXXXXXX")
+mv "$d/source" "$held/source"
+source_absent() { [[ ! -e $d/source && ! -L $d/source ]]; }
+source_absent
 scratch_result=null
 managed_verified=false
 case ${SHAPEBOX_DR_ROLE:-default} in
@@ -99,7 +116,7 @@ esac
 # The target database takes the backup's encoding and collation (the restore
 # refuses any other), not those of the image the drill happens to use.
 encoding=$(dbfield encoding); collation=$(dbfield collation); ctype=$(dbfield ctype)
-$pg/psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $target_db TEMPLATE template0 ENCODING '$encoding' LC_COLLATE '$collation' LC_CTYPE '$ctype'"
+target_psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $target_db TEMPLATE template0 ENCODING '$encoding' LC_COLLATE '$collation' LC_CTYPE '$ctype'"
 # OPS-05 K1: the key bundle is checked in custody and never reaches the
 # fenced target, which gets fresh authority keys of its own. OPS-05 K5 Q5a:
 # the source execution key disposition is required; the drill's source key is
@@ -167,6 +184,9 @@ expired=$(q "SELECT count(*) FROM auth_bootstrap WHERE singleton AND consumed_at
   { echo "unexpected restored state" >&2; exit 1; }
 kill $cp; wait $cp || true
 trap - EXIT
+source_absent
+mv "$held/source" "$d/source"
+rmdir "$held"
 
 # The startup gate must refuse impersonation, wrong keys, tampered or missing receipts.
 refusal() { # name config

@@ -7,9 +7,10 @@ case "${1:-}" in
     required=(TestInitializationCanceledWithRealOwnership{,/database,/config})
     ;;
   cprecovery)
-    pattern='^Test(RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
+    pattern='^Test(RecoveryConnectionIdentity|RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
     newest=TestRetentionNeverDeletesNewestVerified
     required=(
+      TestRecoveryConnectionIdentity{,/ambient_port,/socket_port,/socket_list,/empty_host,/connection_name}
       "$newest"
       "$newest/alone_over_the_size_bound"
       "$newest/size_bound_removes_older_kept_entries_only"
@@ -90,12 +91,15 @@ case "${1:-}" in
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     pattern+='|^Test(SecurityFloorLateUpgrade|SecurityFloorPendingUpgradeDefersRaise|RollbackHeartbeatEcho|HeldRollbackHeartbeat|InstalledRestartHeartbeat|UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     pattern+='|^TestPublicationDeferredHeadAllowsJournalProgress$'
+    pattern+='|^TestPublication(WorkerStorageFullRedactionAndRetry|StorageFullHeartbeatBudget)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
       TestPublicationDeferredHeadAllowsJournalProgress{,/success,/storage_full,/lookup_failure,/mixed_lookup_failure,/budget}
+      TestPublicationWorkerStorageFullRedactionAndRetry{,/v1,/v2,/unavailable,/same_text}
+      TestPublicationStorageFullHeartbeatBudget
       TestDecoderRuntime{,/success,/wrong_reply,/wrong_seal,/short_write,/missing_ack,/helper_error,/reconciliation_error}
       TestDecoderSessionPinsAndOrdering{,/raw,/range,/negative,/changed,/early,/repeat,/wrong_status,/wrong_digest,/wrong_length,/complete,/caller_mutation}
       TestPublicationDecoderEvidenceContract{,/portable,/portable_lost_seal,/worker,/worker_unix,/worker_unix_missing_index,/worker_unix_bad_reply,/worker_unix_bad_seal,/lost_seal}
@@ -159,7 +163,7 @@ case "${1:-}" in
       TestPublicationImportExportContention{,/backoff,/cancellation}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements{,/damaged_gzip_v2}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements/{manifest,complete,lost_journal,release_reply,released}{,_v2}
-      TestPublicationWorkerLostManifestReplyWithDamagedData{,/missing_data,/corrupt_data,/missing_data_v2,/corrupt_data_v2}
+      TestPublicationWorkerLostManifestReplyWithDamagedData{,/missing_data,/corrupt_data,/missing_data_v2,/corrupt_data_v2,/manifest_drift,/manifest_drift_v2}
       Test{Rotation,CertificateRecovery}RequiresDurableIdentity{,/file_sync_retry,/directory_sync_retry,/file_sync_reopen,/directory_sync_reopen}
       "$capture" "$deletion" TestSnapshotRestartRotatesTwoFailedCaptures
       TestSnapshotRestartRecoversExactIntentOrSavedResult{,/lost_completion,/lost_helper}
@@ -188,7 +192,10 @@ case "${1:-}" in
     required+=(TestAuthorizedStopLifecyclePublicationFailure{,/cleanup_failure,/occupied_intent,/occupied_terminal,/visible_intent,/visible_terminal,/displaced_intent,/displaced_terminal}
               TestAuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown
               TestPersistentTerminalPublication{,/failed-start,/stop,/failed-inspect})
-    pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute)$'
+    pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute|StopVerificationPublish)$'
+    required+=(TestStopVerificationPublish{,/exact,/intent_readback,/terminal_readback}
+              TestStopVerificationPublish/late_{intent,terminal}_{shutdown,launch,disk}
+              TestStopVerificationPublish/{intent,terminal}_{create,write,fsync,dirfsync})
     required+=(TestLaunchArtifactCloneDirectorySync TestLaunchArtifactCloneDirectorySync/{root,data}/{cancel,eio}
               TestStopVerificationFleetRoute{,/exact,/unlock_before_challenge,/checkpoint_before_challenge})
     pattern+='|^TestSnapshotCaptureUsesQualificationLaneProfile$'

@@ -771,7 +771,8 @@ test('Chromium A1 binds foreign captures to the same login and document',{timeou
   assert.equal(captures,0);
   // Replace only the named endpoint after a real foreign response. Keep
   // the user ID stable when rotating CSRF to exercise session continuity.
-  for(const [path,json] of [
+  for(const [path,json,contentType] of [
+   ['/v1/projects',{projects:[{id:f.foreign}]},'text/plain'],
    ['/v1/session',{user:{id:f.users.foreign,platform_admin:false},csrf:'rotated'}],
    ['/v1/projects',{projects:[]}],
    ['/v1/projects',{projects:[{id:f.foreign},{id:f.project}]}]
@@ -779,7 +780,7 @@ test('Chromium A1 binds foreign captures to the same login and document',{timeou
    let served=false;
    captures=0;
    const url=f.origin+path;
-   const handler=async route=>{served=true;await route.fulfill({json});};
+   const handler=async route=>{served=true;await route.fulfill(contentType?{body:JSON.stringify(json),contentType}:{json});};
    try{
     await assert.rejects(observeA1Denials(page,scope,async(current,route)=>{
      const row=await capture(current,route);

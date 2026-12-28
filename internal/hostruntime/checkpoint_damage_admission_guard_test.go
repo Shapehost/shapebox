@@ -10,6 +10,8 @@ import (
 // callers may use it. Each step may be named only by the functions listed
 // for it, each exactly once.
 //
+// The S3 candidate read holds the same owner lock and checks the exact
+// durable fence before reading both disks. It never writes a claim.
 // CKP-10 S2 review: the damage fence and its lookup are listed. The fence
 // truly needs the tolerance: a manifest, missing-entry, foreign-name or
 // substituted-directory checkpoint (D2, D3, D4) cannot pass the strict
@@ -22,8 +24,8 @@ import (
 func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
-		"checkpointDamageProbeManager":     {{"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}},
-		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}},
+		"checkpointDamageProbeManager":     {{"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}},
+		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"verifyDamageCandidate", "PersistentFleet"}},
 		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
 		"checkpointDamageTolerance":        {{"readCheckpointDamageProjectionIn", ""}},
 		"damageTolerated":                  {{"readCheckpointAccountingProjectionIn", ""}},

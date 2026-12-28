@@ -1,5 +1,7 @@
 """Abort one exact owned import after observing a reconstructed nonzero chunk."""
+import datetime
 import hashlib
+import re
 import json
 import os
 from pathlib import Path
@@ -24,14 +26,26 @@ def directory(path):
         raise
 
 
+def unique_fields(pairs):
+    value = dict(pairs)
+    check(len(value) == len(pairs), 'Duplicate import record field')
+    return value
+
+
 def record(path):
     parent = directory(Path(path).parent)
     try:
-        fd = os.open(Path(path).name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+        fd = os.open(Path(path).name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         try:
             info = os.fstat(fd)
             check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and info.st_mode & 0o077 == 0 and 0 < info.st_size <= 65536, 'Unsafe owned import record')
-            return json.loads(os.read(fd, 65537))
+            raw = os.read(fd, 65537)
+            def stamp(st):
+                return st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns
+            check(len(raw) == info.st_size and stamp(info) == stamp(os.fstat(fd))
+                  == stamp(os.stat(Path(path).name, dir_fd=parent, follow_symlinks=False)),
+                  'Owned import record changed')
+            return json.loads(raw, object_pairs_hook=unique_fields)
         finally:
             os.close(fd)
     finally:
@@ -91,6 +105,33 @@ def observe(workspace, operation, expected_origin, expected):
     return {'operation_id':operation,'command_sha256':entry['command_sha256'],'publication_id':publication,'chunk':observed,'prepared':False,'runtime_started':False}
 
 
+def instant(value):
+    check(isinstance(value, str) and re.fullmatch(
+        r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})', value),
+        'Invalid abort time')
+    fraction = re.search(r'[.]([0-9]+)', value)
+    try:
+        whole = datetime.datetime.strptime(re.sub(r'[.][0-9]+', '', value), '%Y-%m-%dT%H:%M:%S%z')
+    except ValueError:
+        raise RuntimeError('Invalid abort time') from None
+    check(whole.year > 1, 'Invalid abort time')
+    return whole, int(fraction[1].ljust(9, '0')) if fraction else 0
+
+
+def same(left, right):
+    return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+
+
+def check_release(finished, abort):
+    receipt = finished.get('receipt') or {}
+    check(finished.get('state') == 'released' and finished.get('superseded_at') is None
+          and same(finished.get('abort'), abort) and same(receipt.get('abort'), abort)
+          and type(receipt.get('version')) is int and receipt['version'] == 1, 'Abort terminal receipt differs')
+    requested = instant(abort.get('requested_at'))
+    check(requested <= instant(finished.get('drained_at')) <= instant(finished.get('released_at'))
+          and requested <= instant(receipt.get('removed_at')), 'Abort receipt time regressed')
+
+
 def make_callback(*, work, workspace, gateway_pid, expected_node_sha256, request, wait, state, sql, runtime=None):
     executable = node_executable(expected_node_sha256)
     check(type(gateway_pid) is int and gateway_pid > 0, 'Invalid owned abort process')
@@ -112,10 +153,18 @@ def make_callback(*, work, workspace, gateway_pid, expected_node_sha256, request
             check(frozen==observed,'Frozen import boundary differs')
             code,body=request(path,{'key':key});intent=body.get('abort',{});a=intent.get('abort',{})
             check(code==202 and intent.get('state')=='requested' and a.get('spec',{}).get('restore',{}).get('operation_id')==operation and HEX32.fullmatch(a.get('abort_operation_id','')),'Import abort admission rejected')
-            check(a['spec'].get('source') == expected_origin, 'Import abort release binding differs')
+            restore_command = intent.get('command') or {}
+            check(same(a['spec'].get('source'), expected_origin)
+                  and restore_command.get('operation_id') == operation
+                  and restore_command.get('machine_id') == machine
+                  and same(restore_command.get('publication_restore'), expected_origin),
+                  'Import abort release binding differs')
             abort_op=a['abort_operation_id']
+            check(body.get('replayed') is False and abort_op != operation
+                  and a['spec']['restore'].get('command_sha256') == frozen['command_sha256'],
+                  'Abort does not match frozen command')
             code,replay=request(path,{'key':key})
-            check(code==202 and replay.get('replayed') is True and replay.get('abort',{}).get('abort')==a,'Abort replay changed identity')
+            check(code==202 and replay.get('replayed') is True and same(replay.get('abort'), intent),'Abort replay changed identity')
             sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM publication_restore_references WHERE operation_id='"+operation+"' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='"+machine+"' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id='"+publication+"' AND remote_released_at IS NULL) THEN RAISE EXCEPTION 'abort released holds before cleanup'; END IF; END $$")
             progress.update(abort_operation_id=abort_op,admission_replay=True,holds_retained_before_drain=True,observation=observed,frozen_observation=frozen,stage='draining')
         finally:
@@ -124,10 +173,13 @@ def make_callback(*, work, workspace, gateway_pid, expected_node_sha256, request
             finally:runtime.close_pid(fd)
         wait(lambda:state('deleted',machine),'Import abort did not complete',seconds=180)
         code,body=request(path,{'key':key});finished=body.get('abort',{})
-        check(code==202 and body.get('replayed') is True and finished.get('state')=='released' and finished.get('abort')==a and finished.get('receipt',{}).get('abort')==a,'Abort terminal receipt differs')
+        check(code == 202 and body.get('replayed') is True, 'Abort terminal replay differs')
+        check(same(finished.get('command'), restore_command), 'Abort restore command changed')
+        check_release(finished, a)
         check(runtime.node()==old and runtime.peers()==peers and runtime.configs()==configs,'Abort changed owned node/helper/gateway')
         owned=Path(workspace)/'fleet'/operation
-        check(not (owned/'persistent'/(operation+'.intent.json')).exists(),'Aborted import started runtime')
+        start = owned/'persistent'/(operation+'.intent.json')
+        check(not start.exists() and not start.is_symlink(), 'Aborted import started runtime')
         for role in ('root','data'):
             disk=owned/'persistent-disks'/operation/'jails/firecracker'/operation/'root'/(role+'.ext4')
             check(not disk.exists() and not disk.is_symlink(),'Aborted disk remains')

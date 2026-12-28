@@ -73,6 +73,7 @@ if grep -q -- '--- SKIP:' "$tmp/publication-result"; then exit 1; fi
 grep -q '^--- PASS: TestStopVerificationPublish (' "$tmp/publication-result"
 for outcome in exact missing_key other_{grant,approval}_key wrong_{stop,generation} early_{grant,approval} \
   key_drift closed canceled expired cancel_intent {rewrite,displaced}_{intent,terminal} \
+  late_{intent,terminal}_{shutdown,launch,disk} \
   stale_session lost_lock replace_{intent,prior_intent,terminal} {intent,terminal}_{create,write,fsync,dirfsync,readback}; do
   grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationPublish/$outcome [(]" "$tmp/publication-result" || exit 1
 done
@@ -81,6 +82,7 @@ launch_tests=(
   LaunchWorkspaceCancellation RuntimeCgroupLimitCancellation
   FleetCanceledCreateReservations FleetCanceledRestartRoute FleetCanceledSnapshotRestoreRoute
   AuthorizedStopCancellationDuringGuestDrain PersistentLaunchContexts PersistentLaunchBudgetNotRenewed
+  PersistentLaunchFinalInspection FailedLiveLaunchCleanupRetry
   RestartDisconnectDuringHandoff RestartDeadlineDuringHandoff RestartHandoffPreservesBothRetainedImages
   RestartPartialPairRebuildAndCommittedRetirementRecovery SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords
 )
@@ -93,6 +95,7 @@ for name in "${launch_tests[@]}" \
   FleetCanceledCreateReservations/{before_admission,during_admission,retry_existing_route} \
   FleetCanceledSnapshotRestoreRoute/{none,routed} AuthorizedStopCancellationDuringGuestDrain/{file,job,exec} \
   PersistentLaunchBudgetNotRenewed/{grant,service,local} RestartDisconnectDuringHandoff/{retry,changed_command,other_successor} \
+  PersistentLaunchFinalInspection/{grant_deadline,service_shutdown,caller_disconnect} \
   RestartDeadlineDuringHandoff/{grant_root,grant_data,service_root,service_data} \
   RestartPartialPairRebuildAndCommittedRetirementRecovery/{partial-pair,partial-retirement} \
   SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords/{canceled,torn,owner-workspace-exists,reference-exists} \

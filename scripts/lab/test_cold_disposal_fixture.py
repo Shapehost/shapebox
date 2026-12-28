@@ -1,8 +1,10 @@
 import unittest
 import hashlib
+import json
+import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
-from cold_disposal_fault import mount_rows, PrivatePreparationFault, claim_command_digest
+from cold_disposal_fault import mount_rows, PrivatePreparationFault, claim_command_digest, verify_root_boundary, wait_root_allocation
 from test_checkpoint_ack_fixture import ArgumentTests
 
 
@@ -34,6 +36,49 @@ class ColdDisposalFixtureTests(unittest.TestCase):
             claim_command_digest(raw, dict(admitted, operation='foreign'))
         with self.assertRaises(RuntimeError):
             claim_command_digest(b' ' * 65537, admitted)
+
+    def test_root_boundary_waits_for_a_complete_record(self):
+        journal = Path('/fixture')
+        with patch('cold_disposal_fault.read_private', side_effect=[
+                FileNotFoundError(), json.JSONDecodeError('partial', '', 0), {'version': 1}]), \
+                patch('cold_disposal_fault.time.monotonic', return_value=1), \
+                patch('cold_disposal_fault.time.sleep') as sleep:
+            self.assertEqual(wait_root_allocation(journal, 2), {'version': 1})
+            self.assertEqual(sleep.call_count, 2)
+        with self.assertRaises(RuntimeError):
+            wait_root_allocation(journal, 0)
+
+    def test_root_boundary_requires_the_same_allocation_and_no_data(self):
+        operation = 'a' * 32
+        digest = 'b' * 64
+        artifact = {'bytes': 4096, 'sha256': 'c' * 64}
+        command = {'identity': {'operation_id': operation},
+                   'abort': {'command': {'resume': {'manifest': {'artifacts': {'root': artifact}}}}}}
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work) / operation
+            jail = target / 'persistent-disks' / operation / 'jails/firecracker' / operation / 'root'
+            jail.mkdir(parents=True)
+            journal = target / 'checkpoint-cold-recovery'
+            journal.mkdir()
+            root = jail / 'root.ext4'
+            root.touch()
+            info = root.stat()
+            record = {'version': 1, 'name': 'root.ext4', 'command_sha256': digest,
+                      'artifact': artifact, 'object': {'device': info.st_dev, 'inode': info.st_ino}}
+            with patch('cold_disposal_fault.read_private', return_value=record):
+                verify_root_boundary(target, command, digest, record)
+                with self.assertRaises(RuntimeError):
+                    verify_root_boundary(target, command, 'd' * 64, record)
+                for marker in ('data.ext4.create.json', 'data.ext4.created.json', 'prepared.json', 'launch.json'):
+                    path = journal / marker
+                    path.touch()
+                    with self.assertRaises(RuntimeError):
+                        verify_root_boundary(target, command, digest, record)
+                    path.unlink()
+                root.rename(jail / 'retained')
+                root.touch()
+                with self.assertRaises(RuntimeError):
+                    verify_root_boundary(target, command, digest, record)
 
     def test_bind_leaf_is_pinned_then_made_private(self):
         for failure in (None, 'still_shared', 'replacement', 'duplicate', 'foreign_view'):

@@ -122,12 +122,25 @@ func publicationAbortUnstarted(ctx context.Context, tx *sql.Tx, c Command, m Mac
 	if state != "pending" || revision != 0 {
 		return ErrConflict
 	}
-	var held bool
-	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND node_id=$2 AND released_at IS NULL AND compute_released_at IS NULL) AND EXISTS(SELECT 1 FROM publication_restore_references WHERE operation_id=$3 AND machine_id=$1 AND released_at IS NULL)`, c.MachineID, c.NodeID, c.OperationID).Scan(&held); e != nil {
-		return e
-	}
-	if !held {
+	// Keep the exact target charge and staging reference locked through
+	// cleanup authorization or settlement. Neither depends on source liveness.
+	if c.PublicationRestore == nil || m.ProjectID != c.RestoreProjectID {
 		return ErrConflict
+	}
+	var held string
+	err := tx.QueryRowContext(ctx, `SELECT r.machine_id FROM machine_reservations r
+ JOIN publication_restore_references f ON f.machine_id=r.machine_id AND f.project_id=r.project_id AND f.node_id=r.node_id
+ WHERE r.machine_id=$1 AND r.node_id=$2 AND r.project_id=$3
+ AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL
+ AND r.vcpus=$4 AND r.memory_mib=$5 AND r.disk_mib=$6
+ AND f.operation_id=$7 AND f.publication_id=$8 AND f.staging_mib=$9 AND f.released_at IS NULL
+ FOR UPDATE OF r,f`, c.MachineID, c.NodeID, c.RestoreProjectID, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB,
+		c.OperationID, c.PublicationRestore.PublicationID, PublicationStagingMiB).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
 	}
 	return nil
 }
@@ -201,7 +214,7 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 	if e = publicationRestoreAbortAbsent(ctx, tx, c); e != nil {
 		return z, false, e
 	}
-	v, e := requestPublicationRestoreAbort(ctx, tx, project, machine, key, raw, hash, c, spec)
+	v, e := requestPublicationRestoreAbort(ctx, tx, project, machine, key, raw, hash, c, spec, false)
 	if e != nil {
 		return z, false, e
 	}
@@ -215,7 +228,7 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 // and records the audit event. The terminal failure of SNP-56 (a) requests
 // its abort through this same function, so the drain, helper receipt and
 // completion that release the holds are the user abort's.
-func requestPublicationRestoreAbort(ctx context.Context, tx *sql.Tx, project, machine, key string, raw, hash []byte, c Command, spec hostruntime.PublicationRestoreSpec) (PublicationRestoreAbort, error) {
+func requestPublicationRestoreAbort(ctx context.Context, tx *sql.Tx, project, machine, key string, raw, hash []byte, c Command, spec hostruntime.PublicationRestoreSpec, terminal bool) (PublicationRestoreAbort, error) {
 	var z PublicationRestoreAbort
 	op, e := id()
 	if e != nil {
@@ -227,7 +240,20 @@ func requestPublicationRestoreAbort(ctx context.Context, tx *sql.Tx, project, ma
 	}
 	abort := hostruntime.PublicationImportAbort{Spec: spec, AbortOperationID: op, RequestedAt: now.UTC()}
 	encoded, _ := json.Marshal(abort)
-	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.restore.abort',$3,$4,$5)`, op, project, key, hash, string(raw)); e != nil {
+	// An operator can have used the derived key for another restore.
+	// Keep that operation intact. Only an internal terminal abort may
+	// choose another key, bound to its fresh abort operation ID.
+	const insert = `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.restore.abort',$3,$4,$5)
+ ON CONFLICT (project_id,action,idempotency_key) DO NOTHING RETURNING id`
+	var inserted string
+	e = tx.QueryRowContext(ctx, insert, op, project, key, hash, string(raw)).Scan(&inserted)
+	if errors.Is(e, sql.ErrNoRows) && terminal {
+		e = tx.QueryRowContext(ctx, insert, op, project, key+":"+op, hash, string(raw)).Scan(&inserted)
+	}
+	if errors.Is(e, sql.ErrNoRows) {
+		return z, ErrConflict
+	}
+	if e != nil {
 		return z, e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_aborts(operation_id,abort_operation_id,machine_id,abort,abort_sha256,requested_at) VALUES($1,$2,$3,$4,$5,$6)`, c.OperationID, op, machine, string(encoded), abort.SHA256(), abort.RequestedAt); e != nil {
@@ -346,6 +372,10 @@ func (s *Store) AuthorizePublicationRestoreAbort(ctx context.Context, leaf *x509
 		}
 	}
 	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
+		return z, e
+	}
+	// Certificate overlap may have ended while waiting for cleanup locks.
+	if e = authenticate(ctx, tx, leaf, c.NodeID); e != nil {
 		return z, e
 	}
 	grant, e := s.signer.SignPublicationRestoreAbort(abort.SHA256(), c.NodeID, c.NodeGeneration, abort.AbortOperationID, time.Now().UTC())

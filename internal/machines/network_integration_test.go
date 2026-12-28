@@ -48,7 +48,17 @@ func TestRestrictedNetworkQualificationAndCommandBinding(t *testing.T) {
 	if _, _, e = s.Create(ctx, "operator", "project", "partial", template.ID); !errors.Is(e, ErrNoCapacity) {
 		t.Fatal("partial network proof admitted", e)
 	}
-	setProof(fullNetworkProof())
+	mismatch := fullNetworkProof()
+	limits := spec.EffectiveRuntimeProfile().EffectiveNetworkLimits()
+	limits.MaxConnections++
+	mismatch.Limits = &limits
+	setProof(mismatch)
+	if _, _, e = s.Create(ctx, "operator", "project", "network-create", template.ID); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("wrong network limits admitted", e)
+	}
+	matching := fullNetworkProof()
+	matching.Limits = spec.EffectiveNetworkLimits()
+	setProof(matching)
 	m, _, e := s.Create(ctx, "operator", "project", "network-create", template.ID)
 	if e != nil {
 		t.Fatal(e)
@@ -67,6 +77,10 @@ func TestRestrictedNetworkQualificationAndCommandBinding(t *testing.T) {
 		t.Fatal(e)
 	}
 	originalHash := command.SHA256()
+	setProof(mismatch)
+	if g, err := s.AuthorizeStart(ctx, cert, command.OperationID, originalHash); !errors.Is(err, ErrNoCapacity) || g != (executiongrant.Grant{}) {
+		t.Fatal("wrong network limits authorized", err)
+	}
 	downgrade := *command
 	downgrade.Template.NetworkMode = ""
 	if downgrade.SHA256() == originalHash {
@@ -85,6 +99,10 @@ func TestRestrictedNetworkQualificationAndCommandBinding(t *testing.T) {
 		t.Fatal("mode downgrade observed", e)
 	}
 	report.Status.NetworkMode = "restricted_ipv4_egress"
+	report.Status.Evidence.Network = mismatch
+	if _, _, err := s.ObserveRuntime(ctx, cert, report); !errors.Is(err, ErrInvalid) {
+		t.Fatal("wrong network limits recorded", err)
+	}
 	report.Status.Evidence.Network = fullNetworkProof()
 	if _, _, e = s.ObserveRuntime(ctx, cert, report); e != nil {
 		t.Fatal(e)

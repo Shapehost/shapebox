@@ -61,6 +61,7 @@ require_pass() {
   done
 }
 
+require_pass TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories TestFreshRegistryChecksBracketActivation
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
 require_pass TestInstalledPipeProbe{,/success,/wrong_reply}
 require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply,/lease_downgrade,/lease_unlock}
@@ -387,6 +388,19 @@ require_pass TestUpgradeOrphanAcknowledgement TestUpgradeOrphanAcknowledgement/{
 require_pass TestUpgradeNodeHealthAck TestUpgradeNodeHealthAck/{stable,missing,torn,whitespace,duplicate,node,invocation,generation,sequence,authorization,plan,invalid_expected,missing_pending,changed_pending,terminal_pending,ack_mode,pending_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,temporary,state_mode,shared_lock,replaced_ack,replaced_pending,replaced_state,late_temporary,changed_bytes,mode_drift,lock_lost,inspection_error,canceled,sync_error,sync_exchange}
 require_pass TestRunningUpgradeGroups{,/stable,/node_extra,/supervisor_extra,/helper_extra,/node_child,/supervisor_child,/helper_child,/slice_freezing,/helper_frozen,/node_empty,/supervisor_threaded,/node_link}
 require_pass TestRunningUpgradeUnits/{node_replaced,supervisor_replaced}
+require_pass TestRunningUpgradeProcessLifetime{,/neither,/node,/helper,/cancel}
+require_pass TestRunningUpgradeUnits/{node_kill_signal,node_restart_signal,node_final_signal,node_sighup,node_final_missing}
+require_pass TestActiveHelperPin/{helper_kill_signal,helper_restart_signal,helper_final_signal,helper_sighup,helper_final_missing}
+require_pass TestUpgradeActivatingHelper TestNodeUnitStopsCleanlyOnRevocation
+require_pass TestHelperPolicyWithoutMemoryLimit{,/continue,/stop,/kill,/missing,/duplicate,/other_pid,/other_group,/unexpected_limit,/truncated}
+require_pass TestVerifyHelperMemoryValues TestHelperUnitRendersOOMPolicyContinueByDefault TestOOMPolicyDefaultKeepsOptedInPlans
+require_pass TestActiveHelperPin/{helper_oom_stop,helper_oom_kill,helper_oom_missing,helper_oom_duplicate}
+require_pass TestRunningUpgradeUnits/{node_stop_timeout,node_stop_missing,node_survivors,node_remain}
+require_pass TestActiveHelperPin/{helper_stop_timeout,helper_stop_missing,helper_survivors,helper_remain}
+require_pass TestRunningUpgradeUnits/{node_success_extra,node_success_empty,node_prevent_missing,node_prevent_wrong,node_force_revoked,node_force_missing}
+require_pass TestActiveHelperPin/{helper_success_extra,helper_prevent_extra,helper_force_extra,helper_success_missing}
+require_pass TestRunningUpgradeUnits/{node_restart_policy,node_restart_delay,node_kill_mode,node_kill_missing}
+require_pass TestActiveHelperPin/{helper_restart_policy,helper_restart_delay,helper_kill_mode,helper_restart_missing}
 require_pass TestUpgradeNodeStart TestRunningUpgradeUnits TestUpgradeReportGeneration
 require_pass TestUpgradeLegacyReleaseCatalog TestUpgradeLegacyReleaseCatalog/{initial_absent,target_absent,initial_digest_v1,target_digest_v1,corrupt_initial}
 require_pass TestUpgradeSourcePolicy TestUpgradeSourcePolicy/{completed,rolled_back,lower_floor,policy,controllers,reboot,host_pin,missing_target,agent}

@@ -444,7 +444,9 @@ alone do not establish ownership. See the [December check](../reports/operations
 
 The [restore workflow](../../.github/workflows/restore.yml) runs the
 [managed fixture](../../scripts/ci/managed-restore.sh) on an ephemeral
-GitHub runner. It checks signed bucket access and refusal of anonymous
+GitHub runner. Before creating the fixture it allows up to three pulls
+per pinned image with waits of five and ten seconds. These retries never
+repeat a drill or change the digest. It checks signed bucket access and refusal of anonymous
 listing before seeding the source. It keeps generated credentials, CLI
 responses and raw diagnostics private. Require both the cleanup line
 for containers, network and volumes and the managed CLI verification

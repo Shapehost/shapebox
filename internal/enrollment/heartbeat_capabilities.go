@@ -3,6 +3,7 @@ package enrollment
 import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +16,13 @@ func heartbeatCapabilities(raw []byte) (map[string]jsontext.Value, bool) {
 	}
 	for name := range fields {
 		if name != "host_stack" && strings.EqualFold(strings.ReplaceAll(strings.ReplaceAll(name, "_", ""), "-", ""), "hoststack") {
+			return nil, false
+		}
+	}
+	// This is advisory inventory only. Reject non-integers before JSONB
+	// normalizes the report. An older or inactive worker can omit it.
+	if raw, ok := fields["publication_storage_full_total"]; ok {
+		if _, err := strconv.ParseUint(string(raw), 10, 64); err != nil {
 			return nil, false
 		}
 	}

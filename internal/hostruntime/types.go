@@ -100,8 +100,28 @@ type AllowProbeAttempt struct {
 	Passed     bool  `json:"passed"`
 }
 
+// appliedLimitsMatch compares the full installed values, including defaults
+// filled in for partially specified runtime profiles.
+func (n *NetworkEvidence) appliedLimitsMatch(shape runtimeprofile.Shape) bool {
+	return n != nil && n.Limits != nil && n.Limits.Complete() && *n.Limits == shape.EffectiveNetworkLimits()
+}
+
+// Historical receipts can predate limits only when the shape itself
+// predates explicit network settings. Live probes always report limits.
+func (n *NetworkEvidence) recordedLimitsMatch(shape runtimeprofile.Shape) bool {
+	if n != nil && n.Limits == nil {
+		return shape.Network == (runtimeprofile.NetworkLimits{})
+	}
+	return n.appliedLimitsMatch(shape)
+}
+
+// PassedForProfile checks recorded network proof against the admitted shape.
+func (n *NetworkEvidence) PassedForProfile(shape runtimeprofile.Shape) bool {
+	return shape.Valid() && n.Passed() && n.recordedLimitsMatch(shape)
+}
+
 func (n *NetworkEvidence) Passed() bool {
-	return n != nil && n.Mode == "restricted_ipv4_egress" && n.DNS && n.HTTP && n.PrivateDenied && n.MetadataDenied && n.GatewayDenied && n.OtherPortDenied && n.SpoofedIPDenied && n.SpoofedMACDenied && n.IPv6Denied && n.TCP443 && n.FailedStage == "" && n.IPv6Observation == "" && n.Counters["private_drops"] >= 2 && n.Counters["host_drops"] > 0 && n.Counters["other_drops"] > 0 && n.Counters["ip_spoof_drops"] > 0 && n.Counters["mac_spoof_drops"] > 0 && n.Counters["ipv6_drops"] > 0 && n.allowRetryConsistent()
+	return n != nil && (n.Limits == nil || n.Limits.Complete()) && n.Mode == "restricted_ipv4_egress" && n.DNS && n.HTTP && n.PrivateDenied && n.MetadataDenied && n.GatewayDenied && n.OtherPortDenied && n.SpoofedIPDenied && n.SpoofedMACDenied && n.IPv6Denied && n.TCP443 && n.FailedStage == "" && n.IPv6Observation == "" && n.Counters["private_drops"] >= 2 && n.Counters["host_drops"] > 0 && n.Counters["other_drops"] > 0 && n.Counters["ip_spoof_drops"] > 0 && n.Counters["mac_spoof_drops"] > 0 && n.Counters["ipv6_drops"] > 0 && n.allowRetryConsistent()
 }
 
 type StorageEvidence struct {

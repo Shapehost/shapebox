@@ -181,6 +181,10 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
 		return empty, e
 	}
+	// Rotation overlap may expire while waiting for machine or operation locks.
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return empty, e
+	}
 	g, e := s.signer.SignStop(hash, node, c.NodeGeneration, operation, d.OperationID, time.Now())
 	if e != nil {
 		return empty, e

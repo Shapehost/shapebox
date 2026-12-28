@@ -64,21 +64,30 @@ func TestCheckpointRebindProofAllowRetryScope(t *testing.T) {
 	r := restartReceiptFixture(t)
 	r.Evidence.NetworkRebind = true
 	r.Evidence.Network.Counters["inter_vm_drops"], r.Evidence.Network.Counters["mac_spoof_ipv4_drops"] = 1, 1
+	shape := r.HostGeneration.EffectiveRuntimeProfile()
 	plain, _ := json.Marshal(r.Evidence)
-	if !qualificationRebindProof(plain) || !sessionRebindProof(plain) {
+	if !qualificationRebindProof(plain, shape) || !sessionRebindProof(plain, shape) {
 		t.Fatal("fixture")
 	}
+	limits := shape.EffectiveNetworkLimits()
+	limits.MaxConnections++
+	r.Evidence.Network.Limits = &limits
+	wrong, _ := json.Marshal(r.Evidence)
+	if qualificationRebindProof(wrong, shape) || sessionRebindProof(wrong, shape) {
+		t.Fatal("mismatched connection limit accepted")
+	}
+	r.Evidence.Network.Limits = nil
 	allowretryfixture.Add(&r, "dns-allow")
 	retried, _ := json.Marshal(r.Evidence)
-	if !qualificationRebindProof(jsonbForm(t, retried)) {
+	if !qualificationRebindProof(jsonbForm(t, retried), shape) {
 		t.Fatal("qualified node with a retried receipt lost checkpoint capacity")
 	}
-	if sessionRebindProof(jsonbForm(t, retried)) {
+	if sessionRebindProof(jsonbForm(t, retried), shape) {
 		t.Fatal("session evidence with a retry record accepted")
 	}
 	allowretryfixture.Malformed(&r)
 	malformed, _ := json.Marshal(r.Evidence)
-	if qualificationRebindProof(malformed) {
+	if qualificationRebindProof(malformed, shape) {
 		t.Fatal("malformed retry record accepted")
 	}
 }

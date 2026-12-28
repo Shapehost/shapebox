@@ -24,6 +24,7 @@ docker tag "$image" golang:1.27.3
 container=$(docker create "$image")
 trap 'docker rm "$container" >/dev/null' EXIT
 docker cp "$container:/usr/local/go" "$root/go"
+export GOTOOLCHAIN=local
 export PATH="$root/go/bin:$PATH"
 test "$(go version)" = 'go version go1.27.3 linux/amd64'
 day=$(date -u +%Y%m%d)
@@ -172,7 +173,14 @@ rm "$disk"
 echo 'Verified release agent in offline ext4 fixture and rejected wrong agent digest'
 
 # Exercise a real stamped driver without a target, password or client state.
-CGO_ENABLED=0 go build -mod=readonly -buildvcs=true -trimpath -o "$root/driver" ./cmd/android-acceptance
+# Keep the stamped acceptance driver outside the signed release. Rebuild
+# with separate Go build caches so the second pass cannot reuse the first.
+for target in driver driver-repeat; do
+  GOENV=off GOWORK=off GOFLAGS='' GOAMD64=v1 CGO_ENABLED=0 GOCACHE="$root/cache-$target" \
+    go build -mod=readonly -buildvcs=true -trimpath -o "$root/$target" ./cmd/android-acceptance
+done
+cmp "$root/driver" "$root/driver-repeat"
+echo 'Verified byte-identical Android drivers from two fresh build caches'
 python3 -IB - "$root" "$REV" <<'PYTHON'
 import hashlib
 import json
@@ -221,4 +229,30 @@ for case in ('development', 'substitute_probe', 'revision', 'scope', 'applicable
     if p.returncode != 1 or p.stderr != b'android-acceptance: ' + expected + b'\n' or p.stdout or state.exists() or out.exists():
         sys.exit('unexpected release binding result for ' + case + ': ' + repr(p.stderr[:256]))
 print('Verified driver revision and qualification checks, refused the synthetic launcher before login')
+PYTHON
+
+# Recheck the staged files after the negative probes. Publish only identities.
+[[ $(git rev-parse HEAD) == "$REV" && -z $(git status --porcelain --ignored) ]]
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" --stage "$observer" --inventory-sha256 "$observer_pin"
+python3 -IB - "$root" "$REV" "$pin" "$observer_pin" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+record = (root / 'record').read_bytes()
+inventory = (root / 'observer-inventory.json').read_bytes()
+if (hashlib.sha256(record).hexdigest() != sys.argv[3]
+        or hashlib.sha256(inventory).hexdigest() != sys.argv[4]):
+    raise SystemExit('release or observer inventory changed')
+files = json.loads(record)['manifest_files']
+pins = {'revision': sys.argv[2], 'record_sha256': sys.argv[3], 'inventory_sha256': sys.argv[4],
+        'control_plane_sha256': files['bin/control-plane'], 'guest_agent_sha256': files['bin/guest-agent']}
+for name, path in [('driver', root / 'driver'),
+                   ('observer', root / 'observer/android_acceptance_observer.py'),
+                   ('inventory_tool', Path('scripts/lab/android_observer_inventory.py'))]:
+    with path.open('rb') as stream:
+        pins[name + '_sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
+print('Disposable Android inputs', json.dumps(pins, sort_keys=True))
 PYTHON

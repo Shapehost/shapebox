@@ -81,6 +81,15 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 ## Backup procedure
 
+Use a single PostgreSQL endpoint and specify the port explicitly for
+nondefault TCP connections. Clear conflicting PGPORT settings before
+running recovery. The preflight compares the driver host, port, user
+and database with the target passed to the PostgreSQL tools. Every
+fallback must use the same host and port. Empty host overrides, socket
+directory lists and database names containing an equals sign are refused.
+Still verify that the endpoint routes to the intended cluster, especially
+when using a proxy or a hostname with multiple addresses.
+
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
 PostgreSQL client tools must live in a real (non-symlink) directory owned by
@@ -514,9 +523,9 @@ establish the managed-role check.
   (source only); its off-site step is an operator hook with no destination.
 - A restore as the [managed role](#managed-postgresql-role) on an actual
   managed PostgreSQL service (tested on PostgreSQL 16.16 only).
-- Artifact verification cost at scale (full re-read of every referenced
-  logical byte); a sampled or parallel mode would be a separate, explicit
-  decision.
+- Measure full artifact verification at installed scale with the recovery
+  backend and the intended `--artifact-concurrency`. The default verifies
+  four publications in parallel. Sampling is unsupported.
 
 ## Managed PostgreSQL role
 
@@ -798,3 +807,17 @@ Fenced mode refuses ambiguous numeric hosts, scoped IPv6 addresses and
 names that fail IDNA conversion. Keep the configured target exactly as
 recorded in the receipt. The comparison performs no DNS lookup. Independently
 confirm the routing and isolation of the target. Takeover remains separate.
+
+## Source isolation in the disposable drill
+
+The restore shell receives only the target login and drill role from the
+fixture environment file. Reject source database or test bucket variables
+even when empty. Only the psql subprocesses inherit the target password.
+The recovery tool uses private files for the database and publication backend.
+
+After removing the source database server, move the source installation
+directory aside on the same private temporary filesystem. Check that the
+original path is absent before recovery and again after the HTTPS check,
+state queries and service shutdown. Return the directory for the refusal
+test with the original keys. These two observations cover a shared runner.
+Independent custody and recovery on another host still require a separate drill.

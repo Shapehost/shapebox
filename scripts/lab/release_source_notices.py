@@ -18,6 +18,7 @@ RFB = NOVNC + 'core/rfb.js'
 PROVENANCE = NOVNC + 'provenance.json'
 # Review the patch set again when changing the upstream noVNC release.
 NOVNC_VERSION = '1.7.0'
+NOVNC_ARCHIVE = f'https://api.github.com/repos/novnc/noVNC/tarball/v{NOVNC_VERSION}'
 NOVNC_SOURCE = f'https://github.com/novnc/noVNC/releases/tag/v{NOVNC_VERSION}'
 UPSTREAM = 'c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564'
 LICENCES = {
@@ -90,6 +91,8 @@ def _check_patch(public, hashes):
         raise ValueError('invalid noVNC archive digest')
     if not isinstance(description, str) or not description.strip():
         raise ValueError('missing noVNC patch description')
+    if provenance.get('archive_url') != NOVNC_ARCHIVE:
+        raise ValueError('unexpected noVNC archive URL')
     if provenance.get('source') != NOVNC_SOURCE:
         raise ValueError('unexpected noVNC release source')
     if (patch.get('upstream_sha256') != UPSTREAM or hashes[RFB] == UPSTREAM
@@ -140,7 +143,7 @@ def _source_versions(public, hashes):
     return versions
 
 
-def _check_browser_inventory(notices, versions):
+def _check_browser_inventory(notices, versions, release, commit, link):
     rule = b'=' * 78 + b'\n'
     marker = rule + b'COMPONENTS\n' + rule
     if notices.count(marker) != 1:
@@ -148,6 +151,24 @@ def _check_browser_inventory(notices, versions):
     preamble, _, body = notices.partition(marker)
     if any(line.lstrip().startswith(b'THIRD-PARTY NOTICES') for line in preamble.splitlines()[1:]):
         raise ValueError('ambiguous THIRD_PARTY_NOTICES release heading')
+    expected_header = f"""THIRD-PARTY NOTICES for shapebox {release} (source commit {commit})
+
+This archive's binaries link the Go standard library and the third-party Go
+modules below, and the control-plane embeds the vendored browser libraries
+below. The component list is derived from the Go build info embedded in each
+shipped binary and from the vendored-library provenance files; license files
+are copied verbatim from the verified module cache, the Go toolchain and the
+vendored sources. License identifiers are heuristic text matches, not legal
+conclusions. The sbom/*.spdx.json files carry the same inventory per binary.
+The shapebox project itself is licensed under Apache-2.0: see LICENSE and NOTICE
+at the root of this archive.
+
+Source for the locally modified noVNC core/rfb.js (MPL-2.0) in this release
+{link}
+
+""".encode()
+    if preamble != expected_header:
+        raise ValueError('unexpected project licence or source disclosure in THIRD_PARTY_NOTICES')
     inventory = body.partition(rule)[0]
     expected = {
         f'{name} {versions[name]} [vendored-js] license: {licence}; used by: control-plane'.encode()
@@ -292,7 +313,8 @@ def check_binary_source(doc, binary, commit):
             continue
         if package['name'] in BROWSER_PACKAGES | {'go'} and 'sourceInfo' in package:
             raise ValueError('unexpected SPDX dependency source statement')
-        if package.get('filesAnalyzed') is not False or package.get('copyrightText') != 'NOASSERTION':
+        if ('checksums' in package or package.get('filesAnalyzed') is not False
+                or package.get('copyrightText') != 'NOASSERTION'):
             raise ValueError('unexpected SPDX dependency metadata')
 
 
@@ -337,7 +359,7 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
             comment += ' ES6-module translation bundled inside noVNC at vendor/pako.'
         if packages[name].get('comment') != comment:
             raise ValueError(f'unexpected {name} SPDX comment')
-    _check_browser_inventory(notices, versions)
+    _check_browser_inventory(notices, versions, release, commit, link)
     files = _index(doc.get('files'), 'fileName')
     _check_browser_ownership(doc, packages, files, hashes, versions)
     for path, digest in hashes.items():

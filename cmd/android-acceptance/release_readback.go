@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 
 	"github.com/shapehost/shapebox/internal/androidacceptance"
+	"github.com/shapehost/shapebox/internal/releasebuild"
 )
 
 // Match the canonical offline receipt from android_release_readback.py.
@@ -39,7 +40,7 @@ func verifyReleaseReadback(raw []byte, pin, review string, cycles int, info *deb
 	digest := sha256.Sum256(raw)
 	if len(raw) > 4096 || hex.EncodeToString(digest[:]) != pin || !hex64.MatchString(review) ||
 		json.Unmarshal(raw, &r) != nil || r.Version != 1 || r.Qualified || r.Review != review || !releaseCommit.MatchString(r.Rev) ||
-		(cycles != 2 && cycles != 100) || r.Cycles != cycles || info == nil || info.Path != "github.com/shapehost/shapebox/cmd/android-acceptance" {
+		(cycles != 2 && cycles != 100) || r.Cycles != cycles || info == nil || info.GoVersion != releasebuild.GoVersion || info.Path != "github.com/shapehost/shapebox/cmd/android-acceptance" {
 		return zero, errReleaseReadback
 	}
 	for _, hash := range []string{r.ControlPlane, r.Agent, r.Root, r.Data} {
@@ -51,7 +52,7 @@ func verifyReleaseReadback(raw []byte, pin, review string, cycles int, info *deb
 	if err != nil || !bytes.Equal(append(canonical, '\n'), raw) {
 		return zero, errReleaseReadback
 	}
-	for key, want := range map[string]string{"vcs": "git", "vcs.revision": r.Rev, "vcs.modified": "false", "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"} {
+	for key, want := range map[string]string{"vcs": "git", "vcs.revision": r.Rev, "vcs.modified": "false", "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "-trimpath": "true"} {
 		seen := false
 		for _, s := range info.Settings {
 			if s.Key == key {

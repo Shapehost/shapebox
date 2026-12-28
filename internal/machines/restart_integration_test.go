@@ -305,3 +305,57 @@ func TestRestartGenerationBoundDoesNotReacquireCompute(t *testing.T) {
 		t.Fatal("unsupported generation command accepted")
 	}
 }
+
+func TestRestartRequiresExactStoppedReservation(t *testing.T) {
+	s, db, ctx, cert, c, prior := deletionFixture(t)
+	stop, _, err := s.Stop(ctx, "operator", "project", c.MachineID, "stop-before-repair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: prior.Status}); err != nil {
+		t.Fatal(err)
+	}
+	start := func() (Machine, bool, error) {
+		return s.Start(ctx, "operator", "project", c.MachineID, "restart-after-repair")
+	}
+	for _, tc := range []struct{ name, mutation string }{
+		{"cpu", "vcpus=vcpus+1"},
+		{"memory", "memory_mib=memory_mib-1"},
+		{"disk", "disk_mib=disk_mib-1"},
+		{"released_disk", "disk_released_at=clock_timestamp()"},
+	} {
+		if !t.Run(tc.name, func(t *testing.T) {
+			var before string
+			if err := db.QueryRowContext(ctx, `UPDATE machine_reservations r SET `+tc.mutation+` WHERE machine_id=$1 RETURNING to_jsonb(r)::text`, c.MachineID).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			if m, replayed, err := start(); !errors.Is(err, ErrConflict) || replayed || m.ID != "" {
+				t.Fatal("mismatched restart", m.ID, replayed, err)
+			}
+			var intact bool
+			if err := db.QueryRowContext(ctx, `SELECT to_jsonb(r)::text=$2 AND m.current_operation_id=$3 AND m.assignment_id=$4 AND m.generation=$5
+ AND m.desired_state='stopped' AND m.observed_state='stopped'
+ AND (SELECT count(*) FROM machine_incarnations WHERE machine_id=m.id)=1
+ AND NOT EXISTS(SELECT FROM operations WHERE action='machine.start' AND idempotency_key='restart-after-repair')
+ FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1`, c.MachineID, before, c.OperationID, c.AssignmentID, c.Generation).Scan(&intact); err != nil || !intact {
+				t.Fatal("rejected start changed admission", intact, err)
+			}
+			if _, err := db.ExecContext(ctx, `UPDATE machine_reservations SET vcpus=$2,memory_mib=$3,disk_mib=$4,disk_released_at=NULL WHERE machine_id=$1`, c.MachineID, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB); err != nil {
+				t.Fatal(err)
+			}
+		}) {
+			return
+		}
+	}
+	m, replayed, err := start()
+	if err != nil || replayed || m.Generation != c.Generation+1 {
+		t.Fatal("repaired start", m.Generation, replayed, err)
+	}
+	if again, replayed, err := start(); err != nil || !replayed || again.CurrentOperationID != m.CurrentOperationID || again.AssignmentID != m.AssignmentID {
+		t.Fatal("repaired replay", err)
+	}
+	next, err := s.NextCommand(ctx, cert)
+	if err != nil || next == nil || next.OperationID != m.CurrentOperationID || next.PreviousCommandSHA256 != c.SHA256() || next.ReservedVCPUs != c.ReservedVCPUs || next.ReservedMemoryMiB != c.ReservedMemoryMiB || next.ReservedDiskMiB != c.ReservedDiskMiB {
+		t.Fatal("repaired command unavailable or changed", err)
+	}
+}

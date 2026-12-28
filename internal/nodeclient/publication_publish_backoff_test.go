@@ -520,7 +520,11 @@ func TestPublicationWorkerStorageFullRedactionAndRetry(t *testing.T) {
 			}
 			// A deferred pass reports the generic diagnostic. The next actual
 			// write carries the explicit capacity signal again if still full.
+			var expected uint64
 			workerPass := func(wantFull bool) {
+				if wantFull {
+					expected++
+				}
 				t.Helper()
 				run, stop := context.WithTimeout(ctx, 10*time.Second)
 				defer stop()
@@ -528,6 +532,11 @@ func TestPublicationWorkerStorageFullRedactionAndRetry(t *testing.T) {
 				f.c.RunPublicationWorker(run, func(full bool) {
 					count++
 					stop()
+					caps := make(map[string]any)
+					f.c.heartbeatEnvelope(1, caps)
+					if caps["publication_storage_full_total"] != expected {
+						t.Errorf("wrong refusal count: %v", caps)
+					}
 					if full != wantFull {
 						t.Errorf("storage full = %v, want %v", full, wantFull)
 					}
@@ -619,5 +628,32 @@ func TestPublicationWorkerInterruptedBeforeManifestWithDamagedChunks(t *testing.
 	pub, err := engine.VerifyVersioned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion())
 	if err != nil || pub.ManifestSHA256 != r.Released.Decision.ManifestSHA256 {
 		t.Fatal("recovered bytes do not match the released manifest", err)
+	}
+}
+
+func TestPublicationStorageFullHeartbeatBudget(t *testing.T) {
+	const key = "publication_storage_full_total"
+	c := new(Client)
+	c.publicationStorageFull.Store(3)
+	caps := map[string]any{"required": ""}
+	c.heartbeatEnvelope(9, caps)
+	if _, ok := caps[key]; ok {
+		t.Fatal("inactive worker reported")
+	}
+	c.publicationWorkers.Add(1)
+	raw, err := json.Marshal(c.heartbeatEnvelope(9, caps))
+	if err != nil || caps[key] != uint64(3) {
+		t.Fatal("missing report", err)
+	}
+	padding := strings.Repeat("x", 16384-len(raw))
+	caps["required"] = padding
+	raw, err = json.Marshal(c.heartbeatEnvelope(9, caps))
+	if err != nil || len(raw) != 16384 || caps[key] != uint64(3) {
+		t.Fatal("exact fit", len(raw), err)
+	}
+	// A second sequence digit crosses the limit even with unchanged capabilities.
+	request := c.heartbeatEnvelope(10, caps)
+	if _, ok := caps[key]; ok || request["sequence"] != int64(10) || caps["required"] != padding {
+		t.Fatal("optional diagnostic displaced required data")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -123,7 +124,7 @@ func damageFleetCases() []struct {
 		{"corrupt-provenance", checkpoint.DamageD7, true, func(t *testing.T, f damageFleetFixture) {
 			write(f.dir()+".provenance.json", []byte("{}\n"))(t, f)
 		}},
-		// §6 Q10: a damaged ownership journal has no class yet; the probe
+		// §6 Q10: journal damage stays on operator hold; the probe
 		// still reaches the diagnosis, which reports it.
 		{"ownership-damaged", checkpoint.DamageUnclassified, false, func(t *testing.T, f damageFleetFixture) {
 			write(f.dir()+".ownership.json", []byte("{}\n"))(t, f)
@@ -352,11 +353,17 @@ func strictDamageTree(t *testing.T, root string) []strictDamageEntry {
 		x := strictDamageEntry{path: rel, dev: st.Dev, ino: st.Ino, nlink: uint64(st.Nlink), mode: st.Mode, uid: st.Uid, gid: st.Gid, size: st.Size, mtime: st.Mtim, ctime: st.Ctim}
 		switch {
 		case d.Type().IsRegular():
-			raw, err := os.ReadFile(path)
+			file, err := os.Open(path)
 			if err != nil {
 				return err
 			}
-			x.content = sha256.Sum256(raw)
+			h := sha256.New()
+			_, err = io.Copy(h, file)
+			file.Close()
+			if err != nil {
+				return err
+			}
+			copy(x.content[:], h.Sum(nil))
 		case d.Type()&fs.ModeSymlink != 0:
 			if x.link, err = os.Readlink(path); err != nil {
 				return err

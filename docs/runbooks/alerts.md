@@ -1297,7 +1297,17 @@ the service response. Check whether a proxy, quota or storage volume
 caused it. A deferred retry makes no fresh write and can still emit the
 generic message. HTTP 400 and 500 remain ambiguous even when a provider
 uses them during capacity exhaustion. The control plane retains the
-reservation and has no separate capacity event.
+reservation.
+
+In the admin node inventory (`GET /v1/nodes`), compare
+`capabilities.publication_storage_full_total` on fresh heartbeats from
+the same running agent. An increase counts failed publication worker
+passes with an explicit refusal. The value comes from the node and resets
+on restart. Treat an absent value or stale heartbeat as unknown. Older
+agents, inactive workers and heartbeats without enough space can omit
+the field. A constant count does not prove recovery. Confirm completion
+of the original publication before clearing the alert. The count confers
+no authority to release storage, change readiness or discard an intent.
 
 The node dashboard's **Worker errors** panel shows the HTTP 507 subset.
 For a 15-minute view per node, use this PromQL query.

@@ -137,7 +137,7 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want DurableScreen) 
 	var s DurableScreen
 	var f *Frame
 	previous := ""
-	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.UITimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if f, e = d.readFrame(ctx, v); e != nil {
 			return false, "", e
@@ -316,11 +316,19 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button string, solo bool) (ProbeScreen, time.Time, error) {
 	start := d.Now()
 	end := start.Add(d.Config.UITimeout)
+	ctx, cancel := context.WithTimeout(ctx, d.Config.UITimeout)
+	defer cancel()
 	var first, last, windowStart time.Time
 	var frames int
 	var got ProbeScreen
 	matched := 0
 	for {
+		if err := ctx.Err(); err != nil {
+			return got, first, err
+		}
+		if !d.Now().Before(end) {
+			return got, first, context.DeadlineExceeded
+		}
 		f, e := d.readFrame(ctx, v)
 		if e != nil {
 			return got, first, e
@@ -328,7 +336,11 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 		if f.ReceivedAt.Before(start) || !f.ReceivedAt.After(last) {
 			return got, first, errors.New("invalid swipe frame timestamp")
 		}
-		if f.ReceivedAt.After(end) {
+		s, le := LocateProbe(f)
+		if err := ctx.Err(); err != nil {
+			return got, first, err
+		}
+		if !f.ReceivedAt.Before(end) || !d.Now().Before(end) {
 			return got, first, fmt.Errorf("deadline %s exceeded waiting for swipe %s", d.Config.UITimeout, next)
 		}
 		if solo {
@@ -340,7 +352,6 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 			frames++
 		}
 		last = f.ReceivedAt
-		s, le := LocateProbe(f)
 		switch {
 		case le == nil && s.Swipe == next && s.ButtonSHA256 == button && matched > 0:
 			if solo {
@@ -357,12 +368,6 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 			got, first, matched = s, f.ReceivedAt, 1
 		default:
 			matched = 0
-		}
-		if !d.Now().Before(end) {
-			return got, first, fmt.Errorf("deadline %s exceeded waiting for swipe %s", d.Config.UITimeout, next)
-		}
-		if e = ctx.Err(); e != nil {
-			return got, first, e
 		}
 	}
 }

@@ -35,7 +35,7 @@ func observeActivatingHelper(ctx context.Context, pid int, digest, bootID string
 		if upgradeReviewExpired(ctx) || !rollbackRootMatches(releases, path) {
 			return activatingHelper{}, ErrRecoveryRequired
 		}
-		raw, err := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--all", "--no-pager", "--property="+activeServiceProperties)
+		raw, err := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--all", "--no-pager", "--property="+runningServiceProperties(helperUnitName))
 		if err != nil {
 			return activatingHelper{}, ErrRecoveryRequired
 		}

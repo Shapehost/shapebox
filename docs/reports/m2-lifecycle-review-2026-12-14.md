@@ -197,3 +197,28 @@ The database test uses synthetic observations. It leaves installed
 [interrupted shutdown](../security/findings-register.md#lnx-24),
 [live launch cancellation](launch-cancellation-2026-12-16.md) and serial
 content attribution open. It enables no retry.
+
+## Restart and cleanup authority on 27 December
+
+At `bef37f207` restart locks the retained reservation and completed stop
+against the previous command and current machine assignment. Previously,
+a changed charge could pass quota checks based on the old command, then
+prevent delivery after the new incarnation committed.
+
+The [reservation test](../../internal/machines/restart_integration_test.go)
+at `9be76c860` changes CPU, memory, disk and disk release separately.
+Each attempt must conflict without consuming the request key or changing
+the hold. After repair, the same key must admit one deliverable successor
+and replay its assignment.
+
+Stop and delete also authenticate again immediately before signing. An
+overlap certificate can expire while the node waits for a row lock.
+The [expiry test](../../internal/machines/cleanup_grant_expiry_integration_test.go)
+at `eff17f890` observes each machine and operation wait in PostgreSQL,
+ends overlap, requires an empty unauthorized result and then verifies
+the same pending cleanup with valid identity. Cleanup remains independent
+of admission readiness.
+
+Both named PostgreSQL tests await hosted execution. See also the
+[launch and handoff cases](launch-cancellation-2026-12-16.md#final-inspection-and-restart-handoff-on-27-december).
+Neither fixture establishes installed acceptance.

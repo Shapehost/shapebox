@@ -35,6 +35,9 @@ func (a fakeAPI) suspend(f *fakeMachine) *machines.CheckpointOperation {
 	}
 	cmd := hostruntime.SuspendCommand{Version: 1, CheckpointID: a.w.id(), Source: source, Compatibility: compat, Resources: shape, IssuedAt: now}
 	block := checkpoint.Artifact{Bytes: 4096, SHA256: h}
+	if a.w.on("reverse_checkpoint_ids") && len(a.w.cps) == 0 {
+		cmd.CheckpointID = strings.Repeat("f", 32)
+	}
 	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: cmd.CheckpointID, Source: cmd.ManifestSource(), Compatibility: compat, Resources: shape, CreatedAt: now,
 		Artifacts: checkpoint.Artifacts{Root: block, Data: block, Memory: checkpoint.Artifact{Bytes: shape.MemoryMiB << 20, SHA256: h}, State: block}}
 	result := hostruntime.SuspendResult{Version: 1, Command: cmd, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: runtime, ReceiptSHA256: h, ExitedAt: now}, CompletedAt: now}
@@ -83,6 +86,21 @@ func (a fakeAPI) cleanup(c *machines.CheckpointOperation) {
 	now := a.w.now.UTC()
 	s := c.SuspendReceipt.Manifest.Source
 	cmd := hostruntime.CheckpointCleanupCommand{Version: 1, OperationID: a.w.id(), MachineID: c.MachineID, NodeID: c.NodeID, StartOperationID: s.StartOperationID, StartCommandSHA256: s.StartCommandSHA256, DiskOwnerOperationID: s.DiskOwnerOperationID, NodeGenerationSHA256: s.NodeGenerationSHA256, ProfileSHA256: s.ProfileSHA256, Checkpoints: []hostruntime.CheckpointPin{{CheckpointID: c.ID, ManifestSHA256: c.SuspendReceipt.Manifest.SHA256()}}}
+	for _, prior := range a.w.cps {
+		if prior.MachineID == c.MachineID && prior.ID != c.ID && prior.SuspendReceipt != nil && prior.SuspendReceipt.Manifest.CheckpointID == prior.ID {
+			cmd.Checkpoints = append(cmd.Checkpoints, hostruntime.CheckpointPin{CheckpointID: prior.ID, ManifestSHA256: prior.SuspendReceipt.Manifest.SHA256()})
+		}
+	}
+	if a.w.on("cleanup_omit_previous") {
+		cmd.Checkpoints = cmd.Checkpoints[:1]
+	}
+	if a.w.on("cleanup_change_previous") && len(cmd.Checkpoints) > 1 {
+		cmd.Checkpoints[1].ManifestSHA256 = hexN(777, 64)
+	}
+	if a.w.on("cleanup_extra") {
+		cmd.Checkpoints = append(cmd.Checkpoints, hostruntime.CheckpointPin{CheckpointID: a.w.id(), ManifestSHA256: hexN(778, 64)})
+	}
+	slices.SortFunc(cmd.Checkpoints, func(a, b hostruntime.CheckpointPin) int { return strings.Compare(a.CheckpointID, b.CheckpointID) })
 	if c.ResumeReceipt != nil {
 		cmd.StartOperationID = c.ResumeReceipt.Runtime.OperationID
 		cmd.StartCommandSHA256 = c.ResumeReceipt.Runtime.CommandSHA256
@@ -533,5 +551,35 @@ func TestAlreadyDeletedSourceInventory(t *testing.T) {
 				t.Fatalf("retained=%t fault=%s: %v", retained, fault, d.r.Failures)
 			}
 		}
+	}
+}
+
+func TestCleanupRequiresEveryAndroidCheckpoint(t *testing.T) {
+	for _, fault := range []string{"cleanup_omit_previous", "cleanup_change_previous", "cleanup_extra", "interrupted"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			if fault == "interrupted" {
+				w.faults["clock_skew"] = 2
+				w.faults["cleanup_omit_previous"] = -1
+			} else {
+				w.faults[fault] = -1
+			}
+			d := driver(w, 2)
+			r := d.Run(t.Context())
+			cp := w.cps[d.checkpoint.CheckpointID]
+			if cp == nil || cp.CleanupCommand == nil || cp.CleanupReceipt == nil || !cp.CleanupReceipt.ValidFor(*cp.CleanupCommand) {
+				t.Fatal("need a self-consistent cleanup receipt")
+			}
+			if len(r.Cycles) != 2 || r.Cycles[1].Passed != (fault != "interrupted") || r.Passed || r.Teardown["passed"] != false || !failedIDs(r)["teardown.checkpoint_delete"] {
+				t.Fatal("incomplete or foreign cleanup credited", r.Failures)
+			}
+		})
+	}
+}
+
+func TestCleanupOrdersAndroidCheckpointsByID(t *testing.T) {
+	r := run(t, map[string]int{"reverse_checkpoint_ids": -1}, 2)
+	if !r.Passed || r.Teardown["passed"] != true || len(r.Cycles) != 2 || r.Cycles[0].CheckpointID <= r.Cycles[1].CheckpointID {
+		t.Fatal("out-of-order checkpoint cleanup", r.Failures)
 	}
 }

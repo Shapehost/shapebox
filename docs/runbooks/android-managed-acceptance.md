@@ -27,7 +27,9 @@ Every step uses typed product APIs. The driver never sends raw ADB, never uses t
 generic exec, file, terminal or preview routes (it only checks that they are
 refused), and never resubmits a mutation. Each mutation has a fresh run-scoped
 request name. Polls are reads that stop at a deadline. A failed read or a missed
-deadline fails the assertion. Every assertion is recorded in the report, passed or
+deadline fails the assertion. Reads must finish strictly before the deadline,
+including the confirming frame of a graphics swipe. A canceled or late
+confirmation cannot produce a successful swipe window. Every assertion is recorded in the report, passed or
 failed. After a failed step, the steps that depend on it are recorded as skipped;
 nothing is attempted against unknown state. A step that stops the run without
 a failed assertion fails as its step name, and a context that ends before every
@@ -270,7 +272,9 @@ Known limits of the M6-04 evidence:
    In the guest startup and readiness paths, require one `HostConfig`
    with one explicit `PublishAllPorts: false` in the Docker inspection.
    Duplicate or case-variant keys invalidate this observation. Verify
-   both binaries in the effective guest before crediting these checks.
+   the effective `/usr/local/bin/guest-agent` before crediting these checks.
+   The startup unit runs it with `--android-startup` and the guest service
+   uses the same binary for readiness.
    The retained 26 December candidate predates this change.
    Record the full Docker container inspection byte counts before
    and after startup in the disposable run. Include trailing whitespace.
@@ -383,12 +387,27 @@ successful two-cycle trial and separate window approval.
 
 ## Commands
 
-From the clean reviewed checkout on the Linux amd64 vantage host:
+The [disposable rehearsal](../../scripts/ci/release-lab-linux.sh) logs
+`Disposable Android inputs` with the full revision and SHA-256 values for
+the release record, control plane, guest agent, driver, observer, inventory
+tool and inventory. Compare only builds of the same revision and toolchain.
+A disposable key and synthetic refusal probe cannot qualify a disk or
+authorize a campaign. Verify the actual installed inputs separately.
+
+The rehearsal compares two driver builds on the same VM with fresh Go
+build caches. It uses the baseline amd64 instruction set. Release mode
+checks the compiler against the release builder, requires trimmed paths
+and verifies the clean revision. These checks cannot authenticate a
+binary. Compare the full driver digest with the independently reviewed
+build before entering credentials.
+
+Use the clean reviewed checkout on the Linux amd64 vantage host.
 
 ```sh
-export GOTOOLCHAIN=local
+export GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS='' GOAMD64=v1
+test "$(go version)" = 'go version go1.27.3 linux/amd64' || exit 1
 go test ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
-CGO_ENABLED=0 go build -buildvcs=true -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
+CGO_ENABLED=0 go build -mod=readonly -buildvcs=true -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
 sha256sum /ABS/PRIVATE/bin/android-acceptance scripts/lab/android_acceptance_observer.py
 ```
 
@@ -840,7 +859,14 @@ collection assertions must fall within one cycle duration of the suspend
 assertion. Reports missing individual frame times cannot pass this review.
 
 Both the driver and offline reviewer compare the recorded observations
-with the pass verdict. Each cycle must report suspension, warm resume,
+with the pass verdict. Check `apk_sha256` against the separately reviewed
+probe bytes. The report must match that digest at upload and installation,
+list the exact probe package and launch its activity before initial input.
+After the new boot, the package must still be listed and its activity
+must launch before cold input. Additional apps may appear in the sorted
+list. Internal agreement alone cannot establish that the APK was approved.
+
+Each cycle must report suspension, warm resume,
 Binder and display readiness on the cold boot, a 720x1280 frame and
 no ADB exposure findings. The boot ID and container epoch must remain
 constant and the agent and profile comparisons must pass. From cycle
@@ -870,7 +896,11 @@ generation and guest boot. The resume must carry that manifest digest and a
 valid runtime receipt matching the new assignment and current operation.
 Node readiness must name the same machine, guest boot and Android container.
 Collection binds the previous checkpoint to the current successor. Teardown
-requires a cleanup receipt covering the retained checkpoint and manifest.
+requires a cleanup receipt covering every verified suspension, including
+checkpoints already collected and any predecessor still awaiting collection.
+The cleanup command lists checkpoint IDs in sorted order. Each manifest
+digest must match the one recorded at suspension. An omitted, changed or
+additional entry prevents cleanup confirmation.
 State labels or removal flags alone cannot pass these checks.
 
 The driver compares the assignment epoch and node generation against
@@ -878,6 +908,13 @@ machine inventory at suspend and resume. Both v5 resume commands must be
 valid and have the same digest. The driver pins the verified suspend
 manifest for collection and final cleanup. If suspension supplied no
 trustworthy digest, cleanup can still run but remains unverified.
+
+If a cold restart repeats the original guest boot identity, stop before
+relaunching the probe. After a warm resume, stop at the first failed
+readiness, incarnation, ADB exposure or clock check. Do not send further
+viewer input or collect the previous checkpoint in that cycle. Preserve
+the failed assertion. Normal teardown still runs unless the explicit
+retention option applies. Investigate before starting another run.
 
 ### Verifying source deletion
 

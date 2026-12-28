@@ -314,3 +314,33 @@ The fixture closes a test descriptor at each sync boundary and moves
 a synthetic disk before verification. A late sync or verification
 would return a file error instead of cancellation. The launcher checks
 again before opening the jail directory after the final setup transition.
+
+## Final inspection and restart handoff on 27 December
+
+At `d969b8565` create and restart check the service context and absolute
+deadline after the last backend inspection. The final local checks can
+finish after the deadline even when inspection returns success. On expiry
+the manager follows the existing live launch cleanup path. An unconfirmed
+stop keeps ownership. A client disconnect alone after durable intent still
+allows an on-time launch to settle.
+
+At `4d9cc9fca` restart checks cancellation before copying and changing
+metadata, before the directory sync and before advancing preparation,
+successor and retirement work. Once removal begins it must finish recording
+its outcome. A syscall or journal sync already in flight can finish late.
+
+The isolated [Linux job](../../scripts/lab/stop-verification-joint-test.sh)
+requires the following results. Hosted execution remains pending.
+
+- [TestPersistentLaunchFinalInspection](../../internal/hostruntime/launch_context_test.go)
+  rejects successful inspection after expiry or service shutdown and
+  preserves an on-time result after client disconnect.
+- [TestFailedLiveLaunchCleanupRetry](../../internal/hostruntime/persistent_terminal_linux_test.go)
+  retains the owner lock through failed cleanup and retries the stop.
+- [TestRestartDeadlineDuringHandoff](../../internal/hostruntime/persistent_restart_deadline_linux_test.go)
+  expires the request or service deadline during each disk copy. The late
+  clone must retain its test mode, both predecessor seals must survive,
+  and retry must rebuild both disks before retiring the old owner.
+
+L04 still needs a measured installed launch, cancellation, cleanup and
+independent resource inventory under the approved workload.

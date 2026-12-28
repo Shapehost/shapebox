@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"errors"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"strings"
 	"testing"
@@ -77,5 +78,91 @@ func TestStartGrantRequiresFreshAuthorityAndReceipt(t *testing.T) {
 				t.Fatal("grant changed runtime state or released reservation", e)
 			}
 		})
+	}
+}
+
+func TestStartGrantWaitsForRunningObservation(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	key, err := executiongrant.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := executiongrant.NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := NewStoreWithSigner(db, signer)
+	digest := c.SHA256()
+	ack, err := s.AckCommand(ctx, cert, c.OperationID, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signed.AuthorizeStart(ctx, cert, c.OperationID, digest); err != nil {
+		t.Fatal("pending start refused", err)
+	}
+
+	// Park ObserveRuntime on the machine while it holds the node. The
+	// concurrent grant can still see pending until the observation commits.
+	gate, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Rollback()
+	var pid int
+	if err := gate.QueryRowContext(ctx, "SELECT pg_backend_pid() FROM machines WHERE id=$1 FOR UPDATE", c.MachineID).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	waiter := func(blocker int, done <-chan struct{}) int {
+		t.Helper()
+		for {
+			var waiting int
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(min(pid),0) FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND $1=ANY(pg_blocking_pids(pid))`, blocker).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting != 0 {
+				return waiting
+			}
+			select {
+			case <-done:
+				t.Fatal("contender returned before waiting for backend", blocker)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+	report := runtimeReport(c, "running", true)
+	observed := make(chan struct{})
+	var receipt ObservationReceipt
+	var replay bool
+	var observeErr error
+	go func() {
+		defer close(observed)
+		receipt, replay, observeErr = s.ObserveRuntime(ctx, cert, report)
+	}()
+	observer := waiter(pid, observed)
+	authorized := make(chan struct{})
+	var grant executiongrant.Grant
+	var grantErr error
+	go func() {
+		defer close(authorized)
+		grant, grantErr = signed.AuthorizeStart(ctx, cert, c.OperationID, digest)
+	}()
+	waiter(observer, authorized)
+	if err := gate.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	<-observed
+	<-authorized
+	if observeErr != nil || replay || !receipt.Applied || !receipt.ReservationsHeld || receipt.ObservedState != "running" {
+		t.Fatal("observation did not settle with compute held", receipt, observeErr)
+	}
+	if !errors.Is(grantErr, ErrConflict) || grant != (executiongrant.Grant{}) {
+		t.Fatal("start grant failed to respect committed observation", grantErr)
+	}
+	if again, err := s.AckCommand(ctx, cert, c.OperationID, digest); err != nil || again != ack {
+		t.Fatal("historical acknowledgement changed", err)
+	}
+	if again, replayed, err := s.ObserveRuntime(ctx, cert, report); err != nil || !replayed || again != receipt {
+		t.Fatal("observation replay changed", err)
 	}
 }
