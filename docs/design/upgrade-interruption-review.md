@@ -1537,6 +1537,20 @@ can still leave a mixture of original and replacement files. The
 restored helper requires the complete original inventory at its start
 boundary. These observations still require continuous service exclusion.
 
+After `swapped`, the supervisor records a separate monotonic start time
+for the candidate. The installer checks that time against its own clock
+and rechecks the owner, files, journal and stopped units before dispatch.
+The [fleet gate](../../internal/serviceinstall/upgrade_fleet_window.go)
+requires live supervision before and after releasing its lock and again
+when dispatch returns. Both observers charge the start, health checks
+and final `helper_verified` acknowledgement to the same 60 seconds.
+
+The private channel finishes in 12 exchanges on forward completion,
+11 on rollback before a completed swap and 14 on rollback after a
+candidate start. Rollback readers receive only the restored helper's
+start time. A stale boundary, missing observer, lost supervisor or
+out-of-order request requires recovery.
+
 The exec test exercises the transport with a fixture handler. Installed
 launch, independent operator and listener access to the observed files,
 continuous service exclusion, trust provisioning and the interruption

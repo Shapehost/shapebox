@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -36,6 +35,37 @@ func parseStageRequest(raw []byte, reviewed, boot, attempt string, seq uint64, l
 	return decodeStageRequest(raw, reviewed, boot, attempt, seq, limit, false)
 }
 
+// Only a rollback after candidate startup uses the full packet budget.
+// The observer also checks which branch owns each shared sequence number.
+const lastStageSequence = 14
+
+func stageOperation(seq uint64, op string, probe bool) bool {
+	if probe {
+		return seq == 1 && op == "probe"
+	}
+	switch seq {
+	case 1:
+		return op == "begin"
+	case 2:
+		return op == "plan"
+	case 3, 4, 5, 6, 7, 8:
+		return op == upgradegrant.CompletedStages()[seq-3]
+	case 9:
+		return op == "swapped" || op == "rollback_intent"
+	case 10:
+		return op == "candidate" || op == "boundary"
+	case 11:
+		return op == "helper_started" || op == "release"
+	case 12:
+		return op == "forward" || op == "rollback_intent"
+	case 13:
+		return op == "boundary"
+	case lastStageSequence:
+		return op == "release"
+	}
+	return false
+}
+
 // The CLI check can only exchange one probe. It cannot start a real
 // observation or obtain any evidence from an installed stage server.
 func decodeStageRequest(raw []byte, reviewed, boot, attempt string, seq uint64, limit time.Time, probe bool) (stagePacket, time.Time, error) {
@@ -43,11 +73,10 @@ func decodeStageRequest(raw []byte, reviewed, boot, attempt string, seq uint64, 
 	if len(raw) <= stagePacketLimit && canonicalUpgradeRecord(string(raw), &p) && p.Version == 1 && p.Value == "" &&
 		validHash(reviewed) && p.Plan == reviewed && fsidentity.ValidUUID(boot) && p.Boot == boot &&
 		upgradeID.MatchString(p.Attempt) && p.Attempt != "00000000000000000000000000000000" &&
-		seq >= 1 && seq <= 13 && p.Sequence == seq && ((probe && seq == 1 && p.Operation == "probe") || (!probe && (seq == 1) == (p.Operation == "begin"))) &&
+		p.Sequence == seq && stageOperation(seq, p.Operation, probe) &&
 		((seq == 1 && attempt == "") || (seq > 1 && attempt == p.Attempt)) && (p.From != 0) == (p.Operation == "release") {
 		until, ok := stageInstant(p.Until)
-		allowed := probe || slices.Contains(upgradegrant.CompletedStages()[:8], p.Operation) || slices.Contains([]string{"begin", "plan", "rollback_intent", "boundary", "release", "forward"}, p.Operation)
-		if ok && allowed && time.Now().Before(until) && !until.After(limit) {
+		if ok && time.Now().Before(until) && !until.After(limit) {
 			return p, until, nil
 		}
 	}
@@ -70,7 +99,7 @@ func (p stagePacket) response(raw []byte) (string, error) {
 		ok = validHash(v)
 	case "probe", "release", "forward":
 		ok = v == "ok"
-	case "boundary":
+	case "candidate", "boundary":
 		n, e := strconv.ParseUint(v, 10, 64)
 		ok = e == nil && n > 0 && strconv.FormatUint(n, 10) == v
 	default:
@@ -114,7 +143,7 @@ func serveStageSession(ctx context.Context, socket *os.File, pid int, image upgr
 			unix.Stat("/proc/"+strconv.Itoa(pid)+"/exe", &child) == nil && interruptedStamp(child) == image && !upgradeReviewExpired(ctx)
 	}
 	attempt := ""
-	for seq := uint64(1); seq <= 13; seq++ {
+	for seq := uint64(1); seq <= lastStageSequence; seq++ {
 		raw, err := stageReceive(ctx, socket, pid)
 		if err != nil || !live() {
 			return ErrRecoveryRequired
@@ -152,6 +181,7 @@ func stagePeerLive(ctx context.Context) bool {
 
 type stageClient struct {
 	local                   *stageObserver
+	last                    string
 	terminal                bool
 	mu                      sync.Mutex
 	failed                  atomic.Bool
@@ -206,9 +236,13 @@ func newStageClient(ctx context.Context, stage *os.File, s *upgradeSupervisor, r
 // Only the installer sends first. Check again across local callbacks
 // before admitting DATA access. SO_PEERCRED alone survives disconnect.
 func (c *stageClient) initialPeer(ctx context.Context) bool {
+	return c.seq == 0 && c.idlePeer(ctx)
+}
+
+func (c *stageClient) idlePeer(ctx context.Context) bool {
 	s := c.supervisor
 	fd, ok := stageSocketFD(ctx, c.socket)
-	if !ok || c.seq != 0 || s == nil || s.image == (upgradeJournalStamp{}) || s.check(ctx) != nil {
+	if !ok || s == nil || s.image == (upgradeJournalStamp{}) || s.check(ctx) != nil {
 		return false
 	}
 	peer, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
@@ -217,6 +251,22 @@ func (c *stageClient) initialPeer(ctx context.Context) bool {
 	}
 	n, err := supervisorPoll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN | unix.POLLPRI | unix.POLLRDHUP}}, unix.Poll)
 	return err == nil && n == 0 && !upgradeReviewExpired(ctx)
+}
+
+// The supervisor must remain connected and idle while the writer rechecks
+// stopped services and transfers the fleet lease to the gated helper.
+func (c *stageClient) dispatchLive(ctx context.Context, op string) bool {
+	if !c.mu.TryLock() {
+		c.failed.Store(true)
+		return false
+	}
+	defer c.mu.Unlock()
+	if c.last != op || c.terminal || c.failed.Load() || !c.idlePeer(ctx) ||
+		!c.local.dispatchActive(ctx, op) || !c.idlePeer(ctx) || c.failed.Load() {
+		c.failed.Store(true)
+		return false
+	}
+	return true
 }
 
 func (c *stageClient) close() error {
@@ -235,7 +285,7 @@ func (c *stageClient) exchange(ctx context.Context, op string, from uint64) (str
 		return refuse()
 	}
 	defer c.mu.Unlock()
-	if op == "probe" && (c.seq != 0 || c.local != nil) || c.terminal || c.failed.Load() || c.socket == nil || c.supervisor.check(ctx) != nil {
+	if !stageOperation(c.seq+1, op, op == "probe") || op == "probe" && c.local != nil || c.terminal || c.failed.Load() || c.socket == nil || c.supervisor.check(ctx) != nil {
 		return refuse()
 	}
 	until, ok := ctx.Deadline()
@@ -268,6 +318,7 @@ func (c *stageClient) exchange(ctx context.Context, op string, from uint64) (str
 	if c.supervisor.check(ctx) != nil || c.failed.Load() {
 		return refuse()
 	}
+	c.last = op
 	c.terminal = op == "probe" || op == "release" || op == "forward"
 	return v, nil
 }
@@ -279,12 +330,12 @@ func (o *stageObserver) confirmPacket(ctx context.Context, op string, from uint6
 	case "begin":
 		source := o.readySource.Load()
 		return source != nil && source.digest == value && o.beginStages(ctx)
-	case "boundary":
+	case "candidate", "boundary":
 		n, e := strconv.ParseUint(value, 10, 64)
 		if e != nil || n == 0 {
 			return false
 		}
-		got, e := o.boundaryAt(ctx, n)
+		got, e := o.boundaryAt(ctx, op, n)
 		return e == nil && got == n
 	case "release":
 		return o.release(ctx, from) == nil
@@ -324,7 +375,13 @@ func (c *stageClient) sample(ctx context.Context, name string) (time.Time, error
 	return at, nil
 }
 func (c *stageClient) boundary(ctx context.Context) (uint64, error) {
-	v, err := c.exchange(ctx, "boundary", 0)
+	return c.startTime(ctx, "boundary")
+}
+func (c *stageClient) candidate(ctx context.Context) (uint64, error) {
+	return c.startTime(ctx, "candidate")
+}
+func (c *stageClient) startTime(ctx context.Context, op string) (uint64, error) {
+	v, err := c.exchange(ctx, op, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -332,5 +389,17 @@ func (c *stageClient) boundary(ctx context.Context) (uint64, error) {
 }
 func (c *stageClient) release(ctx context.Context, from uint64) error {
 	_, err := c.exchange(ctx, "release", from)
+	return err
+}
+
+func (c *stageClient) finishCandidate(ctx context.Context, from uint64) error {
+	remaining := c.local.remainingCandidate(ctx, from)
+	if remaining == 0 {
+		c.failed.Store(true)
+		return ErrRecoveryRequired
+	}
+	step, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	_, err := c.exchange(step, "forward", 0)
 	return err
 }

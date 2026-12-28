@@ -204,7 +204,7 @@ func (p *observedFilePins) accept(stage string, forms upgradeFormScan, release i
 		}
 		p.live, p.config, p.swapped = pins[1], forms.dirs[2], true
 		return true
-	case "helper_started", "helper_verified":
+	case "candidate", "helper_started", "helper_verified":
 		return p.swapped && !p.restored && same
 	case "rollback_intent":
 		// A failed swap can leave mixed forms before the swapped append.

@@ -528,7 +528,7 @@ func TestObservedRollbackFiles(t *testing.T) {
 		"restored", "target", "backup", "restored_unit", "original_unit", "wrong_digest",
 		"forward", "mixed_swap", "missing_swapped", "missing_original", "wrong_preflight",
 		"partial_swap", "wrong_candidate", "candidate_unit", "candidate_preflight", "late_candidate",
-		"forwarding", "forwarding_unit", "unit_directory", "config_directory",
+		"forwarding", "forwarding_unit", "unit_directory", "config_directory", "before_dispatch",
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
@@ -590,7 +590,7 @@ func TestObservedRollbackFiles(t *testing.T) {
 			o := stageObserver{roots: &roots, state: restoredObserverState{data: c.j.data}, reviewed: tail.Reviewed, evidence: c.f.e, initial: c.s.Initial}
 			stages := []string{"plan", "intent", "staged", "admission_closed", "helper_quiescent", "helper_stopped", "swap_intent"}
 			if name != "mixed_swap" {
-				stages = append(stages, "swapped", "helper_started")
+				stages = append(stages, "swapped", "candidate", "helper_started")
 			}
 			if last == "helper_verified" {
 				stages = append(stages, "helper_verified")
@@ -632,6 +632,11 @@ func TestObservedRollbackFiles(t *testing.T) {
 						refuse = true
 					case "wrong_candidate":
 						rewrite(unit, "replacement", 0644)
+						refuse = true
+					}
+				case "candidate":
+					if name == "before_dispatch" {
+						replace(unitPath(helperUnitName), candidate[unitPath(helperUnitName)])
 						refuse = true
 					}
 				case "helper_started":
