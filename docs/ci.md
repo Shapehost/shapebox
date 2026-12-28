@@ -173,7 +173,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback and retention checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then the signed qualification reader and deleted capture comparisons, [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
-| `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
+| `python-tests` | `python3 -I -B scripts/ci/check-relative-links.py`, `python3 -I -B scripts/ci/test_relative_links.py`, then `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
@@ -389,7 +389,13 @@ Installed interruption recovery still needs independent verification.
 
 `internal/docscheck` and `internal/metrics/rulecheck` are ordinary unit tests,
 so they also run in `unit`; `lint` runs docscheck on its own so that a citation
-drift is reported by name.
+drift is reported by name. The `python-tests` job runs
+`scripts/ci/check-relative-links.py`,
+which resolves every tracked Markdown link target from its source document and
+fails on a missing target or a path that escapes the repository. It checks
+heading and explicit HTML anchors for local Markdown fragments. GitHub source
+line fragments such as `#L46` remain valid source-view references and are
+checked for their target path only.
 
 docscheck does not fail on the findings register's counters (the Summary
 table, each group's "N findings." line, the found-by-review counts): they are
