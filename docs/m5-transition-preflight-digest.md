@@ -74,8 +74,8 @@ between `49a1a075` and `105693a6`. No lab access was used.
 
 The digest's origin:
 
-- `localhelper/server.go:48` loads `preflight.json` once, at helper start.
-- `:74-76` is the policy observer.
+- `localhelper/server.go:59` loads `preflight.json` once, at helper start.
+- `:85-87` is the policy observer.
 - `localhelper/policy.go:32-54` at `b9b748aa` hashes `{version 1, the whole installer.Config
   (Artifacts included), machine_id_hash, os, arch, kernel, filesystem,
   mount_id, data_device, data_inode, controllers}`.

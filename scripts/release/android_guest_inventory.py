@@ -19,6 +19,7 @@ class Transfer(NamedTuple):
     digest: str
     manifest: str
     root: str
+    sorted_payloads: bool = False
 
 
 # Each set comes from docs/reports/android-builder-<date>.md. Never infer
@@ -40,6 +41,12 @@ TRANSFERS = {
         '068ea01982e270285348f2da9719723c4ab464b4f72d013e896dc377727db3d4',
         '9d6601bd892520b4359da4e318da49b00b47753cd7e8d1d9100714d660e1ae22',
         '1c955a2fd4e889035250a9bb95f1de2a690ddc5370d783d339a8cd3331e8943b'),
+    '2026-12-26': Transfer(
+        1140051738,
+        '48a49462288e9a7c868269d3cae8c05248f82a464cf9cb6857122508b5622b79',
+        '5e74917f1e26a82ffce56b48a7f435127cdd6bf0126b6ff114205b524a01892d',
+        '5ae9cd65931751ab604c1ccc39c882fe32aeb6451e5e023c311f4f93422c6cba',
+        sorted_payloads=True),
 }
 
 # scripts/lab/build-android-rootfs.sh runs dpkg-query before building the disks.
@@ -62,7 +69,7 @@ def versions(raw):
 
 def table(stream, transfer):
     # The complete compressed digest pins the order and uniqueness of members.
-    # Stop at the table, before the builder and both ext4 disks.
+    # Stream past preceding members without unpacking either disk.
     with tarfile.open(fileobj=stream, mode='r|gz') as archive:
         def member(name, limit):
             entry = archive.next()
@@ -75,7 +82,15 @@ def table(stream, transfer):
         require(sha(raw) == transfer.manifest, 'wrong candidate manifest')
         pins = checksums(raw)
         require(len(pins) == 14 and pins['root.ext4'] == transfer.root, 'wrong candidate')
+        if transfer.sorted_payloads:
+            for name in ('android-adb.service', 'android-desktop.service', 'android-file-stream.service',
+                         'android-profile.json', 'android-startup.service', 'android-text-ime.apk'):
+                member(name, 1 << 20)
         member('base.tar.gz', 1 << 30)
+        if transfer.sorted_payloads:
+            member('build-script.sh', 1 << 20)
+            member('busybox', 64 << 20)
+            member('data.ext4', 8 << 30)
         member('docker.asc', 64 << 10)
         member('guest-agent', 64 << 20)
         with archive.extractfile(member('packages.tsv', 1 << 20)) as f:

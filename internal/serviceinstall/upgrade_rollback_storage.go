@@ -30,6 +30,7 @@ type storedRollbackObservation struct {
 	PID                                                      int
 	From, Dispatch, Started, Until                           uint64
 	Historical, Receipt, Journal                             []byte
+	Confirmation                                             *upgradegrant.RollbackHeartbeatConfirmation `json:",omitempty"`
 }
 
 func encodeRollbackObservation(node, plan string, e rollbackWitnessEvidence) ([]byte, error) {
@@ -39,11 +40,17 @@ func encodeRollbackObservation(node, plan string, e rollbackWitnessEvidence) ([]
 		!e.validObservation(node, receipt.Binding.FromReceiptSHA256) {
 		return nil, ErrRecoveryRequired
 	}
-	raw, err := json.Marshal(storedRollbackObservation{
+	record := storedRollbackObservation{
 		Version: 1, Node: node, Plan: plan, Boot: b.bootID, Cursor: b.cursor, Anchor: b.digest, Invocation: w.invocation, Generation: e.generation,
 		PID: w.pid, From: b.from, Dispatch: e.dispatch, Started: w.started, Until: w.until,
 		Historical: []byte(e.historical), Receipt: []byte(e.receipt), Journal: []byte(e.journal),
-	})
+	}
+	// Keep version 1 byte-for-byte stable under existing independent pins.
+	// A partial confirmation must never fall back to the legacy protocol.
+	if c := e.confirmation; c != (upgradegrant.RollbackHeartbeatConfirmation{}) {
+		record.Version, record.Confirmation = 2, &c
+	}
+	raw, err := json.Marshal(record)
 	if err != nil || len(raw) > rollbackObservationLimit {
 		return nil, ErrRecoveryRequired
 	}
@@ -53,12 +60,25 @@ func encodeRollbackObservation(node, plan string, e rollbackWitnessEvidence) ([]
 func decodeRollbackObservation(node, plan string, raw []byte) (rollbackWitnessEvidence, error) {
 	var zero rollbackWitnessEvidence
 	var r storedRollbackObservation
-	if len(raw) > rollbackObservationLimit || decode(raw, &r) != nil || r.Version != 1 || r.Node != node || r.Plan != plan {
+	if len(raw) > rollbackObservationLimit || decode(raw, &r) != nil || r.Node != node || r.Plan != plan {
 		return zero, ErrRecoveryRequired
 	}
 	e := rollbackWitnessEvidence{dispatch: r.Dispatch, historical: string(r.Historical), receipt: string(r.Receipt), journal: string(r.Journal), generation: r.Generation,
 		baseline: nodeHealthBaseline{bootID: r.Boot, plan: r.Plan, cursor: r.Cursor, digest: r.Anchor, from: r.From},
 		window:   nodeJournalWindow{bootID: r.Boot, invocation: r.Invocation, cursor: r.Cursor, pid: r.PID, from: r.From, started: r.Started, until: r.Until}}
+	switch r.Version {
+	case 1:
+		if r.Confirmation != nil {
+			return zero, ErrRecoveryRequired
+		}
+	case 2:
+		if r.Confirmation == nil || *r.Confirmation == (upgradegrant.RollbackHeartbeatConfirmation{}) {
+			return zero, ErrRecoveryRequired
+		}
+		e.confirmation = *r.Confirmation
+	default:
+		return zero, ErrRecoveryRequired
+	}
 	canonical, err := encodeRollbackObservation(node, plan, e)
 	if err != nil || !bytes.Equal(canonical, raw) {
 		return zero, ErrRecoveryRequired

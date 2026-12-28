@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release-N build and sign helper for LW1 B.1 (Mac side; no lab access).
+"""Release-N build and sign helper for LW1 B.1 (Darwin ARM64 or Linux AMD64, no lab access).
 
 Builds current Shapebox format 4 from a reviewed commit. For historical M5
 payloads use their own pinned tooling. This helper targets fresh installs with
@@ -17,7 +17,7 @@ no compat.json (security epoch 0). It makes no release freshness decision.
   3. the migration list of REV (release_n_migrations.py): a duplicated number, a
      gap or a list that differs from migrate.go stops here; R/migrations.json
      and R/migrations.txt record it;
-  4. the Mac shapebox built twice with go1.27.3 and compared byte for byte; its
+  4. the host shapebox built twice with go1.27.3 and compared byte for byte; its
      build info names REV, unmodified;
   5. the Go module volume (network, no key), the git pack of exactly REV, and one
      `--network none` golang:1.27.3 container running build.sh: the key is
@@ -36,12 +36,12 @@ no compat.json (security epoch 0). It makes no release freshness decision.
      bin/control-plane-recovery, and the control-plane unit and sysusers file
      keep their pins (FORMAT4_UNIT_PINS);
   7. verify-bootstrap-v4.py authenticates the Linux companion without executing
-     it. `shapebox release verify` of build-a with the Mac shapebox and the public key
+     it. `shapebox release verify` of build-a with the host shapebox and the public key
      passes for VER and refuses a wrong version;
   8. R/release-n-build.json records every hash (archive, manifest, signature,
      companion, public key, every manifest file, guest-bootstrap,
      reboot-inventory-inspect, build.sh,
-     src.pack, the Mac shapebox), the migration list and the step results.
+     src.pack, the host shapebox), the migration list and the step results.
 
 The D.3b/D.3d upgrade-check itself needs the installed database and runs on lab02
 (release_n_lab02_install.py upgrade-check); release_n_migrations.py check-report
@@ -52,6 +52,9 @@ Subcommands:
   build  run them and emit the exact record to stdout (save separately from R)
   check  re-check R offline with --record-sha256 from the trusted build stdout
 
+Select --linux-go with the absolute path of a trusted Linux AMD64 Go
+toolchain for a disposable Linux builder. Repeat that selection for check.
+The historical default uses Darwin ARM64. Never infer the verifier from R.
 Use a protected absolute TOOLS path and trusted OpenSSL with Ed25519
 pkeyutl -rawin support (the system LibreSSL on Mac lacks this).
 Python 3.9, standard library only; run with `python3 -I`. Exit 0 pass, 2 refused.
@@ -184,7 +187,7 @@ def check_key(mode, key_file):
 
 
 class Config:
-    def __init__(self, checkout, rev, day, tools, key_mode, key_file=None, mac_go=None, docker='docker', openssl=MAC_OPENSSL):
+    def __init__(self, checkout, rev, day, tools, key_mode, key_file=None, mac_go=None, docker='docker', openssl=None, *, linux_go=None):
         require(REV_RE.fullmatch(rev or ''), 'REV must be 40 lowercase hex')
         require(DAY_RE.fullmatch(day or ''), 'DAY must be YYYYMMDD')
         self.key = check_key(key_mode, key_file)
@@ -195,8 +198,17 @@ class Config:
         self.version = 'v0.0.0-lab+m5.' + self.rev8
         self.release = self.tools / ('release-n-%s-%s' % (self.rev8, day))
         self.src = self.release / 'src'
+        require(linux_go is None or mac_go is None, 'choose one verifier toolchain')
+        linux = linux_go is not None
+        self.platform = 'Linux' if linux else 'Mac'
+        self.goos, self.goarch = ('linux', 'amd64') if linux else ('darwin', 'arm64')
+        self.verifier = self.release / 'tools' / ('shapebox-linux-amd64' if linux else 'shapebox-darwin')
+        self.verifier_field = 'linux_amd64_shapebox_sha256' if linux else 'mac_shapebox_sha256'
         self.mac_go = MAC_GO if mac_go is None else Path(mac_go)
-        require(self.mac_go.is_absolute(), 'trusted Mac Go path must be absolute')
+        self.verifier_go = Path(linux_go) if linux else self.mac_go
+        require(self.verifier_go.is_absolute(), 'trusted %s Go path must be absolute' % self.platform)
+        if openssl is None:
+            openssl = '/usr/bin/openssl' if linux else MAC_OPENSSL
         self.docker = docker
         require(os.path.isabs(openssl), 'trusted OpenSSL path must be absolute')
         self.openssl = openssl
@@ -237,9 +249,9 @@ class Runner:
         return subprocess.CompletedProcess(argv, result.returncode, out, err)
 
 
-def go_env():
+def go_env(cfg):
     env = {k: v for k, v in os.environ.items() if not k.startswith('GO')}
-    env.update(GOWORK='off', GOENV='off', CGO_ENABLED='0', GOOS='darwin', GOARCH='arm64', GOTOOLCHAIN='local', GOFLAGS='-mod=readonly')
+    env.update(GOWORK='off', GOENV='off', CGO_ENABLED='0', GOOS=cfg.goos, GOARCH=cfg.goarch, GOTOOLCHAIN='local', GOFLAGS='-mod=readonly')
     return env
 
 
@@ -267,36 +279,37 @@ def prepare_source(cfg, run):
     return listing
 
 
-def check_verifier_info(info, verifier, rev):
+def check_verifier_info(info, cfg):
     # Match the one requested file. VCS-like text in a path or another
     # setting is not a build setting for the verifier.
     lines = info.removesuffix('\n').split('\n')
-    require(lines[0] == str(verifier) + ': ' + GO_VERSION,
-            'Mac shapebox expected verifier path and toolchain ' + GO_VERSION)
-    require(all(line.startswith('\t') for line in lines[1:]), 'unexpected Mac shapebox build info record')
+    require(lines[0] == str(cfg.verifier) + ': ' + GO_VERSION,
+            cfg.platform + ' shapebox expected verifier path and toolchain ' + GO_VERSION)
+    require(all(line.startswith('\t') for line in lines[1:]), 'unexpected ' + cfg.platform + ' shapebox build info record')
     require([line for line in lines[1:] if line.startswith('\tpath\t')] ==
-            ['\tpath\tgithub.com/shapehost/shapebox/cmd/shapebox'], 'unexpected Mac verifier package')
-    for key, expected in (('vcs', 'git'), ('vcs.revision', rev), ('vcs.modified', 'false'),
-                          ('GOOS', 'darwin'), ('GOARCH', 'arm64'), ('CGO_ENABLED', '0')):
+            ['\tpath\tgithub.com/shapehost/shapebox/cmd/shapebox'], 'unexpected ' + cfg.platform + ' verifier package')
+    for key, expected in (('vcs', 'git'), ('vcs.revision', cfg.rev), ('vcs.modified', 'false'),
+                          ('GOOS', cfg.goos), ('GOARCH', cfg.goarch), ('CGO_ENABLED', '0')):
         prefix = '\tbuild\t' + key + '='
         values = [line[len(prefix):] for line in lines[1:] if line.startswith(prefix)]
-        require(values == [expected], 'Mac shapebox expected exactly one %s=%s' % (key, expected))
+        require(values == [expected], cfg.platform + ' shapebox expected exactly one %s=%s' % (key, expected))
 
 
-def mac_shapebox(cfg, run):
-    """Step 4: the Mac shapebox, built twice and identical, naming REV unmodified."""
-    tools = cfg.release / 'tools'
-    env = go_env()
-    for name in ('shapebox-darwin', 'shapebox-darwin-2'):
-        run(cfg.mac_go, 'build', '-trimpath', '-o', tools / name, './cmd/shapebox', cwd=cfg.src, env=env)
-    run('cmp', tools / 'shapebox-darwin', tools / 'shapebox-darwin-2')
-    info = run(cfg.mac_go, 'version', '-m', tools / 'shapebox-darwin', env=env).stdout
+def build_verifier(cfg, run):
+    """Step 4: compare two builds of the selected host verifier at REV."""
+    first = cfg.verifier
+    second = first.with_name(first.name + '-2')
+    env = go_env(cfg)
+    for path in (first, second):
+        run(cfg.verifier_go, 'build', '-trimpath', '-o', path, './cmd/shapebox', cwd=cfg.src, env=env)
+    run('cmp', first, second)
+    info = run(cfg.verifier_go, 'version', '-m', first, env=env).stdout
     if run.dry_run:
         return None
-    check_verifier_info(info, tools / 'shapebox-darwin', cfg.rev)
-    digest = sha_file(tools / 'shapebox-darwin')
-    require(digest == sha_file(tools / 'shapebox-darwin-2'), 'the two Mac shapebox builds differ')
-    os.unlink(tools / 'shapebox-darwin-2')
+    check_verifier_info(info, cfg)
+    digest = sha_file(first)
+    require(digest == sha_file(second), 'the two %s shapebox builds differ' % cfg.platform)
+    os.unlink(second)
     return digest
 
 
@@ -479,25 +492,9 @@ def release_verify(cfg, run, shapebox, manifest=None):
             'receipt_sha256': hashlib.sha256(good.stdout.encode()).hexdigest()}
 
 
-def check_release(cfg, run, record_sha256):
-    """Authenticate the original pins before running any verifier from R."""
-    require(SHA_RE.fullmatch(record_sha256 or ''), 'check requires --record-sha256 (64 lowercase hex)')
-    # The operator keeps R private and excludes concurrent writers. Check
-    # every loose input before opening any of them, including the public
-    # key. The two artifact directories are checked by compare_builds.
-    r = cfg.release
-    for directory in (r, r / 'tools'):
-        require(stat.S_ISDIR(directory.lstat().st_mode), 'invalid release directory: %s' % directory)
-    for name in ('release-n-build.json', 'release-signing-test.pub.pem', 'tools/shapebox-darwin',
-                 'build-a.result.json', 'build-b.result.json', 'upgrade-check-dry.txt',
-                 'guest-bootstrap', 'reboot-inventory-inspect', 'build.sh', 'src.pack', 'migrations.json'):
-        info = (r / name).lstat()
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'invalid release input: ' + name)
-    path = r / 'release-n-build.json'
-    require(path.stat().st_size <= migrations.MAX_REPORT_BYTES,
-            'invalid build record file')
-    # Parse the very bytes checked against the independently retained digest.
-    data = path.read_bytes()
+def parse_build_stdout(data, record_sha256):
+    """Check the pinned record bytes and outcomes only. Artifacts need check_release."""
+    require(len(data) <= migrations.MAX_REPORT_BYTES, 'invalid build record file')
     require(hashlib.sha256(data).hexdigest() == record_sha256, 'build record differs from --record-sha256')
     try:
         previous = json.loads(data, object_pairs_hook=migrations.unique_object,
@@ -516,22 +513,47 @@ def check_release(cfg, run, record_sha256):
             and verify.get('wrong_version_refused') is True
             and isinstance(upgrade, dict) and upgrade.get('refused_without_config') is True,
             'invalid prior build outcomes')
+    return previous
+
+
+def check_release(cfg, run, record_sha256):
+    """Authenticate the original pins before running any verifier from R."""
+    require(SHA_RE.fullmatch(record_sha256 or ''), 'check requires --record-sha256 (64 lowercase hex)')
+    # The operator keeps R private and excludes concurrent writers. Check
+    # every loose input before opening any of them, including the public
+    # key. The two artifact directories are checked by compare_builds.
+    r = cfg.release
+    for directory in (r, r / 'tools'):
+        require(stat.S_ISDIR(directory.lstat().st_mode), 'invalid release directory: %s' % directory)
+    for name in ('release-n-build.json', 'release-signing-test.pub.pem', 'tools/' + cfg.verifier.name,
+                 'build-a.result.json', 'build-b.result.json', 'upgrade-check-dry.txt',
+                 'guest-bootstrap', 'reboot-inventory-inspect', 'build.sh', 'src.pack', 'migrations.json'):
+        info = (r / name).lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'invalid release input: ' + name)
+    path = r / 'release-n-build.json'
+    require(path.stat().st_size <= migrations.MAX_REPORT_BYTES,
+            'invalid build record file')
+    # Parse the very bytes checked against the independently retained digest.
+    data = path.read_bytes()
+    previous = parse_build_stdout(data, record_sha256)
     require(previous.get('public_key_sha256') == sha_file(cfg.release / 'release-signing-test.pub.pem'),
             'disposable public key differs from build record')
-    out = verify_outputs(cfg, run, previous.get('mac_shapebox_sha256'), None)
+    fields = {'mac_shapebox_sha256', 'linux_amd64_shapebox_sha256'}
+    require(fields.intersection(previous) == {cfg.verifier_field}, 'unexpected verifier profile')
+    out = verify_outputs(cfg, run, previous[cfg.verifier_field], None)
     require(record_text(out).encode() == data, 'release differs from build record')
     return out
 
 
-def verify_outputs(cfg, run, mac_shapebox_sha, listing):
-    """Steps 6-8 using the Mac verifier digest from the build or the pinned record."""
+def verify_outputs(cfg, run, verifier_sha, listing):
+    """Steps 6-8 using the host verifier digest from the build or the pinned record."""
     r = cfg.release
-    shapebox = r / 'tools' / 'shapebox-darwin'
+    shapebox = cfg.verifier
     if run.dry_run:
         release_verify(cfg, run, shapebox)
         return None
-    require(shapebox.is_file() and not shapebox.is_symlink(), 'Mac shapebox missing: %s' % shapebox)
-    require(mac_shapebox_sha == sha_file(shapebox), 'Mac shapebox differs from build digest')
+    require(shapebox.is_file() and not shapebox.is_symlink(), cfg.platform + ' shapebox missing: %s' % shapebox)
+    require(verifier_sha == sha_file(shapebox), cfg.platform + ' shapebox differs from build digest')
     check_build_results(cfg)
     builds = compare_builds(r, flat=True)
     require(set(builds) == {cfg.base + suffix for suffix in SUFFIXES.values()}, 'unexpected release output names')
@@ -551,7 +573,7 @@ def verify_outputs(cfg, run, mac_shapebox_sha, listing):
            'guest_bootstrap_sha256': sha_file(r / 'guest-bootstrap'),
            'reboot_inventory_inspect_sha256': sha_file(r / 'reboot-inventory-inspect'),
            'build_sh_sha256': sha_file(r / 'build.sh'), 'src_pack_sha256': sha_file(r / 'src.pack'),
-           'mac_shapebox_sha256': mac_shapebox_sha,
+           cfg.verifier_field: verifier_sha,
            'manifest_files': files, 'unit_pins_kept': True, 'release_verify': verify,
            'upgrade_check_dry': {'refused_without_config': True, 'stderr': upgrade},
            'migrations': {'count': listing['count'], 'last': listing['last'], 'last_name': listing['last_name'],
@@ -573,9 +595,9 @@ def record_text(out):
 
 def build(cfg, run):
     listing = prepare_source(cfg, run)
-    mac = mac_shapebox(cfg, run)
+    verifier = build_verifier(cfg, run)
     container_build(cfg, run)
-    out = verify_outputs(cfg, run, mac, listing)
+    out = verify_outputs(cfg, run, verifier, listing)
     if out is not None:
         write_new(cfg.release / 'release-n-build.json', record_text(out))
     return out
@@ -591,11 +613,12 @@ def main(argv=None, runner=None):
     parser.add_argument('--key-mode', required=True, help='H-KEY answer, verbatim (only disposable-lab proceeds)')
     parser.add_argument('--record-sha256', help='check only, SHA-256 of separately retained build stdout')
     parser.add_argument('--signing-key-file', help='optional; must be %s' % DISPOSABLE_KEY)
-    parser.add_argument('--openssl', default=MAC_OPENSSL, help='trusted OpenSSL executable (default: %s)' % MAC_OPENSSL)
+    parser.add_argument('--openssl', help='absolute trusted OpenSSL executable for the selected host')
     parser.add_argument('--mac-go', help='go1.27.3 darwin/arm64 binary (default: %s)' % MAC_GO)
+    parser.add_argument('--linux-go', help='select Linux AMD64 verifier with an absolute go1.27.3 path')
     args = parser.parse_args(argv)
     try:
-        cfg = Config(args.checkout, args.rev, args.day, args.tools, args.key_mode, args.signing_key_file, args.mac_go, openssl=args.openssl)
+        cfg = Config(args.checkout, args.rev, args.day, args.tools, args.key_mode, args.signing_key_file, args.mac_go, openssl=args.openssl, linux_go=args.linux_go)
         run = runner or Runner(dry_run=args.command == 'plan')
         if args.command == 'check':
             out = check_release(cfg, run, args.record_sha256)

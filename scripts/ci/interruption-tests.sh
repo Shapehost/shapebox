@@ -22,12 +22,55 @@ case "${1:-}" in
     )
     ;;
   localhelper)
-    pattern='^TestPublicationImportUnixWriterMatchesFramedServer$'
-    required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
+    pattern='^Test(CandidateLimitsRoute|CandidateLimitsProcess|PublicationImportUnixWriterMatchesFramedServer|HelperRuntimeTrustLoadedOnlyAtStart|HelperRuntimeTrustNotReloadedFromDisk)$'
+    required=(TestCandidateLimitsRoute TestCandidateLimitsProcess{,/valid,/duplicate,/stale,/trailing,/stack}
+              TestHelperRuntimeTrustLoadedOnlyAtStart TestHelperRuntimeTrustNotReloadedFromDisk
+              TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
+    ;;
+  userclient)
+    pattern='^Test(UpgradeConfirmationExchange|UpgradeConfirmationReview|UpgradeConfirmationReader|UpgradeReview|UpgradeOperatorEndpointExchange|UpgradeEndpointRefusal|UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
+    required=(TestUpgradeConfirmationExchange TestUpgradeConfirmationExchange/{success,missing_pin,wrong_registration,reused_custody,reused_peer,canceled}
+              TestUpgradeConfirmationReview TestUpgradeConfirmationReview/{valid,wrong_digest,listener_mode,custody_mode,listener_key,custody_key,missing_listener,missing_custody,missing_pair}
+              TestUpgradeConfirmationReview/{v1_fields,wrong_direction,server_name,hostname,wildcard,multicast,zero_port,noncanonical_port,occupied}
+              TestUpgradeConfirmationReader TestUpgradeConfirmationReader/{missing,empty,duplicate,peer,local,enrolled_peer,enrolled_local,expired,future,invalid,unbounded,canceled}
+              TestUpgradeOperatorEndpointExchange TestUpgradeOperatorEndpointExchange/{forward,wrong_peer,wrong_client,rollback,refused,wrong_custody_client,lost_ack}
+              TestUpgradeReview TestUpgradeReview/{valid,pin,origin,direction,version,missing_registration,extra,duplicate,trailing,bad_ca,extra_ca,bad_cert,bad_peer}
+              TestUpgradeReview/{ca_as_leaf,wrong_key,key_mode,key_link,key_symlink,extra_key,unsafe_dir,dir_link,review_link,review_mode,large_review}
+              TestUpgradeEndpointRefusal TestUpgradeEndpointRefusal/{observer_both,observer_installer,observer_custodian,observer_enrollment,forward_remote}
+              TestUpgradeEndpointRefusal/{rollback_control,forward_control,nil_roots,empty_roots,bad_name,empty_address,empty_pin,bad_leaf,missing_key,wrong_key}
+              TestUpgradeEndpointRefusal/{short_key,nil_key_pointer,short_key_pointer,server_eku,custody_roots,custody_pin,custody_key,same_peer,same_local,cross_peer}
+              TestUpgradeEndpointRefusal/{cross_local,self_peer,custody_self,node_installer,node_operator,node_custodian,node_publisher,archive_missing,archive_closed,archive_unsafe}
+              TestUpgradeEndpointRefusal/{archive_existing,archive_dangling,observe_missing,logged_out,expired_session,demoted,stale_csrf,wrong_user,origin,invalid_review}
+              TestUpgradeEndpointRefusal/{ambiguous,missing_review,expired,future,canceled,forward_archive,forward_observer,forward_custodian,forward_enrolled,forward_future}
+              TestUpgradeOperatorCustody TestUpgradeOperatorCustody/{retained,refused,lost_ack}
+              TestUpgradeOperatorExchange TestUpgradeOperatorExchange/{forward,rollback,retention_failure,review_mismatch}
+              TestServeUpgradeOperator TestServeUpgradeOperator/{forward,rollback,read,invalid,wrong_direction,changed_review,wrong_plan,missing_observer,missing_store,register,arm}
+              TestServeUpgradeOperator/{poll_lost,wrong_id,missing_invocation,extra_invocation,wrong_invocation,confirm,retain,changed_process,demoted,canceled,reply})
     ;;
   upgradegrant)
-    pattern='^Test(Publication|StartChannel)$'
-    required=(TestStartChannel TestStartChannel/{wrong_conn,release_missing,release_duplicate,release_mismatch,release_pid,release_address,release_noncanonical,release_oversize,release_timeout,release_canceled,release_wrong_kind}
+    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel|OperatorStream|ObservationReady|ObservationStream|ConfirmationStream|CustodyStream|EndpointIdentity|OperatorAttempt)$'
+    required=(TestEndpointIdentity TestEndpointIdentity/{client,server,snapshot,client_as_server,server_as_client,invalid_role,missing_chain,bad_der,bad_intermediate,expired}
+              TestEndpointIdentity/{future,expired_intermediate,no_key,wrong_key,short_key,nil_key,short_pointer,malformed_rsa,malformed_ecdsa,unavailable}
+              TestObservationReady TestObservationReady/{success,wrong_sequence,wrong_challenge,invocation_reply,read_protocol,denied,canceled,expired,enrolled}
+              TestConfirmationStream TestConfirmationStream/{success,wire,wrong_challenge,wrong_digest,short_reply,long_reply,malformed_nanos,future,early,zero_invocation}
+              TestConfirmationStream/{wrong_reader,wrong_operator,installer_protocol,custody_protocol,observation_protocol,ready_protocol,enrolled_reader,enrolled_operator}
+              TestConfirmationStream/{expired,future_intent,different_sequence,different_generation,different_plan,invalid_invocation,load_mismatch,load_future,load_error,load_canceled}
+              TestObservationStream TestObservationStream/{wrong_challenge,wrong_digest,short_reply,success,wrong_reader,wrong_observer,installer_protocol,custody_protocol,enrolled_reader,enrolled_observer,expired,future}
+              TestObservationStream/{different_sequence,different_generation,different_plan,invalid_invocation,sample_error,sample_canceled}
+              TestCustodyStream TestCustodyStream/{separate_api,round_trip,operator_as_custody,custody_as_operator,wrong_pin,oversize,closed}
+              TestOperatorStream TestOperatorStream/{enrolled_peer,enrolled_local,duplicate_claim,round_trip,limit,wrong_pin,alpn,tls12,no_client_certificate,unverified_client,shared_key,resumed,expired,zero_pin,no_deadline}
+              TestOperatorStream/{canceled,empty,oversize,empty_header,oversize_header,truncated,read_cancel,write_cancel,parent_cancel,closed}
+              TestOperatorAttempt TestOperatorAttempt/{forward,rollback,invalid,unbounded,expired,future,wrong_arm,early,supply_invocation,missing_invocation,invalid_invocation}
+              TestOperatorAttempt/{lost_poll,lost_result,wrong_id,wrong_direction,pending,wrong_generation,wrong_restart,stale,future_reply,cancel,late_cancel,closed,pins_changed}
+              TestRollbackSelectorRetire TestRollbackSelectorRetire/{swap_intent,helper_started,nil,zero,wrong_installer,failed,binding,journal,source,generation,intent_time,rollback_time}
+              TestRollbackSelectorRetire/{future,expired,missing,replacement,hard_link,symlink,parent,sync_failure,recreated,moved}
+              TestRollbackSelector TestRollbackSelector/{absent,round_trip,exclusive,invalid,future,expired,stale,partial,oversize,noncanonical}
+              TestRollbackSelector/{unknown_field,duplicate,wrong_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,parent_symlink,parent_writable}
+              TestRollbackSelector/{parent_changed,parent_churn,replaced,change_time,removed,file_sync,directory_sync,replace_during_sync}
+              TestRollbackChannel TestRollbackChannel/{round_trip,invalid,unbounded,expired,occupied,wrong_node,wrong_installer,wrong_pid,wrong_invocation}
+              TestRollbackChannel/{cancel_accept,cancel_dial,cancel_release,wrong_generation,wrong_sequence,wrong_restart,early,future,lost_identity}
+              TestRollbackChannel/{reflect,extra,noncanonical,oversize,wrong_challenge,missing_confirmation}
+              TestStartChannel TestStartChannel/{wrong_conn,release_missing,release_duplicate,release_mismatch,release_pid,release_address,release_noncanonical,release_oversize,release_timeout,release_canceled,release_wrong_kind}
               TestStartChannel/{round_trip,occupied,wrong_node,wrong_root,wrong_pid,wrong_plan,invalid,canceled,unbounded,timeout,closed,duplicate,oversize,noncanonical,wrong_version,wrong_pending}
               TestPublication TestPublication/{round_trip,wrong_uid,wrong_gid,stream,datagram,canceled,unbounded,timeout,duplicate,oversize,noncanonical,invalid_file,closed})
     ;;
@@ -41,7 +84,7 @@ case "${1:-}" in
     ;;
   nodeclient)
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
-    pattern+='|^Test(UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
+    pattern+='|^Test(RollbackHeartbeatEcho|HeldRollbackHeartbeat|InstalledRestartHeartbeat|UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
@@ -61,6 +104,10 @@ case "${1:-}" in
       TestUpgradeHeartbeatAcknowledgement/{preflight_changed,wrong_status,lost_reply,publish_failure}
       TestPublishUpgradeAck{,/publish,/replay,/temp,/canceled,/invalid,/wrong_owner,/state_mode,/missing}
       TestPublishUpgradeAck/{mode,hardlink,symlink,fifo,malformed,mismatch,replaced}
+      TestRollbackHeartbeatEcho TestHeldRollbackHeartbeat TestHeldRollbackHeartbeat/{released,retired_after_confirmation,lost_before_confirmation,lost_channel,lost_selector,missing_release,no_deadline,long_deadline,wrong_node,wrong_sequence,wrong_certificate,wrong_expiry}
+      TestHeldRollbackHeartbeat/{wrong_generation,failed_probe,changed_invocation,pending,ack,temp,lost_reply,wrong_echo,wrong_echo_generation}
+      TestHeldRollbackHeartbeat/{pending_echo,wrong_reply_sequence,release_error,canceled,late_marker,late_identity}
+      TestInstalledRestartHeartbeat TestInstalledRestartHeartbeat/{ordinary,non_service,no_invocation,zero_invocation,changed_invocation,late_marker,orphan,temp,failed_probe,lost_reply,terminal}
       TestOpenService TestOpenService/{ordinary,pending,completed,malformed,partial,duplicate,wrong_outcome,orphan,temp,existing_ack,missing_lock,missing_identity,wrong_node,missing_node,trust_change,revoked,marker_exchange,identity_exchange,state_exchange}
       TestUpgradeTerminalHeartbeat TestUpgradeTerminalHeartbeat/{completed,non_service,late_marker,pending,malformed,duplicate,replaced,changed_receipt,missing,mode,hardlink,symlink}
       TestUpgradeTerminalHeartbeat/release_{absent,ack,deferred,failure,replaced,temp,wrong_ack,wrong_grant,wrong_plan}
@@ -134,8 +181,8 @@ case "${1:-}" in
   *) exit 2 ;;
 esac
 if [[ $1 == hostruntime ]]; then
-  pattern+="|^TestCheckpointContextReader(Cancellation|AfterBlockedRead)$"
-  required+=(TestCheckpointContextReaderCancellation
+  pattern+="|^TestCandidateLimits$|^TestCheckpointContextReader(Cancellation|AfterBlockedRead)$"
+  required+=(TestCandidateLimits TestCheckpointContextReaderCancellation
              TestCheckpointContextReaderAfterBlockedRead{,/data,/data_and_EOF,/EOF,/read_error,/data_and_read_error,/live_data_and_EOF})
 fi
 log=$(mktemp)

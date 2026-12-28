@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/localhelper"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
@@ -19,18 +20,14 @@ var (
 	errUpgradeProbeIdentity = errors.New("upgrade probe requires the node account alone")
 )
 
-// The parent supplies only the already observed helper PID. The child
+// The parent supplies the observed PID and, for limits, a nonce. The child
 // cannot select a socket or request any operation beyond observation.
-func upgradeProbeChild(args []string, out io.Writer) error {
-	return runUpgradeProbeChild(args, out, false)
-}
-
-func upgradeGenerationChild(args []string, out io.Writer) error {
-	return runUpgradeProbeChild(args, out, true)
-}
-
-func runUpgradeProbeChild(args []string, out io.Writer, generation bool) error {
-	if len(args) != 1 {
+func runUpgradeProbeChild(args []string, out io.Writer, command serviceinstall.UpgradeProbeCommand) error {
+	if command == serviceinstall.UpgradeProbeCandidateLimits {
+		if len(args) != 2 || !hostruntime.ValidLimitsChallenge(args[1]) {
+			return errUpgradeProbePID
+		}
+	} else if len(args) != 1 {
 		return errUpgradeProbePID
 	}
 	pid, err := strconv.ParseInt(args[0], 10, 32)
@@ -46,12 +43,29 @@ func runUpgradeProbeChild(args []string, out io.Writer, generation bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	const socket = "/run/shapebox-helper/helper.sock"
-	if generation {
+	switch command {
+	case serviceinstall.UpgradeProbeCandidateLimits:
+		c, err := localhelper.CandidateLimitsProcess(ctx, socket, int(pid), args[1])
+		if err != nil {
+			return errors.New("upgrade candidate limits unavailable")
+		}
+		return writeUpgradeObservation(ctx, out, c)
+	case serviceinstall.UpgradeProbeStoppedStack:
+		stack, err := localhelper.StoppedStackProcess(ctx, socket, int(pid))
+		if err != nil || !stack.Valid() {
+			return errors.New("upgrade helper stopped stack unavailable")
+		}
+		return writeUpgradeObservation(ctx, out, stack)
+	case serviceinstall.UpgradeProbeGeneration:
 		g, err := localhelper.GenerationProcess(ctx, socket, int(pid))
 		if err != nil || !g.Valid() || !g.Generation.ValidQualificationGeneration() {
 			return errors.New("upgrade helper generation unavailable")
 		}
 		return writeUpgradeObservation(ctx, out, g)
+	case serviceinstall.UpgradeProbeSnapshot:
+		// Redact the snapshot below.
+	default:
+		return errors.New("unknown upgrade probe")
 	}
 	reply, err := localhelper.ProbeProcess(ctx, socket, int(pid))
 	if err != nil {

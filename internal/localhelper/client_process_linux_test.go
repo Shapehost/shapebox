@@ -33,6 +33,40 @@ func processListener(t *testing.T, mode string) (context.Context, string, int) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if r.URL.Path == candidateLimitsPath {
+				c := limitsFixture()
+				switch reply {
+				case "valid":
+					serveCandidateLimits(w, r, func(context.Context, string) (hostruntime.CandidateLimits, error) { return c, nil })
+				case "duplicate":
+					b, _ := json.Marshal(c)
+					io.WriteString(w, `{"version":1,`+string(b[1:]))
+				case "stale":
+					c.Challenge = c.ProfileSHA256
+					json.NewEncoder(w).Encode(c)
+				case "trailing":
+					json.NewEncoder(w).Encode(c)
+					io.WriteString(w, "{}")
+				default:
+					json.NewEncoder(w).Encode(stoppedStackFixture())
+				}
+				return
+			}
+			if r.RequestURI == stoppedStackPath {
+				switch reply {
+				case "generation":
+					json.NewEncoder(w).Encode(runtimeObservation())
+				case "duplicate":
+					b, _ := json.Marshal(stoppedStackFixture())
+					io.WriteString(w, `{"version":1,`+string(b[1:]))
+				default:
+					json.NewEncoder(w).Encode(stoppedStackFixture())
+					if reply == "trailing" {
+						io.WriteString(w, "{}")
+					}
+				}
+				return
+			}
 			if reply != "probe" && r.RequestURI == "/v1/linux-smoke/generation" {
 				g := runtimeObservation()
 				if reply == "invalid" {
@@ -185,6 +219,79 @@ func TestGenerationProcess(t *testing.T) {
 				requireZero(got, err)
 				return err
 			})
+		})
+	}
+}
+
+func TestStoppedStackProcess(t *testing.T) {
+	for _, mode := range []string{"valid", "generation", "duplicate", "trailing"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, socket, pid := processListener(t, mode)
+			check := StoppedStackProcess
+			requireZero := func(g hostruntime.StoppedStackObservation, err error) {
+				t.Helper()
+				if err == nil || g != (hostruntime.StoppedStackObservation{}) {
+					t.Fatal("expected refusal without stack evidence", err)
+				}
+			}
+			if os.Geteuid() != 0 {
+				requireZero(check(ctx, socket, pid))
+				check = func(ctx context.Context, path string, expected int) (hostruntime.StoppedStackObservation, error) {
+					return stoppedStackForPeer(ctx, path, clientPeer{uid: uint32(os.Geteuid()), pid: expected})
+				}
+			}
+			got, err := check(ctx, socket, pid)
+			if mode != "valid" {
+				requireZero(got, err)
+				return
+			}
+			if err != nil || got != stoppedStackFixture() {
+				t.Fatal("unexpected stopped stack observation", err)
+			}
+			for _, invalid := range []int{-1, 0, 1} {
+				requireZero(StoppedStackProcess(ctx, socket, invalid))
+			}
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			requireZero(check(canceled, socket, pid))
+			requireReplacementRefusal(t, ctx, socket, func() error {
+				got, err := check(ctx, socket, pid)
+				requireZero(got, err)
+				return err
+			})
+		})
+	}
+}
+
+func TestCandidateLimitsProcess(t *testing.T) {
+	for _, mode := range []string{"valid", "duplicate", "stale", "trailing", "stack"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, path, pid := processListener(t, mode)
+			want := limitsFixture()
+			zero := func(got hostruntime.CandidateLimits, err error) {
+				t.Helper()
+				if err == nil || got != (hostruntime.CandidateLimits{}) {
+					t.Fatal("unexpected candidate evidence")
+				}
+			}
+			check := CandidateLimitsProcess
+			if os.Geteuid() != 0 {
+				zero(check(ctx, path, pid, want.Challenge))
+				check = func(ctx context.Context, path string, pid int, q string) (hostruntime.CandidateLimits, error) {
+					return candidateLimitsForPeer(ctx, path, clientPeer{uid: uint32(os.Geteuid()), pid: pid}, q)
+				}
+			}
+			got, err := check(ctx, path, pid, want.Challenge)
+			if mode != "valid" {
+				zero(got, err)
+				return
+			}
+			if err != nil || got != want {
+				t.Fatal(err, got)
+			}
+			zero(CandidateLimitsProcess(ctx, path, 1, want.Challenge))
+			zero(check(ctx, path, pid, ""))
+			requireReplacementRefusal(t, ctx, path, func() error { g, e := check(ctx, path, pid, want.Challenge); zero(g, e); return e })
 		})
 	}
 }

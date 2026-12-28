@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -19,7 +20,7 @@ func TestRestoredHelperHealth(t *testing.T) {
 func testHelperHealth(t *testing.T, restored bool) {
 	t.Helper()
 	cases := []string{
-		"stable", "envelope", "grant", "original", "helper_early", "helper_future", "restart",
+		"stack_ok", "stack_wrong", "stack_missing", "stack_before", "stack_after", "stack_final", "stack_restart", "stack_inode", "stack_timeout", "stable", "envelope", "grant", "original", "helper_early", "helper_future", "restart",
 		"executable", "boot", "active_node", "late_node", "late_forwarding", "forwarding", "observation_error", "process_drift", "memory_drift",
 		"generation_error", "generation_digest", "preflight", "stack", "cgroup", "cgroup_drift",
 		"clock_error", "clock_backwards", "deadline", "probe_timeout", "authority", "late_authority",
@@ -28,12 +29,13 @@ func testHelperHealth(t *testing.T, restored bool) {
 	if restored {
 		cases = append(cases, "reused_cgroup", "changed_device", "target_digest", "target_generation")
 	} else {
-		cases = append(cases, "record_error", "record_timeout")
+		cases = append(cases, "record_error", "record_timeout", "stack_limits_missing", "stack_limits_different", "stack_limits_error", "stack_limits_timeout", "stack_limits_cancel", "stack_limits_drift", "stack_limits_restart", "stack_limits_authority")
 	}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
-			if name != "envelope" {
+			withStack := strings.HasPrefix(name, "stack_")
+			if name != "envelope" && !withStack {
 				f.e.Installed.Config.ResourceEnvelope = false
 				f.e.Installed = sealFixture(f.e.Installed)
 				f.b.FromPlanSHA256 = f.e.Installed.Digest
@@ -126,6 +128,7 @@ func testHelperHealth(t *testing.T, restored bool) {
 			}
 			observations, groups, probes, writes := 0, 0, 0, 0
 			captured := false
+			limits := 0
 			h := helperHealthReview{
 				failedProbe: func(current stoppedUpgradeUnits, inode uint64) {
 					if captured || current != sample || inode != g.CgroupInode || writes != 0 || observations < 2 || groups < 2 {
@@ -148,9 +151,12 @@ func testHelperHealth(t *testing.T, restored bool) {
 						return stoppedUpgradeUnits{}, ErrRecoveryRequired
 					}
 					got := sample
+					if name == "stack_limits_restart" && limits > 0 {
+						got.process.start++
+					}
 					if probes > 0 {
 						switch name {
-						case "process_drift":
+						case "process_drift", "stack_restart":
 							got.process.start++
 						case "memory_drift":
 							got.meminfo = "MemTotal: 1 kB\n"
@@ -161,7 +167,7 @@ func testHelperHealth(t *testing.T, restored bool) {
 				cgroup: func() (uint64, uint64, error) {
 					groups++
 					inode := g.CgroupInode
-					if name == "cgroup" || name == "cgroup_drift" && probes > 0 {
+					if name == "cgroup" || (name == "cgroup_drift" || name == "stack_inode") && probes > 0 {
 						inode++
 					}
 					return g.CgroupDevice, inode, nil
@@ -185,8 +191,55 @@ func testHelperHealth(t *testing.T, restored bool) {
 					return reply, nil
 				},
 			}
+			continuity := 0
+			if withStack {
+				h.generation = nil
+				h.stack.probe = func(step context.Context, pid int) (hostruntime.StoppedStackObservation, error) {
+					probes++
+					if _, ok := step.Deadline(); !ok || pid != proc.pid || continuity != 1 {
+						t.Fatal("unbound stopped stack probe")
+					}
+					stack := hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: g.StoppedStackSHA256()}
+					if name == "stack_wrong" {
+						stack.SHA256 = hash(nil)
+					}
+					if name == "stack_timeout" {
+						now = end
+					}
+					return stack, nil
+				}
+				if name != "stack_limits_missing" {
+					h.stack.incompatibleLimits = func(step context.Context, pid int, p upgradeJournalPlan, b upgradeHistoricalProof, d, i uint64) (bool, error) {
+						limits++
+						if _, ok := step.Deadline(); !ok || restored || limits != 1 || continuity != 1 || probes != 1 || writes != 0 || pid != proc.pid || d != g.CgroupDevice || i != g.CgroupInode || p.Binding.TargetAgentSHA256 != g.HelperSHA256 || b.Generation.SHA256() != proof.Generation.SHA256() {
+							t.Fatal("unbound limits comparison")
+						}
+						switch name {
+						case "stack_limits_error":
+							return true, ErrRecoveryRequired
+						case "stack_limits_cancel":
+							cancel()
+						case "stack_limits_timeout":
+							now = end
+						}
+						return strings.HasPrefix(name, "stack_limits_"), nil
+					}
+				}
+				if name != "stack_missing" {
+					h.stack.continuity = func(step context.Context, u stoppedUpgradeUnits, d, i uint64) error {
+						continuity++
+						if step.Err() != nil || u != sample || d != g.CgroupDevice || i != g.CgroupInode {
+							t.Fatal("wrong continuity pins")
+						}
+						if name == "stack_limits_drift" && limits > 0 || name == "stack_before" || name == "stack_after" && probes > 0 || name == "stack_final" && (restored && continuity == 3 || !restored && continuity == 4) {
+							return ErrRecoveryRequired
+						}
+						return nil
+					}
+				}
+			}
 			check := func(step context.Context) error {
-				if step.Err() != nil || name == "authority" || name == "late_authority" && probes > 0 {
+				if name == "stack_limits_authority" && limits > 0 || step.Err() != nil || name == "authority" || name == "late_authority" && probes > 0 {
 					return ErrRecoveryRequired
 				}
 				return nil
@@ -217,11 +270,20 @@ func testHelperHealth(t *testing.T, restored bool) {
 			} else {
 				got, digest, err = h.verify(ctx, proof, plan, target, original, from, check, record)
 			}
-			wantCapture := !restored && (name == "generation_error" || name == "generation_digest" || name == "preflight" || name == "stack")
+			if !restored && (name == "stack_ok" || strings.HasPrefix(name, "stack_limits_") && name != "stack_limits_missing") && limits != 1 {
+				t.Fatal("did not compare candidate limits")
+			}
+			if name == "stack_limits_different" && continuity != 2 {
+				t.Fatal("missing second resource sample")
+			}
+			wantCapture := !restored && (name == "stack_limits_different" || name == "generation_error" || name == "generation_digest" || name == "preflight" || name == "stack")
 			if captured != wantCapture {
 				t.Fatal("unexpected candidate capture", captured)
 			}
-			if name == "stable" {
+			if name == "stack_ok" && continuity != 3+wantWrites {
+				t.Fatal("missing continuity check", continuity)
+			}
+			if name == "stable" || name == "stack_ok" {
 				if err != nil || got != sample || digest != g.SHA256() || writes != wantWrites || probes != 1 || observations < 2 || groups < 2 {
 					t.Fatal("lost verified helper observation", err, writes)
 				}
@@ -231,7 +293,7 @@ func testHelperHealth(t *testing.T, restored bool) {
 				t.Fatal("returned uncertain helper evidence", err)
 			}
 			want := 0
-			if name == "record_error" || name == "record_timeout" {
+			if name == "record_error" || name == "record_timeout" || name == "stack_final" && !restored {
 				want = 1
 			}
 			if writes != want {

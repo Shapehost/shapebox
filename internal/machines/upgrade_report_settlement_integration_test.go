@@ -71,8 +71,13 @@ func upgradeSettlementFixture(t *testing.T) *upgradeSettlementCase {
 // and its completion evidence are supplied by the fixture.
 func upgradeSettlementWithValidity(t *testing.T, validity time.Duration) *upgradeSettlementCase {
 	t.Helper()
+	return upgradeSettlementWithCert(t, validity, deliveryCert)
+}
+
+func upgradeSettlementWithCert(t *testing.T, validity time.Duration, enroll func(*testing.T, *sql.DB, context.Context, string) *x509.Certificate) *upgradeSettlementCase {
+	t.Helper()
 	db, ctx, actor, pin, signer, p := upgradeAppendFixture(t)
-	f := &upgradeSettlementCase{db: db, ctx: ctx, node: p.NodeID, pin: pin, leaf: deliveryCert(t, db, ctx, p.NodeID)}
+	f := &upgradeSettlementCase{db: db, ctx: ctx, node: p.NodeID, pin: pin, leaf: enroll(t, db, ctx, p.NodeID)}
 	f.issue = func(t *testing.T) []byte {
 		t.Helper()
 		lock, err := lockUpgradeMaintenance(ctx, upgradeMaintenanceTx(t, db, ctx), actor, f.node)

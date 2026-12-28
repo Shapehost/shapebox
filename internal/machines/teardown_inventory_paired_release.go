@@ -80,7 +80,7 @@ func (s *Store) releaseTeardownPairsWithRefresh(ctx context.Context, reader *Sto
 
 func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, inv teardownSignedReview, approve teardownExportApprover, handoff *coldTeardownHandoff) (*teardownSignedReview, *pairedRevalidation, error) {
 	if ctx == nil || assignmentReviewExpired(ctx) || s == nil || s.db == nil || reader == nil || reader.db == nil || reader.db == s.db ||
-		source == nil || approve == nil || !authority.validForRead() || !p.valid() || !teardownRequesterMatches(ctx, p.Scope.Actor) ||
+		source == nil || !hasTeardownApprover(ctx, p, approve) || !authority.validForRead() || !p.valid() || !teardownRequesterMatches(ctx, p.Scope.Actor) ||
 		len(inv.Body) > 4<<20 || len(inv.Signature) != ed25519.SignatureSize {
 		return nil, nil, ErrConflict
 	}
@@ -122,7 +122,7 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	if err = s.checkTeardownApprovers(ctx, p); err != nil || !live() {
 		return nil, nil, ErrConflict
 	}
-	sigs, err := approve(ctx, statement)
+	releaseCtx, sigs, err := collectTeardownApprovals(ctx, p, statement, approve)
 	if err != nil || !live() {
 		return nil, nil, ErrConflict
 	}
@@ -140,7 +140,7 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	if err != nil || tip != p.Tip || !refresh() {
 		return nil, nil, ErrConflict
 	}
-	released, err := s.releaseTeardownExport(ctx, p, review, sigs)
+	released, err := s.releaseTeardownExport(releaseCtx, p, review, sigs)
 	if err != nil {
 		return nil, nil, err
 	}

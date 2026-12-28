@@ -91,6 +91,66 @@ production signing authority, image or kernel provenance, or freshness.
 This lab release omits `compat.json` and counts as security epoch 0. Keep
 upgrade decisions and [release signing](../signed-release-archives.md) separate.
 
+### Relocate a Linux AMD64 build
+
+Use the [Linux verifier profile](release-n-lab02-install-tooling.md#disposable-linux-verifier)
+on both hosts. Keep the original successful build stdout, its SHA-256,
+full revision and UTC build day independently of the transfer. Never
+derive the expected digest from the received files.
+
+Copy exactly 19 regular files over a private channel into a fresh
+`release-n-<rev8>-<day>` under the destination's absolute `TOOLS` path.
+Keep directories private and exclude other writers. Preserve the verifier's
+execute bit. Each file must have one link, including identical outputs.
+
+| Directory | Files |
+| --- | --- |
+| Release root | `release-n-build.json`, `release-signing-test.pub.pem`, `build-a.result.json`, `build-b.result.json`, `upgrade-check-dry.txt`, `guest-bootstrap`, `reboot-inventory-inspect`, `build.sh`, `src.pack`, `migrations.json` |
+| `tools/` | `shapebox-linux-amd64` |
+| `build-a/` and `build-b/` | Four files each with basename `shapebox-v0.0.0-lab+m5.<rev8>-linux-amd64` and suffixes `.tar.gz`, `.manifest.json`, `.manifest.sig`, `.shapebox` |
+
+Stage the 19 files in their own directory on the sender. Set the release
+directory and its three subdirectories to mode 0700. Use a trusted
+checkout on both hosts. On the sender, set `RELEASE` to the staging
+directory and retain the following stdout independently of the files.
+
+```bash
+python3 -IB scripts/lab/release_n_transfer.py --release "$RELEASE" \
+  --rev "$REV" --record-sha256 "$RECORD_SHA256"
+```
+
+Require exit zero. Repeat on the receiver with `RELEASE` pointing to the
+destination. Compare the entire sorted checksum list byte for byte with
+the sender's copy before running the transferred verifier. The inventory
+checks layout, record digest and verifier permissions. The following
+release check authenticates the artifacts and full revision.
+
+On the destination, use the same trusted checkout revision. Set `LINUX_GO`
+to the absolute Go 1.27.3 path and `record` to the independent stdout copy.
+
+```bash
+set -euo pipefail
+common=(--tools "$TOOLS" --rev "$REV" --day "$DAY" --linux-go "$LINUX_GO"
+        --record-sha256 "$RECORD_SHA256")
+python3 -IB scripts/lab/release_n_build.py check "${common[@]}" \
+  --checkout "$PWD" --key-mode disposable-lab | cmp - "$record"
+python3 -IB scripts/lab/release_n_extract.py "${common[@]}"
+```
+
+Before retiring the source, require a byte match and successful extraction
+of 17 files, wrong-version refusal and scratch removal. This verifies
+release replay only. Keep any Android plan, its independent receipt and
+disk evidence separately. Rechecking grants no installation or signing authority.
+
+Use the same explicit `--linux-go "$LINUX_GO"` option for
+`release_n_lab02_install_v4.py`, Android qualification replay,
+`specs-v4`, `template-v4` and the [DR identity check](../reports/s32-current-dr-identity-2026-12-14.md).
+The Linux profile defaults to `/usr/bin/openssl`. Omitting the flag
+selects Darwin ARM64. Rebuild and independently pin the native
+[service plan verifier](#optional-comparison-with-the-generated-service-plan)
+on the review host. A changed verifier requires a new approval and replay
+digest. Keep the candidate and approval pins tied to the same build.
+
 ## Rehearse extraction on the Mac
 
 Keep the protected tools directory free of other writers. The

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"reflect"
-	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
@@ -19,10 +18,26 @@ func (w upgradeIssuerWitness) reviewRolledBackLocked(ctx context.Context, data, 
 }
 
 func (w upgradeIssuerWitness) checkRollbackLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles, digest string, rollback *rollbackReview) (string, error) {
-	if opt == nil || !validHash(rollback.source.manifest) || !validHash(rollback.source.agent) || !validHash(digest) || !validHash(rollback.generation) || rollback.live.observe == nil || rollback.live.generation == nil {
+	if opt == nil || rollback == nil || !validHash(digest) || !validHash(rollback.generation) || rollback.live.observe == nil || rollback.live.generation == nil {
 		return "", ErrRecoveryRequired
 	}
-	retained := retainedReceiptReview{files: files, manifest: rollback.source.manifest, digest: digest, rollback: rollback}
+	manifest, agent := rollback.source.manifest, rollback.source.agent
+	if rollback.modern != nil {
+		m := *rollback.modern
+		if rollback.source != (legacyNodeSource{}) || m.observe == nil || m.operator == nil ||
+			!s.boundedPins() || m.source != s.modernSource(m.source.manifest) {
+			return "", ErrRecoveryRequired
+		}
+		if m.selector == nil {
+			m.selector = upgradegrant.ReadRollbackSelector
+		}
+		rollback.modern = &m
+		manifest, agent = m.source.manifest, m.source.agent
+	}
+	if !validHash(manifest) || !validHash(agent) {
+		return "", ErrRecoveryRequired
+	}
+	retained := retainedReceiptReview{files: files, manifest: manifest, digest: digest, rollback: rollback}
 	releases := &interruptedReleases{opt: opt, retained: &retained}
 	disposition, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases, false)
 	if err != nil || disposition != upgradeInspectBackups || !releases.present || !rollback.confirmed || upgradeReviewExpired(ctx) {
@@ -31,7 +46,17 @@ func (w upgradeIssuerWitness) checkRollbackLocked(ctx context.Context, data, opt
 	return rollback.generation, nil
 }
 
+// The retained restart window and control-plane observation must come
+// from separate protected stores. Neither reader takes installer hints.
+type modernRollbackReview struct {
+	source   modernNodeSource
+	observe  func(context.Context) (rollbackWitnessEvidence, error)
+	operator func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error)
+	selector func() (*upgradegrant.RollbackSelector, error)
+}
+
 type rollbackReview struct {
+	modern     *modernRollbackReview
 	source     legacyNodeSource
 	generation string
 	live       runningReportReview
@@ -40,29 +65,33 @@ type rollbackReview struct {
 	finish     func(context.Context) error
 }
 
-// The issuer and inventory witness have already checked the complete
-// history. Re-establish the initial archive's protocol eligibility and
-// compare the observed generation with the source plus one inode change.
-func (r *rollbackReview) confirm(ctx context.Context, data *os.File, s upgradeCurrentSource, j *interruptedJournal, tail upgradeInterruptedTail, installed upgradeJournalStamp, unchanged func() bool) error {
+// Select the protocol from the authenticated predecessor. After a
+// completed upgrade that release can differ from the original install.
+func (r *rollbackReview) confirm(ctx context.Context, data *os.File, s upgradeCurrentSource, pins upgradeHistoryPins, head upgradeIssuerHead, historical string, j *interruptedJournal, tail upgradeInterruptedTail, installed upgradeJournalStamp, unchanged func() bool) error {
 	proof := tail.Proof
-	pins, err := s.initialPins(ctx, upgradeSnapshot{
-		InstallIntentSHA256:  hash([]byte(j.install["intent.json"])),
-		InstallReceiptSHA256: hash([]byte(j.install["complete.json"])),
-	})
 	var plan upgradeJournalPlan
-	if err != nil || !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) || !r.source.matches(pins, s.Initial, proof, plan) {
+	if !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) || !pins.matchesRollback(proof, plan.Binding, &r.receipt) {
+		return ErrRecoveryRequired
+	}
+	m := r.modern
+	if pins.sourceWithoutCompat {
+		if m != nil || !r.source.matches(pins, s.Initial, proof, plan) {
+			return ErrRecoveryRequired
+		}
+	} else if m == nil || !m.source.matches(pins, proof, plan) || !r.receipt.VerifiedAt.Before(proof.CertificateExpires) {
 		return ErrRecoveryRequired
 	}
 	want := proof.Generation
-	inode := r.receipt.RestoredCgroupInode
-	if inode == want.CgroupInode || r.receipt.VerifiedAt.After(time.Now().UTC()) {
-		return ErrRecoveryRequired
-	}
-	want.CgroupInode = inode
-	if !want.ValidQualificationGeneration() || want.SHA256() != r.generation {
+	want.CgroupInode = r.receipt.RestoredCgroupInode
+	if r.receipt.Evidence.ToGenerationSHA256 != r.generation {
 		return ErrRecoveryRequired
 	}
 	clean := func() bool {
+		if m != nil {
+			if selector, err := m.selector(); err != nil || selector != nil {
+				return false
+			}
+		}
 		pins := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
 		state, err := pins.open(data, "service-agent", true)
 		if err != nil {
@@ -87,8 +116,29 @@ func (r *rollbackReview) confirm(ctx context.Context, data *os.File, s upgradeCu
 			(proof.Installed.Forwarding == nil) != (o.forwarding.changed == 0) {
 			return ErrRecoveryRequired
 		}
-		if r.finish != nil {
-			return r.finish(ctx)
+		var before rollbackWitnessEvidence
+		if m != nil {
+			e, err := m.observe(ctx)
+			w := e.window
+			if err != nil || upgradeReviewExpired(ctx) || e.historical != historical || e.receipt != tail.Records["receipt.json"] ||
+				e.generation != r.generation || !e.validObservation(s.NodeID, proof.HeadReceiptSHA256) ||
+				w.bootID != o.bootID || w.invocation != o.node.invocation || w.pid != o.node.MainPID || w.started != o.node.started ||
+				!(rollbackSnapshotSigner{operator: m.operator}).confirms(ctx, false, head, e) {
+				return ErrRecoveryRequired
+			}
+			before = e
+		}
+		if r.finish != nil && r.finish(ctx) != nil {
+			return ErrRecoveryRequired
+		}
+		if m != nil {
+			if upgradeReviewExpired(ctx) {
+				return ErrRecoveryRequired
+			}
+			after, err := m.observe(ctx)
+			if err != nil || after != before || !(rollbackSnapshotSigner{operator: m.operator}).confirms(ctx, false, head, after) {
+				return ErrRecoveryRequired
+			}
 		}
 		return nil
 	})

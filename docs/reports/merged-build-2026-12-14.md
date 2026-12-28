@@ -332,3 +332,21 @@ verified distinct disposable publishers and matching SHA-256 values.
 
 This comparison applies only to the test merge. Production custody,
 independent approval and distribution remain open.
+
+### Cleanup and teardown test merge on 26 December
+
+The [first build](https://github.com/Shapehost/shapebox/actions/runs/51908175220/job/160487051342)
+and [second build](https://github.com/Shapehost/shapebox/actions/runs/51908175220/job/160487051623)
+checked out `7ab19e53490089b17fd35495b985a74f7351d812`, the test merge of
+#1437 at `a88c422d10a792ba75eff63a9571d5e88debcbfb` into
+`5840dc0618a33cb554c3b9dcf515222c0e845f3e`. The
+[comparison job](https://github.com/Shapehost/shapebox/actions/runs/51908175220/job/160488228395)
+verified distinct disposable publisher IDs and these matching SHA-256 values.
+
+| Payload | SHA-256 |
+| --- | --- |
+| Archive | `b4cd189881d80576840852c5329fb36fb2ebcba50d1d41bdd4fd6034b5326d04` |
+| Companion | `9a96c51dcfa79d5b388db0be5815a495acb3c91bca63c2d7d2f9a3787053d80e` |
+
+This result covers that CI merge only. A changed candidate needs its
+own verification and production release approval.

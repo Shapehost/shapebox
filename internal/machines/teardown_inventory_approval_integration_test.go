@@ -348,7 +348,7 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 		})
 		// The signatures authorize a specific requester. Even the other
 		// active approver cannot substitute their session for that actor.
-		session := strings.Repeat("a", 32)
+		bound, session := approvedTeardownSession(t, ctx, s, pins, review, signed)
 		for _, req := range []audit.Request{
 			{UserID: pins.SecondAdmin, AuthnMethod: audit.AuthnSession, AuthSessionID: session},
 			{UserID: scope.Actor, AuthnMethod: audit.AuthnSession},
@@ -360,7 +360,7 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 				t.Fatal("export did not refuse conflicting authenticated requester", err)
 			}
 		}
-		ctx = audit.WithRequest(ctx, audit.Request{UserID: scope.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: session})
+		ctx = bound
 		// Two simultaneous claimants must produce just one disclosure.
 		type result struct {
 			out *teardownSignedReview

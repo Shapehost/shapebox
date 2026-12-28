@@ -523,6 +523,8 @@ func TestM604ConfigRefusedBeforeAnyMutation(t *testing.T) {
 		},
 		"repeated name":                       func(m *M604) { m.Apps[1].Name = m.Apps[0].Name },
 		"repeated package":                    func(m *M604) { m.Apps[2].Package = m.Apps[0].Package },
+		"durable uses probe name":             func(m *M604) { m.Apps[0].Name = "probe" },
+		"ABI refusal uses probe name":         func(m *M604) { m.Apps[2].Name = "probe" },
 		"probe package":                       func(m *M604) { m.Apps[2].Package = ProbePackage },
 		"reserved package":                    func(m *M604) { m.Apps[2].Package = "com.agentscloud.textime" },
 		"malformed package":                   func(m *M604) { m.Apps[2].Package = "com..bad" },

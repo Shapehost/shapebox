@@ -9,7 +9,19 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
+// Target helpers also need a challenge-bound limits comparison. The continuity
+// observer must authenticate the current journal phase and bind both
+// resource samples to the supplied process and cgroup at that phase.
+type stoppedStackReview struct {
+	hierarchy          func(context.Context, stoppedUpgradeUnits, *runningUpgradeUnits) error
+	incompatibleLimits func(context.Context, int, upgradeJournalPlan, upgradeHistoricalProof, uint64, uint64) (bool, error)
+	failedResources    func(context.Context, *upgradeJournalSnapshot, stoppedUpgradeUnits, uint64, uint64) error
+	probe              func(context.Context, int) (hostruntime.StoppedStackObservation, error)
+	continuity         func(context.Context, stoppedUpgradeUnits, uint64, uint64) error
+}
+
 type helperHealthReview struct {
+	stack       stoppedStackReview
 	failedProbe func(stoppedUpgradeUnits, uint64)
 	clock       func() (uint64, error)
 	observe     func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
@@ -33,8 +45,10 @@ func (h helperHealthReview) verifyRestored(ctx context.Context, proof upgradeHis
 // cannot stand in for the required generation.
 func (h helperHealthReview) verifyStart(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, restored bool, original upgradeHelperProcess, from uint64, check func(context.Context) error, record func(context.Context, func(context.Context) error) error) (stoppedUpgradeUnits, string, error) {
 	var zero stoppedUpgradeUnits
-	if upgradeReviewExpired(ctx) || h.clock == nil || h.observe == nil || h.cgroup == nil || h.generation == nil || from == 0 || check == nil || restored != (record == nil) ||
-		!original.pinned() || original.digest != proof.Generation.HelperSHA256 || proof.Generation.ResourceEnvelope != nil || proof.Installed.Config.ResourceEnvelope {
+	envelope := proof.Generation.ResourceEnvelope != nil
+	if upgradeReviewExpired(ctx) || h.clock == nil || h.observe == nil || h.cgroup == nil || (!envelope && h.generation == nil) || from == 0 || check == nil || restored != (record == nil) ||
+		!original.pinned() || original.digest != proof.Generation.HelperSHA256 || envelope != proof.Installed.Config.ResourceEnvelope ||
+		envelope && (h.stack.probe == nil || h.stack.continuity == nil) {
 		return zero, "", ErrRecoveryRequired
 	}
 	const budget = helperBudgetUsec
@@ -85,7 +99,7 @@ func (h helperHealthReview) verifyStart(ctx context.Context, proof upgradeHistor
 	if err != nil || dev == 0 || ino == 0 || !owned() {
 		return zero, "", ErrRecoveryRequired
 	}
-	got, err := h.generation(ctx, first.process.pid)
+
 	// Bracket the probe and any durable append with the same helper and
 	// delegated cgroup. The memory counters may legitimately fluctuate.
 	stable := func(step context.Context) error {
@@ -100,8 +114,53 @@ func (h helperHealthReview) verifyStart(ctx context.Context, proof upgradeHistor
 		if err != nil || d != dev || i != ino || !owned() {
 			return ErrRecoveryRequired
 		}
+		if envelope && (h.stack.continuity(step, first, dev, ino) != nil || !owned()) {
+			return ErrRecoveryRequired
+		}
 		return nil
 	}
+	if envelope {
+		// This returns an expectation for the running window. Never return
+		// the partial digest or treat it as an observed full generation.
+		if !first.helper.validInvocation() || first.helper.started < from || first.helper.started > last || stable(ctx) != nil {
+			return zero, "", ErrRecoveryRequired
+		}
+		stack, err := h.stack.probe(ctx, first.process.pid)
+		if err != nil || !owned() {
+			return zero, "", ErrRecoveryRequired
+		}
+		expected, err := compareUpgradeStoppedStack(plan, proof, restored, dev, ino, stack)
+		if err != nil || expected == "" || !owned() {
+			return zero, "", ErrRecoveryRequired
+		}
+		// Both reads must independently match the same expected stack. A
+		// missing route or uncertain reply cannot identify a failed candidate.
+		if !restored {
+			if h.stack.incompatibleLimits == nil {
+				return zero, "", ErrRecoveryRequired
+			}
+			incompatible, e := h.stack.incompatibleLimits(ctx, first.process.pid, plan, proof, dev, ino)
+			if e != nil || stable(ctx) != nil {
+				return zero, "", ErrRecoveryRequired
+			}
+			if incompatible {
+				if h.failedProbe != nil {
+					h.failedProbe(first, ino)
+				}
+				return zero, "", ErrRecoveryRequired
+			}
+			if record(ctx, stable) != nil {
+				return zero, "", ErrRecoveryRequired
+			}
+		} else if stable(ctx) != nil {
+			return zero, "", ErrRecoveryRequired
+		}
+		if stable(ctx) != nil {
+			return zero, "", ErrRecoveryRequired
+		}
+		return first, expected, nil
+	}
+	got, err := h.generation(ctx, first.process.pid)
 	// Capture only a failed probe of the same running candidate. An
 	// uncertain append or an expired observation never grants a stop.
 	if !owned() {

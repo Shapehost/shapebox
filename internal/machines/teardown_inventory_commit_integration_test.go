@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -44,8 +43,7 @@ func TestTeardownExportCommit(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				session := strings.Repeat("a", 32)
-				ctx = audit.WithRequest(ctx, audit.Request{UserID: scope.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: session})
+				ctx, session := approvedTeardownSession(t, ctx, s, pins, review, pair)
 				inventory, approval := sha256.Sum256(candidate.Body), sha256.Sum256(statement)
 				checkEvent := func(committed bool) {
 					t.Helper()

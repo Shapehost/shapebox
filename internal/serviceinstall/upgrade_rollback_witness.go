@@ -23,6 +23,7 @@ type rollbackSnapshotProposal struct {
 // requesting a signature supplies none of these measurements. Protect the
 // pre-start anchor and the invocation window together with the receipt.
 type rollbackWitnessEvidence struct {
+	confirmation                             upgradegrant.RollbackHeartbeatConfirmation
 	dispatch                                 uint64
 	historical, receipt, journal, generation string
 	baseline                                 nodeHealthBaseline
@@ -32,6 +33,9 @@ type rollbackWitnessEvidence struct {
 // The two scanners cover separate protected views: the retained predecessor
 // and the complete successor. Signing never changes the current head.
 type rollbackSnapshotSigner struct {
+	// Read the separately retained operator observation without providing
+	// expected values from the installation or the health record.
+	operator     func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error)
 	issuerPrefix upgradeIssuerHead
 	rows         []string
 	fetchIssuer  func(context.Context, string, string, [32]byte) (upgradeIssuerHead, []byte, error)
@@ -68,8 +72,50 @@ func (e rollbackWitnessEvidence) validObservation(node, previous string) bool {
 	}
 	b, w := e.baseline, e.window
 	raw := []byte(e.journal)
-	return b.from <= e.dispatch && e.dispatch <= w.started && b.plan == receipt.Binding.PlanSHA256 && b.bootID == proof.Generation.BootID && w.bootID == b.bootID && w.cursor == b.cursor && w.from == b.from &&
-		validHash(b.digest) && w.verifyLegacy(raw) == nil && anchorDigest(raw) == b.digest
+	if !validHash(b.digest) || anchorDigest(raw) != b.digest {
+		return false
+	}
+	if e.confirmation == (upgradegrant.RollbackHeartbeatConfirmation{}) {
+		if w.verifyLegacy(raw) != nil {
+			return false
+		}
+	} else {
+		c := e.confirmation
+		r := c.Registration
+		times := receipt.Evidence.StageTimes
+		if c != canonicalRollbackConfirmation(c) || !c.Matches(r, w.invocation) || w.verify(raw) != nil ||
+			r.Node != node || r.Binding != receipt.Binding || r.RollbackIntentSHA256 != receipt.LastStageSHA256 ||
+			r.Generation != e.generation || r.SourceGeneration != receipt.Evidence.FromGenerationSHA256 ||
+			!r.Intent.Equal(proof.IntentTime) || !r.RollbackIntent.Equal(times[len(times)-1]) ||
+			!r.Expires.Equal(proof.CertificateExpires) || !receipt.VerifiedAt.Before(r.Expires) || c.AcceptedAt.After(receipt.VerifiedAt) {
+			return false
+		}
+	}
+	return b.from <= e.dispatch && e.dispatch <= w.started && b.plan == receipt.Binding.PlanSHA256 && b.bootID == proof.Generation.BootID && w.bootID == b.bootID && w.cursor == b.cursor && w.from == b.from
+}
+
+func canonicalRollbackConfirmation(c upgradegrant.RollbackHeartbeatConfirmation) upgradegrant.RollbackHeartbeatConfirmation {
+	r := &c.Registration
+	r.Intent, r.RollbackIntent, r.Expires = r.Intent.UTC(), r.RollbackIntent.UTC(), r.Expires.UTC()
+	c.AcceptedAt = c.AcceptedAt.UTC()
+	return c
+}
+
+// The signed source archive determines the protocol. Never select legacy
+// verification just because a confirmation was lost or stripped.
+func (s rollbackSnapshotSigner) confirms(ctx context.Context, legacy bool, head upgradeIssuerHead, e rollbackWitnessEvidence) bool {
+	if upgradeReviewExpired(ctx) {
+		return false
+	}
+	c := e.confirmation
+	if legacy {
+		return c == (upgradegrant.RollbackHeartbeatConfirmation{})
+	}
+	if s.operator == nil || !c.Matches(c.Registration, e.window.invocation) || c.Registration.IssuerHeadSHA256 != head.SHA256 {
+		return false
+	}
+	observed, err := s.operator(ctx)
+	return err == nil && !upgradeReviewExpired(ctx) && canonicalRollbackConfirmation(observed) == c
 }
 
 func (s rollbackSnapshotSigner) review(ctx context.Context, p rollbackSnapshotProposal) (rollbackWitnessEvidence, error) {
@@ -103,7 +149,7 @@ func (s rollbackSnapshotSigner) review(ctx context.Context, p rollbackSnapshotPr
 	trust := []byte(catalog.Initial.RuntimeTrust)
 	install := previous.InstallReceiptSHA256
 	current, err := issuer.current(ctx, catalog.NodeID, install, hash(trust))
-	if err != nil || verifyUpgradeIssuerHistory(catalog.NodeID, install, trust, s.issuerPrefix, current, s.rows, history.used) != nil || upgradeReviewExpired(ctx) {
+	if err != nil || verifyUpgradeIssuerHistory(catalog.NodeID, install, trust, s.issuerPrefix, current, s.rows, history.used) != nil || !s.confirms(ctx, history.pins.sourceWithoutCompat, current, evidence) {
 		return zero, ErrRecoveryRequired
 	}
 	return evidence, nil

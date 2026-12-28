@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
 
@@ -25,6 +26,12 @@ func (h *freezeHandoff) publishIntent(ctx context.Context, roots *upgradeService
 	parent := h.backupRoot
 	digest := hash([]byte(reviewed))
 	if h.certificate == [32]byte{} || len(h.nodeCA) > nodepki.MaxPEMBytes || hash(h.nodeCA) != evidence.Installed.NodeCA.SHA256 || timer.sample().IsZero() || parent.Name() != data.Name()+"/service-upgrade-backups" || !rollbackRootMatches(parent, parent.Name()) || !rollbackRootMatches(h.opt, "/opt") || !in.pins.matches(evidence) || in.pins.manifestSHA256 == b.ManifestSHA256 {
+		return fail()
+	}
+	if !in.support.allows(in.pins, evidence, plan) {
+		return fail()
+	}
+	if !in.pins.sourceWithoutCompat && (in.stageClock == nil || !h.rollback.eligible(in.pins, evidence, plan)) {
 		return fail()
 	}
 	if _, _, ok := in.pins.target(evidence, in.initial); !ok {
@@ -110,12 +117,21 @@ func (h *freezeHandoff) publishIntent(ctx context.Context, roots *upgradeService
 		return fail()
 	}
 	at := timer.sample().UTC()
-	if at.IsZero() || at.Before(in.pins.lastObservationFloor) {
+	if at.IsZero() {
+		return fail()
+	}
+	if in.stageClock != nil {
+		at, err = in.stageTime(ctx, "plan", at, stable)
+		if err != nil {
+			return fail()
+		}
+	}
+	if at.Before(in.pins.lastObservationFloor) {
 		return fail()
 	}
 	proof.IntentTime = at
 	in.prior = []time.Time{at}
-	if !in.validObservations(proof) {
+	if !in.validObservations(proof) || !h.rollback.ready(in.pins, proof, plan, upgradegrant.ReadRollbackSelector) {
 		return fail()
 	}
 	advanced, err := recordUpgradeIntent(ctx, in.stage, planned, proof, plan, stable, (*os.File).Sync)
@@ -125,6 +141,11 @@ func (h *freezeHandoff) publishIntent(ctx context.Context, roots *upgradeService
 	current, err := liveAdmissionPrefix(data, before, proof, plan, 1)
 	if err != nil || !reflect.DeepEqual(current, advanced) {
 		return fail()
+	}
+	if in.stageClock != nil {
+		if _, err := in.recordedTime(ctx, "intent", advanced, stable); err != nil {
+			return fail()
+		}
 	}
 	retained = true
 	return in, proof, advanced, nil

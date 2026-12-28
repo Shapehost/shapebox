@@ -772,6 +772,14 @@ routes; operator guide: [checkpoint damage](../operator/checkpoint-damage.md).
   is the only trigger with a diagnosis; the D8 triggers (delete, historical collection,
   transition) come with S4, so [CKP-101](../security/findings-register.md#ckp-101) stays
   open.
+- **Pre-claim ownership.** Before offering or admitting a fence, the control
+  plane checks that the latest diagnosis reports intact ownership in
+  `source_exited` revision 1. It repeats that check before granting execution.
+  A different phase or revision can remain diagnostic evidence. The D5
+  persistence count restarts when the trigger or ownership changes.
+  The receipt verifier checks the same pre-claim condition on the repeated
+  diagnosis. The helper still reads the actual journal under lock. This
+  grants no recovery or disposal path for damaged ownership records.
 - **Admission review (CKP-117).** The fence and its lookup use the tolerant damage
   admission; the caller guard lists them. They need it: a D2 manifest, a D3 missing entry
   or foreign name and a D4 substituted directory cannot pass the strict projection, so a

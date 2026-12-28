@@ -32,16 +32,31 @@ class Review(unittest.TestCase):
         self.path.write_text(json.dumps({'release_sha256': binaries}))
         self.path.chmod(0o600)
 
-    def check(self, accepted=False):
+    def check(self, accepted=False, extra=()):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = tool.main(['--rev', self.cfg.rev, '--day', self.cfg.day, '--tools', str(self.cfg.tools),
-                              '--record-sha256', self.pin, '--observation-dir', str(self.directory)], self.host)
+                              '--record-sha256', self.pin, '--observation-dir', str(self.directory), *extra], self.host)
         if accepted:
             self.assertEqual((code, err.getvalue()), (0, ''))
             return json.loads(out.getvalue())
         self.assertEqual((code, out.getvalue()), (2, ''))
         self.assertEqual(json.loads(err.getvalue()), {'refused': 'offline DR release identity check failed'})
+
+    def test_linux_record_requires_matching_verifier(self):
+        with fixtures.setup() as (base, _):
+            self.cfg = tool.build.Config(base.checkout, base.rev, base.day, base.tools,
+                                         tool.build.KEY_MODE, linux_go=fixtures.LINUX_GO)
+            self.host = fixtures.FakeHost(self.cfg)
+            record = tool.build.build(self.cfg, self.host)
+            self.pin = fixtures.sha(tool.build.record_text(record).encode())
+            self.host.argvs.clear()
+            self.check()
+            self.assertEqual(self.host.argvs, [])
+            result = self.check(True, ('--linux-go', fixtures.LINUX_GO))
+            self.assertEqual(result['record_sha256'], self.pin)
+            self.assertFalse(result['applicable'])
+            self.assertEqual(len(self.host.ran(str(self.cfg.verifier))), 2)
 
     def test_exact_installer_layout_and_receipt(self):
         self.path.chmod(0o400)

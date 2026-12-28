@@ -40,7 +40,7 @@ or frozen Linux/network delivery bundle is changed here.
 Tests cover staged failures, binding/payload isolation, wildcard ADB and writable
 mount escapes. They are protocol/backend contracts, not actual Android execution.
 Actual startup integration, managed two-cycle then 100-cycle Android restore,
-application RAM/disk continuity, clock, input, fork identity and scrcpy viewing
+application RAM/disk continuity, clock, input, fork identity and installed RFB viewer acceptance
 remain subsequent required work. M0-10 and M6 remain open.
 
 Validation at final source `9b52089be704b205dd3b822a79fd4b2f10f43f86`: native

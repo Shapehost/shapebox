@@ -142,16 +142,23 @@ class LinuxPathUnchanged(unittest.TestCase):
 
 
 class Pins(unittest.TestCase):
-    def test_unfilled_android_pins_are_all_listed(self):
-        self.assertEqual(ra.missing_android_pins(), ['ANDROID_CANDIDATE_NAME'] + ['ANDROID_CANDIDATE_PINS[%s]' % k for k in
-                         ra.ANDROID_PIN_NAMES] + ['ANDROID_INITRD_SHA'])
+    def test_reviewed_android_pins_are_complete(self):
+        self.assertEqual(ra.missing_android_pins(), [])
+        self.assertRegex(ra.ANDROID_RECORD_SHA, ra.SHA)
+        self.assertRegex(ra.ANDROID_INITRD_SHA, ra.SHA)
+        with self.assertRaisesRegex(ra.Refused, 'RELEASE_VERSION'):
+            ra.require_pins()
 
     def test_require_pins_needs_both_install_and_android_pins(self):
-        with self.assertRaisesRegex(ra.Refused, 'RELEASE_VERSION.*ANDROID_CANDIDATE_NAME'):
-            ra.require_pins()
-        with patched(install, **fill_install_pins()):
-            with self.assertRaisesRegex(ra.Refused, 'ANDROID_CANDIDATE_NAME'):
+        with patched(ra, ANDROID_CANDIDATE_NAME=ra.PLACEHOLDER, ANDROID_INITRD_SHA=ra.PLACEHOLDER,
+                     ANDROID_CANDIDATE_PINS=dict.fromkeys(ra.ANDROID_PIN_NAMES, ra.PLACEHOLDER)):
+            self.assertEqual(ra.missing_android_pins(), ['ANDROID_CANDIDATE_NAME'] +
+                             ['ANDROID_CANDIDATE_PINS[%s]' % k for k in ra.ANDROID_PIN_NAMES] + ['ANDROID_INITRD_SHA'])
+            with self.assertRaisesRegex(ra.Refused, 'RELEASE_VERSION.*ANDROID_CANDIDATE_NAME'):
                 ra.require_pins()
+            with patched(install, **fill_install_pins()):
+                with self.assertRaisesRegex(ra.Refused, 'ANDROID_CANDIDATE_NAME'):
+                    ra.require_pins()
         with patched(ra, **fill_android_pins()):
             with self.assertRaisesRegex(ra.Refused, 'RELEASE_VERSION'):
                 ra.require_pins()
@@ -264,7 +271,7 @@ class Specs(unittest.TestCase):
         with self.assertRaisesRegex(ra.Refused, 'pins not filled'):
             self.write()
         self.assertFalse(self.out.exists())
-        with patched(install, **fill_install_pins()):
+        with patched(install, **fill_install_pins()), patched(ra, ANDROID_INITRD_SHA=ra.PLACEHOLDER):
             with self.assertRaisesRegex(ra.Refused, 'ANDROID_'):
                 self.write()
         self.assertFalse(self.out.exists())
@@ -609,6 +616,31 @@ class Format4Plan(unittest.TestCase):
         with self.assertRaisesRegex(ra.Refused, 'pins not filled'):
             ra.require_pins()
 
+    def test_plan_v4_linux_verifier_and_openssl_selection(self):
+        tools = self.cfg.tools / 'linux'
+        tools.mkdir()
+        self.cfg = fixtures.tool.Config(self.cfg.checkout, self.cfg.rev, self.cfg.day, tools,
+                                        fixtures.tool.KEY_MODE, linux_go=fixtures.LINUX_GO)
+        self.host = fixtures.FakeHost(self.cfg)
+        record = fixtures.tool.build(self.cfg, self.host)
+        self.pin = fixtures.sha(fixtures.tool.record_text(record).encode())
+        self.host.argvs.clear()
+        self.invoke('shapebox-darwin')
+        self.invoke('absolute', linux_go='relative/go')
+        self.invoke('build record differs', linux_go=fixtures.LINUX_GO, record_sha256='0' * 64)
+        self.assertEqual(self.host.argvs, [])
+        for extra, expected in (({}, '/usr/bin/openssl'), ({'openssl': '/trusted/openssl'}, '/trusted/openssl')):
+            result = self.invoke(linux_go=fixtures.LINUX_GO, **extra)
+            self.assertEqual(result['release']['record_sha256'], self.pin)
+            self.assertEqual(result['inputs']['/root/guest-agent'], record['manifest_files']['bin/guest-agent'])
+            bootstrap, = self.host.ran('--openssl')
+            self.assertEqual(bootstrap[bootstrap.index('--openssl') + 1], expected)
+            self.assertEqual([Path(cmd[0]).name for cmd in self.host.ran('verify')], ['shapebox-linux-amd64'] * 2)
+            self.host.argvs.clear()
+        self.cfg.verifier.write_bytes(b'changed')
+        self.invoke('build digest', linux_go=fixtures.LINUX_GO)
+        self.assertEqual(self.host.argvs, [])
+
     def test_format_4_cannot_use_historical_plan(self):
         with self.assertRaisesRegex(ra.Refused, 'plan-v4'):
             ra.plan(self.cfg.release, ra.BUILD_HOSTS[1], '/guest', '/archive', '/ime')
@@ -656,7 +688,7 @@ class Format4Registration(unittest.TestCase):
                          artifacts={k: dict(sha256=v) for k, v in ra.expected_artifacts(NODE_AGENT).items()
                                     if k not in ('architecture', 'helper')},
                          guest_agent_sha256=AGENT, restore=True, service_plan={'plan_sha256': H('f')},
-                         record_sha256=H('a'), review_sha256=H('b'))
+                         record_sha256=ra.ANDROID_RECORD_SHA, review_sha256=H('b'))
         # Exercise the registration boundary with the real local metadata parser.
         # Full service replay, including the Go verifier, has its own fixture suite.
         import release_n_lab02_install_v4 as v4
@@ -670,11 +702,11 @@ class Format4Registration(unittest.TestCase):
         path.write_bytes(raw)
         path.chmod(0o600)
 
-    def invoke(self, command='specs-v4', refused=False, directory='out'):
+    def invoke(self, command='specs-v4', refused=False, directory='out', extra=()):
         target = self.root / directory
         argv = [command, '--candidate-metadata', str(self.meta), '--out', str(target), '--tools', str(self.root),
                 '--fixture', str(self.root / 'fixture'), '--plan-verifier', str(self.root / 'verifier'),
-                '--approval-sha256', H('c'), '--replay-sha256', H('b')]
+                '--approval-sha256', H('c'), '--replay-sha256', H('b'), *extra]
         if command == 'specs-v4':
             argv += ['--android-node', self.node, '--android-project', 'project', '--standalone-install',
                      '--nodes', str(self.nodes)]
@@ -698,6 +730,40 @@ class Format4Registration(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(ra.sha_text(path.read_bytes()), result['spec_sha256'][path.name])
         return result
+
+    def test_bind_loose_replay_to_prior_archive_review(self):
+        projected = dict(self.plan, android_archive_sha256=H('d'))
+        del projected['review_sha256']
+        digest = hashlib.sha256((json.dumps(projected, sort_keys=True, indent=2) + '\n').encode()).hexdigest()
+        flags = ['--prior-archive-sha256', H('d'), '--prior-archive-review-sha256', digest]
+        result = self.invoke(directory='archive-specs', extra=flags)
+        policy = ra.read_json(self.root / 'archive-specs/artifact-policy.json')
+        policy.update(id='policy', manifest_sha256=result['manifest_sha256'])
+        self.write(self.receipt, json.dumps(policy).encode())
+        self.invoke('template-v4', directory='archive-template', extra=flags)
+        for call in self.review.call_args_list:
+            self.assertIsNone(getattr(call.args[0], 'android_archive', None))
+            self.assertEqual(call.args[0].replay_sha256, H('b'))
+        for command in ('specs-v4', 'template-v4'):
+            self.invoke(command, refused=True, extra=[flags[0], H('e'), *flags[2:]])
+            self.invoke(command, refused=True, extra=flags[:-1] + [H('a')])
+            with patch.dict(self.plan['service_plan'], plan_sha256=H('e')):
+                self.invoke(command, refused=True, extra=flags)
+
+    def test_prior_archive_requires_pair_and_loose_review(self):
+        flags = ['--prior-archive-sha256', H('d'), '--prior-archive-review-sha256', H('e')]
+        for command in ('specs-v4', 'template-v4'):
+            for extra in (flags[:2], flags[2:], flags[:-1] + ['bad'], flags[:-1] + [H('0')]):
+                self.invoke(command, refused=True, extra=extra)
+        self.review.assert_not_called()
+        self.plan['android_archive_sha256'] = H('d')
+        self.invoke(refused=True)
+        self.invoke(refused=True, extra=flags)
+
+    def test_same_artifacts_from_another_record_refuse(self):
+        self.plan['record_sha256'] = H('a')
+        for command in ('specs-v4', 'template-v4'):
+            self.invoke(command, refused=True)
 
     def test_replay_drives_specs_and_template_without_legacy_pins(self):
         self.assertTrue(install.missing_pins())

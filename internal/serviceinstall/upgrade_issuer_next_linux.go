@@ -48,7 +48,7 @@ func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path stri
 
 // A write continuation requires both operator pins. It borrows the same
 // DATA lock synchronously and uses the caller's separate apply deadline.
-func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error), run func(*upgradeJournalSnapshot, upgradePlanEvidence, upgradeHistoryPins) error) error {
+func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error), run func(*upgradeJournalSnapshot, upgradePlanEvidence, upgradeHistoryPins, upgradeReplayHistory) error) error {
 	if data == nil || next.history != nil || run != nil && (approval == nil || next.Review == "") {
 		return ErrRecoveryRequired
 	}
@@ -99,8 +99,10 @@ func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt 
 	// A historical observation can be internally consistent but stale.
 	// Recheck the running helper and enrolled node between both pairs of
 	// challenges. Consume buffers before the next callback can reuse them.
+	var settled upgradeReplayHistory
 	scan := func(snapshot upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
-		used, err := upgradeJournalScanner(data)(snapshot, verify)
+		pins := upgradeJournalPins{snapshot.InstallIntentSHA256, snapshot.InstallReceiptSHA256, snapshot.HeadSHA256}
+		used, replay, err := replayUpgradeJournal(data, pins, verify, nil, before)
 		if err != nil || upgradeReviewExpired(ctx) {
 			return nil, ErrRecoveryRequired
 		}
@@ -120,6 +122,7 @@ func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt 
 		if end := next.Clock(); end.Before(at) || upgradeReviewExpired(ctx) {
 			return nil, ErrRecoveryRequired
 		}
+		settled = replay
 		return used, nil
 	}
 	if approval == nil {
@@ -149,5 +152,5 @@ func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt 
 	if !history.matches(evidence) {
 		return ErrRecoveryRequired
 	}
-	return run(after, evidence, history)
+	return run(after, evidence, history, settled)
 }

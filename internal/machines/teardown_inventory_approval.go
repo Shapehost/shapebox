@@ -52,6 +52,12 @@ func (p teardownExportPins) valid() bool {
 	return true
 }
 
+type teardownApprovalStatement struct {
+	Pins                             teardownExportPins
+	AssignmentsSHA256                string
+	InventorySHA256, SignatureSHA256 [32]byte
+}
+
 func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, error) {
 	if !p.valid() {
 		return nil, ErrUnauthorized
@@ -61,11 +67,10 @@ func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, 
 	if h := review.head; h != (verifiedAssignmentHead{}) && (h.Anchor != p.Tip || !commandHash.MatchString(h.AssignmentsSHA256)) {
 		return nil, ErrConflict
 	}
-	b, err := json.Marshal(struct {
-		Pins                             teardownExportPins
-		AssignmentsSHA256                string
-		InventorySHA256, SignatureSHA256 [32]byte
-	}{p, review.head.AssignmentsSHA256, sha256.Sum256(review.inventory.Body), sha256.Sum256(review.inventory.Signature)})
+	b, err := json.Marshal(teardownApprovalStatement{
+		Pins: p, AssignmentsSHA256: review.head.AssignmentsSHA256,
+		InventorySHA256: sha256.Sum256(review.inventory.Body), SignatureSHA256: sha256.Sum256(review.inventory.Signature),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +178,10 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 			return nil, err
 		}
 	}
+	end, err := approved.lockSessions(ctx, tx, approvals)
+	if err != nil {
+		return nil, err
+	}
 	var node string
 	if err = tx.QueryRowContext(ctx, "SELECT node_id FROM node_capacities WHERE node_id=$1 AND maintenance AND NOT drain_only FOR SHARE", scope.NodeID).Scan(&node); err != nil {
 		return nil, ErrConflict
@@ -188,11 +197,11 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 
 	event := audit.Admin(scope.Actor, "node.inventory.export", audit.OutcomeSucceeded).Target("", scope.NodeID).Operation(scope.Challenge).
 		With("second_admin_id", p.SecondAdmin, "install_plan_sha256", scope.InstallPlanSHA256, "inventory_sha256", approved.inventory, "approval_sha256", approved.approval).
-		WithExpectedHead(scope.Schema, p.Tip.Seq, p.Tip.Hash).WithCommitWindow(time.Unix(approved.issued, 0), time.Unix(approved.expires, 0))
+		WithExpectedHead(scope.Schema, p.Tip.Seq, p.Tip.Hash).WithCommitWindow(time.Unix(approved.issued, 0), end)
 	if err = audit.RecordAndCommit(ctx, tx, event); err != nil {
 		return nil, err
 	}
-	if !teardownExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
+	if !time.Now().Before(end) || !teardownExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
 		return nil, ErrConflict
 	}
 	return &inv, nil

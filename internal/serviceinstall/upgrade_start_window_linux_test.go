@@ -17,14 +17,12 @@ import (
 // callbacks model service control, the baseline and live host observations.
 func TestUpgradeStartWindow(t *testing.T) {
 	for _, name := range []string{
-		"verify_restart", "verify_late_restart", "verify_generation", "verify_probe_error", "verify_probe_deadline", "verify_probe_exchange",
-		"prepare_restart", "prepare_late_restart", "prepare_generation", "prepare_probe_error", "prepare_probe_deadline", "prepare_probe_exchange",
-		"certificate_missing", "prepare_missing", "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority",
+		"certificate_missing", "prepare_missing", "prepare_restart", "prepare_late_restart", "prepare_generation", "prepare_probe_error", "prepare_probe_deadline", "prepare_probe_exchange", "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority",
 		"cp_error", "cp_certificate", "cp_expiry", "cp_late", "cp_generation", "cp_plan", "cp_authorization", "cp_node",
 		"release_missing", "release_error", "release_deadline", "release_cancel", "release_authority", "release_ack_exchange", "release_marker_exchange", "release_progress",
 		"accept_error", "accept_pid", "grant_error", "grant_deadline", "grant_identity", "grant_state", "grant_drift", "stage_one_generation", "grant_generation", "grant_missing", "cp_mismatch", "post_grant_restart",
 		"publication_missing", "publication_error", "publication_pid", "publication_ack", "publication_exchange", "publication_ctime", "publication_deadline",
-		"verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
+		"verify_restart", "verify_late_restart", "verify_generation", "verify_probe_error", "verify_probe_deadline", "verify_probe_exchange", "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
 		"stable", "invalid_grant", "other_data", "lost_units", "lost_config", "lost_data", "authority",
 		"late_authority", "deadline", "stopped_drift", "helper_drift", "start_error",
 		"record_error", "missing_ack", "marker_exchange", "identity_exchange",

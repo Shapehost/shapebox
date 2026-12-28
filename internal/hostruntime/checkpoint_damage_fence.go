@@ -91,7 +91,7 @@ type CheckpointDamageFenceResult struct {
 func (r CheckpointDamageFenceResult) ValidFor(c CheckpointDamageFenceCommand) bool {
 	sha := c.SHA256()
 	return sha != "" && r.Version == 1 && r.Command.SHA256() == sha && r.CommandSHA256 == sha &&
-		checkpoint.SameDamageObservations(r.Diagnosis, c.Observation.Diagnosis) && checkpointTime(r.Diagnosis.ObservedAt) && !r.Diagnosis.ObservedAt.Before(c.IssuedAt) &&
+		checkpoint.DamagePreclaimOwnership(r.Diagnosis) && checkpoint.SameDamageObservations(r.Diagnosis, c.Observation.Diagnosis) && checkpointTime(r.Diagnosis.ObservedAt) && !r.Diagnosis.ObservedAt.Before(c.IssuedAt) &&
 		checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Diagnosis.ObservedAt) && checkpointDamageFenceBounded(r)
 }
 
@@ -306,7 +306,7 @@ func (m *PersistentManager) fenceCheckpointDamageReceipt(ctx context.Context, c 
 	}
 	// The re-run observed an intact ownership journal (a fenceable class
 	// never has a damaged one) in exactly the pre-claim phase.
-	if d.OwnershipPhase != "source_exited" || d.OwnershipRevision != 1 {
+	if !checkpoint.DamagePreclaimOwnership(d) {
 		return z, ErrRecoveryRequired
 	}
 	if err = ctx.Err(); err != nil {

@@ -101,6 +101,26 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   Without the opt-in, receipts omit `network.allow_retry`. A failed IPv6
   probe can still add a field older readers reject (see rollback limits).
 
+### Check the local supervisor channel
+
+On Linux, root can rehearse the launcher before scheduling an upgrade.
+Use the 64 lowercase hexadecimal characters of the reviewed plan's
+SHA-256 digest. The installed CLI must have one link, belong to root
+with group root and have mode 0555 or 0755.
+
+```sh
+shapebox node upgrade-supervisor-check --plan-sha256 "$PLAN_SHA256"
+```
+
+A successful check prints `supervisor_channel_verified`. This means a
+child running the same CLI received the digest and boot identity from
+its live parent and replied before the deadline. The check never reads
+the plan itself, accesses the installation, contacts the control plane
+or changes a service. It cannot certify the digest, release signature,
+independent service control or readiness to apply an upgrade. If the
+check fails, check the CLI ownership and mode, Linux procfs access,
+pidfd support and permission to clear supplementary groups.
+
 ## Suspended RAM checkpoints restrict host changes
 
 Source: [checkpoint ownership](../checkpoint-ownership.md), `internal/machines/checkpoint_resume.go`.
@@ -1170,6 +1190,104 @@ A schema 109 binary refuses the upgraded ledger. Restore the verified
 backup into a fresh matching installation for rollback. Reconcile node
 state before resuming placement. Never use a restored observation as
 confirmation of a live attempt.
+
+### Attach the control-plane observer for a rehearsal
+
+On Linux or macOS a trusted supervisor can launch the control plane
+with `--upgrade-observer-fd=3`. Give the child one end of a new unnamed
+Unix stream socket pair at descriptor 3. Keep the other end exclusively
+in the supervisor. Close duplicate descriptors immediately. Never hand
+either endpoint to the installer, operator client or node. The option
+requires dashboard TLS, enrollment authority and an execution signer.
+It is unavailable in historical recovery.
+
+After administrator login, independently review the actor and exact
+login event, issuer head, installation state and direction. For rollback
+also review the prior journal and intent. Use
+[SendUpgradeObservation](../../internal/httpapi/upgrade_observer.go)
+with the original deadlines and a context covering the full observation.
+Wait for the receipt before starting coordination. Keep measuring
+through confirmation. Cancel and close on any gap, including an aborted
+start. The control plane accepts one frame per inherited stream.
+A lost receipt requires reconciliation. Never resend the frame.
+
+This interface requires a trusted launcher and independent measurement
+source. A socket alone cannot verify the host or establish custody.
+
+### Coordinate a supervised upgrade rehearsal
+
+This command is for controlled rehearsals on a separate Linux or macOS
+operator host. Installed service upgrades remain unsupported. Keep the
+administrator profile and the client keys on the operator host. Use the
+existing administrator login and complete the required step-up. The
+control plane must have a reviewer bound to that session and attempt.
+Never use a registration or trust settings supplied by the installer.
+
+```sh
+shapebox user upgrade-coordinate --origin "$ORIGIN" --state-dir "$PROFILE" \
+  --review-dir "$REVIEW" --review-sha256 "$APPROVED_SHA256"
+```
+
+Use the same HTTPS origin and optional `--ca-file` as the existing
+profile. Supply clean absolute directory paths without symlinks. Get
+the lowercase SHA-256 digest of the exact reviewed document through an
+independent channel. A digest computed only from the incoming directory
+does not establish approval.
+
+Prepare a private directory owned by the operator with mode 0700.
+All input files must be owned by that user, have mode 0600 and have
+only one link. The operator reads fixed names relative to that directory.
+
+| Entry | Contents |
+| --- | --- |
+| `review.json` | Exact Go JSON encoding of [UpgradeReview](../../internal/userclient/upgrade_review.go), at most 256 KiB with no trailing newline |
+| `installer.key` | Operator client key for the installer connection |
+| `observer.key`, `custodian.key` | Separate client keys for rollback only |
+| `confirmation.key` | Version 2 only. Operator server key for the witness connection |
+| `confirmation-custody.key` | Version 2 only. Separate client key for read-only access to the custodian |
+| `archive/` | Private 0700 directory for rollback only. Preserve existing records and use a fresh attempt with no prior confirmation for this plan |
+
+Version 1 uses the fields `version`, `origin`, `registration` and
+`installer`, followed by `observer` and `custodian` for rollback.
+The [registration](../../internal/upgradegrant/coordination.go) selects
+one direction. Each peer specifies an `address` with port, `server_name`,
+`ca` containing one trusted CA certificate, `certificate` containing one
+operator client certificate and `peer_sha256` containing the lowercase
+SHA-256 of the server leaf DER. Use distinct identities. Each key must
+match its certificate. Use standard PEM encoding with a final newline,
+PKCS #8 for the private keys and at most 64 KiB per key.
+
+For integrated witness readback, use version 2 for rollback. Append
+`confirmation` and `confirmation_custody` in that order after the version 1
+rollback fields. The latter is a client endpoint. Provision a separate
+read-only custodian listener for the same operator pin directory, node
+and plan. The former is a server endpoint on the operator host.
+
+- Set `confirmation.address` to a canonical local IP and nonzero TCP
+  port reachable by the witness. Restrict access to the witness. The
+  command does not change firewall rules. Names, wildcard addresses,
+  scoped IPv6 addresses and dynamic port allocation are refused.
+- Set `confirmation.server_name` to the empty string. Supply the witness
+  client CA in `ca`, the operator server leaf in `certificate` and the
+  witness client leaf digest in `peer_sha256`. Give the witness the
+  matching server name, CA and server pin independently.
+- Keep the command running after the installer receives its reply.
+  Within the original deadline, the witness must request one
+  [independent read](../design/upgrade-report.md#reading-a-committed-rollback-confirmation)
+  with its reviewed registration. The operator rechecks administrator
+  status and verifies custody on both sides of the archive read.
+  A failure here can occur after the control plane consumed the heartbeat.
+  Reconcile the original attempt before taking further action.
+
+Version 1 does not serve this additional connection. Forward reviews
+use version 1. The command has a three-minute upper bound. Rollback requires
+[observer readiness](../design/upgrade-report.md#observer-readiness-before-installer-contact)
+and three independent restart samples. A successful command prints
+`{"upgrade_coordination":"completed"}`. This confirms the exchange only.
+Verify the installer receipt and service state separately. After an
+interruption or lost reply, preserve the archive, check the control
+plane audit events and reconcile the attempt before taking further
+action. Never automatically repeat a registration.
 
 ## Publication restore history (0111)
 

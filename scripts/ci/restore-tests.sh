@@ -72,6 +72,7 @@ run_cases ./internal/cprecovery 'ClientMajorPreflight|ManagedRoleRestore|Managed
   ClientMajorPreflight ManagedRoleRestore \
   ManagedRoleRestore/restore_equals_the_superuser_restore/{public,named} \
   ManagedRoleRestore/missing_privileges_are_refused_before_any_write \
+  ManagedRoleRestore/scratch_cleanup_waits_for_privileged_disconnect \
   ManagedRoleRestore/restore_check_as_a_CREATEDB_non-superuser \
   ManagedRolePublicSchemaVariants{,/grant_then_retry} ScheduledCopyAfterLocalRetention ScheduledHookPayloadChange ScheduledHookProcessExit
 # Each capture uses a new private PostgreSQL server and the real psql client.
@@ -123,7 +124,8 @@ if [[ $(uname -s) == Linux ]]; then
     CustomerDNSConfig{,/stable,/identical_replacement} CustomerDNSReviewHandoff \
     CustomerDNSConfigRefusals{,/withdrawn,/stale_floor,/private_server,/duplicate_field,/wrong_pin}
 fi
-run_cases ./internal/machines PublicationRestoreTerminalFailureReleasesThroughAbort \
+run_cases ./internal/machines 'PublicationRestoreTerminalFailureReleasesThroughAbort|PublicationRestoreSourceLostBeforeRelease' \
+  PublicationRestoreSourceLostBeforeRelease{,/control,/store_missing,/integrity_mismatch} \
   PublicationRestoreTerminalFailureReleasesThroughAbort{,/store_missing,/integrity_mismatch}
 run_cases ./internal/machines RuntimeReplayAfterSourceRemoval \
   RuntimeReplayAfterSourceRemoval{,/source,/fenced,/takeover}

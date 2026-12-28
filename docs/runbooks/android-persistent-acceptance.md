@@ -71,7 +71,7 @@ account for reflink CoW consumption rather than assuming all clones stay sparse.
 Do not silently increase a global limit, shrink Android disks or omit probe state
 to fit the Linux budget. The adapter reports the projection but changes no quotas.
 Android app RAM counters, Binder activity, ADB reconnect, clocks, settled display,
-fork identity, representative APKs and scrcpy remain subsequent gates. M0-10/M6
+fork identity, representative APKs and installed RFB viewer acceptance remain subsequent gates. M0-10/M6
 remain open until their actual acceptance is complete.
 
 ## Adapter validation

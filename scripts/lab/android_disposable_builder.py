@@ -122,6 +122,7 @@ def main(argv=None, runner=None):
     for name in ('rev', 'day', 'tools', 'record-sha256', 'directory'):
         parser.add_argument('--' + name, required=True)
     parser.add_argument('--openssl')
+    parser.add_argument('--linux-go', help='absolute Go path selecting the Linux AMD64 B.1 verifier')
     parser.add_argument('--plan-sha256', help='required for verify only, from separate prepare stdout')
     parser.add_argument('--candidate-manifest', help='verify only: private copy of candidate SHA256SUMS')
     parser.add_argument('--candidate-manifest-sha256', help='pins.SHA256SUMS from the separate candidate-verify output')
@@ -143,7 +144,7 @@ def main(argv=None, runner=None):
             require(args.candidate_receipt and args.candidate_name and args.candidate_manifest,
                     'receipt comparison requires both receipt and name with the pinned manifest')
         _, record = release.checked_release(args.rev, args.day, args.tools, 'disposable-lab',
-                                            args.record_sha256, args.openssl, runner)
+                                            args.record_sha256, args.openssl, runner, linux_go=args.linux_go)
         if args.action == 'prepare':
             script, plan = render(record, args.record_sha256, str(uuid.uuid4()))
             release.new_directory(directory)

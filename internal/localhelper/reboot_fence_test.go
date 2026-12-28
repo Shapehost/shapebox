@@ -34,7 +34,7 @@ func TestRuntimeOpensBindRebootRecoveryFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opens := map[string]bool{"NewPersistentFleet": true, "NewPersistentManager": true, "OpenRetainedRecoveryFleet": true}
+	opens := map[string]bool{"NewPersistentFleet": true, "NewDelegatedPersistentFleet": true, "NewPersistentManager": true, "OpenRetainedRecoveryFleet": true}
 	checked := 0
 	fset := token.NewFileSet()
 	for _, name := range files {
@@ -73,7 +73,7 @@ func TestRuntimeOpensBindRebootRecoveryFence(t *testing.T) {
 			})
 		}
 	}
-	if checked < 3 {
+	if checked < 4 {
 		t.Fatalf("found only %d runtime opens; scanner is stale", checked)
 	}
 }

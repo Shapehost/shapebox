@@ -13,9 +13,10 @@ install tool, its payloads, the Linux candidate and every M5 pin are unchanged.
 Nothing here runs unless an operator calls it.
 
 Subcommands, in order:
-  plan-v4          Mac, read-only: verify the disposable format 4 release
+  plan-v4          Read-only: verify the disposable format 4 release
                    against the independently retained record hash, then
-                   print the B.3a build commands. Executes the Mac verifier.
+                   print the B.3a build commands. Runs the pinned Darwin verifier
+                   by default. Select Linux amd64 explicitly with --linux-go.
   plan             Historical records only, read-only: from B.1's R/release-n-build.json, print the B.3a
                    host commands (input pins, build-android-rootfs.sh
                    --persistent-android with release N's guest agent, then
@@ -25,9 +26,9 @@ Subcommands, in order:
                    the managed BusyBox row, release N's guest agent, and a candidate
                    other than every earlier one. Prints the pins block for the
                    Android pin PR.
-  specs-v4         Mac, offline: replay the approved Android service plan and
+  specs-v4         Offline: replay the approved Android service plan and
                    prepare three private registration specs. No dispatch.
-  template-v4      Mac, offline: repeat that review and bind a policy receipt
+  template-v4      Offline: repeat that review and bind a policy receipt
                    before preparing the isolated template. No dispatch.
   specs            Historical releases only, writes: a new 0700 directory with artifact-policy.json,
                    node-capacity.json and project-quota.json for the Android node and
@@ -101,16 +102,17 @@ POLICY_ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 SPEC_FILES = ('artifact-policy.json', 'node-capacity.json', 'project-quota.json')
 
 # ---- Android pins: filled by the Android pin PR from B.3a ----------------------
-ANDROID_CANDIDATE_NAME = PLACEHOLDER
+ANDROID_RECORD_SHA = '5a4468875c5c97ef511b2991895f3c0a981606b9cd1983c45be8cfe8704e4d25'
+ANDROID_CANDIDATE_NAME = 'candidate-1USfkXJO'
 ANDROID_CANDIDATE_PINS = {
-    'root.ext4': PLACEHOLDER,
-    'data.ext4': PLACEHOLDER,
-    'SHA256SUMS': PLACEHOLDER,
-    'android-profile.json': PLACEHOLDER,
+    'root.ext4': '1c955a2fd4e889035250a9bb95f1de2a690ddc5370d783d339a8cd3331e8943b',
+    'data.ext4': 'cce707ca0be84db4556559a1781ca30554d058c37334399fb01f771c4746c928',
+    'SHA256SUMS': '9d6601bd892520b4359da4e318da49b00b47753cd7e8d1d9100714d660e1ae22',
+    'android-profile.json': 'd983ed1d34365037e5f8ee959eb6bf253f4e38956e62e85bbed7047fb70f59e3',
 }
 # The snapshot bootstrap initrd the node qualifies with: a SHA-256, or '' for none
 # (RuntimeArtifacts.initrd is omitted). The placeholder refuses.
-ANDROID_INITRD_SHA = PLACEHOLDER
+ANDROID_INITRD_SHA = '71b522414d1369a259860456606aee27ee91369fc67d0e4640d7d2ebe6a1ea36'
 ANDROID_PIN_NAMES = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.json')
 
 
@@ -210,7 +212,7 @@ def dumps(value):
     return json.dumps(value, indent=2) + '\n'
 
 
-# ---- plan (B.3a, Mac) ------------------------------------------------------------
+# ---- plan (B.3a) ------------------------------------------------------------
 
 def release_guest_agent(release_dir):
     """Read agent pins for an offline inventory of a previously checked release."""
@@ -228,15 +230,15 @@ def agent_pins(record):
     return record['version'], agent, helper
 
 
-def checked_release(rev, day, tools, key_mode, record_sha256, openssl=None, runner=None):
-    """Use B.1's check on the Mac. Candidate verification on Linux needs no builder imports."""
+def checked_release(rev, day, tools, key_mode, record_sha256, openssl=None, runner=None, linux_go=None):
+    """Use B.1's selected verifier. Candidate verification needs no builder imports."""
     import subprocess
     import tarfile
     import release_n_build as build
 
     try:
         cfg = build.Config(Path(__file__).resolve().parents[2], rev, day, tools, key_mode,
-                           openssl=build.MAC_OPENSSL if openssl is None else openssl)
+                           openssl=openssl, linux_go=linux_go)
         record = build.check_release(cfg, runner or build.Runner(), record_sha256)
     except (build.Refused, OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired) as exc:
         raise Refused(str(exc)) from exc
@@ -449,13 +451,24 @@ def registration_v4(args, runner):
     require(ANDROID_INITRD_SHA, 'managed Android requires a pinned initrd')
     require(SHA.fullmatch(args.replay_sha256) and SHA.fullmatch(args.approval_sha256),
             'independent approval and review digests required')
-    if args.openssl is None:
-        args.openssl = v4.build.MAC_OPENSSL
+    archive, prior = args.prior_archive_sha256, args.prior_archive_review_sha256
+    require((archive is None and prior is None) or
+            all(value and SHA.fullmatch(value) and value != '0' * 64 for value in (archive, prior)),
+            'prior archive and review SHA256 required together')
     try:
         rows = candidate_rows_v4(args.candidate_metadata)
         plan = v4.review(args, runner or v4.build.Runner())
+        require('android_archive_sha256' not in plan, 'registration requires a loose disk review')
+        if prior is not None:
+            # Reconstruct the prior review digest from the independent loose replay.
+            # Only the compressed transport pin may differ between the two passes.
+            projected = dict(plan, android_archive_sha256=archive)
+            del projected['review_sha256']
+            require(v4.digest(v4.build.record_text(projected).encode()) == prior,
+                    'loose disk review differs from prior archive review')
         require('service_plan' in plan and plan['restore'] is True and 'android' in plan,
                 'complete Android service plan with restore required')
+        require(plan['record_sha256'] == ANDROID_RECORD_SHA, 'Android candidate belongs to a different release record')
         require(rows['guest-agent'] == plan['guest_agent_sha256'], 'candidate guest agent differs from release')
         android = plan['android']
         require(android['candidate_manifest_sha256'] == ANDROID_CANDIDATE_PINS['SHA256SUMS'],
@@ -525,6 +538,7 @@ def main(argv=None, validator=default_validator, runner=None):
     current.add_argument('--tools', required=True, help='absolute TOOLS directory from B.1')
     current.add_argument('--key-mode', required=True, help='only disposable-lab proceeds')
     current.add_argument('--record-sha256', required=True, help='independently retained B.1 record digest')
+    current.add_argument('--linux-go', help='absolute trusted Go path to select the Linux amd64 verifier')
     current.add_argument('--openssl', help='absolute trusted OpenSSL path, defaults to B.1 selection')
     for planning in (p, current):
         planning.add_argument('--host', required=True, help='build VM hostname: ' + ' '.join(BUILD_HOSTS))
@@ -549,6 +563,9 @@ def main(argv=None, validator=default_validator, runner=None):
         p.add_argument('--tools', required=True)
         p.add_argument('--plan-verifier', type=Path, required=True)
         p.add_argument('--openssl')
+        p.add_argument('--linux-go', help='absolute Go path selecting the Linux AMD64 B.1 verifier')
+        p.add_argument('--prior-archive-sha256', help='independently retained Android runtime archive digest')
+        p.add_argument('--prior-archive-review-sha256', help='full service review digest for that archive')
     for p in (specs, template, specs_v4, template_v4):
         p.add_argument('--out', required=True, help='new absolute directory')
     for p in (specs, specs_v4):
@@ -571,7 +588,7 @@ def main(argv=None, validator=default_validator, runner=None):
         elif args.command == 'plan-v4':
             require(args.host in BUILD_HOSTS, 'build host not admitted')
             _, record = checked_release(args.rev, args.day, args.tools, args.key_mode,
-                                        args.record_sha256, args.openssl, runner)
+                                        args.record_sha256, args.openssl, runner, linux_go=args.linux_go)
             # Derive the entire plan from the verified object, without reopening the record.
             out = render_plan(record, args.host, args.guest_agent, args.archive, args.text_ime)
             out['release'] = {'format': 4, 'rev': record['rev'], 'record_sha256': args.record_sha256,

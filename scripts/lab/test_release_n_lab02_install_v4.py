@@ -610,6 +610,27 @@ class ReviewTests(unittest.TestCase):
             self.approval['preflight'][key] += 1
 
     def test_android_service_review_replays_for_registration(self):
+        self.android_registration_replay()
+
+    def test_linux_service_review_and_android_registration_require_explicit_verifier(self):
+        tools = self.cfg.tools / 'linux'
+        tools.mkdir(mode=0o700)
+        self.cfg = tool.build.Config(self.cfg.checkout, self.cfg.rev, self.cfg.day, tools,
+                                     tool.build.KEY_MODE, linux_go=fixtures.LINUX_GO)
+        self.host = fixtures.FakeHost(self.cfg, extra={'./guest-bootstrap': elf()})
+        self.record = tool.build.build(self.cfg, self.host)
+        self.host.argvs.clear()
+        self.approval['record_sha256'] = fixtures.sha(tool.build.record_text(self.record).encode())
+        self.approve()
+        self.review(refused='shapebox-darwin')
+        self.assertEqual(self.host.argvs, [])
+        self.android_registration_replay('--linux-go', fixtures.LINUX_GO)
+        # Each review runs bootstrap, a positive verification and a wrong-version check.
+        self.assertEqual(len(self.host.ran(str(self.cfg.verifier))), 6)
+        bootstraps = self.host.ran('--openssl')
+        self.assertEqual([cmd[cmd.index('--openssl') + 1] for cmd in bootstraps], ['/usr/bin/openssl'] * 3)
+
+    def android_registration_replay(self, *profile):
         import android_persistent_acceptance as candidate
         import release_n_android as registration
 
@@ -624,7 +645,9 @@ class ReviewTests(unittest.TestCase):
         run = self.enterContext(patch.object(tool.subprocess, 'run'))
         run.return_value.returncode = 0
         run.return_value.stdout = (pins['plan_sha256'] + '\n').encode()
-        plan = self.review('--plan-verifier', str(verifier))
+        plan = self.review('--plan-verifier', str(verifier), *profile)
+        self.assertFalse(plan['applicable'])
+        self.assertEqual(plan['record_sha256'], self.approval['record_sha256'])
 
         metadata = self.cfg.tools / 'candidate-12345678'
         metadata.mkdir(mode=0o700)
@@ -634,6 +657,7 @@ class ReviewTests(unittest.TestCase):
         rows['SHA256SUMS'] = write(metadata / 'SHA256SUMS', sums)
         write(metadata / 'android-profile.json', (self.directory / 'android-profile.json').read_bytes())
         self.enterContext(patch.multiple(registration, ANDROID_CANDIDATE_NAME=metadata.name,
+                                         ANDROID_RECORD_SHA=plan['record_sha256'],
                                          ANDROID_CANDIDATE_PINS={k: rows[k] for k in registration.ANDROID_PIN_NAMES},
                                          ANDROID_INITRD_SHA=artifacts['initrd'], KERNEL_SHA=artifacts['kernel']))
         self.enterContext(patch.object(registration.install, 'FIRECRACKER_PINS',
@@ -646,9 +670,18 @@ class ReviewTests(unittest.TestCase):
                   '--plan-verifier', str(verifier), '--candidate-metadata', str(metadata)]
 
         def invoke(command, *args):
+            if profile:
+                before = list(self.host.argvs)
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = registration.main([command, *common, *args], runner=self.host)
+                self.assertEqual((code, out.getvalue()), (2, ''))
+                self.assertIn('refused', json.loads(err.getvalue()))
+                self.assertFalse(Path(args[args.index('--out') + 1]).exists())
+                self.assertEqual(self.host.argvs, before)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.assertEqual(registration.main([command, *common, *args], runner=self.host), 0)
+                self.assertEqual(registration.main([command, *common, *profile, *args], runner=self.host), 0)
             result = json.loads(out.getvalue())
             self.assertFalse(result['applicable'])
             self.assertEqual(result['review_sha256'], plan['review_sha256'])
