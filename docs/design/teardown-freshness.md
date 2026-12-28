@@ -1822,8 +1822,35 @@ opens the service-written identity at its installed inode in an isolated
 fixture. The parent holds DATA. A separate service process opens the
 existing lock without creation or trust rebinding. It uses the original
 loopback endpoint and certificate for one request. The relay checks the
-independently selected domain, peer, bytes and signature. Only the
-canonical request and detached reply cross the supervisor pipe during
-each challenge. The SQL process retains the enrollment and custody
-checks. Reap the worker before restoring the original state, including
+independently selected domain, peer, bytes and signature. In the
+restart cases the supervisor pipe carries the canonical request and
+detached reply. In the HTTPS approval case the
+[Linux forwarder](../../internal/nodeteardown/joint_paired_forward_linux_test.go)
+passes bounded TLS frames to the [SQL test server](../../internal/machines/teardown_joint_direct_integration_test.go).
+The SQL process retains the enrollment and custody checks in both cases. Reap the worker before restoring the original state, including
 after a failed exchange. This test arrangement grants no installed route.
+
+## Supervisor admission during paired review
+
+One [session](../../internal/machines/teardown_inventory_paired_session.go)
+tracks all eleven nonces. After the first three history checks the
+supervisor admits the plan and the next three checks precede qualified
+review. After review the same plan, selector and original approval must
+be admitted for three final history checks and pre-apply. The joint
+fixture waits for the child's locked review before this second admission.
+The approval arrives separately from the selector and node request.
+
+The private HTTP handlers use the supervisor identity and the earlier
+deadline. A matched request spends its nonce before signing. Admission
+stays locked through signature verification, write and flush. An uncertain
+publication retires the session. A successful flush cannot establish peer
+receipt. In the HTTPS approval case the client must return the same
+verified signature after exit. The supervisor checks one advancement
+and one signing request for each nonce. The service key stays with the
+worker. The test server accepts one connection through a pipe using
+TLS 1.3 and the original node CA. The reviewer keeps the DATA lock
+throughout each exchange.
+
+The direct handlers reopen the selected files in the SQL process. The
+other cases still exercise separate issuer processes. Neither path
+provisions an installed listener or authorizes teardown.

@@ -22,11 +22,16 @@ func TestUpgradeActivatingHelperLive(t *testing.T) {
 		os.Getenv("ImageOS") != "ubuntu24" || os.Geteuid() != 0 || err != nil || string(comm) != "systemd\n" {
 		t.Fatal("expected root on a disposable GitHub-hosted Ubuntu 24.04 runner with systemd")
 	}
+	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName) })
+	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName) })
+}
+
+func probeServicePolicy(t *testing.T, service string) {
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	name := "notifyprobe" + hex.EncodeToString(nonce[:]) + ".service"
 	path := "/run/systemd/system/" + name
-	const unit = `[Service]
+	unit := `[Service]
 Type=notify
 NotifyAccess=main
 Delegate=cpu memory pids
@@ -38,6 +43,16 @@ TimeoutStopSec=5s
 [Install]
 WantedBy=multi-user.target
 `
+	if service == nodeUnitName {
+		// The hosted fixture provisions the helper group only. Load the
+		// node policy without ever starting a process under the numeric UID.
+		unit = `[Service]
+Type=simple
+User=61002
+Group=61002
+ExecStart=/usr/bin/sleep 60
+`
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		t.Fatal("cannot create exclusive temporary unit")
@@ -97,6 +112,22 @@ WantedBy=multi-user.target
 		!hasActivationField(source, "ActiveState=inactive") || !hasActivationField(source, "Job=") {
 		t.Fatal("temporary unit is not the expected inactive fragment")
 	}
+	if service == nodeUnitName {
+		raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,FragmentPath,ActiveState,Job,Type,NotifyAccess,User,Group,Delegate")
+		values := make(map[string]string)
+		for line := range strings.SplitSeq(strings.TrimSuffix(string(raw), "\n"), "\n") {
+			key, value, ok := strings.Cut(line, "=")
+			if _, found := values[key]; !ok || found {
+				t.Fatal("invalid node policy property")
+			}
+			values[key] = value
+		}
+		if err != nil || !owned() || len(values) != 9 || values["Id"] != name || values["FragmentPath"] != path || values["ActiveState"] != "inactive" || !hasActivationField(raw, "Job=") || !activeUnitPolicy(nodeUnitName, values) {
+			logActivationFields(t, raw)
+			t.Fatal("unexpected systemd node launch policy")
+		}
+		return
+	}
 	started = true
 	if _, err := command(ctx, ctl, "--no-block", "--job-mode=fail", "start", name); err != nil {
 		t.Fatal("temporary unit start failed")
@@ -105,7 +136,7 @@ WantedBy=multi-user.target
 	for pass := range 2 {
 		var raw []byte
 		for {
-			raw, err = command(ctx, ctl, "show", name, "--all", "--no-pager", "--property="+activatingProperties)
+			raw, err = command(ctx, ctl, "show", name, "--all", "--no-pager", "--property="+activeServiceProperties)
 			if err != nil || ctx.Err() != nil {
 				t.Fatal("cannot inspect activating service")
 			}

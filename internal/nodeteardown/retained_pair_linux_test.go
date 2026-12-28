@@ -145,7 +145,37 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 		for _, x := range r.Archived {
 			saved.History.Targets[x.To] = x.Identity
 		}
-		statement, ok := originalObservation(ctx, f.env, root, host, saved.Pins, saved.History)
+		if i == 1 {
+			// A valid final receipt must not hide a missing or substituted
+			// earlier installation. Refuse before probing the current units.
+			for _, fault := range []string{"missing", "plan", "decision", "data", "current_decision"} {
+				t.Run("original_"+fault, func(t *testing.T) {
+					inputs := slices.Clone(originals)
+					switch fault {
+					case "missing":
+						inputs = inputs[1:]
+					case "plan":
+						inputs[0].plan = inputs[1].plan
+					case "decision":
+						inputs[0].decision = inputs[1].decision
+					case "data":
+						inputs[0].expected.DataIdentity[0] ^= 1
+					case "current_decision":
+						inputs[1].decision = inputs[0].decision
+					}
+					probe := f.env
+					probe.Units = func(context.Context, string) (serviceinstall.ServiceState, error) {
+						t.Fatal("unit probe before original inputs matched")
+						return serviceinstall.ServiceState{}, nil
+					}
+					bad, ok := originalObservation(t.Context(), probe, root, host, saved.Pins, saved.History, inputs)
+					if ok || bad.Report.Status != "" || bad.NodeID != "" || len(bad.Prefix) != 0 {
+						t.Fatal("issued candidate for inconsistent original inputs")
+					}
+				})
+			}
+		}
+		statement, ok := originalObservation(ctx, f.env, root, host, saved.Pins, saved.History, originals)
 		if !ok || statement.NodeID != node || !slices.Equal(statement.Prefix, saved.Pins) {
 			t.Fatal("original verification failed", node)
 		}
@@ -172,6 +202,114 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 		return records, archives
 	}
 	before, anchors := snapshotFiles(t)
+	// Cancel inside the original DATA descriptor lookup, after the
+	// context check on entry to held. Exercise the full local review
+	// without requesting any extra SQL disclosures in the joint fixture.
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"before_second_disclosure", 1},
+		{"final_lock", 2},
+	} {
+		t.Run("cancel_"+tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			body, err := json.Marshal(retainedStatement{Host: host, Pins: saved.Pins})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, reviews := 0, 0
+			client := retainedWitness{key: witnessPub, fetch: func(_ context.Context, _ Host, nonce [32]byte) ([]byte, []byte, error) {
+				calls++
+				msg := append([]byte(retainedWitnessDomain), nonce[:]...)
+				return body, ed25519.Sign(witnessKey, append(msg, body...)), nil
+			}}
+			check := func(_ context.Context, request teardownproof.RetainedRequest) bool {
+				if request.Index != reviews || calls != 1 {
+					t.Fatal("unexpected disclosure order")
+				}
+				reviews++
+				return true
+			}
+			lookup := mountIDAt
+			defer func() { mountIDAt = lookup }()
+			data, checks := -1, 0
+			mountIDAt = func(fd int, entry string) (uint64, error) {
+				id, err := lookup(fd, entry)
+				if err == nil && calls == tc.want && reviews == tc.want {
+					// The journal walk finishes by checking its root by
+					// name under DATA. The next held check closes that
+					// walk. The following one gates disclosure or success.
+					if entry == JournalDirName {
+						data = fd
+					} else if entry == "" && fd == data {
+						checks++
+						if checks == 2 {
+							cancel()
+						}
+					}
+				}
+				return id, err
+			}
+			ok := client.reviewDiskLocked(ctx, f.env, root, host, saved.Pins, saved.History.Anchors, saved.History.Targets, originals, check)
+			mountIDAt = lookup
+			if ok || checks != 2 || ctx.Err() != context.Canceled || calls != tc.want || reviews != tc.want {
+				t.Fatalf("accepted=%v DATA checks=%d witness calls=%d disclosures=%d", ok, checks, calls, reviews)
+			}
+			after, current := snapshotFiles(t)
+			if !slices.Equal(before, after) || !maps.Equal(anchors, current) {
+				t.Fatal("canceled review changed retained records")
+			}
+		})
+	}
+	for _, fault := range []string{"short_prefix", "wrong_receipt", "swapped_pins", "missing_target"} {
+		t.Run(fault, func(t *testing.T) {
+			pins := slices.Clone(saved.Pins)
+			a := saved.History.Anchors
+			targets := maps.Clone(saved.History.Targets)
+			inputs := originals
+			switch fault {
+			case "short_prefix":
+				pins = pins[:1]
+				a = a[:4]
+				inputs = inputs[:1]
+				r, err := DecodeReceipt(saved.History.Journals[0].Receipt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				clear(targets)
+				for _, x := range r.Archived {
+					targets[x.To] = x.Identity
+				}
+				seed := retainedObservation{Journals: []retainedJournal{{Name: pins[0].PlanSHA256}}, Anchors: a, Targets: targets}
+				if !withRetainedLock(t.Context(), f.env, root, host, seed, func(ctx context.Context, _ *fsys, data int, held func() bool, o retainedObservation) bool {
+					return readRetainedPrefix(ctx, data, host, pins, o, held) == nil
+				}) {
+					t.Fatal("prefix reader accepted an extra journal or lost its lease")
+				}
+			case "wrong_receipt":
+				pins[1].ReceiptSHA256 = FileSHA256([]byte("other"))
+			case "swapped_pins":
+				pins[0], pins[1] = pins[1], pins[0]
+			case "missing_target":
+				for name := range targets {
+					delete(targets, name)
+					break
+				}
+			}
+			client := retainedWitness{key: witnessPub, fetch: func(context.Context, Host, [32]byte) ([]byte, []byte, error) {
+				t.Fatal("unexpected witness call")
+				return nil, nil, nil
+			}}
+			if client.reviewDiskLocked(t.Context(), f.env, root, host, pins, a, targets, inputs, func(context.Context, teardownproof.RetainedRequest) bool {
+				t.Fatal("unexpected disclosure")
+				return false
+			}) {
+				t.Fatal("accepted inconsistent disk history")
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name                string
 		signatures, reviews int
@@ -245,7 +383,7 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 				return accepted
 			}
 			client := retainedWitness{key: witnessPub, fetch: w.reply}
-			got := client.reviewLocked(t.Context(), f.env, root, host, saved.Pins, saved.History, inputs, check)
+			got := client.reviewDiskLocked(t.Context(), f.env, root, host, saved.Pins, saved.History.Anchors, saved.History.Targets, inputs, check)
 			wantHeads, wantObservations := 4*tc.signatures, 2*tc.signatures
 			if tc.name == "missing proof" {
 				wantHeads, wantObservations = 1, 1
@@ -263,6 +401,76 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 			if !slices.Equal(before, after) || !maps.Equal(anchors, current) {
 				t.Fatal("review changed retained records")
 			}
+		})
+	}
+	// Only mutate the disposable fixture after every read-only review and
+	// comparison of its original stamps has completed.
+	t.Run("second_receipt_replaced", func(t *testing.T) {
+		if !withRetainedLock(t.Context(), f.env, root, host, saved.History, func(ctx context.Context, _ *fsys, data int, held func() bool, o retainedObservation) bool {
+			first := readRetainedPrefix(ctx, data, host, saved.Pins, o, held)
+			if len(first) != 7 || inspectRetainedAfterRead(ctx, data, host, saved.Pins, o, first) == nil {
+				return false
+			}
+			path := filepath.Join(journals, saved.Pins[1].PlanSHA256, "receipt.json")
+			if err := os.WriteFile(path+".tmp", o.Journals[1].Receipt, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".tmp", path); err != nil {
+				t.Fatal(err)
+			}
+			fresh := readRetainedPrefix(ctx, data, host, saved.Pins, o, held)
+			if len(fresh) != 7 || fresh[6].inode == first[6].inode || inspectRetainedAfterRead(ctx, data, host, saved.Pins, o, fresh) == nil {
+				return false
+			}
+			// Isolate the receipt from its parent directory's ctime change.
+			fresh[6] = first[6]
+			return inspectRetainedAfterRead(ctx, data, host, saved.Pins, o, fresh) == nil
+		}) {
+			t.Fatal("second receipt identity was not checked")
+		}
+	})
+	// These local checks consume no additional SQL exchanges in the
+	// joint fixture. Replace equal bytes while the first disclosure is
+	// pending. Detect drift before disclosing the other installation.
+	for _, tc := range []struct{ name, path string }{
+		{"next_receipt", filepath.Join(journals, saved.Pins[1].PlanSHA256, "receipt.json")},
+		{"first_owner", f.host(saved.History.Anchors[0].Path + "/" + AnchorOwnerName)},
+	} {
+		t.Run("during_first_"+tc.name, func(t *testing.T) {
+			body, err := json.Marshal(retainedStatement{Host: host, Pins: saved.Pins})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, reviews := 0, 0
+			client := retainedWitness{key: witnessPub, fetch: func(_ context.Context, _ Host, nonce [32]byte) ([]byte, []byte, error) {
+				calls++
+				msg := append([]byte(retainedWitnessDomain), nonce[:]...)
+				return body, ed25519.Sign(witnessKey, append(msg, body...)), nil
+			}}
+			check := func(_ context.Context, request teardownproof.RetainedRequest) bool {
+				reviews++
+				if reviews != 1 || request.Index != 0 || calls != 1 {
+					t.Fatal("continued disclosure after local replacement")
+				}
+				raw, err := os.ReadFile(tc.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(tc.path+".tmp", raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(tc.path+".tmp", tc.path); err != nil {
+					t.Fatal(err)
+				}
+				return true
+			}
+			if client.reviewDiskLocked(t.Context(), f.env, root, host, saved.Pins, saved.History.Anchors, saved.History.Targets, originals, check) ||
+				calls != 1 || reviews != 1 {
+				t.Fatalf("expected refusal after first disclosure, witness calls=%d reviews=%d", calls, reviews)
+			}
+			// A fresh walk must still accept the exact contents and take
+			// the lock again. Only the mid-review identity changed.
+			snapshotFiles(t)
 		})
 	}
 }

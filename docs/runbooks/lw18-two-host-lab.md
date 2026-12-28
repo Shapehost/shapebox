@@ -568,7 +568,10 @@ retained versions. Never change retained archives or bypass host pins.
   automatic abort, no import seal or guest start, release of target
   reservations and preservation of the remote charge.
 - **Successful control.** After each approved repair, verify the original
-  manifest pin and both disks' referenced objects. Use a new restore
+  manifest pin and both disks' referenced objects. Where lab02 is an
+  approved active verifier, use [LW9 signed reads](object-store-provider-acceptance.md#verify-stored-objects).
+  If lab02 must remain off, use a separately reviewed verifier on the
+  approved target. Preserve all host pins. Use a new restore
   request. Record the target machine and operation IDs, boot on the
   independent target and guest reads matching both original marker
   hashes on their respective mounts. A `running` state alone is

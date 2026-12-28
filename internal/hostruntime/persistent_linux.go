@@ -121,6 +121,40 @@ func startContainedPreparedPersistentSession(ctx context.Context, p Profile, id,
 func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool) (result persistentBackend, err error) {
 	return startPersistentSessionGuardedBoot(ctx, p, id, commandSHA, prepared, restore, containment, nil)
 }
+func (s *persistentSession) prepareLaunchWorkspace(ctx context.Context, prepared bool) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	parent := filepath.Dir(s.work)
+	if e := os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+		return e
+	}
+	st, e := os.Lstat(parent)
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return ErrRecoveryRequired
+	}
+	paths := []string{s.cg, s.ns}
+	if !prepared {
+		paths = append(paths, s.work)
+	} else if e = preparedWorkSafe(s.p, s.id); e != nil {
+		return e
+	}
+	for _, path := range paths {
+		if e = absent(path); e != nil {
+			return e
+		}
+	}
+	if !prepared {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		if e = os.Mkdir(s.work, 0700); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool, beforeSpawn func(context.Context) error) (result persistentBackend, err error) {
 	launch := DefaultLaunchStageMetrics.begin(restore != nil, nil)
 	// Registered first so the timer sees the final error after cleanup (OPS-10).
@@ -147,29 +181,8 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}
 	stage = launch.enter("runtime_workspace")
-	parent := filepath.Dir(s.work)
-	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+	if e = s.prepareLaunchWorkspace(ctx, prepared); e != nil {
 		return nil, e
-	}
-	st, e := os.Lstat(parent)
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return nil, ErrRecoveryRequired
-	}
-	paths := []string{s.cg, s.ns}
-	if !prepared {
-		paths = append(paths, s.work)
-	} else if e = preparedWorkSafe(p, id); e != nil {
-		return nil, e
-	}
-	for _, path := range paths {
-		if e = absent(path); e != nil {
-			return nil, e
-		}
-	}
-	if !prepared {
-		if e = os.Mkdir(s.work, 0700); e != nil {
-			return nil, e
-		}
 	}
 	defer func() {
 		if err != nil {
@@ -324,10 +337,17 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		return nil, e
 	}
 	stage = launch.enter("runtime_preparation")
-	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
+	cgFile, created, createErr := createRuntimeCgroup(ctx, persistentCgroup, id, p.RuntimeShape())
 	s.cgOwned = created
 	if createErr != nil {
 		return nil, createErr
+	}
+	if e = ctx.Err(); e != nil {
+		cgFile.Close()
+		return nil, e
 	}
 	if e = bindRuntimeCgroup(s.command, cgFile); e != nil {
 		cgFile.Close()
@@ -353,6 +373,10 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	}
 
 	stage = launch.enter("runtime_spawn")
+	if e = ctx.Err(); e != nil {
+		cgFile.Close()
+		return nil, e
+	}
 	// CKP-12: keep a durable, bounded, escaped console tail of this runtime.
 	// Set before the spawn, so no copy goroutine observes the field change.
 	s.serial.tail = openConsoleTail(p.Workspace, id)
@@ -585,6 +609,9 @@ func (s *persistentSession) Stop() error {
 	// Even an unsuccessful later cleanup breaks the original observation.
 	if s.verification != nil {
 		s.verification.spent = true
+		if s.verification.storageVerified {
+			return ErrRecoveryRequired
+		}
 	}
 	if s.stopped {
 		return nil
@@ -688,6 +715,9 @@ func syncPersistentDisk(path string, allowMissing bool, sizes ...int64) error {
 // commit runs after the launch guard, before command.Start. A commit
 // failure leaves the child unstarted (CKP-108: the spawn commit).
 func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, beforeSpawn func(context.Context) error, commit ...func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if beforeSpawn != nil {
 		if err := beforeSpawn(ctx); err != nil {
 			return err

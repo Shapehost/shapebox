@@ -43,7 +43,7 @@ always runs, unless `--keep-on-failure` is given.
 | Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` (720×1280 with an epoch distinct from both the original portrait and landscape epochs) |
 | Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
 | Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (require an explicit TCP refusal on every configured target) |
-| Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `M6-02.apk_uninstall` (remove only the fork's probe), `M6-02.apk_removed` (new list confirms absence), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must return to the initial swipe colour and button image, then reproduce the first launch’s single-tap image. |
+| Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `M6-02.apk_uninstall` (remove only the fork's probe), `M6-02.apk_removed` (new list confirms absence), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ and the hostname is `ac-<fork-machine-id>`), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must return to the initial swipe colour and button image, then reproduce the first launch’s single-tap image. |
 | N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same guest boot, agent epoch, profile digest, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed by ordered host readings. All three readings must be positive and guest seconds must fit in milliseconds), `M0-10.display`, `M0-10.app_state` (same button-region digest and recognized swipe colour), `M0-10.input_after_resume` (swipe flips colour for the next cycle without changing the tap count), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
 | Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
 
@@ -105,7 +105,11 @@ installed candidate, browser version, host profile and run identifiers.
   and observed viewer rate. For consecutive complete frames in one continuous
   window, divide the number of intervals by their elapsed seconds. Record
   the frame count and duration. Exclude gaps between scripts or connections.
-  Application FPS remains unknown.
+  Application FPS remains unknown. The native driver requires fresh coverage
+  of every pixel for each full-frame request. Overlapping rectangles count
+  once. A missing region still contains old pixels and cannot finish a
+  measurement until the remaining update arrives. Record an interrupted
+  or timed-out request as incomplete and exclude it from the frame count.
 - Review whether the observed delays allow the tested interactions. Record
   the result and any missed actions or timeouts. There is no automatic
   performance threshold. A first frame alone leaves acceptance open.
@@ -173,9 +177,11 @@ characters. The placeholders below cannot authorize a run.
 
 Build and pin both durable APKs from the reviewed fixture sources. Earlier
 APKs can show a readable record after a failed commit or directory sync.
-The updated apps display `bad` for the rest of that activity after a failed
-write. Two identical `bad` readings for the expected app fail the assertion
-even if a later activity can read the new generation.
+A failed write stays visible across activities in the same process and
+when Android restores the saved failure flag. An unsaved failure can be
+lost on process death. One fully decoded `bad` screen from the expected
+app fails the assertion immediately. Success still takes two matching
+readings. Rebuild and sign both fixtures before the installed run.
 
 The [fork and viewer regression cases](../reports/s31-android-fork-write-2026-12-14.md)
 give the per-package generation and check bytes for comparing screenshots.
@@ -279,7 +285,9 @@ Known limits of the M6-04 evidence:
    that still exists. Host process matches contain PIDs only. Keep command
    lines out of evidence. A deleted VMM executable cannot satisfy the
    Firecracker name check.
-   For M6-03, require a hexadecimal Android ID on both observations.
+   For M6-03, verify that the Android, runtime, Docker, containerd and
+   import directories are distinct and reside on the data disk on both
+   the source and the fork. Require a hexadecimal Android ID on both observations.
    A missing settings value cannot establish a copy. Optional SSH host
    public keys and ADB authorization files count as absent only when a
    directory listing confirms absence. The observer uses GNU `ls` in the
@@ -307,6 +315,13 @@ Known limits of the M6-04 evidence:
 
 ## Release readback before credentials
 
+The release driver requires the launcher APK digest from the
+[reviewed bundle](../reports/android-acceptance-bundle-feb90b5.md).
+A matching digest in the local configuration alone is insufficient.
+If the run selects M6-04, both Kotlin and JNI packages must be marked
+`durable` before the driver reads credentials. This checks coverage only.
+The owner still reviews the set and each fresh APK pin.
+
 For installed credit use one clean, approved revision for the control
 plane, guest build, driver and observer. Keep the prior candidate
 read-only. A new review cannot change its revision. On the authorized
@@ -329,14 +344,41 @@ sha256sum "$PRIVATE/release-readback.json"
 
 Stop on failure. Transfer the exact receipt privately to the vantage host.
 Retain its digest independently as READBACK_SHA and the original replay
-digest as REVIEW_SHA. The receipt carries `qualified=false`. Verify
-the running control plane, effective guest boot, observer, target,
-qualification and registration separately. Build metadata alone cannot
+digest as REVIEW_SHA. The receipt carries `qualified=false`.
+
+Save the exact stdout of the [independent qualification comparison](android-qualification-review.md#replay-on-the-trusted-workstation)
+as a new private `qualification-review.json` on success. Use the same
+service review for both receipts, including any compressed archive options.
+A registration replay over loose disks has a different digest. Keep
+that replay and its comparison with the archive separately. Compare the
+capture and initrd hashes against independent evidence. Retain the SHA-256
+of the comparison file, including its final newline, as QUALIFICATION_SHA.
+Use the independently verified control-plane qualification receipt digest
+as RECEIPT_SHA. Transfer only the comparison summary to the vantage host.
+Do not take either expected hash from the received copy.
+
+Before reading credentials the driver checks both pinned files, their
+shared review digest, the comparison scope and the receipt digest.
+Any release or qualification flag requires the complete set. Confirm that
+the qualification is still current for this installation. Verify the
+running control plane, effective guest boot, observer, target and
+registration separately. Build metadata alone cannot
 authenticate an executable. Compare the driver and wrapper hashes against
 independent build records. A report without both release digests and
-the four reviewed artifact hashes has no release credit. The legacy
+the four reviewed artifact hashes has no release credit. Also require
+`qualification_review_sha256`, `qualification_capture_sha256`,
+`qualification_receipt_sha256` and `reviewed_initrd_sha256` in the
+report identity to match the independent evidence.
+Compare `qualification_target_sha256` with the independently verified
+[qualification target](android-qualification-review.md). The driver checks
+the returned project, template, node and generation during admission and
+polling. This detects a mismatch after placement. It cannot constrain
+scheduling or demonstrate continued qualification. On drift the driver
+stops acceptance and retains its ownership checks for cleanup. A leak
+scan of the reviewed node cannot clear work seen on another target.
+Reconcile all affected hosts before granting cleanup credit. The legacy
 invocation without any release flags remains available for development.
-Repeat the review and readback for the 100-cycle budget only after the
+Repeat the review, qualification comparison and readback for 100 cycles after the
 successful two-cycle trial and separate window approval.
 
 ## Commands
@@ -420,7 +462,10 @@ Retain the inventory hash and verifier hash with the run evidence.
 The config's `observer_sha256` authenticates the wrapper, including the
 embedded inventory hash. Keep the two hashes distinct.
 
-Write the config. It holds no credentials. Unknown fields are refused:
+Write the credential-free config using the exact field names below.
+Duplicate keys, case variants and unknown fields are refused, including
+inside app sets. Readiness, dwell and clock tolerance must fit nonnegative
+Go durations. A zero readiness timeout selects the 20-minute default.
 
 ```json
 {
@@ -454,6 +499,8 @@ cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
   /ABS/PRIVATE/bin/android-acceptance \
     --release-readback /ABS/PRIVATE/release-readback.json \
     --release-readback-sha256 "$READBACK_SHA" --review-sha256 "$REVIEW_SHA" \
+    --qualification-review /ABS/PRIVATE/qualification-review.json \
+    --qualification-review-sha256 "$QUALIFICATION_SHA" --qualification-receipt-sha256 "$RECEIPT_SHA" \
     --config /ABS/PRIVATE/android-acceptance-2.json \
     --state-dir /ABS/PRIVATE/runs/android-2-state \
     --output /ABS/PRIVATE/runs/android-2-out
@@ -479,6 +526,8 @@ cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
   /ABS/PRIVATE/bin/android-acceptance \
     --release-readback /ABS/PRIVATE/release-readback.json \
     --release-readback-sha256 "$READBACK_SHA" --review-sha256 "$REVIEW_SHA" \
+    --qualification-review /ABS/PRIVATE/qualification-review.json \
+    --qualification-review-sha256 "$QUALIFICATION_SHA" --qualification-receipt-sha256 "$RECEIPT_SHA" \
     --config /ABS/PRIVATE/android-acceptance-m604.json \
     --state-dir /ABS/PRIVATE/runs/android-m604-state \
     --output /ABS/PRIVATE/runs/android-m604-out
@@ -688,7 +737,10 @@ Before reporting success, the driver checks the sequence against the
 requested count. Each cycle needs a distinct checkpoint ID, clock sample,
 successful status and ordered assertions. A 100-cycle run must include
 100 suspend, resume and resume-to-frame samples and 99 collections.
-Collection starts in cycle 2. Suspend, resume and collection durations must
+Collection starts in cycle 2. The interval from the suspend assertion
+to the collection assertion must cover the measured dwell, resume and
+verification times. The collection timer ends after its assertion.
+Suspend, resume and collection durations must
 match their per-cycle entries. Each resume-to-frame duration must be at
 least the time to observe the machine running in that cycle. The frame must
 arrive by the app state assertion for that cycle. Teardown must have
@@ -716,6 +768,20 @@ covers simulated reports only.
 Check `clock_tolerance_ms` in the report against the approved configuration.
 Zero or omission in the configuration selects the 5,000 ms default. Negative
 values and values that would overflow a Go duration are refused.
+
+Each successful cycle records `source_runtime_sha256` for the suspended
+process and `resume_runtime_sha256` for its replacement. Compute these
+from Go's compact JSON encoding of the validated
+[`checkpoint.RuntimeIdentity`](../../internal/checkpoint/ownership.go)
+without a trailing newline. Keep raw process details private. At every
+suspend after the first, the driver compares the entire source exit
+identity with the preceding resume receipt before continuing. This covers
+the operation, command, host boot, PID, start ticks and cgroup device
+and inode. The offline reviewer requires matching adjacent digests and
+a fresh resume digest at each step. Compare the first source and last
+resume with the original independently retained receipts. Report
+consistency alone cannot authenticate them. Older reports without
+these fields cannot pass the current review.
 
 Each successful cycle records `clock_sample` for the source machine.
 Check its `owner_operation` against `source_create_operation_id` and its

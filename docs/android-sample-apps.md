@@ -53,18 +53,23 @@ for the Kotlin app at generations 1 and 2, and 220 and 115 for the JNI app.
 The fixtures' JVM tests, the builder tests and the Go driver tests all assert
 these values.
 
-- `none` is shown only when no record exists: a fresh install, or reset app
-  data.
+- `none` requires an absent durable directory and, for Kotlin, an absent
+  preference. A directory without its record suggests an interrupted write.
 - `ok` is shown only when the stored bytes are exactly the canonical record.
   For Kotlin, SharedPreferences must also hold the same generation.
 - `bad` is shown for anything else: partial writes, mismatches, read errors or
   an oversized file. The app never writes over a `bad` record.
 
-A write goes to a temporary file, then fsync, rename and a directory fsync. The
-Kotlin app then commits SharedPreferences synchronously. The screen always
-shows what was read back from storage after the write, never RAM state.
-`onResume` reads storage again, so after a cold boot the screen shows only
-what survived.
+The first write must create the directory. Both apps refuse a leftover
+`record.tmp` and create that name exclusively for each write. They sync
+the temporary file, rename it and sync the directory. Read failures also
+set the failure flag. These checks assume a single writer in private app
+storage. The
+Kotlin app then commits SharedPreferences synchronously. Both activities display a failed write as `bad`
+even if a subsequent read succeeds. The failure survives activity recreation
+within the process. Restoring saved activity state also restores a recorded
+failure. Process death before state is saved can still lose the error.
+After a cold boot the driver must check storage again.
 
 ## Pinned offline builder
 
@@ -118,9 +123,16 @@ A later build cannot update an earlier installation.
 
 Two builds of builder `006f293c…` (`build-a` and `build-b`), retained under
 `$HOME/.local/share/agents-cloud-m6-samples/`, had identical
-payloads. `build-a` is the pinned set:
+payloads. The table records the historical `build-a` pins.
 
-| APK | Bytes | Signed APK SHA-256 (build-a, pinned) | Payload SHA-256 (both builds) |
+**Rebuild both durable apps before L15.** Both November builds predate
+the [failed-write checks](reports/s31-android-fork-write-2026-12-14.md#fork-uninstall-and-failed-writes-on-26-december).
+The managed driver refuses their four known signed durable APK hashes.
+The ARM-only refusal fixture is unchanged. Signing an old payload again
+changes its hash, so review the source, compiler inputs and new receipts
+before selecting the exact signed files for the managed drill.
+
+| APK | Bytes | Signed APK SHA-256 (historical build-a) | Payload SHA-256 (both builds) |
 |---|---|---|---|
 | `kotlin-durable.apk` | 671,948 | `3d260da8657d9fece9c608301c8b3b0ce1e73dd8c60ddb0f355f90f9a859902d` | `65d0ee232d26b6126ece7715da52e52791a1696e2895d19f5cd251632b34c9aa` |
 | `jni-durable.apk` | 12,565 | `0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e` | `b66e66425ef31d982eac08212320159d391332c5e6871b7e69442ab92e8d09e1` |
@@ -163,7 +175,9 @@ One JVM writes generation 1 and exits. A new JVM reads the record,
 copies it to another directory, advances the copy to generation 2 and
 checks the original again. It checks both golden values, rejects writes
 outside 1–255 and verifies that damaged records block the model's next write.
-The test uses temporary files outside the APK build.
+The test uses temporary files outside the APK build. The
+[hosted job](../scripts/ci/android-durable-models.sh) also requires the
+Linux test to finish both JVMs within one minute and print its success line.
 
 ```sh
 JAVA_HOME="$HOME/.local/share/mise/installs/java/temurin-17.0.19+10" \
@@ -172,8 +186,7 @@ JAVA_HOME="$HOME/.local/share/mise/installs/java/temurin-17.0.19+10" \
 
 ## What this does not show
 
-- No app has run on Android. The host test exercises the native file and
-  directory sync calls on the Mac. Android x86_64 JNI loading, guest storage,
+- The host test exercises file and directory sync on the host filesystem. Android x86_64 JNI loading, guest storage,
   Kotlin SharedPreferences and rendering still require the
   [managed acceptance run](runbooks/android-managed-acceptance.md).
   The file copy does not exercise a machine fork.

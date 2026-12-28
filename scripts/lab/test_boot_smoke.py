@@ -20,6 +20,23 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class DiskProbeTests(unittest.TestCase):
+    def test_exact_payload_and_clean_diagnostics(self):
+        marker = b'agents-cloud-block-ok\n'
+        banner = b'debugfs 1.47.0 (5-Feb-2023)\n'
+        with patch.object(smoke.subprocess, 'run') as command:
+            command.return_value = Namespace(returncode=0, stdout=marker, stderr=banner)
+            smoke.verify_disk_probe(Path('data.ext4'))
+            self.assertEqual(command.call_args.args[0], ['debugfs', '-R', 'cat /probe', 'data.ext4'])
+            for rc, data, diagnostic in (
+                    (1, marker, banner), (0, marker.rstrip(), banner), (0, marker * 2, banner),
+                    (0, b'', banner + marker), (0, marker, banner + b'read failed\n')):
+                with self.subTest(rc=rc, data=data, diagnostic=diagnostic):
+                    command.return_value = Namespace(returncode=rc, stdout=data, stderr=diagnostic)
+                    with self.assertRaisesRegex(RuntimeError, 'Data disk probe'):
+                        smoke.verify_disk_probe(Path('data.ext4'))
+
+
 class BootReceiptTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
@@ -119,6 +136,38 @@ class BootReceiptTests(unittest.TestCase):
         self.assertTrue(summary['cleanup_verified'])
         self.assertFalse(self.work.exists())
         self.assertEqual(self.commands[-1], ('ip', 'netns', 'del', 'm0-test'))
+
+    def test_kernel_changed_while_making_disks(self):
+        run = smoke.run
+
+        def command(*args):
+            run(*args)
+            if args[0] == 'mkfs.ext4' and Path(args[-1]).name == 'data.ext4':
+                Path(args[-1]).with_name('vmlinux').write_bytes(b'changed')
+
+        with patch.object(smoke, 'run', command):
+            self.refuse_staging_change('vmlinux')
+
+    def test_config_changed_before_first_fingerprint(self):
+        digest = smoke.digest
+
+        def replaced(path):
+            if Path(path).name == 'root.ext4':
+                Path(path).with_name('config.json').write_bytes(b'{}')
+            return digest(path)
+
+        with patch.object(smoke, 'digest', replaced):
+            self.refuse_staging_change('config.json')
+
+    def refuse_staging_change(self, name):
+        with self.assertRaisesRegex(RuntimeError, 'Launch file checksum mismatch: ' + name):
+            smoke.boot(self.options, self.lock)
+        self.launch.assert_not_called()
+        summary, _ = self.receipts()
+        self.assertNotIn('prelaunch_sha256', summary)
+        self.assertTrue(summary['cleanup_verified'])
+        self.assertFalse(self.work.exists())
+        self.assertFalse(any(args[0] == 'ip' for args in self.commands))
 
     def test_runtime_changed_during_setup(self):
         self.refuse_change(self.base / 'jailer-v1.16.0-x86_64')

@@ -4,25 +4,30 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // The independent service owner must keep exclusion in force through
 // retirement and close lost irrevocably on any break. A plan or a local
 // process observation alone cannot supply this grant.
 type upgradeLaunchGrant struct {
-	claim func(upgradeLaunchScope) (<-chan struct{}, func(context.Context) error)
+	claim func(upgradeLaunchScope) (<-chan struct{}, func(context.Context) error, *upgradeOwnerLease)
 }
 
 // A grant can be copied before launch. Capture the scope, loss signal,
 // owner check and single claim together so no copy can redirect a check
 // or independently admit another lifetime. Failure after claiming is final.
 func newUpgradeLaunchGrant(scope upgradeLaunchScope, lost <-chan struct{}, check func(context.Context) error) *upgradeLaunchGrant {
+	return boundUpgradeLaunchGrant(scope, lost, check, nil)
+}
+
+func boundUpgradeLaunchGrant(scope upgradeLaunchScope, lost <-chan struct{}, check func(context.Context) error, lease *upgradeOwnerLease) *upgradeLaunchGrant {
 	var used atomic.Bool
-	return &upgradeLaunchGrant{claim: func(request upgradeLaunchScope) (<-chan struct{}, func(context.Context) error) {
+	return &upgradeLaunchGrant{claim: func(request upgradeLaunchScope) (<-chan struct{}, func(context.Context) error, *upgradeOwnerLease) {
 		if request != scope || lost == nil || check == nil || !used.CompareAndSwap(false, true) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return lost, check
+		return lost, check, lease
 	}}
 }
 
@@ -32,9 +37,11 @@ type installedLifetime struct {
 	scope               upgradeLaunchScope
 	lost                <-chan struct{}
 	check               func(context.Context) error
-	done                chan struct{}
+	done, monitorDone   chan struct{}
 	mu                  sync.Mutex
 	started, running    bool
+	waitedAt            time.Time // written and read only by the parent after Wait
+	lease               *upgradeOwnerLease
 }
 
 // The caller derives scope independently from the authenticated proposal.
@@ -44,17 +51,30 @@ func newInstalledLifetime(owner context.Context, scope upgradeLaunchScope, grant
 		grant == nil || grant.claim == nil {
 		return nil, ErrRecoveryRequired
 	}
-	lost, check := grant.claim(scope)
+	lost, check, lease := grant.claim(scope)
 	if lost == nil || check == nil {
 		return nil, ErrRecoveryRequired
 	}
 	ctx, cancel := upgradeChildLifetime(owner, scope.forward)
 	forward, stop := context.WithDeadline(ctx, scope.forward)
-	l := &installedLifetime{ctx: ctx, forward: forward, cancel: cancel, stopForward: stop, scope: scope, lost: lost, check: check, done: make(chan struct{})}
+	l := &installedLifetime{ctx: ctx, forward: forward, cancel: cancel, stopForward: stop, scope: scope, lost: lost, check: check, done: make(chan struct{}), lease: lease}
+	var ownerDone <-chan struct{}
+	if lease != nil {
+		if !lease.attach(l) {
+			stop()
+			cancel()
+			return nil, ErrRecoveryRequired
+		}
+		ownerDone = lease.owner.Done()
+		l.monitorDone = make(chan struct{})
+		go lease.monitor(ctx, cancel, l.monitorDone)
+	}
 	// Revocation cannot wait for an observation, an owner check or Wait.
 	go func() {
 		defer close(l.done)
 		select {
+		case <-ownerDone:
+			cancel()
 		case <-l.lost:
 			cancel()
 		case <-ctx.Done():
@@ -120,6 +140,12 @@ func (l *installedLifetime) Close() error {
 	l.stopForward()
 	l.cancel()
 	<-l.done
+	if l.lease != nil {
+		<-l.monitorDone
+		if !l.lease.retire(l) {
+			return ErrRecoveryRequired
+		}
+	}
 	if !ok {
 		return ErrRecoveryRequired
 	}

@@ -1559,5 +1559,44 @@ After child exit it compares the installation, prior attempts, directory
 identity, immutable records and timestamp prefix against the published
 receipt. It checks the marker, acknowledgement absence and linked records,
 then repeats the scan after the owner callback. Any mismatch requires
-recovery. The parent leaves all evidence in place. Later stage times,
-service health and control-plane settlement still need independent proof.
+recovery. The parent leaves all evidence in place. It records UTC
+immediately after waiting for the child, before checking ownership again.
+The last ordered stage must be at or before that observation. A backward
+clock step can require recovery. This upper bound cannot independently
+establish later stage times, service health or control-plane settlement.
+
+## Parent ownership during launch
+
+The Linux parent opens an existing single-link, empty, root-owned
+`service-owner.lock` with mode 0600 under the pinned root-owned 0700
+directory. It takes an exclusive nonblocking lock and keeps the descriptor
+out of the child across exec. The parent holds the lease through reap and
+terminal receipt checks. Independent owner cancellation and authority
+checks remain mandatory. A lost lease invalidates the outcome.
+
+While the lifetime is active a separate goroutine checks the descriptor,
+path and exclusive lock every 100 ms. It can cancel the child and signal
+a blocked owner callback even when the lifetime mutex is held. Retirement
+joins the monitor. A callback must still honor cancellation. Sampling
+can miss a change reversed between checks, so the owner must report
+every loss independently.
+
+Only launchers using the same inode participate. Installed acceptance
+still requires evidence that service manager restarts and other launch
+paths cannot bypass the owner, including after interruption. The fixture
+does not provision or activate that control.
+
+## Effective launch policy on 27 December
+
+During helper activation and running service observations the reviewer
+requires the effective systemd service type, notification access, user,
+group and delegation policy. The helper uses notify, main, root, group
+61002 and delegation. The node uses simple, no notification access,
+UID and GID 61002 and no delegation. Missing or conflicting fields
+invalidate the observation. Delegation enabled alone cannot identify
+the controllers or prove exclusive service ownership.
+
+The hosted probe loads a temporary inactive node unit to check systemd
+defaults without starting a process under the node UID. A separate
+helper probe uses a sleeper awaiting readiness. Installed observation
+and restart exclusion still require the approved host.

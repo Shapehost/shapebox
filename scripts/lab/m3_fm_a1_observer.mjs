@@ -120,10 +120,69 @@ async function bindLogin({origin, foreign_user_id, foreign_project_id, project_i
     return csrf;
   }
   const initial = await check();
-  return async () => await check() === initial;
+  const unchanged = async () => await check() === initial;
+  unchanged.capture = async ({path, method, protocol}) => {
+    if (location.origin !== origin || navigator.serviceWorker?.controller) throw Error();
+    if (protocol) {
+      await new Promise((resolve, reject) => {
+        const ws = new WebSocket('wss://' + location.host + path, protocol);
+        let failed = false;
+        const timer = setTimeout(() => { reject(); ws.close(); }, 5000);
+        ws.onerror = () => { failed = true; };
+        ws.onopen = ws.onmessage = () => { clearTimeout(timer); reject(); ws.close(); };
+        ws.onclose = () => {
+          clearTimeout(timer);
+          if (failed) resolve();
+          else reject();
+        };
+      });
+      return null;
+    }
+    const ticket = method === 'POST';
+    const terminal = path.includes('/terminals/');
+    const headers = ticket || terminal ? {'X-CSRF-Token': initial} : {};
+    if (ticket) headers['Content-Type'] = 'application/json';
+    const response = await fetch(path, {
+      method, headers, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
+      body: ticket ? JSON.stringify(terminal ? {mode: 'control'} : {}) : undefined
+    });
+    // Never return a successful response or ticket to the caller.
+    if (response.status !== 403 || response.url !== origin + path ||
+        response.headers.get('content-type') !== 'application/json') throw Error();
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+    let body = '', bytes = 0;
+    try {
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 128) throw Error();
+        body += decoder.decode(value, {stream: true});
+      }
+      body += decoder.decode();
+    } finally {
+      await reader.cancel();
+    }
+    if (body !== '{"error":"unauthorized"}' && body !== '{"error":"unauthorized"}\n') throw Error();
+    return {status: response.status, content_type: response.headers.get('content-type'), body};
+  };
+  return unchanged;
 }
 
 export async function observeA1Denials(page, scope, capture) {
+  return observe(page, scope, capture);
+}
+
+// A failed WebSocket alone cannot establish which handler answered.
+// Require the independently observed denial for this exact attempt.
+export async function observeNativeA1Denials(page, scope, readUpgrade) {
+  if (typeof readUpgrade !== 'function') throw Error('A1 denial comparison failed');
+  return observe(page, scope, null, readUpgrade);
+}
+
+async function observe(page, scope, capture, readUpgrade) {
   try {
     scope = structuredClone(scope);
     const {expected} = validateScope(scope);
@@ -133,10 +192,38 @@ export async function observeA1Denials(page, scope, capture) {
       for (const route of expected) {
         for (const side of ['foreign', 'unknown']) {
           if (rows.length) requireMatch(await handle.evaluate(check => check()) === true);
-          const row = structuredClone(await capture(page, {path: route[side],
-            method: route.method, protocol: route.protocol}));
+          const request = {path: route[side], method: route.method, protocol: route.protocol};
+          let row;
+          if (readUpgrade) {
+            const response = await handle.evaluate((check, req) => check.capture(req), request);
+            if (request.protocol) {
+              requireMatch(response === null);
+              const stop = new AbortController();
+              let timer;
+              try {
+                const deadline = new Promise((_, reject) => {
+                  timer = setTimeout(() => { reject(); stop.abort(); }, 5000);
+                });
+                row = structuredClone(await Promise.race([
+                  readUpgrade(page, {...request}, stop.signal), deadline
+                ]));
+                requireMatch(row.status === 403);
+              } finally {
+                clearTimeout(timer);
+                stop.abort();
+              }
+            } else {
+              row = {...request, origin: scope.origin, receipt_id: scope.receipt_id,
+                user_id: scope.foreign_user_id, foreign_project_id: scope.foreign_project_id,
+                generation: scope.generation, opened: false, status: response.status,
+                content_type: response.content_type, body: response.body};
+            }
+          } else {
+            row = structuredClone(await capture(page, request));
+          }
           requireMatch(row.path === route[side] && await handle.evaluate(check => check()) === true);
           rows.push(row);
+          if (readUpgrade) await new Promise(resolve => setTimeout(resolve, 150));
         }
       }
     } finally {

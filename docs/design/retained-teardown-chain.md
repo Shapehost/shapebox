@@ -312,3 +312,35 @@ No process signs or publishes the candidate in an installation. The
 original host and pins still require independent authentication. The
 checks cannot establish what happened before observation or exclude later
 changes. The 32 lab markers remain untouched and the L01 hold stands.
+
+## Reading a retained prefix under lock
+
+At `5e2db413f` the original observer requires an independently saved
+canonical install plan and completed decision for every pinned receipt.
+It checks each installation before probing units. At `43a7bb38c` the
+[reader](../../internal/nodeteardown/retained_readback_linux.go) uses the
+ordered plan and receipt digests to read up to 32 journals and 64 MiB of
+plan and receipt bytes in total. The caller supplies the host identity,
+archive anchors and destination identities separately. A directory listing
+can disprove completeness but cannot select the history.
+
+The complete step walk checks the journal root and each directory, plan
+and receipt against the first read before descending into that journal's
+steps. The same DATA lease covers the archive comparisons, two signed
+challenges and a separate disclosure check per installation. The
+[pair fixture](../../internal/nodeteardown/retained_pair_linux_test.go)
+checks a shortened prefix, swapped pins, a wrong receipt digest and a
+missing archive destination. It replaces the second receipt in disposable
+test storage after the review and isolates the inode comparison from the
+parent directory change. These checks do not authorize a second teardown,
+recover legacy provenance or change any installed marker.
+
+The locked review now repeats the journal and archive comparisons
+after each disclosure before requesting the next one. The pair fixture
+replaces the next receipt or the first archive owner with equal bytes
+during the first disclosure and requires refusal before the second.
+The reviewer checks cancellation again after validating the DATA lock.
+Cancellation during that lookup must prevent the next disclosure or,
+after both disclosures, prevent a successful return.
+Each additional comparison costs a full walk under the same deadline.
+A two-installation fixture cannot establish timing for a full prefix.

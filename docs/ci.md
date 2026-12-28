@@ -75,7 +75,9 @@ agent against the signed inventory and compares the initrd program with
 the release bootstrap. It also checks the agent in an unmounted 4 GiB
 ext4 fixture and requires refusal of an incorrect digest. It uses
 disposable signing and starts no guests. No current workflow schedules
-this script.
+this script. A stamped driver also replays synthetic receipts. The
+release invocation must refuse a substitute launcher. The private
+reviewed APK stays outside this rehearsal.
 
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)
 runs separately on manual dispatch and on same-repository pull requests
@@ -293,6 +295,19 @@ The same [runner](../scripts/ci/customer-preview-browser.sh) runs both
 in Chromium. Native EventSource and the dashboard must each reconnect
 after revision zero using the same session and resume on a new handler.
 Both tests must report a pass. Installed failover remains unverified.
+
+For a separate native Chromium check, pass `--gateway` after the test
+binary as described in the [runner instructions](../scripts/ci/README.md#customer-preview-browsersh).
+Build the CLI beside the test binary from the same commit.
+The [gateway fixture](../internal/httpapi/gateway_browser_integration_test.go)
+uses a separate TLS handler and a non-administrator with another project.
+It checks known and absent IDs in PostgreSQL before and after the
+[Chromium run](../scripts/ci/a1-gateway-browser.mjs). A separate operator
+profile reads seven known records. The foreign profile must receive
+28 exact denials across 14 route pairs. Each terminal, desktop and file
+upgrade must fail before opening. A one-use fixture reader returns the
+actual 403 JSON denial hidden by the WebSocket API. Installed A1 evidence
+and live membership revocation remain separate acceptance steps.
 
 The Node file runner sets `umask 022` and unsets every `NODE*` variable except its own
 `NODE` (`NODE_OPTIONS` would load code into every node process the tests
@@ -575,6 +590,10 @@ and `TestReleaseNServices`, `TestReleaseNPlanReview` and
 The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
+
+The optional [Android record tests](../scripts/ci/android-durable-models.sh)
+exercise the JVM models and compile the two activities against API 34.
+They require JDK 17, Kotlin, the platform SDK and a private work directory.
 
 Run [the isolated stage transport tests](../scripts/ci/stage-transport.sh)
 separately on a disposable Linux host with Docker. Set

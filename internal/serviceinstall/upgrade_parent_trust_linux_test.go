@@ -100,7 +100,7 @@ func TestInstalledParentTrust(t *testing.T) {
 			parent, err := newInstalledParent(owner, scope, grant, observation, input, listener)
 			// An early refusal must leave the grant available. An owner
 			// refusal consumes it just like a successful launch.
-			lost, check := grant.claim(scope)
+			lost, check, _ := grant.claim(scope)
 			if name != "mutate" {
 				wantChecks := 0
 				if name == "owner_refused" {

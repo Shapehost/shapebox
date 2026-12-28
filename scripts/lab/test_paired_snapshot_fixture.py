@@ -1,10 +1,54 @@
 import copy
+import hashlib
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from paired_snapshot_fixture import ForkQueue, validate_manifest, prepare_initrd
+
+
+class MarkerTests(unittest.TestCase):
+    @staticmethod
+    def output(root=b'snapshot-old-root\n', data=b'snapshot-old-data\n', devices=(10, 11, 10, 11)):
+        return ('%d\n%d\n%d\n%d\n' % devices + hashlib.sha256(root).hexdigest() + '  /snapshot-root\n' +
+                hashlib.sha256(data).hexdigest() + '  /data/snapshot-data\n')
+
+    def test_sync_and_separate_reads(self):
+        from paired_snapshot_fixture import observe_markers
+        progress = {}
+        def source(script):
+            self.assertLess(script.index("printf 'snapshot-old-data\\n'"), script.index('sync /snapshot-root /data/snapshot-data'))
+            self.assertLess(script.index('sync /snapshot-root'), script.index('sha256sum'))
+            return self.output()
+        def restored(script):
+            self.assertNotIn('printf', script)
+            self.assertNotIn('sync ', script)
+            self.assertIn('stat -c %d / /data /snapshot-root /data/snapshot-data', script)
+            return self.output(devices=(12, 14, 12, 14))
+        observe_markers(source, progress, 'before_stop', write=True)
+        observe_markers(restored, progress, 'publication_restore')
+        observe_markers(lambda _: self.output(b'source-new-root\n', b'source-new-data\n'),
+                        progress, 'source_changed', diverged=True, write=True)
+        source_row, target_row, changed = progress['marker_observations']
+        self.assertTrue(source_row['synced'])
+        self.assertFalse(target_row['synced'])
+        for role, mount in [('root', '/'), ('data', '/data')]:
+            self.assertEqual(target_row[role]['mount'], mount)
+            self.assertEqual(target_row[role]['sha256'], source_row[role]['sha256'])
+            self.assertNotEqual(target_row[role]['sha256'], changed[role]['sha256'])
+            self.assertNotEqual(target_row[role]['device'], source_row[role]['device'])
+
+    def test_rejects_split_content_and_wrong_mounts_without_recording_success(self):
+        from paired_snapshot_fixture import observe_markers
+        progress = {}
+        for result in (self.output(b'snapshot-old-root\nsnapshot-old-data\n', b''),
+                       self.output(data=b''), self.output(devices=(10, 10, 10, 10)),
+                       self.output(devices=(10, 11, 11, 10)), self.output(devices=(10, 11, 10, 12)),
+                       self.output().replace('/snapshot-root', '/wrong'), self.output() + 'extra\n'):
+            with self.subTest(result=result), self.assertRaises(RuntimeError):
+                observe_markers(lambda _: result, progress, 'publication_restarted')
+            self.assertEqual(progress, {})
 
 
 class ForkQueueTests(unittest.TestCase):

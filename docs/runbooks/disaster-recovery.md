@@ -123,7 +123,7 @@ control-plane-recovery verify-backup --backup /PROTECTED/backups/cp-... \
 
 # Inside custody, prove the bundle still opens and holds the keys this backup
 # records (installs and writes nothing):
-control-plane-recovery verify-key-bundle --backup /PROTECTED/backups/cp-... \
+control-plane-recovery verify-key-bundle --backup /PROTECTED/backups/cp-... --backup-manifest-sha256 "${manifest_sha256:?missing independent digest}" \
   --keys /CUSTODY/keys-....bundle --wrapping-key /CUSTODY/wrapping.key
 ```
 

@@ -212,18 +212,25 @@ def process(sample):
     return number(sample['pid'], 2), number(sample['start_ticks'], 1), sample['boot_id']
 
 
+def check_current_backing(backing):
+    names = ('checkpoint-memory.bin', 'checkpoint-state.bin')
+    check(type(backing) is dict and backing.keys() == set(names))
+    identities = set()
+    for name in names:
+        file = backing[name]
+        check(type(file) is dict and number(file['mode']) == 0o444)
+        identities.add((number(file['device']), number(file['inode'], 1)))
+        number(file['bytes'], 1)
+    check(len(identities) == len(names))
+
+
 def measurements(cycle):
     memory = cycle['runtime_memory']
     runtime = cycle['resume_runtime']
     for key in ('pid', 'start_ticks', 'cgroup_device', 'cgroup_inode'):
         check(number(memory[key], 1) == number(runtime[key], 1))
     check(number(memory['memory.peak']) >= number(memory['memory.current']))
-    for name in ('checkpoint-memory.bin', 'checkpoint-state.bin'):
-        file = cycle['current_backing'][name]
-        check(number(file['mode']) == 0o444)
-        number(file['inode'], 1)
-        number(file['device'])
-        number(file['bytes'], 1)
+    check_current_backing(cycle['current_backing'])
     event = cycle['suspend_timing']
     if event['available'] is False:
         check(event['reason'] in ('no_event', 'journal_unreadable', 'ambiguous'))
@@ -241,6 +248,15 @@ def runtime_identity(runtime):
     number(runtime['pid'], 2)
     for key in ('start_ticks', 'cgroup_device', 'cgroup_inode'):
         number(runtime[key], 1)
+
+
+def check_runtime_transition(source, resumed):
+    runtime_identity(source)
+    runtime_identity(resumed)
+    # The replacement VMM starts after source exit on the same host boot.
+    # Linux reports whole clock ticks, so different PIDs can share a tick.
+    check(source['host_boot_id'] == resumed['host_boot_id']
+          and source['start_ticks'] <= resumed['start_ticks'])
 
 
 def sequence(managed, workload, verified):
@@ -261,8 +277,7 @@ def sequence(managed, workload, verified):
         # A progressing guest counter alone cannot identify the host VMM.
         # Each exit must name the previous resume, starting at the fleet owner.
         source, resumed = cycle['source_exit']['runtime'], cycle['resume_runtime']
-        runtime_identity(source)
-        runtime_identity(resumed)
+        check_runtime_transition(source, resumed)
         digest(cycle['source_exit']['receipt_sha256'])
         if previous_runtime is None:
             check(source['operation_id'] == owner)
@@ -276,7 +291,6 @@ def sequence(managed, workload, verified):
         check(isinstance(placement[0], str) and placement[0] and (node is None or placement == node))
         check(machine['operation_id'] == owner and machine['observed_state'] == 'running'
               and machine['current_operation_id'] == resumed['operation_id']
-              and source['host_boot_id'] == resumed['host_boot_id']
               and resumed['operation_id'] not in operations)
         operations.add(resumed['operation_id'])
         previous_runtime, node = resumed, placement

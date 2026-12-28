@@ -59,6 +59,12 @@ func startPairedWorker(t *testing.T, ctx context.Context, cfg nodeclient.Config,
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := out.SetReadDeadline(deadline); err != nil {
+		out.Close()
+		writer.Close()
+		cancel()
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(step, exe, "-test.run=^TestJointPairedWorker$", "-test.timeout=22s")
 	cmd.Dir = "/"
 	cmd.Env = []string{"SHAPEBOX_TEST_ISOLATED_TEARDOWN=1", "SHAPEBOX_TEST_PAIRED_WORKER=1"}
@@ -196,6 +202,9 @@ func (r *jointFreshReview) pairedTLS(t *testing.T, ctx context.Context, installe
 	}
 	state := os.NewFile(uintptr(fd), "installed-state")
 	defer state.Close()
+	if r.transport.Direct {
+		return r.forwardPairedTLS(t, ctx, installed, cfg, state, ca, local, raw)
+	}
 	pin := jointtest.ClientPin{NodeID: r.client.NodeID, Certificate: r.client.Certificate, CSR: r.client.CSR}
 	calls := make(chan []byte)
 	reply := make(chan []byte, 1)

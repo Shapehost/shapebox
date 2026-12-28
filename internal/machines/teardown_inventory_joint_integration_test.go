@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,7 +277,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 	if err != nil {
 		t.Fatal(err)
 	}
-	send, receive, finish := openJointFixture(t, child, fixture, refreshKey, args...)
+	send, receive, finish, boundPipes := openJointFixturePipes(t, child, fixture, refreshKey, args...)
 	var q jointtest.Qualification
 	prior := machinesDatabase
 	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
@@ -609,6 +610,12 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 			t.Logf("cold pair released with detached approvals for %s", t.Name())
 		}
 		review.Signed = *released
+		var serviceProvision pairedSupervisorProvision
+		if cold && !probeOnly {
+			// Retain the authority independently before disclosing the export.
+			client := jointQualifiedClient(t, ctx, enrolled, savedQualification)
+			serviceProvision = publishPairedProvision(t, ctx, *refresh, qualifiedPlanReview{pin: enrolled.pin, client: client}, [32]byte(refreshKey))
+		}
 		exportSHA = review.ExportSHA256
 		review.PairedRefresh = refresh.expected
 		// Keep the issuer's private export separate from the locked node
@@ -767,33 +774,136 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 			if cold && i == 18 {
 				// The service wrote a different identity inode. Require three
 				// fresh walks before accepting its separate locked review.
-				// This exchange conveys only canonical request bytes and the detached
-				// signature. The issuer fixes every field except the fresh nonce.
-				serviceRequest := func(local teardownproof.PairedChallenge) ([32]byte, []byte) {
+				// The issuer fixes every field except the fresh nonce.
+				clientReview := qualifiedPlanReview{pin: enrolled.pin, client: *review.Qualified}
+				session, err := serviceProvision.open(ctx, *refresh, clientReview, [32]byte(refreshKey))
+				if err != nil {
+					t.Fatal("opening service comparison", err)
+				}
+				defer session.closeProvision()
+				record, marker := session.provision, session.reservation
+				requireReservation := func() {
 					t.Helper()
+					if session.provision != record || session.reservation != marker || !record.intact() || !session.reserved() {
+						t.Fatal("lost supervisor record or service export reservation")
+					}
+				}
+				var selected restartInput
+				direct := login != nil
+				send(jointtest.ServiceTransport{Direct: direct})
+				// Terminate the worker's TLS connection here. The handler owns
+				// admission through flush. Never claim the same session twice.
+				directResponse := func(purpose teardownproof.QualifiedPurpose) []byte {
+					t.Helper()
+					step, cancel := context.WithTimeout(ctx, pairedExchangeLimit)
+					defer cancel()
+					local := teardownproof.PairedChallenge{Expected: refresh.expected}
+					defer boundPipes(step)()
+					var message []byte
+					signed := false
+					signOnce := func(call context.Context, b []byte) ([]byte, error) {
+						if signed || message == nil || !bytes.Equal(b, message) || !pairedCustodyLive(call) || !session.reserved() {
+							return nil, ErrConflict
+						}
+						signed = true
+						return sign(call, b)
+					}
+					var handler http.Handler
+					if purpose == "" {
+						handler = &pairedHistoryHandler{
+							session: session, opening: step, state: *refresh, review: clientReview,
+							responseKey: [32]byte(refreshKey), issuer: s, reader: NewStore(pool),
+							authority: authority, source: source, sign: signOnce,
+						}
+					} else {
+						if selected.Qualified == nil || *selected.Qualified != clientReview.client || selected.Expected != local.Expected ||
+							selected.custodian == nil || selected.custodian.reopened == nil {
+							t.Fatal("missing supervised service selection")
+						}
+						local.Purpose, local.Plan, local.Client = purpose, selected.Plan, clientReview.client
+						operator := selected.custodian.reopened
+						selection := pairedIssuerSelection{
+							purpose: purpose, selector: selected.SelectorPath, selectorPin: operator.digest,
+							anchor: selected.AnchorPath, record: selected.RecordPath,
+							reference: selected.Custody.Reference, envelope: selected.Custody.Path,
+							fetch: func(call context.Context, nonce [32]byte) (pairedCustodyProof, []byte, error) {
+								frame := operator.challenge(t, call, nonce)
+								return frame.Proof, frame.Data, nil
+							},
+						}
+						handler = &pairedChallengeHandler{
+							session: session, opening: step, local: local, selection: selection,
+							issuer: s, reader: NewStore(pool), authority: authority, sign: signOnce,
+						}
+					}
+
+					inspect := func(body []byte) bool {
+						nonce, err := local.Match(body)
+						if err != nil || message != nil || seen[nonce] || nonce == [32]byte{} {
+							return false
+						}
+						seen[nonce] = true
+						message = bytes.Clone(body)
+						if purpose != "" {
+							selected.Challenge = nonce
+						}
+						return true
+					}
+					before := session.completed
+					sig := jointDirectTLS(t, step, savedQualification.caPEM, handler, send, receive, inspect)
+					if !signed || message == nil || !ed25519.Verify(refreshKey, message, sig) || session.completed != before+1 || !session.live() {
+						t.Fatal("incomplete supervised HTTP delivery", purpose)
+					}
+					return sig
+				}
+				// Match against the supervisor's phase before reserving a nonce.
+				// Keep the wider replay ledger covering earlier issuance as well.
+				serviceResponse := func(purpose teardownproof.QualifiedPurpose) []byte {
+					t.Helper()
+					requireReservation()
+					defer requireReservation()
+					if direct {
+						return directResponse(purpose)
+					}
 					var raw []byte
 					receive(&raw)
-					nonce, err := local.Match(raw)
-					if err != nil || nonce == [32]byte{} || seen[nonce] {
-						t.Fatal("unexpected or repeated service challenge", err)
+					sig, err := session.respond(raw, func(step context.Context, local teardownproof.PairedChallenge, nonce [32]byte, pins serviceReviewBinding, body []byte) ([]byte, error) {
+						if seen[nonce] || local.Purpose != purpose {
+							return nil, ErrConflict
+						}
+						seen[nonce] = true
+						if purpose == "" {
+							history := &pairedHistoryHandler{opening: step, state: *refresh, review: clientReview, responseKey: [32]byte(refreshKey), issuer: s, reader: NewStore(pool), authority: authority, source: source, sign: sign}
+							got, sig, err := history.issue(step, body)
+							if err != nil || got != refresh.expected {
+								return nil, ErrConflict
+							}
+							return sig, nil
+						}
+						if selected.Qualified == nil || local.Client != *selected.Qualified || local.Expected != selected.Expected || local.Plan != selected.Plan {
+							return nil, ErrConflict
+						}
+						selected.Challenge = nonce
+						held := selected
+						held.supervised = &pins
+						return exchangeForPurpose(t, step, held, authority, refreshSigner, "answer", string(purpose)), nil
+					})
+					if err != nil || len(sig) != ed25519.SignatureSize {
+						t.Fatal("service comparison refused", purpose, err)
 					}
-					seen[nonce] = true
-					return nonce, raw
+					return sig
 				}
 				answerServiceWalks := func() {
 					t.Helper()
 					for walk := range 3 {
-						_, raw := serviceRequest(teardownproof.PairedChallenge{Expected: refresh.expected})
 						before := len(nonces)
-						history := &pairedHistoryHandler{
-							opening: ctx, state: *refresh, review: qualifiedPlanReview{pin: enrolled.pin, client: *review.Qualified},
-							responseKey: [32]byte(refreshKey), issuer: s, reader: NewStore(pool), authority: authority, source: source, sign: sign,
+						sig := serviceResponse("")
+						if len(nonces) != before+4 {
+							t.Fatal("service review refresh failed", walk)
 						}
-						got, sig, err := history.issue(ctx, raw)
-						if err != nil || got != refresh.expected || len(sig) != ed25519.SignatureSize || len(nonces) != before+4 {
-							t.Fatal("service review refresh failed", walk, err)
+						if !direct {
+							send(sig)
 						}
-						send(sig)
 					}
 				}
 				answerServiceWalks()
@@ -812,7 +922,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				// Retain the new record separately before seeing its challenge.
 				// The earlier records must remain available for refusal checks.
 				separate := writeJointCustody(t, ctx, refresh.expected, fresh.Record, fresh.Commitment)
-				selected, _ := retainQualified(newInput(fresh.Plan, fresh.Record, separate), true)
+				selected, _ = retainQualified(newInput(fresh.Plan, fresh.Record, separate), true)
 				serviceInput = selected
 				stale := selected
 				stale.SelectorPath = qualifiedInput.SelectorPath
@@ -829,25 +939,45 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 					t.Fatal("missing first service witness comparisons")
 				}
 				operator.check(t, 6, 12, 6)
+				admit := func(purpose teardownproof.QualifiedPurpose) {
+					t.Helper()
+					digest, err := pairedSupervisorDigest(*refresh, clientReview, [32]byte(refreshKey), fresh.Record)
+					if err != nil || session.admit(purpose, serviceReviewBinding{plan: want, selector: operator.digest, approved: digest}) != nil {
+						t.Fatal("service review admission failed", purpose, err)
+					}
+				}
+				admit(teardownproof.QualifiedReview)
 				answerServiceWalks()
 				t.Log("three additional history walks completed for the independent service plan review")
-				selected.Challenge, _ = serviceRequest(teardownproof.PairedChallenge{Expected: selected.Expected, Plan: selected.Plan, Client: *selected.Qualified, Purpose: teardownproof.QualifiedReview})
+
 				before := len(nonces)
-				sig := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(teardownproof.QualifiedReview))
+				sig := serviceResponse(teardownproof.QualifiedReview)
 				if len(sig) != ed25519.SignatureSize || len(nonces) != before+10 {
 					t.Fatal("missing witnessed service plan response")
 				}
-				send(sig)
+				if !direct {
+					send(sig)
+				}
 				operator.check(t, 12, 24, 12)
 				t.Log("fresh service identity plan verified after prior selector refusal")
-				t.Log("two service issuers and twelve fresh custody processes completed")
+				if !direct {
+					t.Log("two service issuers and twelve fresh custody processes completed")
+				}
 
 				// The separate DATA lock requires another three walks. Only
 				// this final exchange uses the pre-apply signing domain.
+				var acquired jointtest.LockedServiceReview
+				receive(&acquired)
+				if acquired.Installation != plan || acquired.Record != fresh.Record {
+					t.Fatal("pre-apply lock associated with another installation or review")
+				}
+				admit(teardownproof.QualifiedPreApply)
+				retained := session.binding
+				serviceInput.supervised = &retained
 				answerServiceWalks()
 				before = len(nonces)
-				selected.Challenge, _ = serviceRequest(teardownproof.PairedChallenge{Expected: selected.Expected, Plan: selected.Plan, Client: *selected.Qualified, Purpose: teardownproof.QualifiedPreApply})
-				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(teardownproof.QualifiedPreApply))
+
+				proof := serviceResponse(teardownproof.QualifiedPreApply)
 				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, selected.Challenge)
 				if err != nil || len(proof) != ed25519.SignatureSize || len(nonces) != before+10 ||
 					ed25519.Verify(refreshKey, reviewMessage, proof) {
@@ -857,7 +987,21 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				if len(serviceNonces) != 72 {
 					t.Fatal("missing service enrollment comparisons", len(serviceNonces))
 				}
-				send(proof)
+				if direct {
+					t.Logf("supervised HTTP delivered nine history replies and both qualified replies for %s", t.Name())
+				} else {
+					send(proof)
+					t.Log("verified supervisor approval across separate review and pre-apply issuer restarts")
+				}
+				requireReservation()
+				if reopened, err := serviceProvision.open(ctx, *refresh, clientReview, [32]byte(refreshKey)); err != ErrConflict || reopened != nil {
+					t.Fatal("reopened spent service export")
+				}
+				requireReservation()
+				if !session.live() || session.completed != 11 || session.phase != teardownproof.QualifiedPreApply {
+					t.Fatal("incomplete provisioned service session")
+				}
+				t.Logf("held supervisor record and marker through eleven replies and refused reuse for %s", t.Name())
 				t.Log("matched nine canonical history requests and two purpose-bound service requests")
 				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}
@@ -1750,6 +1894,11 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 }
 
 func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.PublicKey, args ...string) (send, receive func(any), finish func()) {
+	send, receive, finish, _ = openJointFixturePipes(t, child, fixture, refreshKey, args...)
+	return
+}
+
+func openJointFixturePipes(t *testing.T, child, fixture string, refreshKey ed25519.PublicKey, args ...string) (send, receive func(any), finish func(), boundPipes func(context.Context) func()) {
 	t.Helper()
 	// Testing cancels t.Context before cleanup. Allow EOF cleanup below
 	// to run first while keeping an independent deadline on the child.
@@ -1767,6 +1916,27 @@ func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.Pu
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
+	}
+	boundPipes = func(step context.Context) func() {
+		t.Helper()
+		outer, _ := ctx.Deadline()
+		end, ok := step.Deadline()
+		if !ok || step.Err() != nil {
+			t.Fatal("unbounded supervised pipe exchange")
+		}
+		if outer.Before(end) {
+			end = outer
+		}
+		reader, rok := stdout.(*os.File)
+		writer, wok := stdin.(*os.File)
+		set := func(deadline time.Time) {
+			t.Helper()
+			if !rok || !wok || reader.SetReadDeadline(deadline) != nil || writer.SetWriteDeadline(deadline) != nil {
+				t.Fatal("cannot bound supervised pipes")
+			}
+		}
+		set(end)
+		return func() { set(outer) }
 	}
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -1815,6 +1985,12 @@ func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.Pu
 		}
 		if err := decodeStrictJSON(raw, dst); err != nil {
 			t.Fatalf("fixture %T: %v", dst, err)
+		}
+		if frame, ok := dst.(*jointtest.ServiceFrame); ok {
+			canonical, err := json.Marshal(frame)
+			if err != nil || !bytes.Equal(canonical, raw) {
+				t.Fatal("noncanonical service frame")
+			}
 		}
 	}
 	send = func(msg any) {

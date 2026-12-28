@@ -10,12 +10,22 @@ async function arm({origin, project_id, machine_id, generation, user_id, surface
   }
   requireProof(location.origin === origin);
   async function request(path, status = 200, options = {}) {
+    requireProof(location.origin === origin && !navigator.serviceWorker?.controller);
     const response = await fetch(origin + path, {
       credentials: 'same-origin', redirect: 'error', cache: 'no-store',
       signal: AbortSignal.timeout(10000), ...options
     });
-    requireProof(response.status === status);
-    return response.json();
+    requireProof(!navigator.serviceWorker?.controller && response.url === origin + path &&
+      response.status === status && response.headers.get('content-type') === 'application/json');
+    if (status !== 403) return response.json();
+    // Compare raw ASCII bytes so duplicate keys and trailing data cannot disappear in JSON parsing.
+    const expected = '{"error":"unauthorized"}\n';
+    let count = 0;
+    for await (const chunk of response.body) {
+      requireProof(count + chunk.length <= expected.length);
+      for (const byte of chunk) requireProof(byte === expected.charCodeAt(count++));
+    }
+    requireProof(count >= expected.length - 1);
   }
   async function login() {
     const {user, csrf} = await request('/v1/session');
@@ -74,11 +84,10 @@ async function arm({origin, project_id, machine_id, generation, user_id, surface
       }
       sameStream();
       requireProof(record.closed && record.closeCode === 4401 && record.closedAt >= started);
-      const refusal = await request(path + '/tickets', 403, {
+      await request(path + '/tickets', 403, {
         method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
         body: JSON.stringify(terminal ? {mode: 'control'} : {})
       });
-      requireProof(refusal.error === 'unauthorized' && Object.keys(refusal).length === 1);
       requireProof(await login() === csrf && (await memberships()).length === 0);
       sameStream();
       return record.closedAt - started;
@@ -106,17 +115,18 @@ export async function observeMembershipRemoval(page, request, removeMember) {
     if (!Number.isSafeInteger(skew) || skew < 0 || skew > 1000) throw Error();
     const role = surface === 'terminal' ? 'operator' : 'viewer';
     const scope = {origin, project_id, machine_id, generation, user_id, surface, role};
-    // A terminal GET requires Origin, which the browser omits on a
-    // same-origin read. Bind the actual fresh dashboard POST response.
+    // Bind this stream to its fresh dashboard admission. A later GET
+    // cannot show whether the admission was a replay.
     const path = origin + '/v1/projects/' + project_id + '/machines/' + machine_id + '/' + surface + 's';
     const button = surface === 'terminal' ? '#terminal-new' : '#desktop-connect';
-    if (new URL(page.url()).origin !== origin) throw Error();
+    if (new URL(page.url()).origin !== origin ||
+        !await page.evaluate(() => !navigator.serviceWorker?.controller)) throw Error();
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url() === path && r.request().method() === 'POST' &&
         r.frame() === page.mainFrame(), {timeout: 30000}),
       page.locator(button).click({timeout: 10000})
     ]);
-    if (response.status() !== 202) throw Error();
+    if (response.status() !== 202 || response.fromServiceWorker()) throw Error();
     const admission = await response.json();
     if (admission.replayed !== false) throw Error();
     await page.waitForFunction(name => {
@@ -139,7 +149,7 @@ export async function observeMembershipRemoval(page, request, removeMember) {
       .update(JSON.stringify(['A2', scope, receipt_id, receipt.id])).digest('hex');
     stage = 'verification';
     const elapsed_ms = await handle.evaluate((observer, time) => observer.finish(time), started);
-    if (!Number.isSafeInteger(elapsed_ms) || elapsed_ms < 0 ||
+    if (!Number.isSafeInteger(elapsed_ms) || elapsed_ms < 0 || elapsed_ms > 10000 ||
         started + elapsed_ms < issued - skew || started + elapsed_ms > Date.now()) throw Error();
     return {
       version: 1, surface, mode: surface === 'terminal' ? 'control' : 'view',

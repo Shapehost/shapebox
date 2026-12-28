@@ -8,15 +8,22 @@ import (
 
 // originalObservation constructs an unsigned candidate only at the original
 // teardown, before any paths can be reused. The caller must independently
-// authenticate the host, ordered prefix and current plan/receipt pins. It
+// authenticate the host, ordered pins and saved installation inputs. It
 // cannot reconstruct historical verification or authorize a new installation.
-func originalObservation(ctx context.Context, env Environment, root *fsys, host Host, pins []retainedPin, o retainedObservation) (retainedOriginalStatement, bool) {
+func originalObservation(ctx context.Context, env Environment, root *fsys, host Host, pins []retainedPin, o retainedObservation, originals []retainedInstallation) (retainedOriginalStatement, bool) {
 	var statement retainedOriginalStatement
-	if env.Units == nil || !retainedWitnessPins(pins) {
+	if env.Units == nil || !retainedWitnessPins(pins) || len(originals) != len(pins) {
 		return statement, false
 	}
 	pins = slices.Clone(pins)
+	originals = cloneRetainedInstallations(originals)
+	if originals == nil {
+		return statement, false
+	}
 	ok := withRetainedLock(ctx, env, root, host, o, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
+		if !retainedInstallationsMatch(host, pins, o.Journals, originals, held) {
+			return false
+		}
 		journals := inspectRetainedJournals(ctx, data, host, pins, o)
 		if journals == nil {
 			return false

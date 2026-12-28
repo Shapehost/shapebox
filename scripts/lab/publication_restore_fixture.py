@@ -4,12 +4,13 @@ Uses product admission/import/start flows after source and local copies are gone
 This remains same-host testing, never independent-storage durability evidence.
 """
 import hashlib
+import json
 from pathlib import Path
 import re
 import secrets
 import stat
 
-from paired_snapshot_fixture import read_fork_identity
+from paired_snapshot_fixture import check_initial_restore, observe_markers, read_fork_command, read_fork_identity, restore_binding
 
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -18,6 +19,44 @@ HEX64 = re.compile(r'^[0-9a-f]{64}$')
 def check(value, message):
     if not value:
         raise RuntimeError(message)
+
+
+def released_origin(sql, published, ready):
+    pid = published['id']
+    check(HEX32.fullmatch(pid), 'Invalid release identifier')
+    row = sql("""SELECT json_build_object('command', d.command, 'hash', d.command_sha256,
+                    'manifest', d.result->>'manifest_sha256', 'release', d.released_completion)
+                 FROM snapshot_publication_dispatch d JOIN snapshot_publications p ON p.id=d.publication_id
+                 WHERE p.id='""" + pid + """' AND p.state='released' AND d.release_sha256 IS NOT NULL
+                   AND d.result->'command'=d.command AND d.release_receipt->'command'=d.command
+                   AND d.release_receipt->>'state'='released'
+                   AND d.release_receipt->>'command_sha256'=d.command_sha256
+                   AND d.completion->>'state'='verified'
+                   AND d.completion->'decision'=d.released_completion->'decision'
+                   AND d.release_receipt->'decision'=d.released_completion->'decision'""")
+    check(row.strip(), 'Missing matching publication release records')
+    record = json.loads(row)
+    command, release = record['command'], record['release']
+    digest, command_hash = record['manifest'], record['hash']
+    backend = published['backend']
+    identity = dict(publication_id=pid, operation_id=published['operation_id'])
+    target = dict(backend_id=backend['id'], backend_scope=backend['scope'],
+                  backend_config_sha256=backend['config_sha256'])
+    expected = dict(identity, **target, project_id=published['project_id'], snapshot_id=ready['id'],
+                    snapshot_manifest_sha256=ready['manifest_sha256'], source=published['source'],
+                    publication_format=published.get('publication_format'))
+    check(all(command.get(k) == v for k, v in expected.items()) and
+          published['source_manifest_sha256'] == ready['manifest_sha256'],
+          'Released publication command differs')
+    decision = dict(identity, version=1, command_sha256=command_hash, outcome='verified', manifest_sha256=digest)
+    check(isinstance(digest, str) and HEX64.fullmatch(digest) and HEX64.fullmatch(command_hash)
+          and release.get('state') == 'released' and release.get('released_at')
+          and release.get('command_sha256') == command_hash and release.get('decision') == decision
+          and type(release['decision']['version']) is int
+          and all(release.get(k) == v for k, v in identity.items()), 'Publication release decision differs')
+    if published.get('publication_format') is not None:
+        target['publication_format'] = published['publication_format']
+    return dict(target, publication_id=pid, publication_manifest_sha256=digest, snapshot=ready['manifest'])
 
 
 def assert_pair_absent(pair):
@@ -54,6 +93,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
     sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM disk_snapshots WHERE id='"+sid+"' AND state='deleted') OR "
         "EXISTS(SELECT 1 FROM machines WHERE id IN ('"+source_id+"','"+prior_machine_id+"') AND observed_state<>'deleted') "
         "THEN RAISE EXCEPTION 'local restore sources still present'; END IF; END $$")
+    expected_origin = released_origin(sql, published, ready)
     path = '/v1/projects/'+project+'/publications/'+pid+'/restore'
     key = secrets.token_hex(16)
     command('systemctl', 'stop', 'shapebox-node.service')
@@ -77,22 +117,20 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
         command('systemctl', 'start', 'shapebox-node.service')
     if abort_import is not None:
         check(expected_import_chunk is not None, 'Import abort lacks captured chunk evidence')
-        abort_import(admitted=admitted,published=published,expected=expected_import_chunk,progress=progress)
+        abort_import(admitted=admitted,published=published,expected_origin=expected_origin,expected=expected_import_chunk,progress=progress)
         verify_peer('managed_publication_import_aborted')
         assert_pair_absent(pair_directory)
         return progress
     restored = wait(lambda: state('running', rid), 'Managed publication restore did not run', seconds=1800)
-    check(restored.get('operation_id') == operation and restored.get('generation') == 1,
-          'Managed restore initial incarnation differs')
+    check_initial_restore(restored, rid, operation)
     directory = Path(state_directory)
     uid = directory.stat().st_uid
-    initial_command = private_record(directory/'command-inbox'/(operation+'.command.json'), uid)
+    initial_command = read_fork_command(directory, operation)
+    binding = restore_binding(initial_command, publication=True, project=project, manifest_sha256=ready['manifest_sha256'],
+                              machine_id=rid, snapshot_id=sid, operation_id=operation)
     origin = initial_command.get('publication_restore') or {}
     check(initial_command.get('version') == 4 and initial_command.get('action') == 'machine.restore.publication' and
-          origin.get('publication_id') == pid and origin.get('snapshot') == ready['manifest'] and
-          HEX64.fullmatch(origin.get('publication_manifest_sha256', '')) and
-          origin.get('backend_id') == published['backend']['id'] and
-          origin.get('backend_config_sha256') == published['backend']['config_sha256'],
+          origin == expected_origin,
           'Managed restore command lost immutable publication binding')
     journal_path = directory/'publication-restores'/(operation+'.json')
     journal = private_record(journal_path, uid)
@@ -101,11 +139,10 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
     def exec_(script):
         return execute(['/bin/sh', '-c', 'set -eu; '+script], machine_id=rid)
     def identity():
-        return read_fork_identity(exec_, machine_id=rid, snapshot_id=sid, operation_id=operation,
+        return read_fork_identity(exec_, binding=binding,
                                   source_identity=source_identity, prior_values=prior_values)
     instance, values = identity()
-    check(exec_('cat /snapshot-root /data/snapshot-data') == 'snapshot-old-root\nsnapshot-old-data\n',
-          'Managed restore did not preserve captured root/data markers')
+    observe_markers(exec_, progress, 'publication_restore')
     queue.observe(exec_, 'publication_restore', 'captured')
     queue.observe(exec_, 'publication_changed', 'published', write=True)
     verify_peer('managed_publication_restore')
@@ -124,7 +161,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
     current = restarted.get('current_operation_id', '')
     check(HEX32.fullmatch(current) and current != operation and restarted.get('generation') == 2,
           'Managed restore cold start did not create a new incarnation')
-    restart_command = private_record(directory/'command-inbox'/(current+'.command.json'), uid)
+    restart_command = read_fork_command(directory, current)
     check(restart_command.get('version') == 2 and restart_command.get('publication_restore') == origin and
           restart_command.get('restore_identity') == initial_command.get('restore_identity'),
           'Cold start lost publication origin or changed bootstrap identity')
@@ -133,8 +170,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
           'Cold start created or rewrote an import journal')
     check(identity() == (instance, values) and exec_('cat /proc/sys/kernel/random/boot_id').strip() != boot,
           'Managed restore cold start changed identity or reused the guest')
-    check(exec_('cat /snapshot-root /data/snapshot-data') == 'snapshot-old-root\nsnapshot-old-data\n',
-          'Managed restore cold start lost captured markers')
+    observe_markers(exec_, progress, 'publication_restarted')
     queue.observe(exec_, 'publication_restarted', 'published')
     verify_peer('managed_publication_restore_cold_restart')
     progress.update(cold_restart_identity_stable=True, cold_restart_reimported=False, stage='delete')

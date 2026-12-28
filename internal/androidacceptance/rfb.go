@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math/bits"
 	"net"
 	"sync"
 	"time"
@@ -74,7 +75,7 @@ func NewRFBViewer(conn net.Conn, width, height int, onClose func()) (*RFBViewer,
 	}
 	w, h := int(binary.BigEndian.Uint16(header[:2])), int(binary.BigEndian.Uint16(header[2:4]))
 	nameLength := binary.BigEndian.Uint32(header[20:24])
-	if w != width || h != height || !bytes.Equal(header[4:20], serverPixelFormat) || nameLength > 128 {
+	if w == 0 || h == 0 || w > 1280 || h > 1280 || w != width || h != height || !bytes.Equal(header[4:20], serverPixelFormat) || nameLength > 128 {
 		return fail(errors.New("RFB geometry or pixel format differs from the signed Android policy"))
 	}
 	if _, e := io.CopyN(io.Discard, conn, int64(nameLength)); e != nil {
@@ -109,6 +110,9 @@ func (v *RFBViewer) Frame(ctx context.Context) (*Frame, error) {
 	if _, e := v.conn.Write(req); e != nil {
 		return nil, e
 	}
+	// A non-incremental request needs every pixel anew. Count overlapping
+	// rectangles only once, including across separate update messages.
+	seen := make([]uint64, (v.width*v.height+63)/64)
 	covered := 0
 	for {
 		var kind [1]byte
@@ -145,11 +149,19 @@ func (v *RFBViewer) Frame(ctx context.Context) (*Frame, error) {
 				if _, e := io.ReadFull(v.conn, row); e != nil {
 					return nil, e
 				}
-				copy(v.fb[((y+line)*v.width+x)*4:], row)
+				start := (y+line)*v.width + x
+				copy(v.fb[start*4:], row)
+				for pos := start; pos < start+w; {
+					word, offset := pos/64, pos%64
+					n := min(64-offset, start+w-pos)
+					mask := (^uint64(0) >> (64 - n)) << offset
+					covered += bits.OnesCount64(mask &^ seen[word])
+					seen[word] |= mask
+					pos += n
+				}
 			}
-			covered += w * h
 		}
-		if covered >= v.width*v.height {
+		if covered == v.width*v.height {
 			return &Frame{Width: v.width, Height: v.height, Pix: append([]byte(nil), v.fb...), ReceivedAt: v.now()}, nil
 		}
 	}

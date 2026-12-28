@@ -89,11 +89,13 @@ case "${1:-}" in
   nodeclient)
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     pattern+='|^Test(SecurityFloorLateUpgrade|SecurityFloorPendingUpgradeDefersRaise|RollbackHeartbeatEcho|HeldRollbackHeartbeat|InstalledRestartHeartbeat|UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
+    pattern+='|^TestPublicationDeferredHeadAllowsJournalProgress$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
+      TestPublicationDeferredHeadAllowsJournalProgress{,/success,/storage_full,/lookup_failure,/mixed_lookup_failure,/budget}
       TestDecoderRuntime{,/success,/wrong_reply,/wrong_seal,/short_write,/missing_ack,/helper_error,/reconciliation_error}
       TestDecoderSessionPinsAndOrdering{,/raw,/range,/negative,/changed,/early,/repeat,/wrong_status,/wrong_digest,/wrong_length,/complete,/caller_mutation}
       TestPublicationDecoderEvidenceContract{,/portable,/portable_lost_seal,/worker,/worker_unix,/worker_unix_missing_index,/worker_unix_bad_reply,/worker_unix_bad_seal,/lost_seal}
@@ -145,6 +147,7 @@ case "${1:-}" in
       TestPublicationCollectionStopsWhenProgressRefused
       TestPublicationCollectionRunsWhenJournalIsFull
       TestPublicationCollectionRunsWhenFullJournalRefusesCancellation
+      TestPublicationCollectionDuringByteBackoff{,/success,/backend_error}
       TestPublicationFullJournalRefusalKeepsCollectionError
       TestPublicationCollectionStopsFetchingAtFirstGap
       TestPublicationObjectStoreOutageNeverMarksDurableAndResumes{,/before_first_put,/mid_upload,/at_manifest}
@@ -185,6 +188,13 @@ case "${1:-}" in
     required+=(TestAuthorizedStopLifecyclePublicationFailure{,/cleanup_failure,/occupied_intent,/occupied_terminal,/visible_intent,/visible_terminal,/displaced_intent,/displaced_terminal}
               TestAuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown
               TestPersistentTerminalPublication{,/failed-start,/stop,/failed-inspect})
+    pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute)$'
+    required+=(TestLaunchArtifactCloneDirectorySync TestLaunchArtifactCloneDirectorySync/{root,data}/{cancel,eio}
+              TestStopVerificationFleetRoute{,/exact,/unlock_before_challenge,/checkpoint_before_challenge})
+    pattern+='|^TestSnapshotCaptureUsesQualificationLaneProfile$'
+    required+=(TestSnapshotCaptureUsesQualificationLaneProfile{,/legacy,/qualification-lane})
+    pattern+='|^TestOriginalShutdownTimeoutHandoff$'
+    required+=(TestOriginalShutdownTimeoutHandoff{,/exact,/joined,/wrapped,/caller_deadline,/canceled,/success})
     required+=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
     ;;
   *) exit 2 ;;

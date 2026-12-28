@@ -68,7 +68,7 @@ def _disk_evidence(product, network, expected):
 def _runtime_evidence(managed):
     # The guest processes survive each restore, but their host VMM must
     # change. Include the first exited process in the set of used identities.
-    from checkpoint_disk_progress import Gap, check, digest, runtime_identity
+    from checkpoint_disk_progress import Gap, check, check_runtime_transition, digest
 
     try:
         previous = None
@@ -78,8 +78,7 @@ def _runtime_evidence(managed):
             source = cycle['source_exit']['runtime']
             resumed = cycle['resume_runtime']
             digest(cycle['source_exit']['receipt_sha256'])
-            runtime_identity(source)
-            runtime_identity(resumed)
+            check_runtime_transition(source, resumed)
             if previous is None:
                 owner = source['operation_id']
                 operations.add(owner)
@@ -89,8 +88,7 @@ def _runtime_evidence(managed):
             machine = cycle['machine']
             check(machine['operation_id'] == owner and machine['observed_state'] == 'running'
                   and machine['current_operation_id'] == resumed['operation_id']
-                  and resumed['operation_id'] not in operations
-                  and source['host_boot_id'] == resumed['host_boot_id'])
+                  and resumed['operation_id'] not in operations)
             process = (resumed['pid'], resumed['start_ticks'])
             check(process not in processes)
             operations.add(resumed['operation_id'])
@@ -182,7 +180,7 @@ def _cleanup_evidence(report, product, managed):
 def _collection_evidence(managed):
     # The joint strategy collects the previous backing after every successor.
     # Final cleanup still pins all manifests, including the retired checkpoints.
-    from checkpoint_disk_progress import Gap, check, check_verification_intervals, confirmed, scalar
+    from checkpoint_disk_progress import Gap, check, check_current_backing, check_verification_intervals, confirmed, scalar
 
     try:
         cycles = managed['cycles']
@@ -190,6 +188,7 @@ def _collection_evidence(managed):
         check(managed['backing_check'] == 'sha256-v1')
         for cycle in cycles:
             confirmed(cycle, 'backing_rehashed')
+            check_current_backing(cycle['current_backing'])
             scalar(cycle['timing_seconds']['backing_rehash'])
         cleanup = managed['cleanup_receipt']['command']
         pins = cleanup['checkpoints']

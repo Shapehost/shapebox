@@ -107,6 +107,7 @@ func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input 
 	socket.Close()
 	beforeWait := intact()
 	waitErr := cmd.Wait()
+	l.waitedAt = time.Now().UTC()
 	afterWait := intact()
 
 	if waitErr != nil || diagnostics.buf.Len() != 0 {
@@ -147,14 +148,26 @@ func newInstalledParent(owner context.Context, scope upgradeLaunchScope, grant *
 	return &installedParent{life: life, input: input, listener: pinned}, nil
 }
 
-// The independent owner retains the grant, listener and image through
+// The independent owner retains the pinned root, listener and image through
 // return. No command handler is registered until both sides are provisioned.
-func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgradeLaunchGrant, reviewed, plan, observation string, forward time.Time, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (terminal upgradegrant.Terminal, result error) {
+func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, pin upgradeOwnerPin, lost <-chan struct{}, ownerCheck func(context.Context) error, reviewed, plan, observation string, forward time.Time, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (terminal upgradegrant.Terminal, result error) {
 	scope, err := installedLaunchScope(reviewed, plan, observation, forward)
 	if err != nil || ready == nil || protect == nil {
 		return terminal, ErrRecoveryRequired
 	}
-	parent, err := newInstalledParent(owner, scope, grant, observation, input, listener)
+	lease, err := acquireUpgradeOwnerLease(owner, ownerRoot, pin, scope, lost, ownerCheck)
+	if err != nil {
+		return terminal, ErrRecoveryRequired
+	}
+	// Retire the lifetime after Wait and the final receipt read. A clean
+	// process exit alone cannot establish a safe handoff to another plan.
+	attempted, confirmed := false, false
+	defer func() {
+		if lease.finishLaunch(!attempted || (confirmed && result == nil)) != nil {
+			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
+		}
+	}()
+	parent, err := newInstalledParent(owner, scope, lease.grant, observation, input, listener)
 	if err != nil {
 		return terminal, ErrRecoveryRequired
 	}
@@ -164,6 +177,9 @@ func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgra
 			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
 		}
 	}()
+	// Parent validation alone does not dispatch an upgrade. Once the
+	// exchange begins, require a verified terminal before releasing the pin.
+	attempted = true
 	var witnessed forwardWitness
 	raw, err := l.exchangeChild(binary, []string{"installed-upgrade-child"}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
 		peer.forward = &witnessed
@@ -176,6 +192,7 @@ func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgra
 	if err != nil || parent.verifyForwardReceipt(witnessed, plan, observation, terminal) != nil {
 		return upgradegrant.Terminal{}, ErrRecoveryRequired
 	}
+	confirmed = true
 	return terminal, nil
 }
 
@@ -227,7 +244,7 @@ func readForwardReceipt(l *installedLifetime, data *os.File, plan string, termin
 	err = l.guard(l.forward, func(context.Context) error {
 		var err error
 		before, err = scan()
-		if err != nil || !witnessed.matches(data.Name(), before, evidence) || !before.matchesForwardReceipt(plan, report, evidence) {
+		if err != nil || !witnessed.matches(data.Name(), before, evidence) || !before.matchesForwardReceipt(plan, report, evidence, l.waitedAt) {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -244,7 +261,7 @@ func readForwardReceipt(l *installedLifetime, data *os.File, plan string, termin
 	return nil
 }
 
-func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgradeReport, evidence upgradePlanEvidence) bool {
+func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgradeReport, evidence upgradePlanEvidence, observed time.Time) bool {
 	if s == nil || len(s.attempts) == 0 {
 		return false
 	}
@@ -254,6 +271,13 @@ func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgra
 	var receipt upgradeJournalReceipt
 	if len(dir) != 69 || dir[5:] != report.Plan || records["plan.json"] != plan || !report.matchesReceipt(records["receipt.json"]) ||
 		!canonicalUpgradeRecord(records["receipt.json"], &receipt) || !receipt.ValidCompletion() {
+		return false
+	}
+	// ValidCompletion checks the timestamps are ordered. Bound the whole
+	// sequence by the parent's first post-Wait observation, before an
+	// owner callback could delay the read until a future stage appears due.
+	times := receipt.Completion.StageTimes
+	if observed.IsZero() || times[len(times)-1].After(observed) {
 		return false
 	}
 	source := s.install["complete.json"]

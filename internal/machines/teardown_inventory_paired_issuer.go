@@ -128,8 +128,16 @@ func (r *pairedPlanIssuer) close() {
 // Reconstruct the original approval from the held record. Each response
 // also compares the independently retained plan commitment under custody.
 func (r *pairedPlanIssuer) answer(issuer, reader *Store, authority teardownAssignmentAuthority, sign teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
+	if r == nil || r.used.Swap(true) {
+		return teardownproof.PairedRevalidation{}, nil, ErrConflict
+	}
+	return r.answerClaimed(issuer, reader, authority, sign)
+}
+
+// The caller must take the sole claim before checking any mutable held files.
+func (r *pairedPlanIssuer) answerClaimed(issuer, reader *Store, authority teardownAssignmentAuthority, sign teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
 	var zero teardownproof.PairedRevalidation
-	if r == nil || r.used.Swap(true) || !pairedCustodyLive(r.opening) || issuer == nil || reader == nil || r.custody == nil || sign == nil || !r.files.bound() {
+	if !pairedCustodyLive(r.opening) || issuer == nil || reader == nil || r.custody == nil || sign == nil || !r.files.bound() {
 		return zero, nil, ErrConflict
 	}
 	ctx := r.opening

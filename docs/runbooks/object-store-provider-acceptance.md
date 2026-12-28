@@ -188,6 +188,7 @@ tests on a fake tree only; none has run on any host:
 | Driver | Where | Does |
 | --- | --- | --- |
 | `lw9-store.sh` `MODE=observe` | lab02, QGA | read-only listing of every object version and delete marker under the project prefix; the target manifest's state, pin check and referenced chunks; with `NODE_STATE`, the pin the node journal holds |
+| `lw9-store.sh` `MODE=verify` | lab02, QGA | signed GETs of the pinned manifest and both disks’ referenced objects |
 | `lw9-store.sh` `MODE=tamper` / `repair` | lab02, QGA | A6: overwrite one chunk with one byte inverted, then put the saved original back. Only `PUT`; never a delete |
 | `lw9-upload-kill.sh` | lab02, QGA | A7: one `SIGKILL` of the node agent while one upload is mid-way, judged with the node cgroup frozen |
 | `lw9_restore_race.py` | the Mac | A8: restore, delete, second restore and the tombstone checks, all through `shapebox user` |
@@ -305,6 +306,31 @@ X="$K/scripts/lab/lw9_lab02"
 obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "${STORE[@]}" PROJECT=$3 PUBLICATION=$4 MANIFEST_SHA256=${5:-none} NODE_STATE=$NODE_STATE; send "$E/$1" "$E/$1.sh"; }
 # pass for every observe: qga exit 0, "observation":"complete"
 ```
+
+### Verify stored objects
+
+Within an approved LW9 window, use the same project, publication, run
+and boot pins as the observation. Set `MODE=verify`, `NODE_STATE=none`
+and `MANIFEST_SHA256` to the verified control plane digest. Omit
+`LAB_CONFIRM`. Budget for up to 512 stored chunks of 8 MiB each per scan
+and two manifest reads of at most 1 MiB each. The 600 second check
+requires at least one stored object per disk and at most 512 total
+extents. Each shared key is read once and credited to both disks.
+
+For A6 run this check after step 2 and after repair in step 8. Require
+exit 0, `observation=verified`, the original pin and equal positive
+`referenced` and `verified` counts under each of `target.disks.root` and
+`target.disks.data`. During the fault at step 4 require exit 3 with
+`target.fault_count=1` and the exact approved key in `target.faults`.
+For corruption require HTTP 200 and `integrity_mismatch`. A separately
+approved missing-object case requires HTTP 404 and `store_missing`.
+Any other failure, missing target, timeout or changed manifest leaves
+the scan inconclusive. Keep the approved repair and cleanup procedure
+in effect even if verification fails.
+
+This checks stored lengths and hashes using the test administrator.
+It cannot establish node access, decompressed disk contents, an atomic
+store view, source power state or guest boot. Keep the restore tests.
 
 ### A6: a tampered chunk is refused before any import
 
@@ -651,9 +677,9 @@ it is sent or run.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw9_lab02/lw9-store.sh` (observe read-only; tamper and repair mutating) | `dd7345c4f4e2d0e1f38a255aa59f752bdba7394fb00b52561a61c3ceaa8485d5` |
+| `scripts/lab/lw9_lab02/lw9-store.sh` (observe and verify read-only, tamper and repair mutating) | `44a82fe7e3698f54dc62f42149990c2c68810a50f6280079de2ecb49eaacc2f9` |
 | `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
 | `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `5c2ded6f6f93dd8e1c6f53cd784849e6b98982e8e1e1b886be503fe9c948ba5b` |
-| `scripts/lab/test_lw9_lab02.py` (tests) | `3dd1127ba9204a5ad85be71e065e5284eb5564926b770049aca3a916ca9be3f1` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `6a59c9d93bcd5208283f1471d553ac1502e1d50ad0fee4999b64823b2bf72f85` |
 | `scripts/lab/lw9_lab02/lw9-store-partition.sh` (F-6, mutating) | `5e389c9dc08cc804fefacca25899031b960cc983cf933b5761a7fa83819ae43d` |
 | `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `b9e5a3762d896beaac209e3ac5e5e19e9ba7e17fcc775f596d68e758333709d9` |

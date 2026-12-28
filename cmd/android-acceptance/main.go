@@ -6,12 +6,12 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -156,9 +156,8 @@ func loadConfig(path string) (Config, []byte, error) {
 	if e != nil {
 		return c, nil, e
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if e = d.Decode(&c); e != nil || d.Decode(&struct{}{}) != io.EOF {
+	// A repeated field or case alias must not override reviewed inputs.
+	if e = jsonv2.Unmarshal(raw, &c, jsonv2.RejectUnknownMembers(true)); e != nil {
 		return c, nil, errors.New("config: strict JSON object with known fields required")
 	}
 	switch {
@@ -170,6 +169,8 @@ func loadConfig(path string) (Config, []byte, error) {
 		return c, nil, errors.New("config: project and template_id required")
 	case !hex64.MatchString(c.APKSHA256) || !hex64.MatchString(c.ObserverSHA256):
 		return c, nil, errors.New("config: apk_sha256 and observer_sha256 pins required")
+	case c.ReadinessTimeoutS < 0 || int64(c.ReadinessTimeoutS) > math.MaxInt64/int64(time.Second):
+		return c, nil, errors.New("config: readiness_timeout_seconds must fit a nonnegative duration")
 	case c.SuspendDwellS < 0 || int64(c.SuspendDwellS) > math.MaxInt64/int64(time.Second):
 		return c, nil, errors.New("config: suspend_dwell_seconds must fit a nonnegative duration")
 	case c.ClockToleranceMS < 0 || int64(c.ClockToleranceMS) > math.MaxInt64/int64(time.Millisecond):
@@ -315,6 +316,9 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 	readbackPath := flags.String("release-readback", "", "private offline Android release receipt")
 	readbackPin := flags.String("release-readback-sha256", "", "independently retained release receipt digest")
 	reviewPin := flags.String("review-sha256", "", "independent format 4 review digest")
+	qualificationPath := flags.String("qualification-review", "", "private Android qualification comparison")
+	qualificationPin := flags.String("qualification-review-sha256", "", "independently retained comparison digest")
+	receiptPin := flags.String("qualification-receipt-sha256", "", "independently retained qualification receipt digest")
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
@@ -331,14 +335,19 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		}
 	}
 	var release releaseReadback
+	var qualification qualificationReview
 	bound := false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "release-readback", "release-readback-sha256", "review-sha256":
+		case "release-readback", "release-readback-sha256", "review-sha256",
+			"qualification-review", "qualification-review-sha256", "qualification-receipt-sha256":
 			bound = true
 		}
 	})
 	if bound {
+		if err := requireReleaseCoverage(cfg.m604); err != nil {
+			return err
+		}
 		info, ok := debug.ReadBuildInfo()
 		if !ok || !cleanAbs(*readbackPath) || !hex64.MatchString(*readbackPin) || !hex64.MatchString(*reviewPin) {
 			return errReleaseReadback
@@ -349,6 +358,20 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		}
 		release, err = verifyReleaseReadback(raw, *readbackPin, *reviewPin, cfg.Cycles, info)
 		if err != nil {
+			return err
+		}
+		if !cleanAbs(*qualificationPath) || !hex64.MatchString(*qualificationPin) || !hex64.MatchString(*receiptPin) {
+			return errQualificationReview
+		}
+		raw, err = privateRead(*qualificationPath, 4096)
+		if err != nil {
+			return errQualificationReview
+		}
+		qualification, err = verifyQualificationReview(raw, *qualificationPin, *receiptPin, release)
+		if err != nil {
+			return err
+		}
+		if err := verifyReleaseProbe(cfg.APKSHA256); err != nil {
 			return err
 		}
 	}
@@ -413,9 +436,13 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		identity["reviewed_root_sha256"] = release.Root
 		identity["reviewed_data_disk_sha256"] = release.Data
 		identity["reviewed_guest_agent_sha256"] = release.Agent
+		identity["qualification_review_sha256"] = *qualificationPin
+		identity["qualification_capture_sha256"] = qualification.Capture
+		identity["qualification_receipt_sha256"] = qualification.Receipt
+		identity["reviewed_initrd_sha256"] = qualification.Initrd
 	}
 	d := androidacceptance.Driver{
-		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project},
+		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project, RequireFreshLaunch: release.Version == 1},
 		Foreign:  androidacceptance.ClientForeign{C: foreign},
 		Observer: androidacceptance.ExternalObserver{Path: observerPath},
 		Ports:    androidacceptance.NetProber{},
@@ -430,6 +457,7 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 			return os.WriteFile(p, data, 0600)
 		},
 	}
+	d.Config.ExpectedTargetSHA256 = qualification.Target
 	report := d.Run(ctx)
 	acquired := sessions
 	sessions = nil

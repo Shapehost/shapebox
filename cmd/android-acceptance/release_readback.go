@@ -8,6 +8,8 @@ import (
 	"errors"
 	"regexp"
 	"runtime/debug"
+
+	"github.com/shapehost/shapebox/internal/androidacceptance"
 )
 
 // Match the canonical offline receipt from android_release_readback.py.
@@ -24,6 +26,11 @@ type releaseReadback struct {
 	Version      int    `json:"version"`
 }
 
+// loadConfig already checked the APK bytes against the configuration.
+// Release runs also require the launcher from the reviewed feb90b5 bundle.
+const releaseProbeSHA256 = "9f7b65df0bb61c78a4a0a6891d5670e1a6d56c2565e6a870bd3d8e3170a17f2b"
+
+var errReleaseProbe = errors.New("Android launcher APK differs from the reviewed acceptance bundle")
 var errReleaseReadback = errors.New("Android release readback does not match review, driver or cycle budget")
 var releaseCommit = regexp.MustCompile("^[0-9a-f]{40}$")
 
@@ -59,4 +66,36 @@ func verifyReleaseReadback(raw []byte, pin, review string, cycles int, info *deb
 		}
 	}
 	return r, nil
+}
+
+// Check the separately loaded APK after both offline receipts, before login.
+func verifyReleaseProbe(probe string) error {
+	if probe != releaseProbeSHA256 {
+		return errReleaseProbe
+	}
+	return nil
+}
+
+// loadM604 already checked the APK bytes and package uniqueness. The
+// installed M6-04 drill needs both storage implementations when selected.
+func requireReleaseCoverage(set *androidacceptance.M604) error {
+	if set == nil {
+		return nil
+	}
+	var kotlin, jni bool
+	for _, app := range set.Apps {
+		if app.Kind != androidacceptance.AppDurable {
+			continue
+		}
+		switch app.Package {
+		case "com.agentscloud.kotlindurable":
+			kotlin = true
+		case "com.agentscloud.jnidurable":
+			jni = true
+		}
+	}
+	if !kotlin || !jni {
+		return errors.New("release M6-04 requires both Kotlin and JNI durable fixtures")
+	}
+	return nil
 }

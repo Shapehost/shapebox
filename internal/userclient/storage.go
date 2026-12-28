@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -15,8 +16,9 @@ import (
 const maxDocument = 2 << 20
 
 type storage struct {
-	dir  int
-	lock int
+	mutations sync.Map // named mutations in flight within this process
+	dir       int
+	lock      int
 }
 
 // Walk each component without following symlinks, then keep all accesses relative

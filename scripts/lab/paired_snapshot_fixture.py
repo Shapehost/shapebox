@@ -26,9 +26,51 @@ def restored_host_key(line):
     return blob[19:]
 
 
-def validate_identity(instance, observed, values, observed_values, *, machine_id,
-                      snapshot_id, operation_id, source_identity, prior_values=None):
-    check(isinstance(instance, dict) and instance == observed, 'Tenant observed stale restore metadata')
+def restore_binding(command, *, publication, project, manifest_sha256, machine_id, snapshot_id, operation_id):
+    # The independent command supplies the nonce. Never copy it to progress.
+    version, action = (4, 'machine.restore.publication') if publication else (3, 'machine.restore')
+    expected = dict(machine_id=machine_id, snapshot_id=snapshot_id, operation_id=operation_id)
+    check(type(command.get('version')) is int and command['version'] == version
+          and command.get('action') == action and command.get('restore_project_id') == project
+          and command.get('snapshot_manifest_sha256') == manifest_sha256
+          and all(command.get(k) == v for k, v in expected.items()), 'Unexpected fork command')
+    binding = command.get('restore_identity')
+    check(isinstance(binding, dict) and binding.keys() == {*expected, 'version', 'nonce'}
+          and type(binding['version']) is int and binding['version'] == 1
+          and isinstance(binding['nonce'], str) and re.fullmatch('[0-9a-f]{64}', binding['nonce'])
+          and all(isinstance(v, str) and re.fullmatch('[0-9a-f]{32}', v) and binding[k] == v
+                  for k, v in expected.items()), 'Invalid fork command identity')
+    return binding
+
+
+def unique_fields(pairs):
+    record = dict(pairs)
+    check(len(record) == len(pairs), 'Duplicate fork metadata field')
+    return record
+
+
+def read_fork_command(directory, operation):
+    from graceful_shutdown_fixture import private_record
+    check(isinstance(operation, str) and re.fullmatch('[0-9a-f]{32}', operation), 'Invalid fork operation')
+    return private_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid,
+                          object_pairs_hook=unique_fields)
+
+
+def check_initial_restore(restored, machine_id, operation):
+    check(restored.get('id') == machine_id and restored.get('observed_state') == 'running'
+          and type(restored.get('generation')) is int and restored['generation'] == 1
+          and restored.get('operation_id') == operation and restored.get('current_operation_id') == operation,
+          'Initial restore incarnation differs')
+
+
+def validate_identity(instance, observed, values, observed_values, *, binding,
+                      source_identity, prior_values=None):
+    machine_id = binding['machine_id']
+    for marker in (instance, observed):
+        check(isinstance(marker, dict) and marker.keys() == {'os_machine_id', 'hostname', 'restore'}
+              and marker['restore'] == binding and type(marker['restore']['version']) is int,
+              'Restore bootstrap binding differs')
+    check(instance == observed, 'Tenant observed stale restore metadata')
     check(len(values) == 4 and values == observed_values, 'Tenant observed stale restore identity')
     os_id, hostname, public_key, dbus_link = values
     check(re.fullmatch('[0-9a-f]{32}', os_id) and os_id == instance.get('os_machine_id') and
@@ -39,18 +81,11 @@ def validate_identity(instance, observed, values, observed_values, *, machine_id
     if prior_values is not None:
         check(os_id != prior_values[0] and hostname != prior_values[1] and
               key != restored_host_key(prior_values[2]), 'Publication restore reused local fork identity')
-    restore = instance.get('restore')
-    binding = dict(machine_id=machine_id, snapshot_id=snapshot_id, operation_id=operation_id)
-    for field, value in binding.items():
-        check(isinstance(restore, dict) and isinstance(value, str) and
-              re.fullmatch('[0-9a-f]{32}', value) and restore.get(field) == value,
-              'Restore bootstrap binding differs')
-
 
 
 def read_fork_identity(execute, **expected):
-    instance = json.loads(execute('cat /etc/agents-cloud/instance.json'))
-    observed = json.loads(execute('cat /data/snapshot-observed/instance.json'))
+    instance = json.loads(execute('cat /etc/agents-cloud/instance.json'), object_pairs_hook=unique_fields)
+    observed = json.loads(execute('cat /data/snapshot-observed/instance.json'), object_pairs_hook=unique_fields)
     current = execute('cat /etc/machine-id /etc/hostname /etc/ssh/ssh_host_ed25519_key.pub; '
                       'readlink /var/lib/dbus/machine-id; cat /proc/sys/kernel/random/boot_id')
     early = execute('cd /data/snapshot-observed; cat machine-id hostname ssh.pub dbus-link boot-id')
@@ -62,6 +97,43 @@ def read_fork_identity(execute, **expected):
     values = lines[:-2]
     validate_identity(instance, observed, values, seen[:-2], **expected)
     return instance, values
+
+
+def observe_markers(execute, progress, stage, *, diverged=False, write=False):
+    """Check each guest file against its own fixture bytes and filesystem."""
+    label = 'source-new' if diverged else 'snapshot-old'
+    paths = ('/snapshot-root', '/data/snapshot-data')
+    script = """test -d /data
+test ! -L /data
+test ! -L /snapshot-root
+test ! -L /data/snapshot-data
+"""
+    if write:
+        if diverged:
+            script += 'test -f /snapshot-root\ntest -f /data/snapshot-data\n'
+        else:
+            script += 'set -C\n'
+        script += (f"printf '{label}-root\\n' >/snapshot-root\n"
+                   f"printf '{label}-data\\n' >/data/snapshot-data\n"
+                   "sync /snapshot-root /data/snapshot-data\n")
+    script += """test -f /snapshot-root
+test -f /data/snapshot-data
+stat -c %d / /data /snapshot-root /data/snapshot-data
+sha256sum /snapshot-root /data/snapshot-data
+"""
+    lines = execute(script).split('\n')
+    check(len(lines) == 7 and not lines[-1] and
+          all(re.fullmatch('[1-9][0-9]{0,19}', device) for device in lines[:4]),
+          'Invalid marker observation at ' + stage)
+    check(lines[0] != lines[1] and lines[:2] == lines[2:4], 'Marker mount mismatch at ' + stage)
+    observation = dict(stage=stage, synced=write)
+    for index, role in enumerate(('root', 'data')):
+        path = paths[index]
+        digest = hashlib.sha256(f'{label}-{role}\n'.encode()).hexdigest()
+        check(lines[4+index] == f'{digest}  {path}', 'Wrong ' + role + ' marker at ' + stage)
+        observation[role] = dict(path=path, mount=('/', '/data')[index],
+                                 device=int(lines[index]), sha256=digest)
+    progress.setdefault('marker_observations', []).append(observation)
 
 
 class ForkQueue:
@@ -176,13 +248,12 @@ After=snapshot-identity-observer.service
 EOF
 systemctl daemon-reload
 systemctl enable snapshot-identity-observer.service
-printf 'snapshot-old-root\\n' >/snapshot-root
-printf 'snapshot-old-data\\n' >/data/snapshot-data
 cat /etc/machine-id
 cat /etc/hostname
 """
     source_identity = exec_(script).splitlines()
     check(len(source_identity) == 2, 'Source identity unavailable')
+    observe_markers(exec_, progress, 'before_stop', write=True)
     queue = ForkQueue(progress)
     queue.observe(exec_, 'before_stop', 'captured', write=True)
     boot = exec_('cat /proc/sys/kernel/random/boot_id').strip()
@@ -219,8 +290,7 @@ cat /etc/hostname
     check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0] == 202, 'Source restart rejected')
     current = wait(lambda:state('running',source), 'Source did not restart')
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines() == source_identity, 'Normal cold boot changed source identity')
-    exec_("printf 'source-new-root\\n' >/snapshot-root; printf 'source-new-data\\n' >/data/snapshot-data")
-    check(exec_('cat /snapshot-root /data/snapshot-data')=='source-new-root\nsource-new-data\n', 'Source divergence write failed')
+    observe_markers(exec_, progress, 'source_changed', diverged=True, write=True)
     queue.observe(exec_, 'source_restarted', 'captured')
     queue.observe(exec_, 'source_changed', 'source', write=True)
     progress['source_diverged']=True
@@ -234,19 +304,23 @@ cat /etc/hostname
         check(code == 202, 'Snapshot restore admission rejected')
         restored = body['machine']; rid = restored['id']; progress['restored_machine_id'] = rid
         operation = restored['operation_id']
+        check(isinstance(operation, str) and re.fullmatch('[0-9a-f]{32}', operation), 'Invalid fork operation')
         check(rid not in (source,peer_id), 'Restore reused existing machine')
         check(request(catalog+'/delete', {'key':secrets.token_hex(16)})[0] == 409, 'Referenced snapshot deletion accepted')
         progress['restore_reference_exclusion'] = True
     finally:
         command('systemctl','start','shapebox-node.service')
     restored = wait(lambda:state('running',rid), 'Restored machine did not run', seconds=240)
+    check_initial_restore(restored, rid, operation)
+    initial = read_fork_command(Path(state_directory), operation)
+    binding = restore_binding(initial, publication=False, project=project, manifest_sha256=ready['manifest_sha256'],
+                              machine_id=rid, snapshot_id=sid, operation_id=operation)
     def fork_exec(script):
         return exec_(script, rid)
     def identity():
-        return read_fork_identity(fork_exec, machine_id=rid, snapshot_id=sid,
-                                  operation_id=operation, source_identity=source_identity)
+        return read_fork_identity(fork_exec, binding=binding, source_identity=source_identity)
     instance, values = identity()
-    check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Restore did not retain captured pair')
+    observe_markers(fork_exec, progress, 'local_restore')
     queue.observe(fork_exec, 'local_restore', 'captured')
     queue.observe(fork_exec, 'local_changed', 'local', write=True)
     verify_peer('snapshot_restore')
@@ -257,7 +331,7 @@ cat /etc/hostname
     # the two-running-guest budget, and prove the copies did not rewind it.
     check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0]==202, 'Source verification start rejected')
     source_current=wait(lambda:state('running',source), 'Source verification start failed')
-    check(exec_('cat /snapshot-root /data/snapshot-data')=='source-new-root\nsource-new-data\n', 'Restore rewound source pair')
+    observe_markers(exec_, progress, 'source_after_local_write', diverged=True)
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines()==source_identity, 'Restore changed source identity')
     queue.observe(exec_, 'source_after_local_write', 'source')
     graceful.stop(source_current,exec_('cat /proc/sys/kernel/random/boot_id').strip(),True)
@@ -267,7 +341,7 @@ cat /etc/hostname
     wait(lambda:state('running',rid), 'Restored cold start failed')
     check(identity()==(instance,values), 'Restored cold start regenerated identities')
     check(exec_('cat /proc/sys/kernel/random/boot_id',rid).strip()!=boot, 'Restored cold start reused guest')
-    check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Restored cold start lost pair')
+    observe_markers(fork_exec, progress, 'local_restarted')
     queue.observe(fork_exec, 'local_restarted', 'local')
     progress.update(cold_restart_identity_stable=True, stage='source_delete')
     check(request(endpoint+'/'+source+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Stopped source delete rejected')
@@ -280,7 +354,7 @@ cat /etc/hostname
     queue.observe(fork_exec, 'local_after_snapshot_delete', 'local')
     if managed_publication_restore:
         check(published is not None and published.get('state') == 'released', 'Managed restore requires completed publication')
-        check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Local snapshot deletion changed restored disks')
+        observe_markers(fork_exec, progress, 'after_snapshot_delete')
         check(request(endpoint+'/'+rid+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Local restored machine delete rejected before managed restore')
         wait(lambda:state('deleted',rid), 'Local restored machine delete failed before managed restore')
         from publication_restore_fixture import run as run_publication_restore
@@ -302,7 +376,7 @@ cat /etc/hostname
         else:
             progress['publication'].update(remote_reconstruction_verified=True, reconstruction=evidence)
     if not managed_publication_restore:
-        check(exec_('cat /snapshot-root /data/snapshot-data',rid)=='snapshot-old-root\nsnapshot-old-data\n', 'Snapshot deletion changed restored disks')
+        observe_markers(fork_exec, progress, 'after_snapshot_delete')
     for machine in ((peer_id,) if managed_publication_restore else (rid,peer_id)):
         check(request(endpoint+'/'+machine+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Final machine delete rejected')
         wait(lambda m=machine:state('deleted',m), 'Final machine delete failed')

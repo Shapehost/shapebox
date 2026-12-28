@@ -51,11 +51,30 @@ func TestInstalledStageTransport(t *testing.T) {
 		journalOK(t, err)
 		var checks int
 		client.local = transportObserver(t, ctx, raw, reviewed, boot, name, &checks)
-		err = client.begin(ctx, client.local.readySource.Load().digest)
+		digest := client.local.readySource.Load().digest
+		if name == "overlap" {
+			// Reenter while the first reply is being confirmed locally.
+			// This forces TryLock refusal without a scheduling race.
+			guard := client.local.protected
+			client.local.protected = func(step context.Context, stopped bool) error {
+				if err := guard(step, stopped); err != nil {
+					return err
+				}
+				if client.begin(step, digest) != ErrRecoveryRequired || !client.failed.Load() {
+					t.Fatal("overlapping begin was not refused")
+				}
+				return nil
+			}
+		}
+		err = client.begin(ctx, digest)
 		switch name {
 		case "success":
 			if err != nil || checks != 1 || !client.local.pending(reviewed) || client.failed.Load() {
 				t.Fatal("missing authenticated begin")
+			}
+		case "overlap":
+			if err != ErrRecoveryRequired || checks != 1 || client.seq != 1 || !client.failed.Load() || !client.local.pending(reviewed) {
+				t.Fatal("expected overlap to invalidate the first acknowledgement after local confirmation")
 			}
 		case "source_mismatch", "node_restarted":
 			// A refused or lost transport reply alone cannot trip the mirror.
@@ -73,7 +92,7 @@ func TestInstalledStageTransport(t *testing.T) {
 		fmt.Println(checked + name)
 		return
 	}
-	for _, name := range []string{"success", "source_mismatch", "node_restarted"} {
+	for _, name := range []string{"success", "source_mismatch", "node_restarted", "overlap"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()

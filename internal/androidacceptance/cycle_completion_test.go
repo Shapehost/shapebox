@@ -607,3 +607,34 @@ func TestCheckpointProbeStateLiveAndArchived(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectionFollowsVerification(t *testing.T) {
+	for _, n := range []int{2, 100} {
+		r := run(t, nil, n)
+		r.RunID = "android-accept-abcdef123456"
+		checkReportEvidence(t, r, true)
+		at := func(id string) *float64 {
+			t.Helper()
+			i := slices.IndexFunc(r.Assertions, func(a Assertion) bool {
+				return a.Cycle == n && a.ID == "M0-10."+id
+			})
+			if i < 0 {
+				t.Fatalf("missing %s at cycle %d", id, n)
+			}
+			return &r.Assertions[i].AtSecond
+		}
+		c := r.Cycles[n-1]
+		earliest := *at("suspend") + c.DwellSeconds + c.ResumeSeconds + c.VerifySeconds
+		input, collect := at("input_after_resume"), at("collect")
+		// Leave room to move collection earlier without reversing the
+		// assertions or changing any phase duration or measurement.
+		*input = *at("app_state")
+		if *input >= earliest-2e-9 {
+			t.Fatalf("expected a measurable input interval at cycle %d", n)
+		}
+		*collect = earliest
+		checkReportEvidence(t, r, true)
+		*collect -= 2e-9
+		checkReportEvidence(t, r, false)
+	}
+}

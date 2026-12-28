@@ -86,6 +86,21 @@ func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
 	return parseUpgradeUnitState(raw, name, false)
 }
 
+// Check the effective systemd launch policy at activation and again while
+// running. A matching unit file and process alone cannot attest delegation.
+func activeUnitPolicy(name string, values map[string]string) bool {
+	if values["Group"] != "61002" {
+		return false
+	}
+	switch name {
+	case helperUnitName:
+		return values["Type"] == "notify" && values["NotifyAccess"] == "main" && values["User"] == "root" && values["Delegate"] == "yes"
+	case nodeUnitName:
+		return values["Type"] == "simple" && values["NotifyAccess"] == "none" && values["User"] == "61002" && values["Delegate"] == "no"
+	}
+	return false
+}
+
 func parseUpgradeUnitState(raw []byte, name string, activeService bool) (upgradeUnitObservation, error) {
 	properties := upgradeUnitProperties
 	if activeService {
@@ -133,7 +148,7 @@ func parseUpgradeUnitState(raw []byte, name string, activeService bool) (upgrade
 		unit.invocation = values["InvocationID"]
 		rawStart := values["ExecMainStartTimestampMonotonic"]
 		unit.started, err = strconv.ParseUint(rawStart, 10, 64)
-		if values["Result"] != "success" || values["NRestarts"] != "0" || err != nil || strconv.FormatUint(unit.started, 10) != rawStart || !unit.validInvocation() {
+		if !activeUnitPolicy(name, values) || values["Result"] != "success" || values["NRestarts"] != "0" || err != nil || strconv.FormatUint(unit.started, 10) != rawStart || !unit.validInvocation() {
 			return upgradeUnitObservation{}, ErrRecoveryRequired
 		}
 	}

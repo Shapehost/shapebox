@@ -20,10 +20,10 @@ def check(value,message):
     if not value:raise RuntimeError(message)
 
 
-def private_record(path,uid):
+def private_record(path,uid,*,object_pairs_hook=None):
     metadata=path.lstat()
     check(stat.S_ISREG(metadata.st_mode) and stat.S_IMODE(metadata.st_mode)==0o600 and metadata.st_uid==uid and metadata.st_nlink==1 and 0<metadata.st_size<=65536,'Unsafe shutdown fixture journal')
-    return json.loads(path.read_bytes())
+    return json.loads(path.read_bytes(),object_pairs_hook=object_pairs_hook)
 
 
 def validate_proof(status,started,stop_id,boot,positive,prepared):

@@ -421,3 +421,121 @@ func TestLaunchArtifactTimerCancellation(t *testing.T) {
 		})
 	}
 }
+
+// Each clone syncs its own directory before the later workspace walk.
+// A failure here leaves a verified disk for the independent prelaunch stop.
+func TestLaunchArtifactCloneDirectorySync(t *testing.T) {
+	for _, item := range []artifactItem{itemRoot, itemData} {
+		for _, fault := range []string{"cancel", "eio"} {
+			t.Run(artifactItemNames[item]+"/"+fault, func(t *testing.T) {
+				p, _ := smokeSourcePair(t)
+				src, verify := p.RootFS, artifactRootVerify
+				if item == itemData {
+					src, verify = p.DataDisk, artifactDataVerify
+				}
+				data, err := os.ReadFile(src.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				work := filepath.Join(t.TempDir(), "work")
+				jail := filepath.Join(work, "jail")
+				if err := os.MkdirAll(jail, 0700); err != nil {
+					t.Fatal(err)
+				}
+				dst := filepath.Join(jail, artifactItemNames[item]+".ext4")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var attempts, completed, cleanup int
+				setDurableHook(t, func(op durableOp) error {
+					if op.Kind != "dirfsync" {
+						t.Fatalf("unexpected operation %s", op.Kind)
+					}
+					switch op.Label {
+					case "dir:jail":
+						if !op.Done {
+							attempts++
+							if fault == "eio" {
+								return unix.EIO
+							}
+						} else if op.Err == nil {
+							completed++
+							cancel()
+						}
+					case "dir:work":
+						if op.Done && op.Err == nil {
+							cleanup++
+						}
+					default:
+						t.Fatalf("unexpected directory sync %s", op.Label)
+					}
+					return nil
+				})
+				launch := (&LaunchStageMetrics{}).begin(false, time.Now)
+				launch.enter("runtime_artifacts")
+				clone := func(out, _ int) error {
+					_, err := unix.Pwrite(out, data, 0)
+					return err
+				}
+				err = reflinkPinnedTimed(ctx, src, dst, uint32(os.Geteuid()), uint32(os.Getegid()), clone, launch, verify)
+				launch.beforeCleanup()
+				want, count := context.Canceled, 1
+				if fault == "eio" {
+					want, count = unix.EIO, 0
+				}
+				if !errors.Is(err, want) || attempts != 1 || completed != count || cleanup != 0 {
+					t.Fatal("unexpected clone outcome", err, attempts, completed, cleanup)
+				}
+				if launch.artifactPart != artifactSync || launch.item != item {
+					t.Fatal("wrong failure location", launch.artifactPart, launch.item)
+				}
+				before, err := os.Lstat(dst)
+				if err != nil || !before.Mode().IsRegular() {
+					t.Fatal("missing staged disk", err)
+				}
+				s := &persistentSession{
+					p: p, work: work, jail: jail, pidfd: -1, jailfd: -1,
+					cg: filepath.Join(work, "absent-cgroup"), ns: filepath.Join(work, "absent-netns"),
+				}
+				if err := s.Stop(); err != nil || !s.stopped || cleanup != 1 {
+					t.Fatal("prelaunch cleanup did not settle", err, s.stopped, cleanup)
+				}
+				after, err := os.Lstat(dst)
+				if err != nil || !os.SameFile(before, after) {
+					t.Fatal("cleanup removed or replaced staged disk", err)
+				}
+				for _, path := range []string{src.Path, dst} {
+					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
+						t.Fatal("disk contents changed", path, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestLaunchWorkspaceCancellation(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "persistent-disks")
+	s := &persistentSession{work: filepath.Join(parent, "work"), cg: filepath.Join(dir, "cg"), ns: filepath.Join(dir, "ns")}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.prepareLaunchWorkspace(ctx, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(parent); !os.IsNotExist(err) {
+		t.Fatal("canceled launch allocated a parent", err)
+	}
+
+	base, stop := context.WithCancel(t.Context())
+	defer stop()
+	afterParent := cancelAfterArtifactCreate{base, parent, stop}
+	if err := s.prepareLaunchWorkspace(afterParent, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(s.work); !os.IsNotExist(err) {
+		t.Fatal("canceled launch allocated a workspace", err)
+	}
+	if err := s.prepareLaunchWorkspace(t.Context(), false); err != nil {
+		t.Fatal("fresh launch could not reuse the parent", err)
+	}
+}

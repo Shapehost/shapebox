@@ -141,9 +141,8 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		}
 	})
 
-	t.Run("session_ages_during_audit_wait", func(t *testing.T) {
-		before := auditCount(t, ctx, db)
-		operator := session(t)
+	waitThroughAudit := func(t *testing.T, operator auth.Principal, shorten func(context.Context) (time.Time, error), issue func(context.Context) ([]byte, error)) {
+		t.Helper()
 		step, cancel := context.WithTimeout(request(operator), 10*time.Second)
 		defer cancel()
 		holder := upgradeMaintenanceTx(t, db, step)
@@ -152,11 +151,8 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		if err := holder.QueryRowContext(step, "SELECT pg_backend_pid() FROM audit_chain_head FOR UPDATE").Scan(&blocker); err != nil {
 			t.Fatal(err)
 		}
-		// Commit the shorter authentication window separately. The session,
-		// genesis observation and grant all outlive this two-second wait.
-		var deadline time.Time
-		if err := db.QueryRowContext(step, `UPDATE auth_sessions SET created_at=clock_timestamp()-interval '58 seconds'
- WHERE id=$1 AND user_id=$2 RETURNING created_at+interval '1 minute'`, operator.SessionID, actor).Scan(&deadline); err != nil {
+		deadline, err := shorten(step)
+		if err != nil {
 			t.Fatal(err)
 		}
 		var raw []byte
@@ -164,7 +160,7 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			raw, issueErr = issuer.issue(step, operator, "age-at-audit", req, e)
+			raw, issueErr = issue(step)
 		}()
 		defer func() {
 			cancel()
@@ -187,7 +183,7 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 			}
 			if waiter == 0 {
 				if !live {
-					t.Fatal("issuer did not queue before authentication aged out")
+					t.Fatal("issuer did not queue before the issuance window closed")
 				}
 				if pid != 0 {
 					waiter = pid
@@ -214,6 +210,19 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		if raw != nil || !errors.Is(issueErr, ErrConflict) || step.Err() != nil {
 			t.Fatal("expected expired commit window with no grant", issueErr, step.Err())
 		}
+	}
+
+	t.Run("session_ages_during_audit_wait", func(t *testing.T) {
+		before := auditCount(t, ctx, db)
+		operator := session(t)
+		waitThroughAudit(t, operator, func(step context.Context) (time.Time, error) {
+			var deadline time.Time
+			err := db.QueryRowContext(step, `UPDATE auth_sessions SET created_at=clock_timestamp()-interval '58 seconds'
+ WHERE id=$1 AND user_id=$2 RETURNING created_at+interval '1 minute'`, operator.SessionID, actor).Scan(&deadline)
+			return deadline, err
+		}, func(step context.Context) ([]byte, error) {
+			return issuer.issue(step, operator, "age-at-audit", req, e)
+		})
 		noGrant(t)
 		unchanged(t, ctx, db, before, "session aged during audit wait")
 	})
@@ -298,5 +307,59 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 			}
 			unchanged(t, ctx, db, before+1, "session lapse and fresh replay")
 		})
+
+		// Exercise later grants so no genesis lease can explain a refusal.
+		// Keep the other node deadline and the session live throughout.
+		for _, bound := range []string{"heartbeat", "certificate"} {
+			t.Run(bound+"_ages_during_audit_wait", func(t *testing.T) {
+				operator := session(t)
+				before := auditCount(t, ctx, db)
+				current := e
+				current.Head, current.VerifyGenesis = next, nil
+				issue := func(step context.Context) ([]byte, error) {
+					return issuer.issue(step, operator, bound+"-at-audit", req, current)
+				}
+				waitThroughAudit(t, operator, func(step context.Context) (time.Time, error) {
+					var deadline time.Time
+					err := db.QueryRowContext(step, `UPDATE nodes SET
+ last_heartbeat_at=clock_timestamp()-CASE WHEN $2 THEN interval '118 seconds' ELSE interval '0 seconds' END,
+ cert_not_after=clock_timestamp()+CASE WHEN $2 THEN interval '1 hour' ELSE interval '30 minutes 2 seconds' END
+ WHERE id=$1 RETURNING LEAST(last_heartbeat_at+interval '2 minutes',cert_not_after-interval '30 minutes')`,
+						req.NodeID, bound == "heartbeat").Scan(&deadline)
+					return deadline, err
+				}, issue)
+				var intact bool
+				if err := db.QueryRowContext(ctx, `SELECT sequence=$2 AND canonical_bytes=$3 AND head_sha256=decode($4,'hex')
+ AND (SELECT count(*) FROM node_service_upgrades)=$2
+ AND (SELECT count(*) FROM node_upgrade_outcomes)=$2
+ FROM node_upgrade_heads WHERE node_id=$1`, req.NodeID, next.Sequence, next.CanonicalBytes, next.HeadSHA256).Scan(&intact); err != nil || !intact {
+					t.Fatal("late issuer advanced retained history", err)
+				}
+				// An expired node observation cannot renew authority. The
+				// original committed response is still available byte for byte.
+				replay := current
+				replay.Archive = ""
+				if got, err := issuer.issue(request(operator), operator, key, req, replay); err != nil || !bytes.Equal(got, raw) {
+					t.Fatal("node deadline prevented retained replay", err)
+				}
+				unchanged(t, ctx, db, before, "node deadline during audit wait")
+				if _, err := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp(),
+ cert_not_after=clock_timestamp()+interval '1 hour' WHERE id=$1`, req.NodeID); err != nil {
+					t.Fatal(err)
+				}
+				issued, err := issue(request(operator))
+				if err != nil || len(issued) == 0 || bytes.Equal(issued, raw) {
+					t.Fatal("fresh node evidence did not permit retry", err)
+				}
+				unchanged(t, ctx, db, before+1, "fresh retry")
+				entry, err := json.Marshal(upgradeHistoryEntry{next.Sequence + 1, next.HeadSHA256, actor, upgradeHistoryHash([]byte(bound + "-at-audit")), issued})
+				if err != nil {
+					t.Fatal(err)
+				}
+				next.Sequence++
+				next.CanonicalBytes += len(entry)
+				next.HeadSHA256 = upgradeHistoryHash(entry)
+			})
+		}
 	})
 }

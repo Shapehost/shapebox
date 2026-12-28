@@ -469,10 +469,14 @@ func (o *stageObserver) beginStages(ctx context.Context) bool {
 		return false
 	}
 	defer o.mu.Unlock()
-	return o.pending(o.reviewed) && !o.complete && !o.released && o.journal == nil && len(o.times) == 0 &&
+	// The guard can revoke the source, and rechecking the source can
+	// change installed state. Both peers finish with the same local checks.
+	source := o.readySource.Load()
+	return source != nil && o.pending(o.reviewed) && !o.complete && !o.released && o.journal == nil && len(o.times) == 0 &&
 		o.now != nil && o.clock != nil && o.protected != nil && o.roots != nil && !upgradeReviewExpired(ctx) &&
-		o.roots.intact() && o.guard(ctx, false) == nil && o.state.intact(upgradeHistoricalProof{upgradePlanEvidence: o.evidence}) &&
-		o.roots.intact() && o.pending(o.reviewed) && !upgradeReviewExpired(ctx)
+		o.roots.intact() && o.guard(ctx, false) == nil && stagePeerLive(ctx) && source.live(ctx) &&
+		o.state.intact(upgradeHistoricalProof{upgradePlanEvidence: o.evidence}) && o.roots.intact() &&
+		stagePeerLive(ctx) && o.pending(o.reviewed) && !upgradeReviewExpired(ctx)
 }
 
 // Forward completion is a durable helper_verified append after helper_started.
@@ -518,7 +522,7 @@ func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid in
 		switch op {
 		case "begin":
 			source := o.readySource.Load()
-			if source == nil || !source.live(step) || !o.beginStages(step) || !source.live(step) {
+			if source == nil || !source.live(step) || !o.beginStages(step) {
 				return "", ErrRecoveryRequired
 			}
 			begun = true

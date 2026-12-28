@@ -239,7 +239,7 @@ func cloneIntoCgroupAvailable() error {
 // --cgroup flags. Never pass those flags: helper-owned limits + CLONE_INTO_CGROUP
 // place the child atomically without writing outside the delegation.
 // https://github.com/firecracker-microvm/firecracker/blob/v1.16.0/src/jailer/src/cgroup.rs#L353-L369
-func createRuntimeCgroup(parent, id string, shapes ...runtimeprofile.Shape) (file *os.File, created bool, err error) {
+func createRuntimeCgroup(ctx context.Context, parent, id string, shapes ...runtimeprofile.Shape) (file *os.File, created bool, err error) {
 	shape := runtimeprofile.Legacy()
 	if len(shapes) > 1 {
 		return nil, false, ErrInvalid
@@ -253,6 +253,9 @@ func createRuntimeCgroup(parent, id string, shapes ...runtimeprofile.Shape) (fil
 	if (parent != cgroupParent && parent != persistentCgroup) || !operationPattern.MatchString(id) {
 		return nil, false, ErrInvalid
 	}
+	if e := ctx.Err(); e != nil {
+		return nil, false, e
+	}
 	if e := trusted(parent, true); e != nil {
 		return nil, false, e
 	}
@@ -261,22 +264,28 @@ func createRuntimeCgroup(parent, id string, shapes ...runtimeprofile.Shape) (fil
 		return nil, false, e
 	}
 	defer unix.Close(parentFD)
+	if e = ctx.Err(); e != nil {
+		return nil, false, e
+	}
 	if e = unix.Mkdirat(parentFD, id, 0755); e != nil {
 		return nil, false, e
 	}
-	created = true
+	// Preserve cleanup responsibility even when mkdir outlasts the budget.
+	if e = ctx.Err(); e != nil {
+		return nil, true, e
+	}
 	fd, e := unix.Openat(parentFD, id, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, true, e
 	}
 	file = os.NewFile(uintptr(fd), "owned-runtime-cgroup")
-	if e = writeRuntimeCgroupLimits(fd, shape); e != nil {
+	if e = writeRuntimeCgroupLimits(ctx, fd, shape); e != nil {
 		file.Close()
 		return nil, true, e
 	}
 	return file, true, nil
 }
-func writeRuntimeCgroupLimits(fd int, shapes ...runtimeprofile.Shape) error {
+func writeRuntimeCgroupLimits(ctx context.Context, fd int, shapes ...runtimeprofile.Shape) error {
 	shape := runtimeprofile.Legacy()
 	if len(shapes) > 1 {
 		return ErrInvalid
@@ -289,11 +298,18 @@ func writeRuntimeCgroupLimits(fd int, shapes ...runtimeprofile.Shape) error {
 	}
 	limits := runtimeCgroupLimits(shape)
 	for _, limit := range []struct{ name, value string }{{"memory.max", limits["memory.max"]}, {"cpu.max", limits["cpu.max"]}, {"pids.max", limits["pids.max"]}} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		child, e := unix.Openat(fd, limit.name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if e != nil {
 			return e
 		}
 		file := os.NewFile(uintptr(child), limit.name)
+		if err := ctx.Err(); err != nil {
+			file.Close()
+			return err
+		}
 		_, e = file.WriteString(limit.value)
 		closeErr := file.Close()
 		if e != nil {
@@ -301,6 +317,9 @@ func writeRuntimeCgroupLimits(fd int, shapes ...runtimeprofile.Shape) error {
 		}
 		if closeErr != nil {
 			return closeErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		child, e = unix.Openat(fd, limit.name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if e != nil {
@@ -313,7 +332,7 @@ func writeRuntimeCgroupLimits(fd int, shapes ...runtimeprofile.Shape) error {
 			return ErrRecoveryRequired
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 func bindRuntimeCgroup(command *exec.Cmd, file *os.File) error {

@@ -40,6 +40,8 @@ type jointFreshReview struct {
 	lockCount     func() int
 	send, receive func(any)
 	replies       *os.File
+	output        *os.File
+	transport     jointtest.ServiceTransport
 }
 
 // Keep the actual service-written inode installed from the first blocked
@@ -435,6 +437,8 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 			must(err)
 			held = owner.(*os.File)
 			fd = held.Fd()
+			r.locked()
+			r.send(jointtest.LockedServiceReview{Installation: record.original, Record: record.pin})
 			r.locked()
 			return held, nil
 		}

@@ -36,7 +36,7 @@ func TestInstalledStageBegin(t *testing.T) {
 	}
 	binary, err := os.Executable()
 	journalOK(t, err)
-	for _, name := range []string{"success", "mismatched_digest", "marker", "replaced_root"} {
+	for _, name := range []string{"success", "mismatched_digest", "marker", "replaced_root", "source_lost", "peer_lost", "late_marker"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -83,6 +83,12 @@ func checkInstalledStageBegin(t *testing.T, name string) {
 		return f
 	}
 	ctx := t.Context()
+	var localChecks, peerChecks int
+	addMarker := func() {
+		marker := agent + "/" + upgradeReportMarkerName
+		journalOK(t, os.WriteFile(marker, []byte("pending"), 0600))
+		journalOK(t, os.Chown(marker, int(UID), int(GID)))
+	}
 	bind := func(trust string, checks *int) *stageObserver {
 		state := restoredObserverState{data: open(data), agent: open(agent)}
 		roots := observationRoots{opt: open("/opt"), units: open(TeardownUnitDir), config: open(configRoot)}
@@ -98,15 +104,22 @@ func checkInstalledStageBegin(t *testing.T, name string) {
 		sample := source
 		source.captured++
 		journalOK(t, o.sourceReady(ctx, sample, func(step context.Context) error {
-			return o.bindSource(step, sample, trust, func(context.Context) bool { return true })
+			return o.bindSource(step, sample, trust, func(context.Context) bool {
+				if *checks == 0 {
+					return true
+				}
+				if name == "late_marker" {
+					addMarker()
+				}
+				return name != "source_lost"
+			})
 		}))
 		return o
 	}
-	var localChecks, peerChecks int
 	trust := hash([]byte("shared trust"))
 	local := bind(trust, &localChecks)
 	switch name {
-	case "success", "marker":
+	case "success", "marker", "source_lost", "peer_lost", "late_marker":
 	case "mismatched_digest":
 		trust = hash([]byte("other trust"))
 	case "replaced_root":
@@ -118,21 +131,28 @@ func checkInstalledStageBegin(t *testing.T, name string) {
 		t.Fatal("unknown fixture")
 	}
 	peer := bind(trust, &peerChecks)
-	if !peer.beginStages(ctx) || peerChecks != 1 {
-		t.Fatal("independent observer refused begin")
+	step := func(checks *int) context.Context {
+		return context.WithValue(ctx, stagePeerKey{}, func() bool {
+			return name != "peer_lost" || *checks == 0
+		})
+	}
+	late := name == "source_lost" || name == "peer_lost" || name == "late_marker"
+	if peer.beginStages(step(&peerChecks)) == late || peerChecks != 1 {
+		t.Fatal("unexpected independent observer decision")
+	}
+	if name == "late_marker" {
+		journalOK(t, os.Remove(agent+"/"+upgradeReportMarkerName))
 	}
 	reply := peer.readySource.Load().digest
 	if (reply == local.readySource.Load().digest) != (name != "mismatched_digest") {
 		t.Fatal("incorrect source agreement")
 	}
 	if name == "marker" {
-		marker := agent + "/" + upgradeReportMarkerName
-		journalOK(t, os.WriteFile(marker, []byte("pending"), 0600))
-		journalOK(t, os.Chown(marker, int(UID), int(GID)))
+		addMarker()
 	}
-	got := local.confirmPacket(ctx, "begin", 0, reply)
+	got := local.confirmPacket(step(&localChecks), "begin", 0, reply)
 	wantChecks := 0
-	if name == "success" || name == "marker" {
+	if name == "success" || name == "marker" || late {
 		wantChecks = 1
 	}
 	if got != (name == "success") || localChecks != wantChecks {

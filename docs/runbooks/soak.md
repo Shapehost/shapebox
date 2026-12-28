@@ -734,6 +734,11 @@ integer on every successful scrape. Zero means the control plane has
 never completed a database snapshot. Check the
 [database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
 separately. A positive timestamp alone does not establish freshness.
+
+A node-agent build identity or helper cgroup metric identifies a node
+target for PID checks. A missing PID count cannot establish an idle
+helper. Confirm target identity independently when both signals are absent.
+
 See [accounting evidence](#accounting-evidence) for hold gauges,
 malformed scrapes and older recordings.
 
@@ -750,6 +755,8 @@ malformed scrapes and older recordings.
 | `resident_growth_ratio` | `shapebox_process_resident_memory_bytes` (Linux) | final/baseline − 1 > tolerance |
 | `gc_pause_p99` | `shapebox_go_gc_pause_p99_seconds` | final > tolerance |
 | `series_refused` | `shapebox_metrics_series_refused_total` | any new refusal |
+| `helper_pid_evidence` | Helper cgroup PID count | A successful node scrape lacks one unlabelled nonnegative integer count, or the collector flagged duplicate or nonfinite counts |
+| `latency_evidence` | Retained server histogram endpoints | Inconsistent bucket counts, shape or elapsed time. The report omits affected targets from the latency table |
 | `helper_processes` | `shapebox_node_helper_cgroup_pids` | final > baseline + tolerance (VMM/jailer process leak) |
 | `helper_oom_kills`, `host_oom_kills` | node cgroup and `/proc/vmstat` OOM-kill counters | any OOM kill during the run |
 | `disk_free_<volume>` | `shapebox_node_filesystem_free_bytes{volume}` | final < baseline − tolerance (disk leak) |
@@ -781,9 +788,15 @@ The report also contains:
   that `count` exceeds `failures` before using the numeric ranks.
 - **Server-side latency** uses histogram bucket deltas between the first
   successful baseline and the last successful scrape. This covers operation
-  steps, HTTP route classes, helper calls and VM readiness stages. A result
-  at the last finite bucket can indicate overflow. The [private latency check](lab-load-test.md#private-latency-check)
-  reports HTTP upper bounds and overflows.
+  steps, HTTP route classes, helper calls and VM readiness stages. For
+  each rank, check the matching `p50_overflow`, `p90_overflow` or
+  `p99_overflow` flag. When true, the numeric seconds field is a strict
+  lower bound. For example, `>30.000` means the rank exceeded 30 seconds.
+  Otherwise the new report gives a bucket upper bound. Recompute older
+  reports from the original records before interpreting last-bucket ranks.
+  Preserve the originals. Endpoint checks cannot detect a reset hidden
+  between samples. The [private latency check](lab-load-test.md#private-latency-check)
+  also verifies adjacent HTTP observations.
 - **Capacity** pairs the peak machine count with resources from that scrape.
   The last tie wins. Missing values stay absent. Independent maxima in
   `max_reserved_by_resource` may come from different times. The report
@@ -955,7 +968,17 @@ The [drain evidence checks](../reports/s35-soak-evidence-2026-12-14.md#interrupt
 require an explicit nonnegative `drain_remaining` in each `run.json`,
 including older archives. A missing count means cleanup is unknown.
 Each tenant's final scrapes must fall between its drain start and finish.
-Its drain actions must complete by its first final scrape. A passing
+Its drain actions must complete by its first final scrape.
+A successful create or restore must name a machine. Each machine seen in
+the steady workload needs a drain delete unless a steady delete succeeded
+or the runner explicitly preserved it. A failed wait or guest probe still
+leaves a labeled machine to clean up. A rejected admission without a
+machine label adds no cleanup obligation. Machine resumes
+and deletes require a runner label such as `m00001`. Each `drain_resume`
+must be followed in that tenant's event file by one `drain_delete` for the
+same machine at the same or a later time. A snapshot delete cannot satisfy
+this check. Only a failed resume explicitly preserved for that machine may
+omit the delete, and preservation still fails qualification. A passing
 `drain_complete` alone cannot establish that the run was uninterrupted
 or that no resources were preserved for recovery.
 

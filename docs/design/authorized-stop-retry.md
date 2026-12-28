@@ -494,8 +494,9 @@ did not measure installed timing or issue a terminal.
 
 - Before connecting the private methods in production, exercise launch retention on a
   live guest and verify owner routing, network and cgroup absence, disk
-  sync, source hashes and workspace sync. Implement approval
-  delivery, current-key verification and publication barriers above.
+  sync, source hashes and workspace sync. Verify approval
+  delivery and the private publication barriers with the installed
+  helper and its current key source.
   Select the retry delay and deadline from installed measurements. The
   [current budgets](../../internal/hostruntime/persistent_source_linux.go)
   allow 20 seconds for both reads within 23 seconds from backend Stop
@@ -703,3 +704,47 @@ receipts with `applied=false` and the machine remains stopped. Completion
 refuses the changed status and accepts the original. The original
 observation still replays after completion. These paths do not grant
 another shutdown or enable source verification retry.
+
+## Private publication exercise
+
+The [Linux method](../../internal/hostruntime/stop_verification_publish_linux.go)
+requires a fresh stop grant and separate verification approval under
+one current key. The caller must serialize key rotation with publication.
+The same call must complete disk and source verification before either
+exclusive write. After each directory sync the helper reads back the new
+bytes, checks the earlier records and compares the named directory with
+its held descriptor. Disconnect after intent creation does not cancel
+the remaining barriers. An uncertain outcome keeps the unfinished
+shutdown and original owner. Generic close cannot repeat verified cleanup.
+
+The [fixture](../../internal/hostruntime/stop_verification_publish_linux_test.go)
+models a post-exit timeout. It checks key changes, mismatched authority,
+cancellation, expiry, failure at each write barrier and same-inode changes
+before the first file stamp. No product caller invokes this method.
+The fixture cannot prove installed timing, delivery across a helper
+boundary, reboot inventory acceptance or recovery after a lost reply.
+
+The [published scenario](../../internal/machines/stop_verification_joint_integration_test.go)
+requests a second stop grant after the challenge and obtains the separate
+approval against the pending PostgreSQL stop. The isolated Linux child
+checks each write and sync descriptor, then queries ordinary authorized
+stop history through a fresh manager. It requires the exact timestamp
+and proof on replay and refuses another stop ID. The parent still requires
+a pending operation and all reservations. No terminal report travels to
+the control plane in this scenario.
+
+The completed scenario first submits the original running status from
+the isolated child to PostgreSQL. Only after admission does the parent
+return a stop ID. The child walks the released owner under the fleet
+lock, decodes all four lifecycle records, checks their contents and uses
+the shutdown inventory reader to require both provenance edges. It also
+checks refusal when no terminal accompanies the shutdown records. The
+fixture lacks the pinned runtime binaries needed for full graph validation.
+
+The parent compares the returned terminal to the original running status
+and request, checks the pending reservation, then observes and completes
+the stop twice. The second calls must replay the original receipts.
+The database must show one compute release, retained disk, two transitions
+and two runtime observations with matching event counts. This scenario
+uses a seeded node certificate and fixture pipes. It does not exercise
+live enrollment, the node outbox or a production retry endpoint.

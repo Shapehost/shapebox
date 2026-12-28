@@ -4,13 +4,40 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"os"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/androidacceptance"
 )
 
 func TestReleaseReadback(t *testing.T) {
+	bundle, err := os.ReadFile("../../docs/reports/evidence/android-acceptance-feb90b5/acceptance-receipt.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt struct {
+		Files map[string]string `json:"files"`
+	}
+	if err := json.Unmarshal(bundle, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	probe := receipt.Files["acceptance-inputs/android-api-probe.apk"]
+	if !hex64.MatchString(probe) || probe != releaseProbeSHA256 {
+		t.Fatal("release probe pin differs from the acceptance bundle")
+	}
+	// A self-consistent substitute remains valid for development runs.
+	cfg, apk, err := loadConfig(fixture(t, nil))
+	if err != nil || cfg.APKSHA256 != sum(apk) || cfg.APKSHA256 == probe {
+		t.Fatal("invalid development probe fixture", err)
+	}
+
+	if verifyReleaseProbe(cfg.APKSHA256) != errReleaseProbe || verifyReleaseProbe(probe) != nil {
+		t.Fatal("release must accept only the reviewed launcher digest")
+	}
+
 	rev := strings.Repeat("a1", 20)
 	review := sum([]byte("independent format 4 review"))
 	info := &debug.BuildInfo{
@@ -130,5 +157,33 @@ func TestReleaseReadback(t *testing.T) {
 			short := change("rev", rev[:12])
 			reject("matching_short_rev", short, sum(short), review, 2, &build)
 		}
+	}
+}
+
+func TestReleaseCoverage(t *testing.T) {
+	kotlin := androidacceptance.App{Package: "com.agentscloud.kotlindurable", Kind: androidacceptance.AppDurable}
+	jni := androidacceptance.App{Package: "com.agentscloud.jnidurable", Kind: androidacceptance.AppDurable}
+	mislabeled := jni
+	mislabeled.Kind = androidacceptance.AppABIRefused
+	if err := requireReleaseCoverage(nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		apps []androidacceptance.App
+		ok   bool
+	}{
+		{"both", []androidacceptance.App{kotlin, jni}, true},
+		{"reversed", []androidacceptance.App{jni, kotlin}, true},
+		{"missing_jni", []androidacceptance.App{kotlin}, false},
+		{"missing_kotlin", []androidacceptance.App{jni}, false},
+		{"relabeled", []androidacceptance.App{kotlin, mislabeled}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := requireReleaseCoverage(&androidacceptance.M604{Apps: tc.apps})
+			if (err == nil) != tc.ok {
+				t.Fatalf("want accepted=%t, got error %v", tc.ok, err)
+			}
+		})
 	}
 }

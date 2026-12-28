@@ -46,6 +46,13 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 	if clusterID(t, source) == clusterID(t, target) {
 		t.Fatal("separate restore cluster required")
 	}
+	var recovery string
+	if binary != "" {
+		recovery = filepath.Join(t.TempDir(), "control-plane-recovery")
+		if err := exec.CommandContext(t.Context(), "go", "build", "-o", recovery, "../../cmd/control-plane-recovery").Run(); err != nil {
+			t.Fatal("build recovery CLI", err)
+		}
+	}
 	pg := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	retained := privateDir(t)
 	var points [2]ScheduleStatus
@@ -267,8 +274,43 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		}) {
 			return
 		}
-		if got, err := VerifyKeyBundle(opened, bundle, wrap); err != nil || got != sourceKeys {
+		// Both recovery points use the same authority keys. Custody evidence
+		// must still identify the selected copy.
+		badCustody := time.Now()
+		if got, digest, err := VerifyKeyBundlePinned(opened, bundle, wrap, points[1-i].ManifestSHA256); !errors.Is(err, ErrRefused) ||
+			!strings.Contains(err.Error(), "manifest changed") || !got.empty() || digest != "" {
+			t.Fatal("custody accepted another recovery point", i, err)
+		}
+		// Run only the custody command with these paths. The startup
+		// process and fenced restore never receive the source keys.
+		custody := func(pin string) ([]byte, error) {
+			cmd := exec.CommandContext(t.Context(), recovery, "verify-key-bundle", "--backup", opened,
+				"--keys", bundle, "--wrapping-key", wrap, "--backup-manifest-sha256", pin)
+			cmd.Env = []string{}
+			return cmd.Output()
+		}
+		if recovery != "" {
+			raw, err := custody(points[1-i].ManifestSHA256)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 || len(raw) != 0 || !strings.Contains(string(exit.Stderr), "manifest changed from the expected digest") {
+				t.Fatal("expected CLI refusal without custody output", i)
+			}
+		}
+		verifyRefusal += time.Since(badCustody)
+		if got, digest, err := VerifyKeyBundlePinned(opened, bundle, wrap, p.ManifestSHA256); err != nil || got != sourceKeys || digest != p.ManifestSHA256 {
 			t.Fatal("source custody verification", i, err)
+		}
+		if recovery != "" {
+			raw, err := custody(p.ManifestSHA256)
+			var evidence struct {
+				Status string      `json:"key_bundle"`
+				Keys   KeyIdentity `json:"keys"`
+				Pin    string      `json:"backup_manifest_sha256"`
+			}
+			if err != nil || strictJSON(raw, &evidence) != nil || evidence.Status != "verified" || evidence.Keys != sourceKeys || evidence.Pin != p.ManifestSHA256 {
+				t.Fatal("wrong CLI custody evidence", i)
+			}
+			t.Logf("verified CLI custody and refused alternate recovery point attempt=%d", attempt)
 		}
 		provision := time.Now()
 		owner, pw := target.role(managedRestoreRole)

@@ -82,21 +82,11 @@ func withRetainedOriginal(ctx context.Context, env Environment, root *fsys, host
 	}
 	seed := retainedObservation{Journals: []retainedJournal{{Name: pin.PlanSHA256}}, Anchors: anchors, Targets: targets}
 	return withRetainedLock(ctx, env, root, host, seed, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
-		mount, err := mountIDAt(data, "")
-		if err != nil || !held() {
+		initial := readRetainedPrefix(ctx, data, host, pins, o, held)
+		if initial == nil {
 			return false
 		}
-		w := retainedJournalWalk{ctx: ctx, mount: mount, device: host.DataDevice, seen: map[uint64]bool{host.DataInode: true}}
-		w.reserveArchives(o)
-		j := &o.Journals[0]
-		if !w.dir(data, JournalDirName, []string{j.Name}, func(parent int) bool {
-			return w.dir(parent, j.Name, []string{"plan.json", "receipt.json", "steps"}, func(dir int) bool {
-				return w.readPinned(dir, "plan.json", pin.PlanSHA256, MaxPlanBytes, &j.Plan) &&
-					w.readPinned(dir, "receipt.json", pin.ReceiptSHA256, MaxReceiptBytes, &j.Receipt)
-			})
-		}) {
-			return false
-		}
+		j := o.Journals[0]
 		r, err := DecodeReceipt(j.Receipt)
 		if err != nil || !slices.Equal(r.Anchors, o.Anchors) || len(r.Archived) != len(o.Targets) {
 			return false
@@ -112,8 +102,8 @@ func withRetainedOriginal(ctx context.Context, env Environment, root *fsys, host
 
 		// The complete walk starts with DATA, then visits the same
 		// directories and files before checking every intent and result.
-		stamps := inspectRetainedJournals(ctx, data, host, pins, o)
-		if len(stamps) <= len(w.stamps) || !slices.Equal(stamps[1:1+len(w.stamps)], w.stamps) || !held() {
+		stamps := inspectRetainedAfterRead(ctx, data, host, pins, o, initial)
+		if stamps == nil || !held() {
 			return false
 		}
 		archives := inspectRetainedArchives(ctx, env, fs, host, pins, o)
@@ -143,4 +133,45 @@ func (w *retainedJournalWalk) readPinned(dir int, name, digest string, limit int
 		*dst = buf[:n:n]
 		return true
 	})
+}
+
+// Read exactly the ordered pins under the existing DATA lease. Never use
+// directory enumeration to infer which installations should be present.
+func readRetainedPrefix(ctx context.Context, data int, host Host, pins []retainedPin, o retainedObservation, held func() bool) []retainedJournalStamp {
+	if !retainedWitnessPins(pins) || len(pins) != len(o.Journals) || !held() {
+		return nil
+	}
+	mount, err := mountIDAt(data, "")
+	if err != nil || !held() {
+		return nil
+	}
+	w := retainedJournalWalk{ctx: ctx, mount: mount, device: host.DataDevice, seen: map[uint64]bool{host.DataInode: true}}
+	w.reserveArchives(o)
+	names := make([]string, len(pins))
+	for i, pin := range pins {
+		names[i] = pin.PlanSHA256
+	}
+	remaining := 64 << 20
+	if !w.dir(data, JournalDirName, names, func(parent int) bool {
+		for i, pin := range pins {
+			journal := &o.Journals[i]
+			if !held() || journal.Name != pin.PlanSHA256 || !w.dir(parent, journal.Name, []string{"plan.json", "receipt.json", "steps"}, func(dir int) bool {
+				if !w.readPinned(dir, "plan.json", pin.PlanSHA256, min(remaining, MaxPlanBytes), &journal.Plan) {
+					return false
+				}
+				remaining -= len(journal.Plan)
+				if !w.readPinned(dir, "receipt.json", pin.ReceiptSHA256, min(remaining, MaxReceiptBytes), &journal.Receipt) {
+					return false
+				}
+				remaining -= len(journal.Receipt)
+				return true
+			}) {
+				return false
+			}
+		}
+		return true
+	}) || !held() {
+		return nil
+	}
+	return w.stamps
 }

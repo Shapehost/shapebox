@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -33,6 +34,17 @@ BUSYBOX_SHA = 'dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14'
 
 def run(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT, timeout=30)
+
+
+def verify_disk_probe(disk):
+    # debugfs can exit zero on command errors. Keep diagnostics out of
+    # the guest payload and accept only the standard version banner.
+    result = subprocess.run(['debugfs', '-R', 'cat /probe', str(disk)],
+                            capture_output=True, timeout=30, env=dict(os.environ, LC_ALL='C'))
+    banner = rb'debugfs [0-9]+\.[0-9]+\.[0-9]+ \([0-9]{1,2}-[A-Z][a-z]{2}-[0-9]{4}\)\n'
+    if (result.returncode != 0 or result.stdout != b'agents-cloud-block-ok\n'
+            or not re.fullmatch(banner, result.stderr)):
+        raise RuntimeError('Data disk probe readback failed')
 
 
 def digest(path):
@@ -216,10 +228,15 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
             config['vsock'] = {'guest_cid': 3, 'uds_path': '/vsock.sock'}
         if network:
             config['network-interfaces'] = [{'iface_id': 'eth0', 'guest_mac': '06:00:0a:fa:00:02', 'host_dev_name': network.tap_name}]
-        (jail / 'config.json').write_text(json.dumps(config))
-        # Fingerprint the actual launch files before the VMM can write either disk.
-        result['prelaunch_sha256'] = {name: digest(jail / name) for name in
-                                      ('root.ext4', 'data.ext4', 'config.json', 'vmlinux')}
+        config_bytes = json.dumps(config).encode('ascii')
+        (jail / 'config.json').write_bytes(config_bytes)
+        # Only the new disks need first-observation pins. Do not silently
+        # adopt a changed kernel or config during filesystem preparation.
+        pins = {name: digest(jail / name) for name in ('root.ext4', 'data.ext4')}
+        expected = {'config.json': hashlib.sha256(config_bytes).hexdigest(),
+                    'vmlinux': manifest['kernel']['sha256']}
+        verify_inputs(jail, expected, 'Launch file')
+        result['prelaunch_sha256'] = {**pins, **expected}
         for p in jail.iterdir():
             os.chown(p, 61000, 61000)
         if network:
@@ -289,7 +306,7 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
             assert result['process_status']['Uid'].split() == ['61000'] * 4
             assert result['process_status']['Gid'].split() == ['61000'] * 4
             threads = list(Path(f'/proc/{proc.pid}/task').iterdir())
-            assert all('Seccomp:\t2' in (t / 'status').read_text() for t in threads)
+            assert threads and all('Seccomp:\t2' in (t / 'status').read_text() for t in threads)
             assert os.path.samefile(f'/proc/{proc.pid}/root', jail)
             assert os.readlink(f'/proc/{proc.pid}/ns/net') != os.readlink('/proc/self/ns/net')
             assert (cg / 'memory.max').read_text().strip() == '805306368'
@@ -300,8 +317,7 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
             result['jail_and_limits_verified'] = True
             proc.terminate()
             proc.wait(timeout=10)
-        content = run('debugfs', '-R', 'cat /probe', str(jail / 'data.ext4'))
-        assert 'agents-cloud-block-ok' in content
+        verify_disk_probe(jail / 'data.ext4')
         result['data_disk_write_verified'] = True
         result['passed'] = True
     except BaseException as exc:

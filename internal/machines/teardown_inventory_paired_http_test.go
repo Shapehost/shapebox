@@ -22,6 +22,11 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
+// Only the separate restart fixture already owns the session claim.
+func (h *pairedHistoryHandler) issue(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
+	return h.issueWithSigner(ctx, raw, h.sign)
+}
+
 func pairedHTTPFixture(t *testing.T) (teardownproof.PairedChallenge, ed25519.PrivateKey, tls.Certificate, *x509.CertPool) {
 	t.Helper()
 	must := func(err error) {
@@ -144,6 +149,49 @@ type pairedHTTPRecorder struct{ *httptest.ResponseRecorder }
 func (pairedHTTPRecorder) SetReadDeadline(time.Time) error  { return nil }
 func (pairedHTTPRecorder) SetWriteDeadline(time.Time) error { return nil }
 
+// Admit each phase through the supervisor API. Reserve nonce 1 for the
+// actual pre-apply request handled by ServeHTTP.
+func pairedHTTPPreApplySession(t *testing.T, ctx context.Context, final teardownproof.PairedChallenge, signer ed25519.PrivateKey, selector [32]byte) *pairedServiceSession {
+	t.Helper()
+	session, err := reservedPairedSession(t, ctx, final.Expected, final.Client, final.Plan.ResponseKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := serviceReviewBinding{plan: final.Plan, selector: selector, approved: [32]byte{42}}
+	for n := byte(1); n <= 10; n++ {
+		local := teardownproof.PairedChallenge{Expected: final.Expected}
+		var expected serviceReviewBinding
+		switch n {
+		case 4:
+			if err := session.admit(teardownproof.QualifiedReview, binding); err != nil {
+				t.Fatal(err)
+			}
+		case 7:
+			local = final
+			local.Purpose = teardownproof.QualifiedReview
+			expected = binding
+		case 8:
+			if err := session.admit(teardownproof.QualifiedPreApply, binding); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, err := local.Encode([32]byte{n + 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, sig, err := session.deliver(ctx, raw, local, final.Client, final.Plan.ResponseKey, func(_ context.Context, pins serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
+			if pins != expected {
+				t.Fatal("wrong service binding", n)
+			}
+			return local.Expected, ed25519.Sign(signer, msg), nil
+		}, func([]byte) error { return nil })
+		if err != nil || got != local.Expected || !ed25519.Verify(final.Plan.ResponseKey[:], raw, sig) {
+			t.Fatal("failed service setup", n, err)
+		}
+	}
+	return session
+}
+
 func TestPairedChallengeHandlerRefusals(t *testing.T) {
 	local, signer, pair, _ := pairedHTTPFixture(t)
 	raw, err := local.Encode([32]byte{1})
@@ -218,9 +266,22 @@ func TestPairedChallengeHandlerRefusals(t *testing.T) {
 			rec := pairedHTTPRecorder{httptest.NewRecorder()}
 			calls := 0
 			if name == "missing custody" {
+				restart, _ := restartCustodyFixture(t)
+				pin, err := restart.Current(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.session = pairedHTTPPreApplySession(t, ctx, local, signer, pin)
+				h.selection.selectorPin, h.selection.selector = pin, restart.SelectorPath
+				h.selection.anchor = restart.AnchorPath
+				fetches := 0
+				h.selection.fetch = func(context.Context, [32]byte) (pairedCustodyProof, []byte, error) {
+					fetches++
+					return pairedCustodyProof{}, nil, ErrConflict
+				}
 				h.ServeHTTP(rec, req)
-				if !h.used.Load() {
-					t.Fatal("valid request did not reach issuer")
+				if !h.used.Load() || fetches != 1 || !h.session.failed || h.session.completed != 10 {
+					t.Fatal("missing custody did not retire the pre-apply session", fetches)
 				}
 			} else {
 				h.serve(rec, req, func(_ context.Context, message []byte) (teardownproof.PairedRevalidation, []byte, error) {
@@ -317,9 +378,18 @@ func TestPairedHistoryHandler(t *testing.T) {
 				}
 				rec := pairedHTTPRecorder{httptest.NewRecorder()}
 				if name == "missing database" {
+					session, err := reservedPairedSession(t, ctx, local.Expected, local.Client, local.Plan.ResponseKey)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h.session = session
+					h.sign = func(context.Context, []byte) ([]byte, error) {
+						t.Fatal("missing database reached signer")
+						return nil, ErrConflict
+					}
 					h.ServeHTTP(rec, req)
-					if !h.used.Load() {
-						t.Fatal("history request did not reach issuer")
+					if !h.used.Load() || !session.failed || session.completed != 0 || session.seen[0] != nonce {
+						t.Fatal("missing database did not retire the history session")
 					}
 					return rec
 				}
@@ -348,6 +418,108 @@ func TestPairedHistoryHandler(t *testing.T) {
 			}
 			if calls != want || rec.Code != http.StatusForbidden || rec.Body.Len() != 0 || rec.Header().Get("Cache-Control") != "no-store" {
 				t.Fatal("unexpected exchange", calls, rec.Code, rec.Body.Len())
+			}
+		})
+	}
+}
+
+type pairedReplyRecorder struct {
+	pairedHTTPRecorder
+	mode                     string
+	cancel                   context.CancelFunc
+	headers, writes, flushes int
+}
+
+func (w *pairedReplyRecorder) WriteHeader(code int) {
+	w.headers++
+	w.ResponseRecorder.WriteHeader(code)
+}
+func (w *pairedReplyRecorder) Write(b []byte) (int, error) {
+	w.writes++
+	switch w.mode {
+	case "short":
+		return w.ResponseRecorder.Write(b[:len(b)-1])
+	case "write":
+		return 0, io.ErrClosedPipe
+	}
+	return w.ResponseRecorder.Write(b)
+}
+func (w *pairedReplyRecorder) FlushError() error {
+	w.flushes++
+	switch w.mode {
+	case "flush":
+		return io.ErrClosedPipe
+	case "cancel":
+		w.cancel()
+	}
+	w.ResponseRecorder.Flush()
+	return nil
+}
+
+func TestPairedHTTPPublication(t *testing.T) {
+	final, signer, pair, _ := pairedHTTPFixture(t)
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := teardownproof.PairedChallenge{Expected: final.Expected}
+	nonce := [32]byte{17}
+	raw, err := local.Encode(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"success", "unprovisioned", "unreserved", "short", "write", "flush", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, closeSession := context.WithTimeout(t.Context(), time.Minute)
+			defer closeSession()
+			session, err := reservedPairedSession(t, ctx, local.Expected, final.Client, final.Plan.ResponseKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			step := pairedHTTPExchange{session: session, opening: ctx, client: final.Client, certificate: final.Client.Certificate, local: local, responseKey: final.Plan.ResponseKey, used: new(atomic.Bool),
+				bound: func(_ context.Context, _ serviceReviewBinding, b []byte) (teardownproof.PairedRevalidation, []byte, error) {
+					calls++
+					return local.Expected, ed25519.Sign(signer, b), nil
+				}}
+			if mode == "unprovisioned" {
+				step.session = nil
+			} else if mode == "unreserved" {
+				step.session, err = newPairedServiceSession(ctx, local.Expected, final.Client, final.Plan.ResponseKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			request, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := httptest.NewRequestWithContext(request, http.MethodPost, pairedChallengePath, bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/octet-stream")
+			req.Header.Set("Accept", "application/octet-stream")
+			req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+			rec := &pairedReplyRecorder{pairedHTTPRecorder: pairedHTTPRecorder{httptest.NewRecorder()}, mode: mode, cancel: cancel}
+			step.serve(rec, req, nil)
+			if rec.headers != 1 {
+				t.Fatal("unexpected header count", rec.headers)
+			}
+			if mode == "unprovisioned" || mode == "unreserved" {
+				if rec.Code != http.StatusForbidden || calls != 0 || step.used.Load() || rec.writes != 0 || rec.flushes != 0 {
+					t.Fatal("unprovisioned exchange reached issuer")
+				}
+				return
+			}
+			wantFlush := 1
+			if mode == "short" || mode == "write" {
+				wantFlush = 0
+			}
+			if calls != 1 || !step.used.Load() || session.seen[0] != nonce || rec.Code != http.StatusOK || rec.writes != 1 || rec.flushes != wantFlush {
+				t.Fatal("wrong publication boundary", calls, rec.Code, rec.writes, rec.flushes)
+			}
+			if mode == "success" {
+				if session.failed || session.completed != 1 || !ed25519.Verify(step.responseKey[:], raw, rec.Body.Bytes()) {
+					t.Fatal("missing verified reply")
+				}
+			} else if !session.failed || session.completed != 0 {
+				t.Fatal("uncertain publication advanced session")
 			}
 		})
 	}

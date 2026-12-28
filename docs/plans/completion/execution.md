@@ -18,6 +18,15 @@ Independent review kept **INS-46 open**. The mixed installation also retained de
 
 ## Snapshots
 
+**27 December · S22.** At `499c50547` invalid success receipts from the
+snapshot manager stop both mutation and historical lookup with HTTP 500.
+A genuine helper refusal remains eligible for independent polling on 409.
+The [installed checks](../../runbooks/m3-05-offline-snapshot-readback.md#independent-capture-and-restore-refusal)
+include a read-only comparison at `93e377106`. The PostgreSQL fixture
+at `d0edfd7b1` exercises its query across two same-key refusals and
+rejects a changed key or charge. Independent static review completed.
+Hosted tests, installed psql execution and the fault window remain pending.
+
 **S22 · `04e4e17b2` and `ee3b197cb`.** The two-machine test reproduced starvation before the fix. The [node](../../../internal/nodeclient/snapshot.go) reports saved receipts first, retries persisted commands and can exclude busy sources for one poll after an operation-specific failure. The [store](../../../internal/machines/snapshot_delivery.go) preserves ordering among eligible operations without releasing reservations. Scheduling hints are transient. Recovery after restart uses the journal.
 
 Review exposed additional cases. Interrupted helper replies now permit independent work, including a truncated HTTP 200. Oversized or malformed complete replies, wrong helper identity, redirects, incomplete control-plane authorization and invalid receipts stop dispatch. A hard failure on an independent operation stays first for retry. Tests cover an older peer, duplicate source, interrupted completion, authorization refusal and restart.
@@ -14238,7 +14247,16 @@ and restoration. These results precede the service UID TLS relay.
 
 At `aad4466ad` the [HTTPS approval job](https://github.com/Shapehost/shapebox/actions/runs/52039056192/job/160903258152)
 also passed the locked comparison and the demotion and restoration checks.
-Grant expiry during history refresh requires separate machines evidence.
+The [machines job](https://github.com/Shapehost/shapebox/actions/runs/52039056230/job/160903260765)
+passed both the session expiry case during history refresh and the
+upgrade operator flow.
+
+At `e9564de61` the [Python job](https://github.com/Shapehost/shapebox/actions/runs/52039054888/job/160903255583)
+passed all 36 supervisor, six LW7 format 4 and four review exit cases.
+At `89df6d3fc` the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/52039054402/job/160903251785)
+passed the locked HTTPS case with 241 issuer and 122 service challenges,
+including demotion and restoration. Both revisions recorded 22 successful
+checks and one skipped infrastructure check.
 
 ## Upgrade grant and Android observer checks
 
@@ -14255,3 +14273,683 @@ copy to that inventory. The [runbook](../../runbooks/android-managed-acceptance.
 requires independent retention of the inventory and verifier digests,
 SSH host verification and a read-only check before each invocation.
 Hosted results remain pending. No candidate disk or qualification changed.
+
+## Supervisor delivery and custody on 27 December
+
+The administrator guard flagged the paired inventory observer in
+[PostgreSQL integration](https://github.com/Shapehost/shapebox/actions/runs/52042257497/job/160913484053).
+Review traced the read to the matching export and fresh signature check.
+The guard now records that specific read-only operation. Replacement
+runs are pending.
+
+The [paired session](../../../internal/machines/teardown_inventory_paired_session.go)
+at `88cf46679` holds admission through HTTP publication. Earlier review
+found that the session could advance before a failed write. The
+`a4900193a` tests require cancellation, failed publication, concurrent
+admission and refusal at missing custody and database boundaries.
+The joint fixture separately carries the original approval through issuer
+restarts and waits for the child's DATA lock observation before pre-apply.
+These paths still need hosted execution and installed supervision.
+
+The [upgrade lease](../../../internal/serviceinstall/upgrade_owner_lease_linux.go)
+at `d6bc7cadf` coordinates participating parents through receipt review.
+At `5d558eb01` the managed Android driver requires a matching comparison
+and independent qualification receipt before login for release-bound runs.
+Hosted checks are pending. Independent observation of the running target,
+fresh registration and installed cycles remain open. No retained disk,
+installed service or release decision changed.
+
+## Chromium gateway and upgrade handoff on 27 December
+
+At `26be06f30` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52039055426/job/160903282021)
+passed the audit package. The revision finished with 22 successful checks
+and one skipped infrastructure check. At `def140b35` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52039372011/job/160904248380)
+passed Android acceptance, runtime and guest protocol packages.
+At `7856095bf` the [observer exposure job](https://github.com/Shapehost/shapebox/actions/runs/52040087629/job/160906527528)
+passed the complete capture and six refusals covering host ADB, guest
+wildcard, publish-all, partial guest and host output and guest diagnostics.
+These are fixture results. The retained Android candidate is unchanged.
+
+At `f6071ad58` the [activating helper](../../../internal/serviceinstall/upgrade_activating_linux.go)
+retains the systemd job and unit observation across fleet lease release.
+Previously a different job could pass with the same process and invocation.
+The Linux suite requires 18 synthetic target and rollback cases. A stable
+job cannot establish who submitted it or prevent merged jobs.
+
+At `226c08ea5` the private HTTP tests exercise success, missing supervision,
+short writes, write and flush failures and cancellation during flush.
+At `506a763c6` the [native browser test](../../../internal/httpapi/gateway_browser_integration_test.go)
+uses the real handler for six upgrade denials. Review separated the browser
+timeout from the database setup deadline. Hosted execution remains pending.
+The comparator still uses synthetic upgrade rows. A complete installed
+capture, active removal and restoration remain outstanding.
+
+## Browser isolation and Android placement on 27 December
+
+At `7856095bf` the [machines job](https://github.com/Shapehost/shapebox/actions/runs/52040087629/job/160906527683)
+passed session expiry while waiting for the audit lock and during history
+refresh. The revision finished with 22 successful checks and one skipped
+infrastructure check. At `6b11747d7` the [isolated inventory job](https://github.com/Shapehost/shapebox/actions/runs/52040850314/job/160908968454)
+reported the original DATA descriptor held through final observations
+three times. The locked HTTPS test passed with 241 issuer and 122 service
+challenges. This predates supervised HTTP publication.
+
+The [native browser fixture](../../../internal/httpapi/gateway_browser_integration_test.go)
+at `a2301be74` replaces the six-request CI selection with all 14 route
+pairs. Terminal metadata previously hit the Origin refusal before the
+membership check. The new positive control requires the authenticated
+operator read to succeed and the missing-token read to fail. The
+foreign profile must reach the exact authorization denial. The synthetic
+comparator test remains separate. Hosted results and installed evidence
+are pending.
+
+At `98b0ab54d` the [driver](../../../internal/androidacceptance/driver.go)
+checks placement against the reviewed node generation. Review found
+that a transient mismatch could be missed and an empty scan could
+clear another node. At `1dca5e41f` a change during fork deletion also
+blocks restart. The hosted job requires six drift cases at `a985f83c9`.
+No candidate was repinned. Fresh qualification, registration, independent
+guest observation and the two-cycle trial remain open.
+
+## Direct supervised HTTP exchange on 27 December
+
+At `26d4887f8` the [machines job](https://github.com/Shapehost/shapebox/actions/runs/52039057414/job/160903280349)
+passed the upgrade operator forward, rollback, observer loss and readiness
+refusal cases. That revision finished with 22 successful checks and one
+skipped infrastructure check.
+
+Earlier joint tests terminated TLS before invoking the supervisor.
+At `ad40f6535` and `b059db03c` the locked HTTPS fixture forwards
+the original service connection to the private HTTP handlers. Both
+sides limit the exchange to 20 seconds. At `dd86089c9` the supervisor
+also bounds pipe reads and writes and compares the signing input with
+the authenticated request. The [joint job](../../../scripts/lab/teardown-joint-test.sh)
+must report nine history replies and both qualified replies, 241 issuer
+and 122 service challenges, demotion refusal and restoration. Separate
+cases retain issuer restart coverage. Hosted results are pending.
+No installed provisioning, recovery authority or removal of retained
+records follows from this fixture.
+
+## Protected branches and earlier relay verification on 27 December
+
+At 03:32 UTC the effective rules on main at `5840dc061` and the
+integration branch at `338161069` each matched all four rules and
+parameters in [ruleset 29519131](https://github.com/Shapehost/shapebox/rules/29519131).
+Both branches reported protection. The five strict checks still require
+Actions app 15368 and the administrator bypass remains limited to pull
+requests. Neither head moved since the [merge review](../../ci.md#enforcement-through-pr-1292).
+The [register comparison](human-review.md#register-comparison-through-097746714)
+does not supply the outstanding human review.
+
+At `0b3002453` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52046929754/job/160928661673)
+passed the audit package. At `00080ede4` the [PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/52046925082/job/160928629821)
+also passed that package with integration tags. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/52046925072/job/160928626499)
+reported all eleven service UID mutual TLS exchanges under DATA in each
+of three comparisons. The HTTPS case passed with 241 issuer and 122
+service challenges. The [Node job](https://github.com/Shapehost/shapebox/actions/runs/52046925082/job/160928629847)
+passed 465 tests across 32 files with no skips or listed failures.
+These results cover the earlier relay and synthetic upgrade comparisons.
+They predate the direct TLS handler and native 14-pair browser changes.
+
+## Idle revocation and interrupted authority on 27 December
+
+At `26d4887f8` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52039057414/job/160903280309)
+passed the audit package and reported 3,922 required service test passes.
+At `cef64e47d` the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/52048230307/job/160932811972)
+passed the eleven-request session and supervisor approval tests. Three
+comparisons reported nine history requests and two purpose-bound service
+requests across issuer restarts. HTTPS reported 241 issuer and 122 service
+challenges. This predates direct forwarding to the private HTTP handlers.
+
+The following changes await hosted execution.
+
+- S04 at `df13378ca` reserves the export before signing. Require refusal
+  after uncertain delivery in a separate process and on marker loss before
+  signing, during signing and during publication. The fixture retains a
+  directory pin outside the processes. Installed custody and protection
+  against storage rollback remain open.
+- S08 at `f10b8fdf9` monitors the owner lock during a blocked callback and
+  child wait. Require cancellation, child reap and monitor exit before
+  release. Independent owner notification remains mandatory.
+- At `9edbd2ff6` the [Android admission checks](../../runbooks/android-qualification-review.md)
+  reject cached and replayed launches. No installed receipt or candidate
+  changed.
+- S20 at `74ff59abe` adds [A2 idle transport checks](../../runbooks/m3-installed-fault-matrix.md)
+  in Chromium with conditional restoration. L03 remains held.
+
+## Review of supervisor and upgrade boundaries on 27 December
+
+At `cef64e47d` the [isolated stage job](https://github.com/Shapehost/shapebox/actions/runs/52048230291/job/160932812317)
+failed before exercising the parent because its fixture tried to create
+a directory on the read-only root filesystem. The parent now uses a
+private temporary directory with mode 0700. At `146440af9` the
+[source guard](https://github.com/Shapehost/shapebox/actions/runs/52052489951/job/160946589687)
+reported an unclassified lock. The guard now pins the one nonblocking
+exclusive acquisition of the dedicated supervisor lease and checks
+mutations of that call. Ordinary workspace writers still require the
+reboot fence. Hosted retests are pending.
+
+- S03 at `c70f71efd` carries the locked heartbeat and certificate deadlines
+  through the audit wait. Require refusal without committed history or
+  audit changes, byte-identical retained replay and successful retry
+  with renewed evidence.
+- S04 at `2d3e0b626` checks the export marker and exact request at signing
+  and checks custody around HTTP delivery. No route was registered.
+- S08 at `2add447eb` adds [offline comparison](../../runbooks/resilience-drills.md#compare-a-class-ii-rollback-offline).
+  Review identified missing qualification artifacts and identical source
+  and target binaries as invalid even with recomputed hashes.
+- S20 at `380126723` and `e3274f884` uses the compiled CLI for both
+  conditional changes. Both Chromium cases must report matching
+  receipts. The close bound includes the administrator call.
+
+These changes await hosted execution. The installed holds remain in force.
+
+## Recovery point selection and cleanup on 27 December
+
+The [source guard](https://github.com/Shapehost/shapebox/actions/runs/52052873648/job/160947819898)
+passed at `d6d1889b7` before the new cancellation cases. The
+[unit job](https://github.com/Shapehost/shapebox/actions/runs/52052872623/job/160947818857)
+at `ba0633f4f` found stale security citations and four browser header
+values that the route inventory treated as paths. The authorization
+matrix now identifies those values and the B1 table keeps its line numbers.
+Retests are pending.
+
+- S13 at `3770fe2cf` checks cancellation before the launch guard and after
+  it returns. Require cleanup without starting a process in both cases.
+- S35 at `ea56c8e7c` checks tenant labels, action names and ordered drain
+  pairs. Pair validation alone cannot detect two absent events.
+- S32 at `5126da0df`, `ed5b01c62` and `89b02ae92` compares the retained
+  manifest digest before database creation in the disposable drill and
+  checks fresh authority before publishing results. The separate-cluster
+  job must report correct and incorrect custody selections on each of
+  four attempts. It does not execute the full shell drill.
+
+Only pinned verification returns the manifest digest. It identifies the
+backup and checks the public identities, without identifying a particular
+wrapping of the same keys. The fixture shares a trust domain. Historical
+LW12a records with empty key evidence cannot establish this comparison.
+No installed custody, L12 recovery time or 72-hour soak is claimed.
+
+## Supervisor records and missing cleanup on 27 December
+
+- S04 at `e5dca8b15` compares the original enrollment, qualified client,
+  signed inventory and approvals, response key, witness and reservation
+  directory with a separately pinned record. The publisher exits before
+  use. The cold fixture coordinator supplies both the inputs and digest.
+  Independent installed authority, final locked approval and teardown
+  remain open. A loss during marker creation can spend the export.
+- S08 at `5a144385d` and `f1b72a569` requires the original directory and
+  lock file identities. Copies of one supervisor pin stay busy until
+  clean retirement. Test replacement with a separate latch and loss of
+  the kernel lock before reaping. A second supervisor with a new pin
+  cannot observe the first latch. Direct service starts remain outside
+  this mechanism. Keep the installed launcher disabled.
+- S32 at `927de3975` adds two compiled CLI invocations to each fenced
+  rehearsal. Require empty stdout on a wrong point and compare the
+  correct digest and public keys on success. Include this time in the
+  rehearsal. Compare only runs with equivalent checks.
+- S35 at `a1726ccae` follows labeled workload events through deletion or
+  preservation even if both drain rows disappear. The archive alone
+  cannot reveal deletion of all events for a machine.
+
+Hosted execution is pending. These checks do not change gate status.
+
+## Hosted comparisons and managed restore on 27 December
+
+At `31b00f24d` the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/52046927835/job/160928725067)
+reported three fresh pre-apply issuer comparisons, each with six custody
+processes and ten witness comparisons. The [Chromium job](https://github.com/Shapehost/shapebox/actions/runs/52046927873/job/160928637866)
+passed fresh and replayed previews, native and dashboard operation stream
+replay and all 23 desktop workflow cases. This predates the new supervisor
+record and compiled membership change checks.
+
+Pending hosted verification on the newer branch:
+
+- S04 at `053c114d0` requires the original record and marker through all
+  eleven replies and refuses reopening in each full joint scenario.
+- S08 at `3b36fdc33` and `606e44f2a` exercises kernel lock loss with a
+  blocked child. An attempted exchange with an unverified result keeps
+  the supervisor busy. Only a verified retirement permits reuse. A refusal
+  in preflight still requires intact ownership to release the pin.
+- M0-10 at `f41c82ffb` checks the checkpoint owner on every poll and the
+  admitted resume command during the wait for running. Require a valid
+  pending response and five immediate refusals. The retained Android
+  candidate is unchanged. No installed cycle is credited.
+- S32 at `99568d899`, `36c65c39a`, `38d9e7bcb` and `41880d348` adds a
+  [hosted managed restore](../../../scripts/ci/managed-restore.sh).
+  The full disposable CLI path must show a retained revoked session,
+  retired certificates, revoked nodes, expired bootstrap, one verified
+  publication and all six startup refusals. Verify cleanup independently
+  of the drill result. A successful fixture cannot close installed L12.
+
+## Hosted issuer evidence and dashboard selection on 27 December
+
+At `27ea5fe71` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/52046926923/job/160928715588)
+required eight mutual TLS interoperability cases, nine state continuity
+cases and twenty transport cases under the race detector. At
+`d6d1889b7` the [joint job](https://github.com/Shapehost/shapebox/actions/runs/52052873767/job/160947907274)
+passed the detached, extended and HTTPS locked inventory scenarios.
+Each matched nine history and two purpose-bound service requests.
+These revisions predate the retained supervisor record.
+
+The [combined dashboard fixtures](../../../scripts/ci/README.md#dashboard_browserpy)
+were absent from the hosted Node job. Changes at `925bdd337`,
+`463558bb3`, `6e3a3d029` and `6df6f10df` require four explicit
+browser passes with independent cleanup and scenario checks. The OIDC
+fixture checks a committed revocation and preserves the unrelated
+bootstrap session. The snapshot browser waits for the response it just
+requested even when the previous page had identical rows. Hosted
+execution is pending. This uses static builds, a synthetic issuer
+and seeded control-plane data. Installed wake, off-host recovery and
+organizational provider deployment remain separate.
+
+## Isolated upgrade retest on 27 December
+
+At `d6d1889b7` the [isolated transport job](https://github.com/Shapehost/shapebox/actions/runs/52052873648/job/160947819990)
+passed after the parent fixture moved its lease directory to private
+temporary storage. Both pipe cases passed. The parent reported contention
+across exec and release after reaping in all four cases (success, blocked,
+after wait and wrong reply). Stage transport passed success, source mismatch
+and node restart. This resolves the earlier read-only fixture failure.
+The run predates downgrade and unlock cases, retained supervisor pins and
+the requirement to block reuse after an uncertain exchange. It did not
+exercise an installed service manager or verify rollback on a live node.
+
+## Stop, launch and publication checks on 27 December
+
+The private Linux stop comparison at 4249052f3 keeps disk metadata and the
+start, launch and shutdown records from the original challenge. Delivery
+spends the approval before comparing those observations. The isolated
+fixture changes data without changing length and replaces three records
+with identical bytes. It also unlocks or downgrades each of four retained
+leases while waiting and after the root sync. The identity fixture uses
+a locked directory and cannot verify the production identity pathname.
+The public retry remains disabled. Separate prelaunch tests inject
+cancellation and I/O failure during each clone directory sync and check
+cleanup and retained bytes. The clone uses a test writer.
+
+At 4701cdb42 the node checks saved results first and examines at most three
+pending publications per pass. Only an exact byte backoff response permits
+another probe. Tests cover a successful independent upload, storage refusal,
+lookup failure and resumption after three deferrals. This covers existing
+journal entries. New admission and collection can still wait behind them.
+This does not explain the historical snapshot capture failures in SNP-59.
+Independent review tightened the route controls and CI pass requirements.
+Hosted execution is pending. LNX-24, LNX-25 and installed gates remain open.
+
+## Android frame coverage and snapshot diagnosis on 27 December
+
+At `6fc082d2e` the [Android viewer](../../../internal/androidacceptance/rfb.go)
+counts distinct pixels across all rectangles for each non-incremental
+request. The 65 by 2 fixture starts with a complete image and then sends
+overlapping columns across two updates. Closing before the last column
+must fail. Delivering it later must replace the old pixels on both rows.
+The handshake tests also reject matching but out-of-range dimensions.
+These are driver checks. The retained candidate is unchanged. M6-02 and
+M6-04 still need measurements from a matched build and installed viewer.
+
+At `93a4a5fb7` a failed create in the [snapshot helper](../../../internal/hostruntime/persistent_snapshot_store.go)
+emits `snapshot_capture_failed` after lock release. During L02 and L09
+correlate its `stage` with the authenticated operation and existing trace.
+A refusal at `source_profile` covers routing or profile matching. A refusal
+at `stopped_source` covers the stopped journal and shutdown proof. Neither
+identifies the exact failed predicate. Record the stage and sanitized
+operation sequence, check whether intent and ready records exist, and
+verify the independent operation before and after restart. A missing event
+cannot establish success or show that the call reached the helper.
+The test requires both profile modes, lock release, unchanged refusals
+and no capture event for a deletion. Hosted checks are pending. The 47
+historical calls remain unexplained.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52046926925/job/160928645150)
+also passed the audit package at `27ea5fe71`. The infrastructure acceptance
+job was skipped. It contributes no acceptance evidence.
+
+## Revocation and recovery evidence on 27 December
+
+At 271c4b9c3 the browser observer requires the exact ticket endpoint,
+JSON media type and unauthorized response bytes after a 4401 close.
+Worker-controlled pages and intercepted admissions are refused. Tests
+split a valid denial across chunks and append an extra byte in a later
+chunk. L03 still requires the installed browser, unchanged login,
+independent removal receipt and restoration of membership.
+
+At d8ae4502a the managed recovery rehearsal verifies a pinned backup on a
+temporary database before target creation. It requires the seed inventory
+totals and confirmed scratch deletion. A restore diagnostic blocks startup
+even with a matching receipt and successful exit. The six refusal probes
+compare complete stderr and require empty stdout. Key checks expect the
+fixture's owner-role warning before refusal. Receipt checks run earlier.
+Hosted execution is pending. A synthetic recovery cannot verify the
+scheduled recovery points, installed guest or key custody required by L12.
+
+## Hosted checks and retained prefix review on 27 December
+
+The [Node job](https://github.com/Shapehost/shapebox/actions/runs/52046929754/job/160928662092)
+at `0b3002453` passed 451 tests in 30 files. That revision predates the
+A2 browser observer. The isolated inventory jobs at
+[99e3878b0](https://github.com/Shapehost/shapebox/actions/runs/52046930010/job/160928638931),
+[979dadb6f](https://github.com/Shapehost/shapebox/actions/runs/52046927727/job/160928635740)
+and [c6bd5e009](https://github.com/Shapehost/shapebox/actions/runs/52046928746/job/160928638457)
+passed paired original disclosures, swapped records, missing proof and
+refusal at each position. All four revisions had 22 successful checks
+and skipped infrastructure acceptance. These jobs predate the
+[ordered disk reader](../../design/retained-teardown-chain.md#reading-a-retained-prefix-under-lock)
+and its new refusal cases. L01 and INS-46 remain held.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52055744618/job/160957025898)
+at `6dbbbd2f8` exposed shifted resilience citations, a disconnected
+operator flag path in the recovery CLI and stale soak, command and
+latency fixtures. The corrected branches restore citation targets,
+route legacy verification directly from the flag and give each
+successful workload its own label and cleanup. The [replacement unit job](https://github.com/Shapehost/shapebox/actions/runs/52058415944/job/160965542449)
+at `0344da993` passed the recovery CLI, resilience drill, docscheck and
+soak packages. At `bc1294599` snapshot cleanup must precede
+machine drain. Preserving one failed machine cannot hide another
+owner's failed cleanup. L11 still needs a continuous 72-hour recording.
+
+At `f5573797b` the private stop handoff checks backend identity and
+accepts only the exact post-exit timeout while the caller remains live.
+The synthetic fixture exercises a foreign backend refusal and models
+the matching session return separately. Public callers request no
+handoff. Approval delivery, terminal publication and installed recovery
+remain outstanding. All new tests await hosted execution.
+
+## Private publication and recovery readiness on 27 December
+
+At `d6d1889b7` the replacement [upgrade transport job](https://github.com/Shapehost/shapebox/actions/runs/52052873648/job/160947819990)
+passed TestInstalledStageTransport including success, source mismatch
+and node restart. The five required checks passed. This isolated job
+does not establish installed upgrade continuity.
+
+At `ca0e56e12` the managed recovery runner requires verified TLS health
+and database readiness at the restored origin before recording recovery
+time. The [probe](../../../internal/machines/recovery_drill_https_integration_test.go)
+uses loopback and the target certificate. L12 still requires an independent
+installed guest. Launch cancellation now precedes workspace creation and
+cgroup acquisition. Both changes await hosted execution.
+
+At `7aa7436b0` the [private publication exercise](../../design/authorized-stop-retry.md#private-publication-exercise)
+adds exact readback after independent review found a same-inode change
+could precede the first file stamp. The isolated runner requires 23
+named outcomes including refusal of both rewritten records. Hosted
+execution is pending. The public retry remains disabled.
+
+## Hosted handoff evidence and joint publication on 27 December
+
+At `8a47544dc` the five required checks passed. The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52052874436/job/160947824002)
+ran the upgrade handoff checks for target and restored services.
+The [inventory job](https://github.com/Shapehost/shapebox/actions/runs/52052874386/job/160947821070)
+passed all six paired HTTP publication cases, including short response,
+write, flush and cancellation failures. Installed upgrade and teardown
+acceptance remain open.
+
+At `d849acb74` the [isolated job](https://github.com/Shapehost/shapebox/actions/runs/52054116836/job/160951778711)
+passed six PostgreSQL stop approval scenarios, including both commit
+acknowledgement faults. The new [publication scenario](../../design/authorized-stop-retry.md#private-publication-exercise)
+at `d154bf386` adds a fresh stop grant, exact lifecycle replay and
+descriptor checks. It awaits execution and retains database reservations.
+
+At `af2357c88` the [retained review](../../design/retained-teardown-chain.md#reading-a-retained-prefix-under-lock)
+checks local continuity between disclosures. At `3b18007ec` the
+[offline release check](../../runbooks/release-n-format4.md#recheck-offline)
+requires both pinned digest maps before either verifier. Both await
+hosted regression results. Original installation records, signing key
+custody and independent backup verification remain outstanding.
+
+## Stop completion and upgrade timing on 27 December
+
+The [documentation job](https://github.com/Shapehost/shapebox/actions/runs/52058416467/job/160965546647)
+at `b954882a1` found four live node client references pointing to blank
+lines. The replacement heads for #1573 through #1577 cite the CA reads,
+trust checks, enrollment issuer selection and SAN comparison. Hosted
+rechecks are pending.
+
+At `7b7ea64d8` seven more private publication cases cover stale session,
+lost flock, displaced journals and equal-byte replacements. Refusal after
+an injected unlock cannot restore the lock. At `9617681a4` the isolated
+child checks shutdown provenance with the inventory reader. At `2fa0a1edf`
+the [completed scenario](../../design/authorized-stop-retry.md#private-publication-exercise)
+adds original running admission, terminal submission and receipt replay.
+At `84bc8a033` the upgrade parent refuses a missing wait observation or
+completion beyond it. These cases await hosted execution. Full reboot
+inventory, installed interruption and upgrade continuity remain open.
+
+## Hosted checks and acceptance scope on 27 December
+
+The five required checks passed at `7dc251a2c` and `d849acb74`.
+The [first unit job](https://github.com/Shapehost/shapebox/actions/runs/52054115061/job/160951774653)
+passed the HTTP API package. Its summary gives no individual browser
+result. The [second unit job](https://github.com/Shapehost/shapebox/actions/runs/52054116857/job/160951781394)
+passed the parent lease downgrade case alongside success, blocked child,
+post-wait and wrong-reply cases. These are isolated service tests.
+
+At `29f6f00ca` M0-04 and M2-04 reference the same [Amsterdam receipt](../../reports/android-qualification-2026-12-26.md#accepted-linux-smoke-receipt).
+It verified Linux smoke and cleanup only. M6-04 refuses four historical
+signed durable hashes. Re-signing changes the digest, so review fresh
+source and build receipts before accepting a new sample. The archived
+ARM-only control retains its previous scope.
+
+At `7f4cb8b37` only a pass with all probes deferred for byte retry can
+request collection while pending work remains. It examines at most three
+pending uploads. A mixed pass returns immediately. The full journal case
+combines cancellation refusal with another project's collection.
+The multipart sweep still requires an idle poll. Hosted tests are pending.
+Installed fairness and independent provider evidence remain outstanding.
+
+At `a757bf9b6` deferred passes use a 15-second work budget and retain
+the normal one-minute reporting reserve. Tests require both the deadline
+and a combined collection error with the original refusals. These tests
+await CI. No latency guarantee follows from context deadlines. The SNP-01
+reference now points to paged assembly. Its status and severity are unchanged.
+
+## Android durable writes and retained review on 27 December
+
+At `d849acb74` GitHub recorded 22 successful checks and skipped the
+infrastructure pilot. The [replacement unit job](https://github.com/Shapehost/shapebox/actions/runs/52054113762/job/160951791272)
+also passed at `35cedfcc7`.
+
+At `e7dfddf81` one decoded failure from the expected package ends the
+durable assertion. At `de0537f7d` both apps preserve failed writes in
+process memory and saved activity state. The [hosted job](../../../scripts/ci/android-durable-models.sh)
+at `efad288cd` exercises both JVM models and compiles the activities.
+M6-04 still requires rebuilt samples and device evidence, including
+cold reads. Unsaved failures can be lost when the process dies.
+
+At `c14640d09` the release driver checks the reviewed launcher pin.
+The locked teardown review also refuses cancellation during DATA
+validation before the second disclosure or final return. The two
+local cancellation cases use synthetic disclosures. Hosted execution
+is pending. Neither change authorizes installation or marker removal.
+
+## Durable record integrity on 27 December
+
+At `dd08e1a77` release runs selecting M6-04 require the Kotlin and JNI
+packages as durable apps before reading credentials. Ordinary development
+runs may still select one app. The supported set remains an owner decision.
+
+At `177e4c983` and `8b3fffbfc` the fixtures distinguish a missing
+directory from a damaged installation. A leftover temporary record
+invalidates a previously readable generation. Both apps preserve read
+failures across activity recreation and require exclusive temporary file
+creation. JNI also checks the previous generation before replacing it.
+The [hosted job](../../../scripts/ci/android-durable-models.sh) now includes
+a two-process Linux JNI exercise. Results are pending. It cannot verify
+Android filesystem behavior, concurrent pathname changes, power loss
+or the installed fork and resume sequence. L15 remains held.
+
+## Release checks and stage confirmation on 27 December
+
+At `8a47544dc` the [isolated job](https://github.com/Shapehost/shapebox/actions/runs/52052874436/job/160947823886)
+passed both pipe probes, four parent cases and the matching source,
+source mismatch and node restart transport cases. It predates the
+overlap case. At `b25c5238f` both observers check the peer and source
+again after the protected callback and check installed state after the
+source returns. The client also checks for lost supervision or a failed
+second request during confirmation. At `f8e233ba9` a second begin in
+the callback must fail both requests with only one packet sent.
+
+At `fc43992d3` the host verifier must have safe execution permissions
+before use or transfer. At `78d22b10d` verification and extraction
+require the exact wrong-version diagnostic. Extra errors invalidate
+the negative control. Keep other writers excluded. Production signing,
+custody and installed upgrade continuity remain open.
+
+At `b9a3b3fb5` live and replayed Android reports reject collection
+before verification finishes. Fixtures cover the lower bound and two
+nanoseconds early for two and 100 cycles. At `39698d47f` the driver
+refuses ambiguous configuration fields and readiness timeout overflow.
+All new tests await hosted execution. M0-10 still requires 100 installed
+cycles after a successful pilot.
+
+At `53ce4d970` the release driver checks the launcher after both offline
+receipts and before credentials. The hosted fixture has a synthetic
+launcher. A development control must reach the empty credential input.
+The same input in release mode must stop at the launcher check when
+both receipts agree. The revision and qualification refusals remain
+separate. Hosted confirmation and use of the reviewed APK are pending.
+
+## Linux staging and checkpoint evidence on 27 December
+
+At `8a7f71bb3` the [boot harness](../../../scripts/lab/boot_smoke.py)
+keeps the manifest kernel digest and the generated configuration digest
+through disk preparation. A changed file cannot become its own reference
+at first measurement. At `2df079a42` disk readback requires the exact
+marker and newline on stdout and only the debugfs banner on stderr. A
+thread list must be present for the seccomp check. M0-02 still requires
+a dedicated repeat.
+
+At `9230b9a14` the [XFS reader](../../../scripts/lab/checkpoint_xfs_writes.py)
+rejects conflicting copy records, impossible statfs counters and partial
+pass lines. The historical log still lacks individual write timings.
+M0-05 requires installed workload and independent hardware measurements.
+
+At `35df28605` disk and network replay reject a replacement VMM that
+predates its source on the same host boot. At `51ab5e9b3` and `452c216c4`
+the [live observer](../../../scripts/lab/managed_checkpoint_fixture.py)
+requires root-owned single-link backing files before and after collection.
+Both readers check for separate memory and state identities. Historical
+metadata cannot establish ownership or link count. Regenerate the staged
+source inventory at the selected revision. M0-09 still needs witnessed
+network and independent host evidence. Static review covered the changes.
+Hosted regression tests are pending.
+
+### 27 December · Snapshot and stop verification
+
+At `d849acb74` the [HTTP job](https://github.com/Shapehost/shapebox/actions/runs/52054116857/job/160951781214)
+passed Linux and Android fork admission. The [restore job](https://github.com/Shapehost/shapebox/actions/runs/52054116901/job/160951780176)
+passed the control, missing store and integrity mismatch cases before
+release, terminal cleanup through abort and the fifth counted failure
+for both typed failure classes. These PostgreSQL fixtures leave the
+[two-host exercise](../../runbooks/lw18-two-host-lab.md) open. M4-02
+still requires an independent target with the source off.
+
+Through `03091bd79` the same-host fixtures compare synced markers on
+distinct disks, check early and tenant identity against the original
+restore command and require the verified publication digest for a
+managed restore or import abort. Cancellation replays must retain the
+same source, backend, operation and cleanup debt. Static review covered
+the fixture changes. Hosted tests and installed runs remain pending.
+M4-03 and M4-04 remain open.
+
+The [source guard](https://github.com/Shapehost/shapebox/actions/runs/52061093802/job/160974049350)
+caught a missing directory sync after reading back stop records. At
+`6c0589f7b` the publisher syncs the journal directory before rechecking
+names. The joint test requires retained ownership on either readback
+sync failure. The replacement guard job 160987540360
+was queued at review time.
+
+### 27 December · Publication and Android acceptance
+
+Through `5dea6102f` the [provider fixture](../../runbooks/object-store-provider-acceptance.md#verify-stored-objects)
+checks referenced stored bytes on both disks and distinguishes missing
+objects from digest mismatches. Incomplete HTTP reads invalidate the
+observation. The managed publication fixture also compares both SQL
+reservations with the admitted operation and checks backend identity on
+replay. M4-02 still needs independent storage, source power evidence,
+actual refusal and successful boot after repair.
+
+For M6-03 the Android driver checks the fork hostname digest against
+the admitted machine. The observer checks machine ID syntax and verifies
+distinct directories for Android data, runtime, Docker, containerd and
+import on the data disk. Regenerate the staged driver and observer
+inventory together before use. Static review covered the changes.
+Hosted tests and installed source and fork measurements remain open.
+
+### 27 December · Independent observations and runtime continuity
+
+At `0344da993` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/52058415928/job/160965617256)
+passed the qualified and locked HTTPS inventory cases. The
+[restore job](https://github.com/Shapehost/shapebox/actions/runs/52058415999/job/160965543112)
+verified managed CLI recovery, authority replacement, fenced state and
+six startup refusals. At `c8deb419c` the [Chromium job](https://github.com/Shapehost/shapebox/actions/runs/52058414646/job/160965539718)
+passed the idle, OIDC, account recovery and snapshot recovery fixtures
+with credential cleanup and no residual fixture schemas.
+
+Subsequent changes through `26a35ba6c` require separate recipient
+acknowledgements in the HTTPS fixture and check effective launch policy
+in the upgrade observer. Android checkpoint review compares the runtime
+from each resume with the following suspend and records both digests.
+Static review covered all three changes. Hosted checks remain pending.
+S04 still requires independent custody and the original installation
+records. S08 still requires exclusive installed ownership. M0-10 still
+requires a matched build and a successful two-cycle pilot before 100
+managed cycles.
+
+### 27 December · Stop journal readback and creation timing
+
+The [isolated job](https://github.com/Shapehost/shapebox/actions/runs/52060982283/job/160973709583)
+at `6b3a2faba` passed disk sync and six joint approval cases including
+exit after the work directory sync. That run preceded publication.
+Through `996e03a6c` two more cases exit after syncing the intent or
+terminal entry. A fresh process in the same disposable container must
+take the workspace lock and read the matching journal bytes. PostgreSQL
+must retain the pending stop and all reservations across readback.
+This checks process exit on tmpfs. Power loss, installed recovery and
+public retry remain outside the fixture.
+
+The launch path now checks cancellation during cgroup acquisition and
+between limit writes. Linux tests use temporary limit files. The
+[R8 procedure](../../runbooks/r8-fresh-install-drill.md) measures the
+observed interval through deletion and the final resource sweep against
+an independently supplied window. Hosted tests and installed proof for
+LNX-24 and LNX-25 remain pending.
+
+The [documentation check](https://github.com/Shapehost/shapebox/actions/runs/52065338157/job/160987540643)
+found a stale network witness citation. The four affected branches
+now cite the tracked empty-file policy. Provider and Android citations
+were also checked against their current source locations. No finding
+changed severity or disposition.
+
+### Soak PID and latency evidence on 27 December
+
+S35 and S34 reviewed two ways a [soak report](../../runbooks/soak.md)
+could understate risk. At `2b60c0a6d` a missing final helper PID reading
+cannot stand in for zero on an identified node. Single and combined
+fixtures cover missing observations and invalid input. At `39989486e`
+a rank in the infinite bucket carries an explicit overflow flag.
+At `6f4353b95` and `55e3b8bc0` the report checks retained histogram
+endpoints, including the elapsed sum against the bucket deltas.
+A reset between endpoints can remain invisible. Hosted tests are pending.
+OPS-01 and OPS-02 still require measured reference capacity, the reviewed
+smoke and an uninterrupted installed soak with drain evidence.
+
+### Recovery receipts and hosted Linux results on 27 December
+
+At `aa62bbbf6` the [scheduler](../../runbooks/control-plane-backup-schedule.md)
+checks the previous hook result before retaining a success timestamp.
+The [LW12a procedure](../../runbooks/control-plane-dr-drill.md) remains
+on hold. At `bd1bea738` the evaluator checks the eight ordered restore
+stages against the receipt and outer wall clock. At `0aa83be7d` and
+`1408473b9` both custody paths require the selected manifest digest.
+The off-host path reads one direct CLI document. A public identity
+and matching digest alone cannot establish independent custody.
+Hosted tests pending. No installed RPO or RTO measurement was taken.
+
+At `6c0589f7b` the [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/52065335588/job/160987613467)
+passed all eight joint stop approval cases including `completed`, both
+`intent_readback` and `terminal_readback` in the publication test, and
+`TestLaunchWorkspaceCancellation`. This predates the new process reopen
+and cgroup limit cases. L04 still needs installed interruption evidence.
+The [format, vet and documentation job](https://github.com/Shapehost/shapebox/actions/runs/52060980813/job/160973733793)
+passed at `023e6d94b`.

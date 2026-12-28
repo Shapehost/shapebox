@@ -11,28 +11,37 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const helperPolicyFixture = "Type=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
+const nodePolicyFixture = "Type=simple\nNotifyAccess=none\nUser=61002\nGroup=61002\nDelegate=no\n"
+
 func TestRunningUpgradeUnits(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
 	const properties = "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
 	invalid := map[string][2]string{
-		"result_failure":       {"Result=success", "Result=exit-code"},
-		"result_missing":       {"Result=success\n", ""},
-		"restarted":            {"NRestarts=0", "NRestarts=1"},
-		"restart_format":       {"NRestarts=0", "NRestarts=00"},
-		"restart_missing":      {"NRestarts=0\n", ""},
-		"restart_duplicate":    {"NRestarts=0", "NRestarts=0\nNRestarts=0"},
-		"invocation_zero":      {invocation, strings.Repeat("0", 32)},
-		"invocation_upper":     {invocation, strings.ToUpper(invocation)},
-		"invocation_short":     {invocation, invocation[:31]},
-		"invocation_nonhex":    {invocation, strings.Repeat("g", 32)},
-		"invocation_missing":   {"InvocationID=" + invocation + "\n", ""},
-		"invocation_duplicate": {invocation, invocation + "\nInvocationID=" + invocation},
-		"start_zero":           {"=90\n", "=0\n"},
-		"start_format":         {"=90\n", "=090\n"},
-		"start_late":           {"=90\n", "=101\n"},
-		"start_overflow":       {"=90\n", "=18446744073709551616\n"},
-		"start_missing":        {"ExecMainStartTimestampMonotonic=90\n", ""},
-		"start_duplicate":      {"=90\n", "=90\nExecMainStartTimestampMonotonic=90\n"},
+		"node_type":             {"Type=simple", "Type=notify"},
+		"node_notify":           {"NotifyAccess=none", "NotifyAccess=main"},
+		"node_user":             {"User=61002", "User=root"},
+		"node_group":            {"Group=61002", "Group=root"},
+		"node_delegate":         {"Delegate=no", "Delegate=yes"},
+		"node_delegate_missing": {"Delegate=no\n", ""},
+		"result_failure":        {"Result=success", "Result=exit-code"},
+		"result_missing":        {"Result=success\n", ""},
+		"restarted":             {"NRestarts=0", "NRestarts=1"},
+		"restart_format":        {"NRestarts=0", "NRestarts=00"},
+		"restart_missing":       {"NRestarts=0\n", ""},
+		"restart_duplicate":     {"NRestarts=0", "NRestarts=0\nNRestarts=0"},
+		"invocation_zero":       {invocation, strings.Repeat("0", 32)},
+		"invocation_upper":      {invocation, strings.ToUpper(invocation)},
+		"invocation_short":      {invocation, invocation[:31]},
+		"invocation_nonhex":     {invocation, strings.Repeat("g", 32)},
+		"invocation_missing":    {"InvocationID=" + invocation + "\n", ""},
+		"invocation_duplicate":  {invocation, invocation + "\nInvocationID=" + invocation},
+		"start_zero":            {"=90\n", "=0\n"},
+		"start_format":          {"=90\n", "=090\n"},
+		"start_late":            {"=90\n", "=101\n"},
+		"start_overflow":        {"=90\n", "=18446744073709551616\n"},
+		"start_missing":         {"ExecMainStartTimestampMonotonic=90\n", ""},
+		"start_duplicate":       {"=90\n", "=90\nExecMainStartTimestampMonotonic=90\n"},
 	}
 	cases := []string{
 		"stable", "disabled", "forwarding", "node_stopped", "no_node_group", "shared_pid",
@@ -68,7 +77,7 @@ func TestRunningUpgradeUnits(t *testing.T) {
 					extra := ""
 					switch unit {
 					case nodeUnitName:
-						extra = properties
+						extra = properties + nodePolicyFixture
 						if bad, ok := invalid[name]; ok {
 							extra = strings.Replace(extra, bad[0], bad[1], 1)
 						}
@@ -96,7 +105,7 @@ func TestRunningUpgradeUnits(t *testing.T) {
 						}
 					case helperUnitName:
 						const helperID = "abcdef0123456789abcdef0123456789"
-						extra = strings.Replace(properties, invocation, helperID, 1)
+						extra = strings.Replace(properties, invocation, helperID, 1) + helperPolicyFixture
 						switch name {
 						case "helper_missing":
 							extra = ""
@@ -215,15 +224,21 @@ func TestUpgradeNodeStart(t *testing.T) {
 func TestActiveHelperPin(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
 	base := fmt.Sprintf("Id=%s\nLoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=%s\nDropInPaths=\nMainPID=234\nUnitFileState=enabled\nControlPID=0\nJob=\nTriggeredBy=\nControlGroup=%s\nStateChangeTimestampMonotonic=100\n", helperUnitName, unitPath(helperUnitName), helperMemoryCgroup)
-	raw := base + "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	raw := base + "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n" + helperPolicyFixture
 	initial, err := parseUpgradeUnitState([]byte(raw), helperUnitName, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, change := range map[string][2]string{
-		"invocation_drift": {invocation, strings.Repeat("a", 32)},
-		"start_drift":      {"=90\n", "=91\n"},
-		"stable":           {"234", "234"}, "pid": {"234\n", "235\n"}, "invocation": {invocation, strings.Repeat("0", 32)}, "changed": {"=100\n", "=101\n"}, "failure": {"Result=success", "Result=exit-code"}, "restart": {"NRestarts=0", "NRestarts=1"},
+		"helper_type":             {"Type=notify", "Type=simple"},
+		"helper_notify":           {"NotifyAccess=main", "NotifyAccess=all"},
+		"helper_user":             {"User=root", "User=61002"},
+		"helper_group":            {"Group=61002", "Group=root"},
+		"helper_delegate":         {"Delegate=yes", "Delegate=no"},
+		"helper_delegate_missing": {"Delegate=yes\n", ""},
+		"invocation_drift":        {invocation, strings.Repeat("a", 32)},
+		"start_drift":             {"=90\n", "=91\n"},
+		"stable":                  {"234", "234"}, "pid": {"234\n", "235\n"}, "invocation": {invocation, strings.Repeat("0", 32)}, "changed": {"=100\n", "=101\n"}, "failure": {"Result=success", "Result=exit-code"}, "restart": {"NRestarts=0", "NRestarts=1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := checkActiveHelper(initial, []byte(strings.Replace(raw, change[0], change[1], 1)))

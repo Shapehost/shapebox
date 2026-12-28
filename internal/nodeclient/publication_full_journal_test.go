@@ -42,7 +42,11 @@ func terminalCanceledPublication(i int) publicationState {
 // same mode so the fixture does not pay a fsync per record.
 func fillPublicationJournal(t *testing.T, c *Client) {
 	t.Helper()
-	first := terminalCanceledPublication(0)
+	fillPublicationJournalWithFirst(t, c, terminalCanceledPublication(0))
+}
+
+func fillPublicationJournalWithFirst(t *testing.T, c *Client, first publicationState) {
+	t.Helper()
 	if e := c.savePublication(first); e != nil {
 		t.Fatal(e)
 	}
@@ -205,10 +209,21 @@ func TestPublicationCollectionRunsWhenJournalIsFull(t *testing.T) {
 // A cancellation for a command the full journal cannot record is refused, and
 // that refusal does not stop collection from running.
 func TestPublicationCollectionRunsWhenFullJournalRefusesCancellation(t *testing.T) {
+	checkPublicationCollectionDuringRefusal(t, false, false)
+}
+
+func TestPublicationCollectionDuringByteBackoff(t *testing.T) {
+	t.Run("success", func(t *testing.T) { checkPublicationCollectionDuringRefusal(t, true, false) })
+	t.Run("backend_error", func(t *testing.T) { checkPublicationCollectionDuringRefusal(t, true, true) })
+}
+
+func checkPublicationCollectionDuringRefusal(t *testing.T, deferred, failOpen bool) {
+	t.Helper()
 	backend, identity, collection := fullJournalCollection(t)
 	cp := &fakeCollectionCP{t: t, collection: &collection}
 	command := nodePublicationCommand()
 	command.PublicationID, command.OperationID = strings.Repeat("9", 32), strings.Repeat("8", 32)
+	command.ProjectID, command.Source.ProjectID = "another-project", "another-project"
 	cancellation := machines.PublicationCancellation{Command: command, CancelOperationID: strings.Repeat("7", 32), RequestedAt: time.Now().UTC()}
 	var completed atomic.Int32
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -218,6 +233,8 @@ func TestPublicationCollectionRunsWhenFullJournalRefusesCancellation(t *testing.
 		switch r.URL.Path {
 		case "/v1/nodes/publications/cancellation-next":
 			json.NewEncoder(w).Encode(map[string]any{"cancellation": cancellation})
+		case "/v1/nodes/publications/cancellation-get":
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
 		case "/v1/nodes/publications/collection-complete":
 			var in machines.PublicationCollectionResult
 			if json.NewDecoder(r.Body).Decode(&in) != nil || !in.ValidFor(collection) {
@@ -238,19 +255,53 @@ func TestPublicationCollectionRunsWhenFullJournalRefusesCancellation(t *testing.
 	c.cfg.PublicationReconciliation = true
 	c.cfg.HelperSocket = "/tmp/helper"
 	c.mu.Unlock()
-	c.publicationRuntime.Lookup = func(context.Context, string, hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
-		t.Error("helper consulted for a cancellation the journal cannot record")
+	sleeping := command
+	sleeping.PublicationID, sleeping.OperationID = strings.Repeat("6", 32), strings.Repeat("5", 32)
+	probes := 0
+	c.publicationRuntime.Lookup = func(_ context.Context, _ string, cmd hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
+		if !deferred || cmd.SHA256() != sleeping.SHA256() {
+			t.Error("unexpected helper lookup")
+		}
+		probes++
 		return hostruntime.ExportStatus{}, false, nil
 	}
-	if e := c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) { return backend, func() {}, nil }); e != nil {
+	if e := c.SetPublicationBackend(identity, func(ctx context.Context) (snapshotpublication.Backend, func(), error) {
+		if deferred {
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) > publicationPublishBackoffBase {
+				t.Fatal("unbounded collection during byte backoff")
+			}
+		}
+		if failOpen {
+			return nil, nil, errors.New("backend down")
+		}
+		return backend, func() {}, nil
+	}); e != nil {
 		t.Fatal(e)
 	}
-	fillPublicationJournal(t, c)
+	if deferred {
+		fillPublicationJournalWithFirst(t, c, publicationState{Version: 1, Command: sleeping, CommandSHA256: sleeping.SHA256(), Intent: true})
+		now := time.Now()
+		c.publicationPublishClock = func() time.Time { return now }
+		c.publicationPublishFailed(sleeping.PublicationID)
+	} else {
+		fillPublicationJournal(t, c)
+	}
 	e := c.ReconcilePublications(context.Background())
+	if deferred {
+		retry := c.publicationPublishFailures[sleeping.PublicationID]
+		if !errors.Is(e, errPublicationPublishDeferred) || !errors.Is(e, errPublicationRetirementRefused) || probes != 1 || retry == nil || retry.failures != 1 {
+			t.Fatal("deferral, retirement refusal or retry state lost", e, probes, retry)
+		}
+	}
 	if !errors.Is(e, errPublicationInboxFull) {
 		t.Fatal("unrecordable cancellation accepted", e)
 	}
-	if completed.Load() != 1 {
+	if failOpen {
+		if completed.Load() != 0 || !strings.Contains(e.Error(), "collection retained") || !c.publicationMultipartSweep.IsZero() {
+			t.Fatal("lost collection failure or unexpected cleanup", e)
+		}
+	} else if completed.Load() != 1 {
 		t.Fatal("collection starved by a refused cancellation", completed.Load())
 	}
 	if records, e := c.readPublications(context.Background()); e != nil || len(records) != publicationInboxLimit {

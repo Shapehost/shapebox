@@ -249,6 +249,11 @@ func (c *stageClient) exchange(ctx context.Context, op string, from uint64) (str
 		c.local.fail()
 		return refuse()
 	}
+	// A second request can fail TryLock during local confirmation. A
+	// lost acknowledgement must not retract a release already published.
+	if c.supervisor.check(ctx) != nil || c.failed.Load() {
+		return refuse()
+	}
 	c.terminal = op == "probe" || op == "release" || op == "forward"
 	return v, nil
 }

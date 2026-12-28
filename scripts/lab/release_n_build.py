@@ -168,6 +168,12 @@ def require(condition, message):
         raise Refused(message)
 
 
+def check_verifier_mode(mode):
+    # The independent digest covers bytes only, not execution permissions.
+    unsafe = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX | stat.S_IWGRP | stat.S_IWOTH
+    require(mode & stat.S_IXUSR and not mode & unsafe, 'unsafe host verifier permissions')
+
+
 def sha_file(path):
     h = hashlib.sha256()
     with open(path, 'rb') as stream:
@@ -419,7 +425,7 @@ def check_manifest(cfg, hashes):
     directory = cfg.release / 'build-a'
     path = directory / (base + '.manifest.json')
     require(path.is_file(), 'manifest missing: ' + path.name)
-    manifest = json.loads(path.read_text())
+    manifest = migrations.load_json(path)
     require(isinstance(manifest, dict) and isinstance(manifest.get('files'), list), 'manifest layout differs; report the raw keys')
     require(manifest.get('source_commit') == cfg.rev, 'manifest source_commit is not REV')
     require(manifest.get('version') == cfg.version, 'manifest version is not ' + cfg.version)
@@ -484,7 +490,7 @@ def release_verify(cfg, run, shapebox, manifest=None):
     bad = run(shapebox, 'release', 'verify', *args, '--version', WRONG_VERSION, check=False)
     if run.dry_run:
         return None
-    require(bad.returncode == 1 and not bad.stdout and 'release verify failed: invalid release artifact' in bad.stderr,
+    require(bad.returncode == 1 and not bad.stdout and bad.stderr == 'release verify failed: invalid release artifact\n',
             'release verify did not refuse a wrong version as expected')
     check_receipt(good.stdout, {'operation': 'verify', 'manifest': manifest},
                   'release verify receipt differs from the manifest')
@@ -540,25 +546,32 @@ def check_release(cfg, run, record_sha256):
             'disposable public key differs from build record')
     fields = {'mac_shapebox_sha256', 'linux_amd64_shapebox_sha256'}
     require(fields.intersection(previous) == {cfg.verifier_field}, 'unexpected verifier profile')
-    out = verify_outputs(cfg, run, previous[cfg.verifier_field], None)
+    out = verify_outputs(cfg, run, previous[cfg.verifier_field], None, previous=previous)
     require(record_text(out).encode() == data, 'release differs from build record')
     return out
 
 
-def verify_outputs(cfg, run, verifier_sha, listing):
+def verify_outputs(cfg, run, verifier_sha, listing, *, previous=None):
     """Steps 6-8 using the host verifier digest from the build or the pinned record."""
     r = cfg.release
     shapebox = cfg.verifier
     if run.dry_run:
         release_verify(cfg, run, shapebox)
         return None
-    require(shapebox.is_file() and not shapebox.is_symlink(), cfg.platform + ' shapebox missing: %s' % shapebox)
+    info = shapebox.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'invalid host verifier: %s' % shapebox)
+    check_verifier_mode(info.st_mode)
     require(verifier_sha == sha_file(shapebox), cfg.platform + ' shapebox differs from build digest')
     check_build_results(cfg)
     builds = compare_builds(r, flat=True)
     require(set(builds) == {cfg.base + suffix for suffix in SUFFIXES.values()}, 'unexpected release output names')
     hashes = {name: builds[cfg.base + suffix] for name, suffix in SUFFIXES.items()}
     manifest, files = check_manifest(cfg, hashes)
+    if previous is not None:
+        # Two copies can agree after a substitution. Match both digest maps
+        # before passing any artifact to the bootstrap or release verifier.
+        require(previous.get('build_files') == builds and previous.get('hashes') == hashes,
+                'release artifacts differ from build record')
     upgrade = check_upgrade_dry(r)
     verify = release_verify(cfg, run, shapebox, manifest)
     if listing is None:

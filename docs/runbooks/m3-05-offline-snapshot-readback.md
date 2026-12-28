@@ -199,3 +199,53 @@ rule as the [P1/S1/V1/N1 pins](m3-fault-drivers-p1-s1-v1-n1.md#pins).
 - Not the 13 November local paired run: that was old source on a disposable
   installation. Whether M3-05 may rely on it instead is the owner's choice
   (audit (a)3).
+
+## Independent capture and restore refusal
+
+Run these additional checks only in the approved disposable installation
+and fault window for each assignment. Keep the normal paired readbacks
+above on their pinned profile. Do not edit an installed policy, journal
+or retained disk to induce a failure.
+
+**SNP-59 in L02 and L09.** Cleanly stop two independent sources on the
+same node. Record each source, operation, command hash and held disk MiB
+privately. Interrupt delivery of the first helper reply using the approved
+fault mechanism. Keep its exact intent pending while the second capture
+is eligible. Verify from the helper and control plane that the second
+source progresses before clearing the first fault. If lookup already
+resolved the first capture, record replay separately and leave independent
+progress unproven. Check both charges throughout. After recovery, match
+each completion to its original command and one manifest per operation.
+Repeat across worker restart and a lost completion reply. Stop on identity
+drift, a duplicate charge or an invalid receipt. Record the observed poll
+order, elapsed times, recovery and cleanup for each case.
+
+**SNP-60 in L02.** Use a separately approved no-initramfs fixture in a
+fresh isolated project with no prior restores. Skip this case if that
+profile is unavailable. Verify eligibility, active policy, quota and spare
+capacity independently. Capture a cleanly stopped source and check its
+ready manifest against the helper receipt.
+
+1. On the authorized primary, use a fresh private `psql -X -qAt` session
+   with read access to the public schema for each observation. Supply
+   `project_id`, `snapshot_id`, `node_id`, `manifest_sha256`, `request_key`
+   (fresh 32 lowercase hex characters) and `baseline` as psql variables.
+   Run [the read-only query](../../scripts/lab/r8_restore_refusal.sql)
+   with `-f scripts/lab/r8_restore_refusal.sql`. Use `new` once for the
+   baseline. Require exit zero and one 64-character lowercase hex digest.
+2. With the normal authenticated session, origin and CSRF controls, POST
+   `{"key":"<request_key>"}` to
+   `/v1/projects/{project_id}/snapshots/{snapshot_id}/restore`.
+   Expect a viewer to receive 403 without placement details. Expect the
+   project administrator to receive 409 with only `error=no_capacity` and
+   `reason=snapshot_initramfs_required` twice on identical requests.
+   Require `Cache-Control: no-store` every time.
+3. Immediately after **each** response, repeat the query with the original
+   digest as `baseline`. Require the same output before continuing. Stop
+   on any discrepancy and reconcile unexpected work before cleanup.
+
+Keep request keys, sessions, raw database output and identifiers private.
+Report statuses, reason visibility, equal digest checks, held MiB, zero
+references and zero project restore operations. Review the audit trail
+for intervening writes. The query compares committed observations and
+cannot prove the HTTP response or independently authenticate disk bytes.

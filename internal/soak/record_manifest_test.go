@@ -35,6 +35,7 @@ func TestReplayChecksEveryRecordedFile(t *testing.T) {
 		must(rec.Event(Event{Time: at(1), Phase: PhaseSteady, Worker: i, Action: "stream_terminal", Machine: "m00001", Outcome: "success"}))
 		must(rec.Stream(StreamRecord{Time: at(1), Phase: PhaseSteady, Worker: i, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1, Latency: testStepLatency(1)}}))
 	}
+	must(rec.Event(Event{Time: at(2), Phase: PhaseDrain, Machine: "m00001", Action: "drain_delete", Outcome: "success"}))
 	records, err := rec.closeWithManifest()
 	must(err)
 	info := RunInfo{Workers: 2, RecordVersion: 1, Records: records, RunID: "new", Started: at(0), SteadyStart: at(1), DrainStart: at(2), Finished: at(3), Duration: Duration{time.Minute}, Targets: []string{"cp"}, Mix: Mix{Stream: 1}}

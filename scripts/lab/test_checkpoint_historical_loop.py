@@ -1,5 +1,6 @@
 """Managed historical-collection loop checks using owned local stubs only."""
 import json
+import os
 import hashlib
 import tempfile
 import unittest
@@ -28,6 +29,8 @@ class HistoricalLoopTests(unittest.TestCase):
                 path.write_bytes(data)
                 path.chmod(0o444)
                 artifacts[kind]=dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
+            if failure == 'linked_before':
+                os.link(files['memory'], base/'alias')
             def suspend(cycle,cli,current):
                 tick(11)
                 active['cycle']=cycle
@@ -66,6 +69,8 @@ class HistoricalLoopTests(unittest.TestCase):
                 requests.append((route,body))
                 if route.endswith('/collect'):
                     cid=route.split('/')[-2];active['collected']=True
+                    if failure == 'linked_during' and not (base/'alias').exists():
+                        os.link(files['state'], base/'alias')
                     if failure in ('backing_replaced','memory_replaced'):
                         # Replace on both admission and replay with identical bytes.
                         target=files['state' if failure=='backing_replaced' else 'memory']
@@ -113,7 +118,8 @@ class HistoricalLoopTests(unittest.TestCase):
             def stat_path(path,*args,**kwargs):
                 if str(path)=='/sys/fs/cgroup/owned':return SimpleNamespace(st_dev=28,st_ino=790 if failure=='cgroup_replaced' else 789)
                 return original_stat(path,*args,**kwargs)
-            with patch.object(fixture.subprocess,'run',side_effect=cli),patch.object(fixture,'exited',return_value=True),patch.object(fixture.time,'time',return_value=1000),patch.object(Path,'read_text',read),patch.object(Path,'stat',stat_path):
+            expected_uid = files['memory'].stat().st_uid + int(failure == 'foreign_owner')
+            with patch.object(fixture, 'BACKING_UID', expected_uid), patch.object(fixture.subprocess,'run',side_effect=cli),patch.object(fixture,'exited',return_value=True),patch.object(fixture.time,'time',return_value=1000),patch.object(Path,'read_text',read),patch.object(Path,'stat',stat_path):
                 fixture.run(execute=execute,request=request,wait=lambda fn,*args,**kwargs:fn(),state=state,roots=base,endpoint='/machines',project='f'*32,first=first,peer={'id':'d'*32},vmctl='/owned/shapebox',common=[],sql=queries.append,progress=progress,cycle_strategy=strategy)
             self.journal_calls=journal_calls
             return progress,requests,queries,json.loads(strategy.progress_path.read_text())
@@ -190,6 +196,16 @@ class HistoricalLoopTests(unittest.TestCase):
         for kind in ('memory','state'):
             with self.subTest(kind=kind), self.assertRaisesRegex(RuntimeError,'backing digest'):
                 self.run_loop(kind)
+
+    def test_foreign_backing_owner_refused(self):
+        self.assertEqual(fixture.BACKING_UID, 0)
+        with self.assertRaisesRegex(RuntimeError, 'Current immutable backing'):
+            self.run_loop('foreign_owner')
+
+    def test_backing_alias_refused_before_and_after_collection(self):
+        for failure in ('linked_before', 'linked_during'):
+            with self.subTest(failure=failure), self.assertRaisesRegex(RuntimeError,'Current immutable backing'):
+                self.run_loop(failure)
 
     def test_current_backing_replacement_rejected(self):
         for failure in ('backing_replaced','memory_replaced'):

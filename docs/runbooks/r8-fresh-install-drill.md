@@ -930,9 +930,34 @@ This synthetic example illustrates the format.
   Match its receipt and verify the full reservation release and resource
   absence independently. Check the disk entry for dangling links too.
 
+For bounded cancellation evidence, obtain the approved total window in
+whole milliseconds independently from the plan. Use one monotonic observer
+clock and boot. Verify the node and helper timing sources share that clock
+domain. Start immediately before submitting create. Add a top-level
+`timeline` object to the sanitized input with three integer offsets from
+that start, in nanoseconds. For example, the following offsets describe a
+synthetic 1.8 second observation.
+
+```json
+{"create_verified_ns":400000000,"delete_requested_ns":1200000000,"delete_verified_ns":1800000000}
+```
+
+Record the first offset after verifying the failed watch, direct operation,
+cleanup and remaining reservations. Take the second immediately before a
+separately approved delete and the last after the full resource sweep.
+Include all intervening time. Leave both delete offsets null until the
+deletion evidence is complete. Compare node elapsed time and helper work
+plus unwind separately against the first offset because they can overlap.
+
+```sh
+python3 -IB scripts/lab/r8_create_review.py --window-ms "$APPROVED_WINDOW_MS" < "$SANITIZED_RECORD"
+```
+
 Exit 1 rejects the record. Exit 2 leaves cancellation, timing or deletion
-unresolved. Exit 0 confirms internal consistency only. Measure total elapsed
-time against the approved window separately. No exit code establishes the
+unresolved or reports an overrun. Require exit 0 and `window_status=within`
+for a consistent observation inside the approved window. Without the flag,
+exit 0 checks historical consistency only. A single observation cannot
+establish a general bound on blocking calls. No exit code establishes the
 cause, authorizes deletion or turns a failed launch into a step 6 pass.
 
 **Leave the machine running for step 7.** Track heartbeat times and

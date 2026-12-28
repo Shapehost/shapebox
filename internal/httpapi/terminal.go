@@ -56,7 +56,7 @@ func (h *Handler) terminalRequest(w http.ResponseWriter, r *http.Request, p auth
 		failure(w, 404, "not_found")
 		return true
 	}
-	if r.Header.Get("Origin") != h.origin {
+	if !h.terminalRequestOrigin(r, parts) {
 		failure(w, 403, "invalid_origin")
 		return true
 	}

@@ -43,6 +43,8 @@ func TestLoadConfigRefusesUnsafeOrUnpinnedInputs(t *testing.T) {
 		"http origin":         func(c map[string]any) { c["origin"] = "http://cp.lab.test" },
 		"apk pin":             func(c map[string]any) { c["apk_sha256"] = strings.Repeat("0", 64) },
 		"observer pin":        func(c map[string]any) { c["observer_sha256"] = strings.Repeat("0", 64) },
+		"negative readiness":  func(c map[string]any) { c["readiness_timeout_seconds"] = -1 },
+		"readiness overflow":  func(c map[string]any) { c["readiness_timeout_seconds"] = int64(9223372037) },
 		"negative dwell":      func(c map[string]any) { c["suspend_dwell_seconds"] = -1 },
 		"dwell overflow":      func(c map[string]any) { c["suspend_dwell_seconds"] = int64(9223372037) },
 		"negative clock":      func(c map[string]any) { c["clock_tolerance_ms"] = -1 },
@@ -62,6 +64,31 @@ func TestLoadConfigRefusesUnsafeOrUnpinnedInputs(t *testing.T) {
 	os.Chmod(path, 0666)
 	if _, _, e := loadConfig(path); e == nil {
 		t.Fatal("group/world-writable config accepted")
+	}
+}
+
+func TestLoadConfigRefusesAmbiguousReview(t *testing.T) {
+	for _, tc := range []struct{ field, override string }{
+		{`"cycles":2`, `"cycles":100,"cycles":2`},
+		{`"cycles":2`, `"CYCLES":100,"cycles":2`},
+		{`"app_set":"proposed"`, `"app_set":"other","app_set":"proposed"`},
+		{`"kind":"durable"`, `"KIND":"abi_refused","kind":"durable"`},
+	} {
+		path := m604Fixture(t, nil)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		altered := strings.Replace(string(raw), tc.field, tc.override, 1)
+		if altered == string(raw) {
+			t.Fatal("missing fixture field", tc.field)
+		}
+		if err := os.WriteFile(path, []byte(altered), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := loadConfig(path); err == nil || !strings.Contains(err.Error(), "strict JSON") {
+			t.Errorf("ambiguous %s: %v", tc.field, err)
+		}
 	}
 }
 
@@ -161,6 +188,47 @@ func TestLoadConfigSelectsOneNamedAppSet(t *testing.T) {
 	}
 }
 
+func TestLoadConfigRefusesHistoricalDurablePins(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/reports/evidence/android-sample-apks-2026-11-30/reproducibility.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		Builds map[string]map[string]struct {
+			Pin string `json:"apk_sha256"`
+		} `json:"builds"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	for _, build := range []string{"build-a", "build-b"} {
+		for _, fixture := range []string{"kotlin-durable", "jni-durable", "arm-only"} {
+			pin := record.Builds[build][fixture].Pin
+			if !hex64.MatchString(pin) {
+				t.Fatal("missing historical pin", build, fixture)
+			}
+			for i, slot := range []string{"kotlin", "jni", "abi-refused"} {
+				t.Run(build+"/"+fixture+"/"+slot, func(t *testing.T) {
+					path := m604Fixture(t, func(m map[string]any, _ string) {
+						set := m["app_sets"].(map[string]any)["proposed"].([]any)
+						set[i].(map[string]any)["apk_sha256"] = pin
+					})
+					// Private APKs are not in the repository. Require the
+					// pin refusal specifically, before the ordinary mismatch
+					// with synthetic bytes. ARM-only keeps the ordinary check.
+					want := "historical durable APK"
+					if fixture == "arm-only" {
+						want = "bytes differ from apk_sha256"
+					}
+					if _, _, err := loadConfig(path); err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("want %q, got %v", want, err)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestLoadConfigRefusesUnsafeAppSets(t *testing.T) {
 	set := func(m map[string]any) []any { return m["app_sets"].(map[string]any)["proposed"].([]any) }
 	app := func(m map[string]any, i int) map[string]any { return set(m)[i].(map[string]any) }
@@ -215,7 +283,8 @@ func TestReviewClockRejectsInvalidInputsOffline(t *testing.T) {
 func TestIncompleteReleaseReadbackBeforeLogin(t *testing.T) {
 	cfg := fixture(t, nil)
 	state, out := filepath.Join(filepath.Dir(cfg), "state"), filepath.Join(filepath.Dir(cfg), "out")
-	for _, arg := range []string{"--release-readback=", "--release-readback=" + cfg, "--release-readback-sha256=" + sum(nil), "--review-sha256=" + sum(nil)} {
+	for _, arg := range []string{"--release-readback=", "--release-readback=" + cfg, "--release-readback-sha256=" + sum(nil), "--review-sha256=" + sum(nil),
+		"--qualification-review=", "--qualification-review=" + cfg, "--qualification-review-sha256=" + sum(nil), "--qualification-receipt-sha256=" + sum(nil)} {
 		if err := run([]string{"--config", cfg, "--state-dir", state, "--output", out, arg}, nil, nil); err != errReleaseReadback {
 			t.Fatal(arg, err)
 		}

@@ -27,6 +27,7 @@ import (
 // Only synthetic data and disposable non-superuser logins cross the
 // private fixture pipe. The parent keeps the response key. A separate process signs witness replies.
 type restartInput struct {
+	supervised                                   *serviceReviewBinding
 	SelectorPath                                 string
 	Enrollment                                   *teardownEnrollmentPin
 	Qualified                                    *teardownproof.QualifiedClient
@@ -48,10 +49,11 @@ type restartInput struct {
 // The supervisor locates the file. The custodian or operator writes its expected
 // digest to the separate pipe. Legacy reviews still use inline trust.
 type restartSelector struct {
-	Qualified *teardownproof.PairedChallenge
-	Purpose   string
-	Trust     restartTrust
-	Path      string
+	Supervised *[32]byte
+	Qualified  *teardownproof.PairedChallenge
+	Purpose    string
+	Trust      restartTrust
+	Path       string
 }
 
 // The request supplies neither the trust selector nor the retained digest.
@@ -512,6 +514,12 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 	} else if input.Qualified != nil {
 		selection.Qualified = &teardownproof.PairedChallenge{Expected: input.Expected, Purpose: teardownproof.QualifiedPurpose(purpose), Plan: input.Plan, Client: *input.Qualified}
 	}
+	if b := input.supervised; b != nil {
+		if input.custodian.reopened == nil || selection.Qualified == nil || input.Plan != b.plan || input.custodian.reopened.digest != b.selector || b.approved == [32]byte{} {
+			t.Fatal("missing supervisor pins")
+		}
+		selection.Supervised = &b.approved
+	}
 	if json.NewEncoder(provision).Encode(selection) != nil || provision.Close() != nil {
 		t.Fatal("provisioning reviewer")
 	}
@@ -865,7 +873,16 @@ func runPairedResponder(t *testing.T) {
 		}
 		return reply.Kind == "alter result"
 	}}
-	got, sig, err := responder.answer(issuer, restricted, authority, sign)
+	var got teardownproof.PairedRevalidation
+	var sig []byte
+	if selection.Supervised != nil {
+		if !qualified || selection.Qualified == nil || *selection.Supervised == [32]byte{} {
+			t.Fatal("invalid supervisor approval")
+		}
+		got, sig, err = responder.answerApproved(issuer, restricted, authority, sign, *selection.Supervised)
+	} else {
+		got, sig, err = responder.answer(issuer, restricted, authority, sign)
+	}
 	again, duplicate, retryErr := responder.answer(issuer, restricted, authority, sign)
 	if retryErr != ErrConflict || again != (teardownproof.PairedRevalidation{}) || duplicate != nil {
 		t.Fatal("reused an issuer after its first response attempt")

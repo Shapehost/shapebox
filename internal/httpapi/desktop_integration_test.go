@@ -129,6 +129,68 @@ func desktopTestBrowser(t *testing.T, c net.Conn) {
 	read(24)
 	c.SetDeadline(time.Time{})
 }
+func desktopGatewayFixture(t *testing.T, f *eventFixture, ctx context.Context) <-chan []byte {
+	t.Helper()
+	broker := desktoprelay.New(ctx)
+	f.handler.desktopBroker = broker
+	f.handler.desktopContext = ctx
+	f.handler.desktopSlots = streamlimit.New(desktopStreamCapacity, streamlimit.DefaultShares())
+	var der []byte
+	if e := f.db.QueryRowContext(f.ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
+		t.Fatal(e)
+	}
+	cert, e := x509.ParseCertificate(der)
+	if e != nil {
+		t.Fatal(e)
+	}
+	input := make(chan []byte, 1)
+	// This is an authenticated-store/gateway protocol test with a simulated node
+	// transport. Actual TLS client-certificate qualification is a separate gate.
+	nodeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{desktoprelay.ControlProtocol}})
+		if e == nil {
+			broker.ServeNode(r.Context(), "node-a", cert, c, func(context.Context) error { return nil })
+		}
+	}))
+	t.Cleanup(nodeServer.Close)
+	node, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(nodeServer.URL, "http"), &websocket.DialOptions{Subprotocols: []string{desktoprelay.ControlProtocol}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		for {
+			var q desktoprelay.Request
+			if desktoprelay.ReadJSON(ctx, node, &q) != nil {
+				return
+			}
+			_, hash, e := q.Binding()
+			if e != nil {
+				return
+			}
+			r := desktoprelay.Response{ID: q.ID, RequestSHA256: hash, OK: true}
+			if q.Discovery != nil {
+				r.Discovery = &guestdesktop.DiscoveryResult{Version: 1, Discovery: *q.Discovery, RequestSHA256: hash, Epochs: guestdesktop.Epochs{GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("a", 32), DesktopEpoch: strings.Repeat("b", 32)}}
+			}
+			if q.Open != nil {
+				entry, e := broker.Consume("node-a", desktoprelay.DataHello{Nonce: q.Nonce, AttachmentID: q.Open.Identity.AttachmentID, RequestSHA256: hash})
+				if e != nil {
+					return
+				}
+				a, b := net.Pipe()
+				entry.Ready <- a
+				go desktopTestServer(b, input)
+			}
+			if desktoprelay.WriteJSON(ctx, node, r) != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { node.CloseNow(); <-workerDone })
+	return input
+}
+
 func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 	for _, mode := range []string{"view", "control", "control_delete", "control_busy", "control_expiry", "view_membership", "view_removed_before_ticket", "control_demotion"} {
 		t.Run(mode, func(t *testing.T) {
@@ -148,64 +210,7 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 			f, machine, _ := terminalRunningFixture(t)
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
-			broker := desktoprelay.New(ctx)
-			f.handler.desktopBroker = broker
-			f.handler.desktopContext = ctx
-			f.handler.desktopSlots = streamlimit.New(desktopStreamCapacity, streamlimit.DefaultShares())
-			var der []byte
-			if e := f.db.QueryRowContext(f.ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
-				t.Fatal(e)
-			}
-			cert, e := x509.ParseCertificate(der)
-			if e != nil {
-				t.Fatal(e)
-			}
-			input := make(chan []byte, 1)
-			// This is an authenticated-store/gateway protocol test with a simulated node
-			// transport. Actual TLS client-certificate qualification is a separate gate.
-			nodeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{desktoprelay.ControlProtocol}})
-				if e == nil {
-					broker.ServeNode(r.Context(), "node-a", cert, c, func(context.Context) error { return nil })
-				}
-			}))
-			defer nodeServer.Close()
-			node, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(nodeServer.URL, "http"), &websocket.DialOptions{Subprotocols: []string{desktoprelay.ControlProtocol}})
-			if e != nil {
-				t.Fatal(e)
-			}
-			defer node.CloseNow()
-			workerDone := make(chan struct{})
-			go func() {
-				defer close(workerDone)
-				for {
-					var q desktoprelay.Request
-					if desktoprelay.ReadJSON(ctx, node, &q) != nil {
-						return
-					}
-					_, hash, e := q.Binding()
-					if e != nil {
-						return
-					}
-					r := desktoprelay.Response{ID: q.ID, RequestSHA256: hash, OK: true}
-					if q.Discovery != nil {
-						r.Discovery = &guestdesktop.DiscoveryResult{Version: 1, Discovery: *q.Discovery, RequestSHA256: hash, Epochs: guestdesktop.Epochs{GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("a", 32), DesktopEpoch: strings.Repeat("b", 32)}}
-					}
-					if q.Open != nil {
-						entry, e := broker.Consume("node-a", desktoprelay.DataHello{Nonce: q.Nonce, AttachmentID: q.Open.Identity.AttachmentID, RequestSHA256: hash})
-						if e != nil {
-							return
-						}
-						a, b := net.Pipe()
-						entry.Ready <- a
-						go desktopTestServer(b, input)
-					}
-					if desktoprelay.WriteJSON(ctx, node, r) != nil {
-						return
-					}
-				}
-			}()
-			defer func() { cancel(); node.CloseNow(); <-workerDone }()
+			input := desktopGatewayFixture(t, f, ctx)
 			token := f.token
 			beforeTicket := mode == "view_removed_before_ticket"
 			membership := mode == "view_membership" || beforeTicket

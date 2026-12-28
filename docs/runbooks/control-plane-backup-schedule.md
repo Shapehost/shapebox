@@ -413,7 +413,10 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
   The job records the hook result in `status.json` and uses it for
   `ShapeboxBackupOffsiteStale`. A failed or skipped copy can carry forward
   an earlier success from a valid status file. Duplicate fields, incorrect
-  field casing or invalid UTF-8 invalidate that history. Without another
+  field casing or invalid UTF-8 invalidate that history. The previous
+  hook result must also agree with its configuration and exit status.
+  A reported success must fall within that run. A disabled hook can
+  retain a valid earlier timestamp. Without another
   successful copy the reported last success timestamp is then zero.
   Check the hook logs and the destination before relying on an older copy.
   The destination manages its own retention.
@@ -488,8 +491,8 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
    Continue with the fenced restore in the
    [disaster-recovery runbook](disaster-recovery.md#restore-procedure). It
    generates fresh keys and takes no key bundle or wrapping key; check the
-   bundle in custody with `verify-key-bundle` instead. Only a takeover needs
-   the bundle and wrapping key from custody.
+   bundle in custody with `verify-key-bundle --backup-manifest-sha256` using
+   that same digest. Only a takeover takes the bundle and wrapping key.
 
 ## Remaining gates
 

@@ -185,7 +185,19 @@ both responses for each route. W1's desktop session deletion also
 does not exercise the A2 membership change. Use a separate administrator
 for membership changes and restore the target roles before the next case.
 
-For A1 use [observeA1Denials](../../scripts/lab/m3_fm_a1_observer.mjs)
+For enabled A1 routes use [observeNativeA1Denials](../../scripts/lab/m3_fm_a1_observer.mjs)
+with the verified foreign page, scope and an independent gateway
+response reader. The observer uses the same document throughout and
+requires 403 on all 28 requests. Terminal reads use the session CSRF
+token and browser-generated fetch metadata. Supply a reader accepting
+`(page, request, signal)` that returns the original denial row for the
+just-failed upgrade, including its scope, method, path and protocol.
+Correlate it once to the authenticated session and attempt. Honor the
+five-second cancellation signal. A browser error without the gateway
+response is inconclusive. The loopback CI reader is test-only. Never
+install its capture endpoint on the control plane.
+
+For independent captures including masked 404s use [observeA1Denials](../../scripts/lab/m3_fm_a1_observer.mjs)
 in the authorized foreign profile. Independently confirm the owner resources,
 generation and the absence of the comparison IDs. Provide a same-page capture
 callback for each requested method, path and protocol. Preserve the original
@@ -196,6 +208,19 @@ successful owner control on the known route. Keep raw captures private.
 The observer checks the login and project memberships around each capture
 and compares 14 pairs. The offline comparator alone cannot verify the login.
 Neither helper provisions resources or grants installed acceptance.
+
+The separate [A2 Chromium fixture](../../scripts/ci/a2-gateway-browser.mjs)
+uses a simulated node and idle native sockets. CI builds `shapebox`
+beside `httpapi.test` from the same source. The Go coordinator logs in
+with a separate private CLI profile and uses conditional `member-remove`
+and `member-set` commands over loopback HTTPS. It checks each CLI receipt
+against the operation committed under its persisted request key. It
+requires a matching removal and current absence before restoration. Require an unsolicited
+4401 within ten seconds of invoking removal, a refused ticket and the
+same login before and after restoration. Dashboard inventory polling can
+dispose a panel before gateway reauthorization, and the terminal panel
+issues reads. A client close cannot demonstrate idle gateway revocation.
+The installed dashboard and administrator CLI rehearsal remains open.
 
 For A2 use the [browser observer](../../scripts/lab/m3_fm_a2_browser.mjs)
 only in an approved fixture window. Prepare a fresh dashboard page under
