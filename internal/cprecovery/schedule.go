@@ -395,8 +395,10 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	defer cancel()
 
 	st := ScheduleStatus{Format: statusFormat, StartedAt: s.now(), Offsite: OffsiteStatus{Configured: c.Offsite != nil, Result: "not_configured"}}
+	// Ambiguous prior evidence must not suppress the off-site stale alert.
+	// Older v1 records may omit fields added since their publication.
 	var prev ScheduleStatus
-	if raw, err := readProtected(filepath.Join(c.BackupRoot, statusFile), 1<<20); err == nil && json.Unmarshal(raw, &prev) == nil && prev.Format == statusFormat {
+	if raw, err := readProtected(filepath.Join(c.BackupRoot, statusFile), 1<<20); err == nil && strictJSON(raw, &prev) == nil && prev.Format == statusFormat {
 		// A carried success may predate the previous run, but cannot come
 		// after it or this run's start. Future times suppress stale alerts.
 		if last := prev.Offsite.LastSuccessAt; last != nil && last.After(time.Unix(0, 0)) && !last.After(prev.FinishedAt) && !last.After(st.StartedAt) {
@@ -1079,10 +1081,18 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 	if st.FutureDated > 0 {
 		s.log("retention_future_snapshot", map[string]any{"count": st.FutureDated, "max_skew_seconds": int(maxSnapshotSkew.Seconds())})
 	}
+	changedProtected := func() string {
+		for _, pin := range protected {
+			if !pin.unchanged(inspectEntry(pin.Path)) {
+				return pin.Name
+			}
+		}
+		return ""
+	}
 	// Removing a record can succeed before removing its payload fails.
 	// Stop the stale plan and inventory what remains for status only.
-	stop := func(i int, reason string) RetentionStatus {
-		s.log("retention_refused", map[string]any{"name": actions[i].entry.Name, "reason": reason})
+	stop := func(name, reason string, deferred int) RetentionStatus {
+		s.log("retention_refused", map[string]any{"name": name, "reason": reason})
 		fresh := RetentionStatus{MaxBytes: p.MaxTotalBytes}
 		if latest, err := scanEntries(s.Config.BackupRoot); err == nil {
 			for _, pin := range protected {
@@ -1093,7 +1103,7 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 			}
 			_, fresh = planPrune(latest, p, false, current.Name, now)
 		}
-		fresh.Refused, fresh.Deferred, fresh.Deleted = st.Refused+1, len(actions)-i-1, st.Deleted
+		fresh.Refused, fresh.Deferred, fresh.Deleted = st.Refused+1, deferred, st.Deleted
 		if fresh.Deferred > 0 {
 			s.log("retention_deferred", map[string]any{"count": fresh.Deferred, "reason": reason})
 		}
@@ -1103,23 +1113,13 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 	for i, a := range actions {
 		if i >= p.MaxDeletionsPerRun {
 			st.Deferred = len(actions) - i
-			s.log("retention_deferred", map[string]any{"count": st.Deferred, "max_deletions_per_run": p.MaxDeletionsPerRun})
 			break
 		}
-		if a.entry.Verified {
-			stable := len(protected) > 0
-			for _, e := range protected {
-				if !e.unchanged(inspectEntry(e.Path)) {
-					stable = false
-					break
-				}
-			}
-			if !stable {
-				return stop(i, "protected backup missing or changed")
-			}
+		if a.entry.Verified && (len(protected) == 0 || changedProtected() != "") {
+			return stop(a.entry.Name, "protected backup missing or changed", len(actions)-i-1)
 		}
 		if err := deleteEntry(a.entry); err != nil {
-			return stop(i, err.Error())
+			return stop(a.entry.Name, err.Error(), len(actions)-i-1)
 		}
 		st.StoredBytes -= a.entry.Bytes
 		st.Deleted = append(st.Deleted, DeletedEntry{a.entry.Name, a.reason, a.entry.Bytes})
@@ -1130,6 +1130,14 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 			st.Incomplete--
 		}
 		s.log("backup_deleted", map[string]any{"name": a.entry.Name, "reason": a.reason, "bytes": a.entry.Bytes})
+	}
+	// A protected copy may change during the last deletion, or after the
+	// scan when there are no verified entries to delete.
+	if name := changedProtected(); name != "" {
+		return stop(name, "protected backup missing or changed", st.Deferred)
+	}
+	if st.Deferred > 0 {
+		s.log("retention_deferred", map[string]any{"count": st.Deferred, "max_deletions_per_run": p.MaxDeletionsPerRun})
 	}
 	st.OverBound = st.StoredBytes > p.MaxTotalBytes
 	return st

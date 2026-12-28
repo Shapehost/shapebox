@@ -629,6 +629,27 @@ func TestTargetConfigurationSeparation(t *testing.T) {
 			t.Fatal(name, "accepted")
 		}
 	}
+	for _, tc := range []struct {
+		source, target string
+		allow          bool
+	}{
+		{"https://original.example", "https://ORIGINAL.example", false},
+		{"https://original.example", "https://original.example.", false},
+		{"https://original.example", "https://original.example:00443", false},
+		{"https://[2001:db8::1]:8443", "https://[2001:0db8:0::1]:08443", false},
+		{"https://original.example", "https://original.example:8443", true},
+	} {
+		backup := v
+		backup.Manifest.Source.ExternalOrigin = tc.source
+		path := write(func(c *config.Config) { c.ExternalOrigin = tc.target })
+		if _, err := config.Load(path); err != nil {
+			t.Fatalf("invalid target configuration for %q: %v", tc.target, err)
+		}
+		opts := RestoreOptions{Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, TargetConfigPath: path}
+		if _, err := opts.targetConfig(backup); (err == nil) != tc.allow {
+			t.Errorf("fenced target %q from %q: %v", tc.target, tc.source, err)
+		}
+	}
 	if _, err = (RestoreOptions{Mode: ModeTakeover, TargetConfigPath: write(func(c *config.Config) { c.ExternalOrigin = "https://original.example" })}).targetConfig(v); err != nil {
 		t.Fatal("takeover may keep the original origin", err)
 	}
@@ -844,6 +865,16 @@ func TestReceiptGatesStartup(t *testing.T) {
 	if r.CheckKeys([]byte(om.NodeCACertPEM), signer.PublicKey()) == nil || r.CheckKeys([]byte(m.NodeCACertPEM), os.PublicKey()) == nil || r.CheckKeys(nil, "") == nil {
 		t.Fatal("mismatched or missing keys accepted")
 	}
+	alias := cfg
+	alias.ExternalOrigin = "https://RESTORED.example:443"
+	if good.CheckConfig(alias) == nil {
+		t.Fatal("configured target must still match the exact receipt origin")
+	}
+	r.SourceOrigin = "https://RESTORED.example.:443"
+	if r.CheckConfig(cfg) == nil {
+		t.Fatal("accepted the original endpoint under a different spelling")
+	}
+	r.SourceOrigin = good.SourceOrigin
 	same := cfg
 	same.ExternalOrigin = "https://original.example"
 	r.TargetOrigin = same.ExternalOrigin

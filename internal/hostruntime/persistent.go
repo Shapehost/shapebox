@@ -380,7 +380,14 @@ func (m *PersistentManager) stopLocked() error {
 func (m *PersistentManager) publishStopLocked(shutdown *ShutdownEvidence) error {
 	// SEC-90 slice 5b: the stop records are written below the workspace the
 	// owner lock holds (persistent_journal.go).
-	dir, journalErr := m.lifecycleJournal()
+	root, dir, journalErr := m.lifecycleJournal()
+	if root != nil {
+		if shutdown == nil {
+			root.Close()
+		} else {
+			defer root.Close()
+		}
+	}
 	if dir != nil {
 		defer dir.Close()
 	}
@@ -407,6 +414,12 @@ func (m *PersistentManager) publishStopLocked(shutdown *ShutdownEvidence) error 
 	if journalErr != nil {
 		return journalErr
 	}
+	// A synced record in a displaced journal cannot settle an authorized
+	// stop. Check the directory under the owner lock after cleanup and
+	// again after syncing the terminal, before releasing ownership.
+	if shutdown != nil && sameJournalEntry(root, persistentJournalName, dir) != nil {
+		return ErrRecoveryRequired
+	}
 	now := time.Now().UTC()
 	terminal := m.active
 	if shutdown != nil {
@@ -418,6 +431,9 @@ func (m *PersistentManager) publishStopLocked(shutdown *ShutdownEvidence) error 
 	if e := writeExclusiveAt(dir, terminal.OperationID+".stopped.json", terminal); e != nil {
 		return e
 	}
+	if shutdown != nil && sameJournalEntry(root, persistentJournalName, dir) != nil {
+		return ErrRecoveryRequired
+	}
 	m.active = terminal
 	if shutdown != nil {
 		m.session = nil
@@ -427,16 +443,20 @@ func (m *PersistentManager) publishStopLocked(shutdown *ShutdownEvidence) error 
 	return nil
 }
 
-// lifecycleJournal opens the lifecycle journal below the workspace pinned
-// from the owner lock (by path when the manager holds none). A missing
-// journal is the path form's ENOENT.
-func (m *PersistentManager) lifecycleJournal() (*os.File, error) {
+// lifecycleJournal returns the pinned workspace and its lifecycle journal.
+// Keep both descriptors through publication so the original directory entry
+// can be checked without reopening the workspace by path.
+func (m *PersistentManager) lifecycleJournal() (*os.File, *os.File, error) {
 	root, e := pinPersistentWorkspace(m.lock, m.p.Workspace)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
-	defer root.Close()
-	return openPersistentJournal(root, persistentJournalName)
+	dir, e := openPersistentJournal(root, persistentJournalName)
+	if e != nil {
+		root.Close()
+		return nil, nil, e
+	}
+	return root, dir, nil
 }
 func (m *PersistentManager) releaseLock() {
 	if m.lock != nil {

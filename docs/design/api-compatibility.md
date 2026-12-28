@@ -30,6 +30,16 @@ For both paged routes, use canonical decimal limits 1 through 1000, single value
 
 Pass the returned `next_after` unchanged as the next request's URL-encoded `after`, keeping scope and view fixed. Stop when the field is absent. Each read checks access again and selects IDs strictly greater than the cursor in database order. Pages share no snapshot. For example, after a page ending at `hist-2`, a newly committed `hist-5` is eligible while a newly committed `hist-1` requires a fresh scan. State changes can move a record between views. Reconcile by ID on a later scan when completeness matters.
 
+### Import history
+
+The [recovery view](../snapshot-recovery-view.md) uses a separate paging
+contract. Use `restore_page=1` for the latest imports and pass the returned
+`next_restore_before` as `restore_before` alongside that flag for older
+imports. The boundary is a 32-digit lowercase hexadecimal operation ID.
+Send each field once within 128 query bytes. The CLI retries the initial
+GET without a query on HTTP 400 `query_not_supported` from an older
+server. A request for older imports must retain its boundary.
+
 ## Errors, correlation and retries
 
 For these JSON routes, expect `application/json` and `Cache-Control: no-store`. The control plane's telemetry middleware generates a fresh `X-Shapebox-Request` response header even for rejected queries. Record that opaque ID with the HTTP status and known error code for support. It carries no authorization or deduplication semantics.

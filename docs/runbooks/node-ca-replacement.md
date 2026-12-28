@@ -670,7 +670,7 @@ shapebox user publication-collection-reassign … --project P --publication PUB 
 ```
 
 ([collector lost](../operator/publications.md#collection-when-the-collector-node-is-lost);
-flags at `cmd/shapebox/user.go:111-112`.)
+flags at `cmd/shapebox/user.go:138-139`.)
 
 ## 6. After the last host
 

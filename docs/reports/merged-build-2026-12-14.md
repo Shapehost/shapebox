@@ -314,3 +314,21 @@ confirmed these SHA-256 values for `v0.0.0-ci`.
 
 Each build used its own test inputs and disposable publisher. Independent
 approval and production signing custody remain open.
+
+### Linux test merge on 26 December
+
+The [first build](https://github.com/Shapehost/shapebox/actions/runs/51905752213/job/160479339409)
+and [second build](https://github.com/Shapehost/shapebox/actions/runs/51905752213/job/160479339067)
+checked out `7118757a49f3c1981d05eeb519629b1f0652fe3a`, the CI merge of
+#1434 at `0e3667a7877528384d0c61e907c35750d126ee06` into
+`5840dc0618a33cb554c3b9dcf515222c0e845f3e`. The
+[comparison](https://github.com/Shapehost/shapebox/actions/runs/51905752213/job/160481523931)
+verified distinct disposable publishers and matching SHA-256 values.
+
+| Payload | SHA-256 |
+| --- | --- |
+| Archive | `1d6d4b9b97bc51e6fc64731297de3ce423b3a9b02530057c15c76c47340e5fb1` |
+| Companion | `78436cbd2b8c4ed232f1897bab2b2f863546ba16e80627260a492a16314c09a2` |
+
+This comparison applies only to the test merge. Production custody,
+independent approval and distribution remain open.

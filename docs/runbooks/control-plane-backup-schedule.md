@@ -313,7 +313,10 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   or changes by the retention scan, the job reports a refusal and keeps
   every verified backup. Before each planned deletion of a verified
   backup it checks the newest ranked entry and the current entry again.
-  A change stops the plan and triggers a new inventory for status only.
+  It checks both protected entries again at the end, even if the plan
+  deleted only incomplete entries or had nothing to delete. A change
+  stops the plan and triggers a new inventory for status only. The
+  refreshed totals retain completed deletions and any deferred work.
   The job also rechecks each deletion target, including failed attempts.
   A refused or interrupted deletion also stops the plan. The job reports
   previous completed deletions, defers remaining actions and refreshes the
@@ -402,7 +405,12 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
   itself (for example with `logger`).
 - A hook failure or timeout alone leaves local backup success intact.
   The job records the hook result in `status.json` and uses it for
-  `ShapeboxBackupOffsiteStale`. The destination manages its own retention.
+  `ShapeboxBackupOffsiteStale`. A failed or skipped copy can carry forward
+  an earlier success from a valid status file. Duplicate fields, incorrect
+  field casing or invalid UTF-8 invalidate that history. Without another
+  successful copy the reported last success timestamp is then zero.
+  Check the hook logs and the destination before relying on an older copy.
+  The destination manages its own retention.
 - Before starting the hook the scheduler writes and syncs a private
   `.cp-<timestamp>.copy-pending` file beside the entry in the backup
   root. The hook still receives the two-file entry. Leave the marker

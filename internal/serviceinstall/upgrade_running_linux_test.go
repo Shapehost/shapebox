@@ -3,8 +3,12 @@ package serviceinstall
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestRunningUpgradeUnits(t *testing.T) {
@@ -33,7 +37,7 @@ func TestRunningUpgradeUnits(t *testing.T) {
 	cases := []string{
 		"stable", "disabled", "forwarding", "node_stopped", "no_node_group", "shared_pid",
 		"node_transition", "helper_transition", "forwarding_transition", "pending_job", "boot_change",
-		"health_pid", "wrong_digest", "wrong_executable", "canceled", "cgroup_change",
+		"health_pid", "wrong_digest", "wrong_executable", "canceled", "cgroup_change", "node_replaced", "supervisor_replaced",
 		"start_equal", "late_restart", "invocation_drift", "start_drift",
 		"helper_missing", "helper_failed", "helper_restarted",
 		"helper_invocation_drift", "helper_start_drift", "helper_late_restart",
@@ -137,6 +141,13 @@ func TestRunningUpgradeUnits(t *testing.T) {
 					return o, err
 				}
 				o.cgroupDevice, o.cgroupInode = 1, 2
+				o.nodeInode, o.supervisorInode = 4, 6
+				if calls == 2 && name == "node_replaced" {
+					o.nodeInode++
+				}
+				if calls == 2 && name == "supervisor_replaced" {
+					o.supervisorInode++
+				}
 				if calls == 2 && name == "cgroup_change" {
 					o.cgroupInode++
 				}
@@ -222,6 +233,81 @@ func TestActiveHelperPin(t *testing.T) {
 				}
 			} else if err != ErrRecoveryRequired {
 				t.Fatal("accepted changed helper", err)
+			}
+		})
+	}
+}
+
+func TestRunningUpgradeGroups(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	for _, name := range []string{"stable", "node_extra", "supervisor_extra", "helper_extra", "node_child", "supervisor_child", "helper_child", "slice_freezing", "helper_frozen", "node_empty", "supervisor_threaded", "node_link"} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			root, err := os.Open(base)
+			journalOK(t, err)
+			defer root.Close()
+			slice := filepath.Join(base, "system.slice")
+			helper, node := filepath.Join(slice, helperUnitName), filepath.Join(slice, nodeUnitName)
+			supervisor := filepath.Join(helper, "supervisor")
+			mkdir := func(path string) { t.Helper(); journalOK(t, os.MkdirAll(path, 0755)) }
+			write := func(path, file, value string) {
+				t.Helper()
+				journalOK(t, os.WriteFile(filepath.Join(path, file), []byte(value), 0600))
+			}
+			for _, path := range []string{slice, helper, supervisor, node} {
+				mkdir(path)
+				write(path, "cgroup.type", "domain\n")
+				write(path, "cgroup.freeze", "0\n")
+				write(path, "cgroup.events", "populated 1\nfrozen 0\n")
+				write(path, "cgroup.procs", "")
+			}
+			mkdir(filepath.Join(slice, "unrelated.service"))
+			mkdir(filepath.Join(helper, "persistent"))
+			mkdir(filepath.Join(helper, "smoke"))
+			write(node, "cgroup.procs", "123\n")
+			write(supervisor, "cgroup.procs", "234\n")
+			switch name {
+			case "node_extra":
+				write(node, "cgroup.procs", "123\n456\n")
+			case "supervisor_extra":
+				write(supervisor, "cgroup.procs", "234\n456\n")
+			case "helper_extra":
+				write(helper, "cgroup.procs", "456\n")
+			case "node_child":
+				mkdir(filepath.Join(node, "extra"))
+			case "supervisor_child":
+				mkdir(filepath.Join(supervisor, "extra"))
+			case "helper_child":
+				mkdir(filepath.Join(helper, "extra"))
+			case "slice_freezing":
+				write(slice, "cgroup.freeze", "1\n")
+			case "helper_frozen":
+				write(helper, "cgroup.events", "populated 1\nfrozen 1\n")
+			case "node_empty":
+				write(node, "cgroup.events", "populated 0\nfrozen 0\n")
+			case "supervisor_threaded":
+				write(supervisor, "cgroup.type", "threaded\n")
+			case "node_link":
+				journalOK(t, os.Rename(node, node+".saved"))
+				journalOK(t, os.Symlink(node+".saved", node))
+			}
+			var o runningUpgradeUnits
+			o.node.MainPID, o.helper.MainPID = 123, 234
+			before := o
+			err = o.readRunningGroups(int(root.Fd()))
+			if name == "stable" {
+				journalOK(t, err)
+				for path, ino := range map[string]uint64{node: o.nodeInode, supervisor: o.supervisorInode, helper: o.cgroupInode} {
+					var st unix.Stat_t
+					journalOK(t, unix.Lstat(path, &st))
+					if uint64(st.Dev) != o.cgroupDevice || st.Ino != ino {
+						t.Fatal("wrong running cgroup identity", path)
+					}
+				}
+			} else if err != ErrRecoveryRequired || o != before {
+				t.Fatal("accepted uncertain running group", err)
 			}
 		})
 	}

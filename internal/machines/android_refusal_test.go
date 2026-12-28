@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/androiddisplay"
 	"github.com/shapehost/shapebox/internal/androidops"
 	"github.com/shapehost/shapebox/internal/androidruntime"
 	"github.com/shapehost/shapebox/internal/guestexec"
@@ -112,7 +113,10 @@ func TestAndroidLimitationsMatchPreinstallCheck(t *testing.T) {
 			t.Errorf("statements lack %q", phrase)
 		}
 	}
-	if len(l.Statements) != 8 {
+	if androiddisplay.FrameInterval != 2*time.Second || !strings.Contains(text, "at least two seconds between screen captures") {
+		t.Errorf("viewer disclosure does not match the capture interval %v", androiddisplay.FrameInterval)
+	}
+	if len(l.Statements) != 9 {
 		t.Errorf("%d statements", len(l.Statements))
 	}
 	for _, s := range l.Statements {

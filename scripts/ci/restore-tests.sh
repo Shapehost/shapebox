@@ -101,7 +101,14 @@ SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeo
   Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
   ScheduledTakeoverAcrossClusters/{missing_receipt,changed_receipt,contradictory_receipt,wrong_signer,ready} \
   ScheduledFencedStartup/compromised_preflight ScheduledFencedStartup/ca_switch_{0,1,2,3}{,/source_verify,/displaced_receipt,/first,/second,/retirement,/restart} \
-  ScheduledFencedStartup/{missing_receipt,retired_conflict}_{0,1,2,3} ScheduledFencedStartup/stale_{receipt,ca,execution}_{1,2,3}
+  ScheduledFencedStartup/{copied_verify,missing_receipt,wrong_plan,retired_conflict}_{0,1,2,3} ScheduledFencedStartup/stale_{receipt,pinned_receipt,ca,execution}_{1,2,3}
+for attempt in 0 1 2 3; do
+  [[ $(grep -c "fenced rehearsal attempt=$attempt " "$tmp/results") == 1 ]] || {
+    echo "Missing or duplicate fenced timing for attempt $attempt" >&2
+    exit 1
+  }
+done
+
 run_cases ./internal/cprecovery 'SealedMetadataAcrossClusters|SealedRecoveryAfterKeyCollision' \
   Sealed{MetadataAcrossClusters,RecoveryAfterKeyCollision}{,/source} \
   SealedRecoveryAfterKeyCollision/partial_key_installation
@@ -193,7 +200,13 @@ if [[ ${1-} == --hosted-disks ]]; then
     export SHAPEBOX_TEST_RECOVERY_DISKS=1 SHAPEBOX_TEST_S3_ENDPOINT="$endpoint" SHAPEBOX_TEST_S3_BUCKET="$bucket"
     export SHAPEBOX_TEST_S3_ACCESS_KEY="$access" SHAPEBOX_TEST_S3_SECRET_KEY="$secret"
     run_cases ./internal/machines ScheduledFencedDiskRecovery \
-      ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/corrupt_chunk,/wrong_manifest,/takeover}
+      ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/corrupt_chunk,/wrong_manifest,/restore_admission,/restore_admission/worker,/takeover}
+    for marker in 'scheduled disk inventory' 'scheduled disk rehearsal' 'scheduled disk worker'; do
+      [[ $(grep -c "$marker " "$tmp/results") == 1 ]] || {
+        echo "Missing or duplicate $marker" >&2
+        exit 1
+      }
+    done
     run_cases ./internal/nodeclient 'PublicationRestore(OnDisposableS3|LateDataFailureAndRetry|TerminalAtFifthCountedFailure)' \
       PublicationRestoreLateDataFailureAndRetry/{v1,v2}/{missing,corrupt} \
       PublicationRestoreTerminalAtFifthCountedFailure/{store_missing,integrity_mismatch} \

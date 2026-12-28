@@ -74,7 +74,7 @@ def review(stream):
         raise ValueError('invalid JSON or duplicate field') from None
     selection = None
     selected = {}
-    cleanup_keys = {}
+    selection_keys = {}
     if type(rows) is dict:
         require(rows.keys() == {'selection', 'runs'}, 'invalid ledger envelope')
         selection, rows = rows['selection'], rows['runs']
@@ -98,12 +98,14 @@ def review(stream):
             selected['linux_network_100'] = (network['host'], *configuration_key(network))
         for role in ('host_a', 'host_b'):
             context = (selection[role], *configuration_key(selection))
-            cleanup_keys['linux_disk_100', context] = f'linux_disk_100_{role}'
+            selection_keys['linux_disk_100', context] = f'linux_disk_100_{role}'
         for campaign, context in selected.items():
             for name in (FIRST[campaign], campaign):
-                cleanup_keys[name, context] = name
+                selection_keys[name, context] = name
     require(type(rows) is list and rows, 'expected a nonempty array')
-    cleanup = {key: dict(failed_runs=0, latest_ok=None) for key in cleanup_keys.values()}
+    cleanup = {key: dict(failed_runs=0, latest_ok=None) for key in selection_keys.values()}
+    attempts = {key: dict(incomplete_runs=0, latest_complete=None, latest_counts=None)
+                for key in selection_keys.values()}
     runs, assertions = {}, set()
     complete, contexts = set(), set()
     # LW18 §7 calls for a full Linux disk run on each host in tier 2.
@@ -135,8 +137,14 @@ def review(stream):
 
         runs[row['run']] = row
         assertions.add(row['assertions'])
-        key = cleanup_keys.get((campaign, context))
+        key = selection_keys.get((campaign, context))
         if key is not None:
+            # Keep the latest attempt distinct from historical completion.
+            # Only counts leave the ledger, never evidence references.
+            attempts[key]['latest_complete'] = finished
+            attempts[key]['latest_counts'] = {field: row[field] for field in COUNTS}
+            if not finished:
+                attempts[key]['incomplete_runs'] += 1
             # A later clean run says nothing about an earlier run's resources.
             cleanup[key]['latest_ok'] = row['cleanup_ok']
             if not row['cleanup_ok']:
@@ -168,6 +176,7 @@ def review(stream):
                   admission=False, qualification=False)
     if selection is not None:
         result['selected_cleanup'] = cleanup
+        result['selected_attempts'] = attempts
         pair = {selection['host_a'], selection['host_b']}
         disk = configuration_key(selection)
         matching = disk_hosts_by_context.get(disk, set())

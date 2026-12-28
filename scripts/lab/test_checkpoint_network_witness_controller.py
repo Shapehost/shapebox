@@ -1,5 +1,6 @@
 import copy
 import contextlib
+from functools import lru_cache
 import subprocess
 import signal
 import hashlib
@@ -21,14 +22,27 @@ RUN = 'a' * 32
 BOOT = '01234567-89ab-cdef-0123-456789abcdef'
 
 
-def client(seq):
-    receipt = dict(version=1, mac='1'*64, committed_at='2026-11-15T00:00:01.123Z', run_id=RUN, sequence=seq, payload_bytes=8,
-                   payload_sha256=replay.digest(payload(RUN, seq, 'request', 8)),
-                   response_sha256=replay.digest(payload(RUN, seq, 'response', 8)))
-    return dict(pid=77, start_ticks=88, boot_id=BOOT, process_started_at='started',
-                sequence=seq, receipt=receipt, pinned_ipv4='8.8.8.8', ledger_bytes=100*seq,
-                ledger_sha256=replay.digest(str(seq).encode()), verified_request_payload_bytes=8*seq,
-                verified_response_payload_bytes=8*seq)
+@lru_cache(maxsize=512)
+def fixture_digest(seq, direction, size):
+    return replay.digest(payload(RUN, seq, direction, size))
+
+
+def client(seq, size=32768):
+    receipt = dict(version=1, mac='1'*64, committed_at='2026-11-15T00:00:01.123Z', run_id=RUN, sequence=seq, payload_bytes=size,
+                   payload_sha256=fixture_digest(seq, 'request', size),
+                   response_sha256=fixture_digest(seq, 'response', size))
+    # The synthetic witness commits every row with the same timestamp width.
+    # Group earlier receipts by decimal width rather than generating payloads.
+    ledger_bytes = 0
+    start = 1
+    while start <= seq:
+        rows = min(seq + 1, start * 10) - start
+        ledger_bytes += rows * len(replay.wire(dict(receipt, sequence=start)))
+        start *= 10
+    return dict(pid=77, start_ticks=88, boot_id=BOOT, process_started_at='2026-11-15T00:00:00Z',
+                sequence=seq, receipt=receipt, pinned_ipv4='8.8.8.8', ledger_bytes=ledger_bytes,
+                ledger_sha256=replay.digest(str(seq).encode()), verified_request_payload_bytes=size*seq,
+                verified_response_payload_bytes=size*seq)
 
 
 def restore(runtime, i):
@@ -116,13 +130,20 @@ def fixture(count=2):
         cycle = copy.deepcopy(base)
         cycle.update(before=counter(i), after=counter(i+1))
         runtime = cycle['resume_runtime']
+        runtime.update(pid=123+i, start_ticks=456+i, cgroup_device=10, cgroup_inode=500+i,
+                       host_boot_id='11111111-1111-4111-8111-111111111111')
         if i:
             runtime.update(operation_id=f'{i:032x}', command_sha256=f'{i:064x}')
             cycle['source_exit'] = dict(runtime=copy.deepcopy(managed['cycles'][-1]['resume_runtime']))
         else:
-            cycle['source_exit'] = dict(runtime=dict(operation_id='e'*32, command_sha256='f'*64))
+            initial = dict(runtime, operation_id='e'*32, command_sha256='f'*64, pid=122,
+                           start_ticks=455, cgroup_inode=499)
+            cycle['source_exit'] = dict(runtime=initial)
+        cycle['source_exit']['receipt_sha256'] = f'{4000+i:064x}'
+        cycle['machine']['operation_id'] = 'e'*32
         cycle['checkpoint_id'] = f'{1000-i:032x}'
-        cycle['machine'].update(generation=i+2, assignment_id=f'{500+i:032x}', current_operation_id=runtime['operation_id'])
+        cycle['machine'].update(generation=i+2, assignment_id=f'{500+i:032x}', observed_state='running',
+                                current_operation_id=runtime['operation_id'])
         cycle['backing_rehashed'] = True
         cycle.setdefault('timing_seconds', {})['backing_rehash'] = 1.0
         managed['cycles'].append(cycle)

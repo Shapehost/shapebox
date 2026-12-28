@@ -4,14 +4,17 @@ package httpapi
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/androidruntime"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 // Restore (fork) responses carry the fork disclosure of the template: the
@@ -48,9 +51,21 @@ func TestRestoreResponseCarriesAndroidForkDisclosure(t *testing.T) {
 		}
 		return body
 	}
-	r := httptest.NewRequest("POST", "/", nil).WithContext(f.ctx)
-	w := httptest.NewRecorder()
-	f.handler.writeRestore(w, r, machines.Machine{ID: "m", TemplateID: "android-template"}, false)
+	restore := func(template, action string, replay bool) *httptest.ResponseRecorder {
+		t.Helper()
+		m := machines.Machine{ID: "m", TemplateID: template, NodeID: "node-a", Generation: 1,
+			OperationID: strings.Repeat("a", 32), CurrentOperationID: strings.Repeat("b", 32)}
+		r := httptest.NewRequest("POST", "/", nil).WithContext(f.ctx)
+		w, c, typ, trace := captureSnapshotAdmission(r, func(w http.ResponseWriter, r *http.Request) {
+			f.handler.writeRestore(w, r, m, replay, action)
+		})
+		want := telemetry.Correlation{Operation: m.OperationID, Machine: m.ID, Node: m.NodeID, Generation: m.Generation}
+		if c != want || typ != action || trace != m.OperationID {
+			t.Fatalf("restore correlation %v type %q trace %q", c, typ, trace)
+		}
+		return w
+	}
+	w := restore("android-template", "machine.restore", false)
 	body := decode(w)
 	var d struct {
 		Version int      `json:"version"`
@@ -61,8 +76,7 @@ func TestRestoreResponseCarriesAndroidForkDisclosure(t *testing.T) {
 	if w.Code != 202 || json.Unmarshal(body["fork_disclosure"], &d) != nil || d.Version != 1 || !strings.Contains(strings.Join(d.Copied, ","), "app_credentials_and_tokens") || !strings.Contains(strings.Join(d.Copied, ","), "android_device_identifiers") || !strings.Contains(d.Summary, "Only the platform identity") || body["machine"] == nil {
 		t.Fatal("Android fork disclosure missing", w.Code, w.Body.String())
 	}
-	w = httptest.NewRecorder()
-	f.handler.writeRestore(w, r, machines.Machine{ID: "m", TemplateID: "linux-template"}, true)
+	w = restore("linux-template", "machine.restore.publication", true)
 	body = decode(w)
 	var linux androidruntime.ForkDisclosure
 	if w.Code != 202 || json.Unmarshal(body["fork_disclosure"], &linux) != nil || !reflect.DeepEqual(linux, machines.LinuxForkDisclosure()) || body["machine"] == nil || string(body["replayed"]) != "true" {
@@ -71,9 +85,55 @@ func TestRestoreResponseCarriesAndroidForkDisclosure(t *testing.T) {
 	if strings.Contains(string(body["fork_disclosure"]), "android") || !strings.Contains(linux.Summary, "Forking this Linux machine") || !strings.Contains(strings.Join(linux.Copied, ","), "app_credentials_and_tokens") || !strings.Contains(strings.Join(linux.Reset, ","), "ssh_host_keys") {
 		t.Fatal("Linux restore carries the wrong disclosure", w.Body.String())
 	}
-	w = httptest.NewRecorder()
-	f.handler.writeRestore(w, r, machines.Machine{ID: "m", TemplateID: "missing-template"}, false)
+	w = restore("missing-template", "machine.restore", false)
 	if w.Code == 202 || strings.Contains(w.Body.String(), `"machine"`) {
 		t.Fatal("restore reported accepted without disclosure evidence", w.Code, w.Body.String())
+	}
+}
+
+func captureSnapshotAdmission(r *http.Request, next http.HandlerFunc) (*httptest.ResponseRecorder, telemetry.Correlation, string, string) {
+	w := httptest.NewRecorder()
+	var c telemetry.Correlation
+	var typ, trace string
+	telemetry.Middleware(next, nil, func(r *http.Request, req *telemetry.Request, _ int, _ time.Duration) {
+		c, typ = req.Snapshot()
+		trace = telemetry.SpanFrom(r.Context()).Trace
+	}).ServeHTTP(w, r)
+	return w, c, typ, trace
+}
+
+func TestSnapshotDeleteAdmissionCorrelation(t *testing.T) {
+	f := newEventFixture(t)
+	f.handler.machines = machines.NewStore(f.db)
+	var user string
+	if err := f.db.QueryRowContext(f.ctx, "SELECT id FROM auth_users LIMIT 1").Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	ids := seedRecoveryBrowser(t, f.ctx, f.db, f.project, user)
+	path := "/v1/projects/" + f.project + "/snapshots/" + ids["ready_snapshot"] + "/delete"
+	var original string
+	for _, replay := range []bool{false, true} {
+		r := httptest.NewRequest("POST", path, strings.NewReader(`{"key":"delete-correlation"}`)).WithContext(f.ctx)
+		r.Header.Set("Content-Type", "application/json")
+		w, c, typ, trace := captureSnapshotAdmission(r, func(w http.ResponseWriter, r *http.Request) {
+			if !f.handler.snapshotRequest(w, r, user) {
+				t.Fatal("snapshot delete route not handled")
+			}
+		})
+		var body struct {
+			Operation machines.SnapshotOperation `json:"operation"`
+			Replayed  bool                       `json:"replayed"`
+		}
+		if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Replayed != replay {
+			t.Fatalf("snapshot delete replay=%t status=%d", replay, w.Code)
+		}
+		v := body.Operation
+		if !replay {
+			original = v.OperationID
+		}
+		want := telemetry.Correlation{Operation: original, Machine: v.Command.SourceMachineID, Node: v.NodeID, Generation: v.Command.SourceGeneration}
+		if !telemetry.ValidOperation(original) || v.OperationID != original || typ != "snapshot.delete" || c != want || trace != original {
+			t.Fatalf("delete correlation %v type %q trace %q", c, typ, trace)
+		}
 	}
 }

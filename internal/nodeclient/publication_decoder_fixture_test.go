@@ -38,9 +38,21 @@ func (d *decoderExtent) WriteAt(p []byte, off int64) (int, error) {
 	return len(p), nil
 }
 
+// DecoderWire connects a real writer and a one-pass runtime observer.
+// The helper fixture still checks the decoded bytes before Seal.
+type DecoderWire struct {
+	Writer         func(context.Context, machines.Command, string, func(context.Context) (executiongrant.Grant, error), io.WriterAt) (io.WriterAt, error)
+	Wrap           func(PublicationRestoreRuntime) (PublicationRestoreRuntime, func(error) error, error)
+	WriteErr       error
+	ObservationErr error
+}
+
 // DecoderEvidenceFixture supplies validated worker records and the decoded
 // root write to the external test, which can import the local helper wire type.
-func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[string]any, command machines.Command, boundary string, receipt any) error) (map[string]any, string, int64, string) {
+func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
+	observe func(pins map[string]any, command machines.Command, boundary string, receipt any) error,
+	wire *DecoderWire,
+) (map[string]any, string, int64, string) {
 	t.Helper()
 	root := decoderExtent{want: bytes.Repeat([]byte("root"), 1024)}
 	data := decoderExtent{want: []byte("data")}
@@ -146,12 +158,18 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 		if err := observe(pins, command, "seal", seal); err != nil {
 			t.Fatal(err)
 		}
+		if onLostSeal != nil {
+			journal.Prepared = nil
+		}
 		record, err := json.Marshal(journal)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, command.OperationID+".json"), record, 0600); err != nil {
 			t.Fatal(err)
+		}
+		if onLostSeal != nil {
+			onLostSeal()
 		}
 		return map[string]any{"manifest": manifest, "command": command, "release": release, "journal": journal, "begin": begin, "seal": seal, "pins": pins}, command.SHA256(), m.Root.Bytes, root.sum
 	}
@@ -162,6 +180,7 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 	runtime := c.publicationRestoreRuntime
 	start, finish := runtime.Begin, runtime.Seal
 	var begin, seal hostruntime.PublicationImportStatus
+	var finishObservation func(error) error
 	id := command.OperationID
 	runtime.Begin = func(ctx context.Context, socket string, cmd machines.Command, grant executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
 		status, err := start(ctx, socket, cmd, grant)
@@ -175,6 +194,9 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 		helper.written[id] = make([]byte, len(root.want)+len(data.want))
 		helper.mu.Unlock()
 		begin = status
+		if wire != nil {
+			return status, nil
+		}
 		return status, observe(pins, cmd, "begin", status)
 	}
 	runtime.Writer = func(ctx context.Context, _ string, cmd machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error) {
@@ -185,8 +207,10 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 			return nil, errors.New("unknown disk")
 		}
 		disk.accept = func(p []byte, digest string) error {
-			if _, err := refresh(ctx); err != nil {
-				return err
+			if wire == nil {
+				if _, err := refresh(ctx); err != nil {
+					return err
+				}
 			}
 			helper.mu.Lock()
 			n := copy(helper.written[id][offset:], p)
@@ -194,13 +218,17 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 			if n != len(p) {
 				return io.ErrShortWrite
 			}
-			if role == "root" {
+			if wire == nil && role == "root" {
 				return observe(pins, cmd, "write", map[string]any{"command_sha256": cmd.SHA256(), "role": role, "index": 0, "bytes": n, "sha256": digest})
 			}
 			return nil
 		}
+		if wire != nil {
+			return wire.Writer(ctx, cmd, role, refresh, disk)
+		}
 		return disk, nil
 	}
+	lostSeal := errors.New("lost seal reply")
 	runtime.Seal = func(ctx context.Context, socket string, cmd machines.Command, grant executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
 		if root.sum != m.Root.SHA256 || data.sum != m.Data.SHA256 {
 			return hostruntime.PublicationImportStatus{}, errors.New("incomplete reconstruction")
@@ -213,10 +241,16 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 			return status, errors.New("invalid sealed pair")
 		}
 		seal = status
-		return status, observe(pins, cmd, "seal", status)
-	}
-	if err := c.SetPublicationRestoreRuntime(runtime); err != nil {
-		t.Fatal(err)
+		if wire != nil {
+			return status, nil
+		}
+		if err := observe(pins, cmd, "seal", status); err != nil {
+			return status, err
+		}
+		if onLostSeal != nil {
+			return hostruntime.PublicationImportStatus{}, lostSeal
+		}
+		return status, nil
 	}
 	// Pin the real journal directory before the worker creates its first record.
 	dir, err := c.ensureCommandJournal("publication-restores")
@@ -227,11 +261,54 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 		t.Fatal(err)
 	}
 	setup(c.cfg.StateDirectory)
-	if err := c.ReconcilePublicationRestores(t.Context()); err != nil {
+	if wire != nil {
+		runtime, finishObservation, err = wire.Wrap(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SetPublicationRestoreRuntime(runtime); err != nil {
+		t.Fatal(err)
+	}
+	err = c.ReconcilePublicationRestores(t.Context())
+	var writeErr error
+	if wire != nil {
+		wire.ObservationErr = finishObservation(err)
+		writeErr = wire.WriteErr
+	}
+	if writeErr != nil || onLostSeal != nil {
+		cause := writeErr
+		if cause == nil {
+			cause = lostSeal
+		}
+		want := PublicationRestoreFailure{OperationID: id, Class: PublicationRestoreHelper, Attempt: 1, RetryAfter: publicationRestoreBackoffBase}
+		if failures := publicationRestoreFailuresOf(err); !errors.Is(err, cause) || len(failures) != 1 || failures[0] != want {
+			t.Fatalf("unexpected helper failure: %v, %+v", err, failures)
+		}
+		intent, found, readErr := c.readPublicationRestore(command)
+		if readErr != nil || !found || intent.Prepared != nil || intent.Abort != nil {
+			t.Fatal("expected intent without a prepared receipt", readErr)
+		}
+		if writeErr != nil {
+			if helper.begins[id] != 1 || helper.seals[id] != 0 {
+				t.Fatal("expected a single unsealed import after write refusal")
+			}
+			return nil, "", 0, ""
+		}
+		// Finish the observation before Lookup can repair the real journal.
+		onLostSeal()
+		opens := helper.opens.Load()
+		helper.advance(publicationRestoreBackoffBase)
+		err = c.ReconcilePublicationRestores(t.Context())
+		if helper.opens.Load() != opens || len(c.publicationRestoreFailures) != 0 {
+			t.Fatal("prepared lookup retried transfer or left a failure")
+		}
+	}
+	if err != nil {
 		t.Fatal("restore worker", err)
 	}
 	journal, found, err := c.readPublicationRestore(command)
-	if err != nil || !found || journal.Prepared == nil || helper.begins[id] != 1 || helper.seals[id] != 1 {
+	if err != nil || !found || journal.Prepared == nil || !journal.Prepared.ValidFor(spec) || journal.Prepared.State != seal.State || helper.begins[id] != 1 || helper.seals[id] != 1 {
 		t.Fatal("missing prepared worker journal", err)
 	}
 	return map[string]any{

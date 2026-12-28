@@ -130,59 +130,71 @@ func NewPublicationRestoreWriter(ctx context.Context, socket string, command mac
 	return &PublicationRestoreWriter{ctx: ctx, socket: socket, command: command, role: role, size: size, refresh: refresh}, nil
 }
 func (w *PublicationRestoreWriter) WriteAt(p []byte, offset int64) (int, error) {
+	n, _, err := w.WriteAtWithAck(p, offset)
+	return n, err
+}
+
+// WriteAtWithAck returns only the fields verified against the helper's
+// reply for this extent. A failed write never supplies a receipt, even
+// when the helper might already have accepted the data.
+func (w *PublicationRestoreWriter) WriteAtWithAck(p []byte, offset int64) (int, RuntimePublicationRestoreWriteAck, error) {
+	var zero RuntimePublicationRestoreWriteAck
 	if w == nil || w.ctx == nil {
-		return 0, errors.New("invalid publication restore writer")
+		return 0, zero, errors.New("invalid publication restore writer")
 	}
 	if err := w.ctx.Err(); err != nil {
-		return 0, err
+		return 0, zero, err
 	}
 	if offset < 0 || offset >= w.size || offset%snapshotexport.ChunkBytes != 0 {
-		return 0, errors.New("invalid publication restore range")
+		return 0, zero, errors.New("invalid publication restore range")
 	}
 	length := w.size - offset
 	if length > snapshotexport.ChunkBytes {
 		length = snapshotexport.ChunkBytes
 	}
 	if int64(len(p)) != length {
-		return 0, errors.New("invalid publication restore length")
+		return 0, zero, errors.New("invalid publication restore length")
 	}
 	if !w.writing.CompareAndSwap(false, true) {
-		return 0, errors.New("publication restore write already active")
+		return 0, zero, errors.New("publication restore write already active")
 	}
 	defer w.writing.Store(false)
 	grant, err := w.refresh(w.ctx)
 	if err != nil {
-		return 0, err
+		return 0, zero, err
 	}
 	sum := sha256.Sum256(p)
 	in := RuntimePublicationRestoreWriteRequest{Command: w.command, Grant: grant, Role: w.role, Index: offset / snapshotexport.ChunkBytes, Bytes: int64(len(p)), SHA256: hex.EncodeToString(sum[:])}
-	if err = runtimePublicationRestoreWrite(w.ctx, w.socket, w.expectedUID, in, p); err != nil {
-		return 0, err
+	ack, err := runtimePublicationRestoreWrite(w.ctx, w.socket, w.expectedUID, in, p)
+	if err != nil {
+		return 0, zero, err
 	}
-	return len(p), nil
+	return len(p), ack, nil
 }
-func runtimePublicationRestoreWrite(ctx context.Context, socket string, expectedUID uint32, in RuntimePublicationRestoreWriteRequest, payload []byte) error {
+
+func runtimePublicationRestoreWrite(ctx context.Context, socket string, expectedUID uint32, in RuntimePublicationRestoreWriteRequest, payload []byte) (RuntimePublicationRestoreWriteAck, error) {
+	var zero RuntimePublicationRestoreWriteAck
 	if _, err := in.Command.PublicationRestoreSpec(); err != nil {
-		return err
+		return zero, err
 	}
 	if ctx == nil || int64(len(payload)) != in.Bytes || in.Bytes < 1 || in.Bytes > snapshotexport.ChunkBytes || !filepath.IsAbs(socket) || filepath.Clean(socket) != socket {
-		return errors.New("invalid publication restore transport")
+		return zero, errors.New("invalid publication restore transport")
 	}
 	metadata, err := json.Marshal(in)
 	if err != nil || len(metadata) < 1 || len(metadata) > 65536 {
-		return errors.New("publication restore metadata exceeds bound")
+		return zero, errors.New("publication restore metadata exceeds bound")
 	}
 	sum := sha256.Sum256(payload)
 	if in.SHA256 != hex.EncodeToString(sum[:]) {
-		return errors.New("publication restore payload differs")
+		return zero, errors.New("publication restore payload differs")
 	}
 	parent, err := os.Lstat(filepath.Dir(socket))
 	if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 || parent.Mode().Perm()&0022 != 0 {
-		return errors.New("unsafe publication restore socket parent")
+		return zero, errors.New("unsafe publication restore socket parent")
 	}
 	info, err := os.Lstat(socket)
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("unsafe publication restore socket")
+		return zero, errors.New("unsafe publication restore socket")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -207,29 +219,32 @@ func runtimePublicationRestoreWrite(ctx context.Context, socket string, expected
 	binary.BigEndian.PutUint32(length[:], uint32(len(metadata)))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://helper.invalid/v1/linux-runtime/publication-restore/write", io.MultiReader(bytes.NewReader(length[:]), bytes.NewReader(metadata), bytes.NewReader(payload)))
 	if err != nil {
-		return err
+		return zero, err
 	}
 	req.ContentLength = int64(4 + len(metadata) + len(payload))
 	req.Header.Set("Content-Type", "application/octet-stream")
 	response, err := client.Do(req)
 	if err != nil {
-		return errors.New("publication restore write unavailable")
+		return zero, errors.New("publication restore write unavailable")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return errors.New("publication restore write rejected")
+		return zero, errors.New("publication restore write rejected")
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 65537))
 	if err != nil || len(raw) > 65536 {
-		return errors.New("publication restore acknowledgement exceeds bound")
+		return zero, errors.New("publication restore acknowledgement exceeds bound")
 	}
 	want := RuntimePublicationRestoreWriteAck{
 		CommandSHA256: in.Command.SHA256(), Role: in.Role, Index: in.Index, Bytes: in.Bytes, SHA256: in.SHA256,
 	}
 	if !publicationWriteAckMatches(raw, want) {
-		return errors.New("publication restore acknowledgement differs")
+		return zero, errors.New("publication restore acknowledgement differs")
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	return want, nil
 }
 
 // Match each scalar exactly once. Decoding into a struct would allow a

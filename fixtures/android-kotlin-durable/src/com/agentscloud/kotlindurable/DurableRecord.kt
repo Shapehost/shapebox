@@ -17,6 +17,19 @@ object DurableRecord {
         fun bits(): Int = (generation shl 8) or check
     }
 
+    // SharedPreferences can return the new value even when commit fails.
+    // A matching read must not erase a write failure on resume.
+    class WriteStatus {
+        private var failed = false
+
+        fun record(committed: Boolean) {
+            if (!committed) failed = true
+        }
+
+        fun read(pkg: String, file: ByteArray?, prefs: Int?): Model =
+            if (failed) Model(BAD, 0, 0) else evaluate(pkg, file, prefs)
+    }
+
     fun content(pkg: String, generation: Int): ByteArray {
         require(generation in 1..MAX_GENERATION)
         return ("AC_DURABLE_V1 " + pkg + " " + generation + "\n").toByteArray(Charsets.US_ASCII)

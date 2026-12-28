@@ -48,7 +48,8 @@ def exercise(directory, case, module, database):
     work = directory / short
     work.mkdir(mode=0o700)
     handoff = work / "handoff.json"
-    args = ["node", str(ROOT / "scripts/lab" / (driver + ".mjs")), "--handoff", str(handoff)]
+    drivers = ROOT / "scripts" / ("ci" if short == "SnapshotRecovery" else "lab")
+    args = ["node", str(drivers / (driver + ".mjs")), "--handoff", str(handoff)]
     if short == "AccountRecovery":
         args.extend(["--cli", str(directory / "shapebox")])
     if short == "SnapshotRecovery":

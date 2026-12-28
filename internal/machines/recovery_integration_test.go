@@ -263,7 +263,12 @@ type recoverySource struct {
 // publication, a live session and protected installation files in dir.
 func seedRecoverySource(t *testing.T, dir string) recoverySource {
 	t.Helper()
-	s, db, ctx, cert, c := snapshotFixture(t, false, true)
+	return seedRecoveryPublication(t, dir, false)
+}
+
+func seedRecoveryPublication(t *testing.T, dir string, initrd bool) recoverySource {
+	t.Helper()
+	s, db, ctx, cert, c := snapshotFixture(t, initrd, true)
 	backend, mem, destination := recoveryBackend(t)
 	t.Log("artifact backend is local S3 fixture:", destination != nil)
 

@@ -36,7 +36,8 @@ def check_helper(row, settled, prior_node, args):
     after = row['after']
     empty(after)
     node = after['node']
-    require(after['mismatch'] == [] and node['state'] == 'Ready' and node['linux_smoke_current'] is True)
+    require(after['mismatch'] == [])
+    inventory.check_ready_node(node)
     require(restart > stamp(prior_node['last_heartbeat']))
     require(positive(node['sequence']) > positive(prior_node['sequence']))
     require(restart + inventory.SECOND <= stamp(node['last_heartbeat']) < stamp(node['certificate_expires_at']))

@@ -275,7 +275,7 @@ test('cancel uses refreshed publication holds for cleanup guidance',async()=>{
  await row().children.find(c=>c.textContent==='Cancel').listeners.click();
  assert.equal(a.calls.at(-2).options.method,'POST');
  assert.equal(a.calls.at(-2).path,'/v1/projects/'+project+'/publications/'+id+'/cancel');
- assert.equal(a.calls.at(-1).path,'/v1/projects/'+project+'/snapshot-recovery');
+ assert.equal(a.calls.at(-1).path,'/v1/projects/'+project+'/snapshot-recovery?restore_page=1');
  assert.match(a.get('recovery-message').textContent,/Request accepted/);
  assert.doesNotMatch(a.get('recovery-message').textContent,/canceling/);
  assert.equal(field(row(),'State'),'canceled_dispatched');
@@ -524,4 +524,31 @@ test('snapshot source and captured disk sizes remain separate from current reser
  assert.equal(field(deleted,'Current local reservation'),'0 MiB');
  assert.equal(field(pending,'Current local reservation'),'128 MiB');
  for(const item of [pending,invalid,partial])assert.equal(field(item,'Captured disk sizes'),'Unavailable');
+});
+
+test('older imports keep their window on refresh and clear it on project change',async()=>{
+ const a=app();await settle();
+ const project='1'.repeat(32),cursor='2'.repeat(32),older='3'.repeat(32);
+ const page=(operation,next)=>({ok:true,status:200,json:async()=>({
+  project_id:project,snapshots:[],publications:[],next_restore_before:next,
+  restores:[{operation_id:operation,machine_id:'m',publication_id:'p',actions:{}}]
+ })});
+ const latest='/v1/projects/'+project+'/snapshot-recovery?restore_page=1';
+ a.run("projectID='"+project+"';canManage=true");
+ a.responses.push(page(cursor,cursor),page(older),page(older),page(cursor,cursor),page(older));
+ await a.run('refreshRecovery()');
+ assert.equal(a.get('recovery-older').disabled,false);
+ await a.get('recovery-older').listeners.click();
+ assert.equal(a.get('recovery-older').disabled,true);
+ assert.equal(a.get('recovery-latest').disabled,false);
+ await a.run('refreshRecovery()');
+ await a.get('recovery-latest').listeners.click();
+ await a.get('recovery-older').listeners.click();
+ const previous=latest+'&restore_before='+cursor;
+ assert.deepEqual(a.calls.slice(-5).map(c=>c.path),[latest,previous,previous,latest,previous]);
+ a.run("clearRecovery();projectID='other'");
+ a.responses.push({ok:true,status:200,json:async()=>({project_id:'other',snapshots:[],publications:[],restores:[]})});
+ await a.run('refreshRecovery()');
+ assert.equal(a.calls.at(-1).path,'/v1/projects/other/snapshot-recovery?restore_page=1');
+ assert.equal(a.get('recovery-pages').hidden,true);
 });

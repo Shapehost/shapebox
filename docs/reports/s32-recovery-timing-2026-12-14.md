@@ -50,3 +50,20 @@ control-plane stand-in. No installation or real backup was used.
 [owner decision](../decisions-brief.md#storage-and-retention) requires
 a proposal based on measurements and owner confirmation. These checks
 establish neither a recovery objective nor a retention period.
+
+## Publication evidence on 26 December
+
+At `7abeef95d` the evaluator accepted a fenced recovery receipt with
+one logical MiB and zero references. The summary flag stayed true.
+The [record check](../../scripts/lab/lw12_dr/lw12_dr_record.py) now
+reconciles all five counts described in the [drill](../runbooks/control-plane-dr-drill.md).
+The restored-state manifest count copies the volume count. The target
+query provides the separate database observation.
+
+The regression covered missing and mismatched counts, malformed objects,
+booleans, overflow and the 100,000 reference limit. Plain and encrypted
+entry records passed at zero and at the limit. A nonempty reference set
+with zero whole MiB and milliseconds also passed. An invalid run lost
+its RPO and RTO and blocked objective judgment. Other valid runs kept
+their measurements. All 29 record and text tests and three pin checks
+passed. These synthetic records supply no installed restore evidence.

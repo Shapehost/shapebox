@@ -73,7 +73,7 @@ func publicationImportFixture(t testing.TB) (machines.Command, hostruntime.Gener
 }
 
 func TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite(t *testing.T) {
-	for _, mode := range []string{"valid", "scope", "digest", "role", "index", "short", "extra", "node", "generation", "unknown-metadata", "oversized-metadata"} {
+	for _, mode := range []string{"valid", "captured", "scope", "digest", "role", "index", "short", "extra", "node", "generation", "unknown-metadata", "oversized-metadata"} {
 		t.Run(mode, func(t *testing.T) {
 			c, g := publicationImportFixture(t)
 			key, e := executiongrant.GenerateKey()
@@ -126,14 +126,23 @@ func TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite(t *testing.T) 
 				}
 				return g, nil
 			}}
-			server := httptest.NewServer(h)
+			var endpoint http.Handler = h
+			if mode == "captured" {
+				endpoint = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					rec := &publicationAckRecorder{httptest.NewRecorder(), w}
+					h.ServeHTTP(rec, r)
+					w.WriteHeader(rec.Code)
+					_, _ = w.Write(rec.Body.Bytes())
+				})
+			}
+			server := httptest.NewServer(endpoint)
 			defer server.Close()
 			response, e := server.Client().Post(server.URL+publicationRestorePrefix+"write", "application/octet-stream", bytes.NewReader(body))
 			if e != nil {
 				t.Fatal(e)
 			}
 			defer response.Body.Close()
-			if mode == "valid" {
+			if mode == "valid" || mode == "captured" {
 				var ack RuntimePublicationRestoreWriteAck
 				if response.StatusCode != 200 || json.NewDecoder(response.Body).Decode(&ack) != nil || ack.CommandSHA256 != c.SHA256() || ack.SHA256 != in.SHA256 || ack.Bytes != 4096 || ack.Role != "root" || ack.Index != 0 || f.writes.Load() != 1 {
 					t.Fatal("valid write/ack", response.StatusCode, ack)
@@ -174,6 +183,15 @@ func TestPublicationImportLookupWireDoesNotRequireExecutionGrant(t *testing.T) {
 		t.Fatal("lookup wrote source")
 	}
 }
+
+// Buffer only the reply. The handler still needs the live request
+// connection to install its body read deadline before consuming a frame.
+type publicationAckRecorder struct {
+	*httptest.ResponseRecorder
+	live http.ResponseWriter
+}
+
+func (w *publicationAckRecorder) Unwrap() http.ResponseWriter { return w.live }
 
 type publicationAckTee struct {
 	http.ResponseWriter
@@ -243,9 +261,31 @@ func testPublicationImportUnixWriter(t *testing.T, version string) {
 		t.Fatal(err)
 	}
 	acks := make(chan []byte, len(disks))
+	var fault atomic.Int32
 	capture := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != publicationRestorePrefix+"write" {
 			handler.ServeHTTP(w, r)
+			return
+		}
+		if mode := fault.Load(); mode != 0 {
+			rec := &publicationAckRecorder{httptest.NewRecorder(), w}
+			handler.ServeHTTP(rec, r)
+			if rec.Code != http.StatusOK {
+				w.WriteHeader(rec.Code)
+				return
+			}
+			var fields map[string]any
+			if json.Unmarshal(rec.Body.Bytes(), &fields) != nil {
+				w.WriteHeader(500)
+				return
+			}
+			switch mode {
+			case 1:
+				delete(fields, "index")
+			case 2:
+				fields["sha256"] = strings.Repeat("0", 64)
+			}
+			_ = json.NewEncoder(w).Encode(fields)
 			return
 		}
 		tee := &publicationAckTee{ResponseWriter: w}
@@ -274,12 +314,14 @@ func testPublicationImportUnixWriter(t *testing.T, version string) {
 	refresh := func(context.Context) (executiongrant.Grant, error) {
 		return sign(executiongrant.PublicationRestoreWriteScope)
 	}
-	for i, disk := range disks {
+	for _, disk := range disks {
 		writer, err := NewPublicationRestoreWriter(ctx, socket, c, disk.role, refresh)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n, err := writer.WriteAt(disk.payload, 0); err != nil || n != len(disk.payload) || f.writes.Load() != int64(i+1) {
+		before := f.writes.Load()
+		n, ack, err := writer.WriteAtWithAck(disk.payload, 0)
+		if err != nil || n != len(disk.payload) || f.writes.Load() != before+1 {
 			t.Fatal("Unix import", disk.role, n, err, f.writes.Load())
 		}
 		// Check the actual encoding so a missing zero-valued index cannot pass decoding.
@@ -292,14 +334,25 @@ func testPublicationImportUnixWriter(t *testing.T, version string) {
 		}
 		select {
 		case got := <-acks:
-			if !bytes.Equal(got, append(want, '\n')) {
+			var wire RuntimePublicationRestoreWriteAck
+			if !bytes.Equal(got, append(want, '\n')) || json.Unmarshal(got, &wire) != nil || ack != wire {
 				t.Fatal("unexpected Unix import acknowledgment", disk.role)
 			}
 		case <-time.After(time.Second):
 			t.Fatal("missing Unix import acknowledgment", disk.role)
 		}
-		if _, err = writer.WriteAt(disk.payload, 1); err == nil || f.writes.Load() != int64(i+1) {
+		if _, err = writer.WriteAt(disk.payload, 1); err == nil || f.writes.Load() != before+1 {
 			t.Fatal("unaligned Unix write accepted", disk.role)
+		}
+		// After a successful write, damage only the return path. Neither
+		// failure may expose a previous or reconstructed receipt.
+		for _, mode := range []int32{1, 2} {
+			fault.Store(mode)
+			n, ack, err := writer.WriteAtWithAck(disk.payload, 0)
+			fault.Store(0)
+			if err == nil || err.Error() != "publication restore acknowledgement differs" || n != 0 || ack != (RuntimePublicationRestoreWriteAck{}) || f.writes.Load() != before+1+int64(mode) {
+				t.Fatal("damaged receipt", disk.role, mode, err)
+			}
 		}
 	}
 	status, found, err := RuntimePublicationRestoreLookup(ctx, socket, c)

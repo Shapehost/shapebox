@@ -484,3 +484,19 @@ canary cannot earn credit. The event sequence does not independently
 identify the snapshot bytes. Compare the source and restored data in the
 installed rehearsal. Capacity tests bound the sum of checkpoint and
 restore verifications by the recorded canary count.
+
+### File transfers and step latency on 26 December
+
+The [replay cases](../../internal/soak/stream_evidence_test.go) require
+one upload and at least one verified download before a file session
+earns coverage. Stream count, transfer limit and payload bytes must
+agree with completed steps. An interrupted download can leave partial
+traffic in a failed session.
+
+Each completed step contributes one latency observation. Replay checks
+the bucket count, total observations and the bucket containing the
+maximum. Pooling refuses step-count overflow. Removing the sum or
+maximum, or replacing a zero bucket with null, initially passed the
+reader. All three are now rejected and explicit zero durations pass.
+The soak and capacity latency packages passed under the race detector
+and vet. The required uninterrupted 72 hours remain outstanding.

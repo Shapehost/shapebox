@@ -20,7 +20,9 @@ type restoredSwap struct {
 // Enter only from the active writer before a manager reload or helper
 // start could be in flight. No journal observation grants a retry.
 func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, before upgradeFormScan, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, authenticated *upgradeJournalSnapshot, stopped rollbackUnits, stable, revalidate func(context.Context) error, manager upgradeSwapReload) (*restoredSwap, error) {
-	if roots == nil || in.stage == nil || in.stage.data != roots.data || files.backups != in.backups || authenticated == nil || len(authenticated.attempts) == 0 || stable == nil || revalidate == nil || stopped.bootID != proof.Generation.BootID || upgradeReviewExpired(ctx) || !roots.intact() {
+	if roots == nil || in.stage == nil || in.stage.data != roots.data || files.backups != in.backups ||
+		files.units != roots.units.pin || files.config != roots.config.pin ||
+		authenticated == nil || len(authenticated.attempts) == 0 || stable == nil || revalidate == nil || stopped.bootID != proof.Generation.BootID || upgradeReviewExpired(ctx) || !roots.intact() {
 		return nil, ErrRecoveryRequired
 	}
 	last := authenticated.attempts[len(authenticated.attempts)-1]

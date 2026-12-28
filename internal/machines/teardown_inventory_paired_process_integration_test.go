@@ -218,9 +218,10 @@ func checkPairedRestart(t *testing.T, group string) {
 		if err != nil || signed == nil {
 			t.Fatal("paired review failed")
 		}
-		authority, pins, approve, nonces := restartExportWitness(t, f.Owner, pool, ctx, scope, func(teardownAssignmentAnchor) teardownAssignmentReview {
+		authority, pins, approve, freeze, nonces := restartExportWitness(t, f.Owner, pool, ctx, scope, func(teardownAssignmentAnchor) teardownAssignmentReview {
 			return teardownAssignmentReview{inventory: *signed}
 		})
+		freeze()
 		out, state, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, *signed, approve)
 		if err != nil || state == nil || out == nil {
 			t.Fatal("paired export failed")

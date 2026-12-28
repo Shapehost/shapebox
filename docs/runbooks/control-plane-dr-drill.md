@@ -263,6 +263,14 @@ in `/var/lib/agents-cloud-lab-dr/<RUN>/journal.jsonl`:
 | restored state | no | counts only, `READ ONLY`: marker rows (target 0; original 1, created after `snapshot_at`), projects at `snapshot_at` missing in the target (0), nodes not `Revoked` (0), unrevoked sessions (0), restorable publications (= the manifest's references, counted with the manifest's own predicate: verified or released, dispatched, reservation held, not cancelled, not tombstoned) |
 | stop, refusals | no | the target is stopped; then all six step-9 probes must exit 1 within 20 s with the expected key or receipt error and without serving |
 
+Keep all five publication counts in each run. The evaluator compares
+the volume and restored-state copies of the manifest count with the
+receipt's reference and verification counts and the target query.
+All must agree, including when there are no publications. Preserve
+the receipt's logical MiB and duration in milliseconds even when zero.
+Missing or inconsistent publication evidence excludes the run's RPO
+and RTO and prevents an objective judgment for the drill.
+
 The original's database is read in one `READ ONLY` transaction and its
 project IDs are compared in memory only. The output carries counts, times,
 digests and the receipt's public key identities, never a URL, password, key
@@ -315,9 +323,10 @@ Each successful observation must match the [scheduled backup sequence](../../int
 in order, with each required stage appearing once. The sequence starts
 with `configuration`, `backup`, `verify_files` and `verify_restore`.
 Encrypted backups add `seal` before `record`. A configured custody
-identity adds `key_identity` after `record`. A configured offsite hook requires sealing
-and adds `offsite` even if it failed or timed out. Its duration counts
-toward the estimate without establishing a successful copy.
+identity adds `key_identity` after `record`. A configured offsite hook requires
+sealing. The scheduler records `offsite` followed by `recheck_seal` even
+if the hook fails or times out. Both durations count toward the estimate.
+The recheck verifies the local seal and cannot establish that the copy succeeded.
 `retention` must come last. An incomplete sequence at any observation
 withholds the schedule estimate and objective judgment. The observer
 reads current settings separately from the last backup status. After
@@ -368,8 +377,8 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `ce0cdf63ea927407ec07019ac6e1fffd1dd2d6f184d1f9cec903b92028039d55` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `5f669a463a7f0280798b6c2fbcf2ba2bf36854ae0a6d885ece41859f812f4018` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `fa5fdfeee409f3cba4c7f86d295e559bc9811ae5fef256c6289761d18a8281e5` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `947c939d8a95dcff13c456ab8a9a4d9d752c89af29cf8832dc1525e5504251e1` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `655e1120b5daf3faefac5cf601f6f0c7602545aa0e4def6cfa0c6247291b4d74` |
 
 ## Disposable local comparison
 

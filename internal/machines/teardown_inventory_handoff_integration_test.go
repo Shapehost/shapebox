@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -197,6 +198,8 @@ func TestDetachedTeardownApprovalRefusal(t *testing.T) {
 		{"swapped_signatures", -1, ErrUnauthorized},
 		{"wrong_actor", -1, ErrConflict},
 		{"wrong_inventory", -1, ErrConflict},
+		{"changed_history", -1, ErrConflict},
+		{"first_refusal", 0, ErrConflict},
 		{"second_refusal", 1, ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -208,17 +211,19 @@ func TestDetachedTeardownApprovalRefusal(t *testing.T) {
 				set, _ := fixtureAssignment(scope, ordinary)
 				authority, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
 				var body, sig []byte
+				history := set.SHA256()
 				review := func(anchor teardownAssignmentAnchor) teardownAssignmentReview {
 					return teardownAssignmentReview{
 						inventory: teardownSignedReview{Body: body, Signature: sig},
-						head:      verifiedAssignmentHead{Anchor: anchor, AssignmentsSHA256: set.SHA256()},
+						head:      verifiedAssignmentHead{Anchor: anchor, AssignmentsSHA256: history},
 					}
 				}
-				pins, approve := detachedExportApprovals(t, f.Owner, pool, scope, tip, review, tc.refuseSlot)
+				pins, freeze, approve := detachedExportApprovals(t, f.Owner, pool, scope, tip, review, tc.refuseSlot)
 				source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 				sign := func(_ context.Context, b []byte) ([]byte, error) {
 					body = bytes.Clone(b)
 					sig = ed25519.Sign(key, b)
+					freeze()
 					return sig, nil
 				}
 				calls := 0
@@ -242,6 +247,15 @@ func TestDetachedTeardownApprovalRefusal(t *testing.T) {
 						statement, err = pins.statement(changed)
 						if err != nil || bytes.Equal(statement, expected) {
 							t.Fatal("failed to change inventory digest", err)
+						}
+					}
+					if tc.name == "changed_history" {
+						// Replace both the retained source and the offered statement
+						// after signing. Recomputing the pin now would approve both.
+						history = strings.Repeat("a", 64)
+						statement, err = pins.statement(review(tip))
+						if err != nil || bytes.Equal(statement, expected) {
+							t.Fatal("failed to change assignment history", err)
 						}
 					}
 					pair, err := approve(ctx, statement)

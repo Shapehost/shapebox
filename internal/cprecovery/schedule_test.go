@@ -1073,6 +1073,47 @@ func TestScheduledCopyClockRollback(t *testing.T) {
 	}
 }
 
+func TestScheduledCopyStatusEvidence(t *testing.T) {
+	// A prior run can carry a successful copy across a later failed run.
+	// Use a v1 record without the optional custody or restore check fields.
+	const prior = `{"format":"%s","finished_at":"2026-11-02T03:00:00Z","offsite":{"configured":true,"result":"failed","last_success_at":"2026-11-02T02:00:00Z"}}`
+	valid := fmt.Sprintf(prior, statusFormat)
+	for _, tc := range []struct {
+		name, raw string
+		keep      bool
+	}{
+		{"prior v1", valid, true},
+		{"duplicate timestamp", strings.Replace(valid, `"last_success_at":`, `"last_success_at":null,"last_success_at":`, 1), false},
+		{"wrong case", strings.Replace(valid, "last_success_at", "Last_success_at", 1), false},
+		{"invalid UTF-8", strings.Replace(valid, "failed", "fail\xffed", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := privateDir(t)
+			writeSecret(t, filepath.Join(root, statusFile), []byte(tc.raw))
+			cfg := ScheduleConfig{Version: 1, ServerConfig: "/nonexistent/cp.json", BackupRoot: root, PostgresBin: "/usr/bin",
+				VerifyDatabaseURLFile: "/nonexistent/url", EncryptionKeyFile: "/nonexistent/key", Offsite: &OffsiteHook{Command: "/nonexistent/hook"},
+				MetricsTextfile: filepath.Join(privateDir(t), "backup.prom"), Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30}}
+			st, err := (ScheduleRun{Config: cfg, Now: func() time.Time { return day0 }}).Run(t.Context())
+			if err == nil || st.FailedStage != "configuration" || st.Offsite.Result != "skipped" {
+				t.Fatal(st, err)
+			}
+			last := st.Offsite.LastSuccessAt
+			if (last != nil) != tc.keep || last != nil && !last.Equal(day0.Add(-time.Hour)) {
+				t.Fatalf("last successful copy = %v", last)
+			}
+			raw, err := os.ReadFile(cfg.MetricsTextfile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want float64
+			if tc.keep {
+				want = float64(day0.Add(-time.Hour).Unix())
+			}
+			checkBackupMetrics(t, raw, map[string]float64{"shapebox_backup_offsite_last_success_timestamp_seconds": want})
+		})
+	}
+}
+
 func TestBackupMetricTimestampRange(t *testing.T) {
 	ancient := time.Date(1442, 5, 26, 0, 25, 26, 0, time.UTC)
 	future := time.Date(2500, 1, 1, 0, 0, 0, 500000000, time.UTC)
@@ -1080,11 +1121,16 @@ func TestBackupMetricTimestampRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := map[string]float64{"shapebox_backup_last_run_timestamp_seconds": float64(future.Unix()) + .5, "shapebox_backup_offsite_last_success_timestamp_seconds": 0, "shapebox_backup_last_verified_snapshot_timestamp_seconds": float64(future.Unix()) + .5}
+	checkBackupMetrics(t, raw, want)
+}
+
+func checkBackupMetrics(t *testing.T, raw []byte, want map[string]float64) {
+	t.Helper()
 	exp, err := metrics.ParseText(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]float64{"shapebox_backup_last_run_timestamp_seconds": float64(future.Unix()) + .5, "shapebox_backup_offsite_last_success_timestamp_seconds": 0, "shapebox_backup_last_verified_snapshot_timestamp_seconds": float64(future.Unix()) + .5}
 	for _, s := range exp.Samples {
 		if v, ok := want[s.Name]; ok {
 			if v != s.Value {
@@ -1248,6 +1294,71 @@ func TestRetentionRechecksProtectedCopies(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(root, old.Name, recordFile)); err != nil {
 				t.Fatal(err)
 			}
+		})
+	}
+}
+
+func TestPruneFinalProtectedCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		deleted, deferred int
+		verifiedTarget    bool
+	}{
+		{"no deletions", 0, 0, false},
+		{"incomplete only", 1, 0, false},
+		{"last verified deletion", 1, 0, true},
+		{"deletion limit", 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := privateDir(t)
+			for i := 0; i < tc.deleted+tc.deferred; i++ {
+				at := day0.Add(time.Duration(i) * time.Hour)
+				fakeEntry(t, root, at, at, tc.verifiedTarget, 32)
+			}
+			at := day0.Add(2 * time.Hour)
+			newest := fakeEntry(t, root, at, at, true, 32)
+			pin := inspectEntry(filepath.Join(root, newest.Name))
+			change := func() {
+				t.Helper()
+				writeSecret(t, copyPendingPath(pin.Path), []byte("pending"))
+			}
+			var log bytes.Buffer
+			run := ScheduleRun{Log: &log, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 1}},
+				Now: func() time.Time {
+					if tc.deleted == 0 {
+						change() // After the initial scan.
+					}
+					return planNow
+				}}
+			remove := removeEntryFile
+			defer func() { removeEntryFile = remove }()
+			removeEntryFile = func(path string) error {
+				if filepath.Base(path) == sealedFile {
+					change()
+				}
+				return remove(path)
+			}
+			st := run.prune(true, pin)
+			if st.Refused != 1 || st.Foreign != 1 || st.Verified != tc.deferred || st.Deferred != tc.deferred || len(st.Deleted) != tc.deleted ||
+				st.NewestVerified == newest.Name || (st.NewestVerifiedSnapshotAt == nil) != (tc.deferred == 0) {
+				t.Fatalf("stale inventory: %+v", st)
+			}
+			if strings.Count(log.String(), `"event":"retention_deferred"`) != tc.deferred {
+				t.Fatal("incorrect deferral log", log.String())
+			}
+			raw, err := BackupTextfile(ScheduleStatus{Retention: st})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var snapshot float64
+			if tc.deferred != 0 {
+				snapshot = float64(day0.Add(time.Hour).Unix())
+			}
+			checkBackupMetrics(t, raw, map[string]float64{
+				"shapebox_backup_retention_incomplete":                     1,
+				"shapebox_backup_last_verified_snapshot_timestamp_seconds": snapshot,
+				"shapebox_backup_last_run_deleted_backups":                 float64(tc.deleted),
+			})
 		})
 	}
 }

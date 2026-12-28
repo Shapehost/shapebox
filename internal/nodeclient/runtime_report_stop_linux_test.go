@@ -162,3 +162,120 @@ func TestRuntimeReportStopBindingCompatible(t *testing.T) {
 		})
 	}
 }
+
+// A stop may be delivered after the observation receipt was saved, or
+// reportRuntime may recover that receipt while draining an earlier report.
+func TestRuntimeReportAppliedStopAfterRestart(t *testing.T) {
+	for _, path := range []string{"stop", "lookup", "flush", "running lookup", "exact", "prior running", "unapplied"} {
+		t.Run(path, func(t *testing.T) {
+			command := testAssignedCommand()
+			stopID := strings.Repeat("d", 32)
+			next := observedShutdown(t, command, stopID)
+			old := sec90RuntimeReport(command)
+			old.Report.Status = next
+			switch path {
+			case "prior running":
+				old.Report.Status = runtimeStatusFixture(command)
+				old.Report.Status.StartedAt = next.StartedAt
+				old.Report.ObservedAt = next.StoppedAt.Add(-2 * time.Second)
+			case "running lookup":
+				next = runtimeStatusFixture(command)
+				next.StartedAt = old.Report.Status.StartedAt
+			case "stop", "lookup", "flush", "unapplied":
+				at := next.StoppedAt.Add(-time.Nanosecond)
+				old.Report.Status.StoppedAt = &at
+			}
+			if !old.Report.Status.ValidObservation() || !next.ValidObservation() {
+				t.Fatal("invalid replay fixture")
+			}
+			receipt := reportReceipt(old.Report, command)
+			receipt.Applied = path != "unapplied"
+			if path == "prior running" {
+				receipt.ReceivedAt = next.StoppedAt.Add(-time.Second)
+			}
+			if path != "flush" {
+				old.Receipt = &receipt
+			}
+			replaced := path == "prior running" || path == "unapplied"
+			var posts atomic.Int32
+			open, dir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				posts.Add(1)
+				var in machines.RuntimeObservation
+				if req.URL.Path != "/v1/nodes/commands/observe" || json.NewDecoder(req.Body).Decode(&in) != nil {
+					t.Error("unexpected stop delivery", req.URL.Path)
+					http.Error(w, "unexpected", 500)
+					return
+				}
+				if path == "flush" && reflect.DeepEqual(in, old.Report) {
+					json.NewEncoder(w).Encode(map[string]any{"receipt": receipt, "replayed": true})
+					return
+				}
+				if !replaced || !reflect.DeepEqual(in.Status, next) || in.ReportKey == old.Report.ReportKey {
+					t.Error("unexpected observation replacement")
+				}
+				replacement := reportReceipt(in, command)
+				replacement.Applied = path != "unapplied"
+				json.NewEncoder(w).Encode(map[string]any{"receipt": replacement})
+			}))
+			c := open()
+			seedRuntimeInbox(t, c, command)
+			state := stopState{Version: 1, OperationID: command.OperationID, CommandSHA256: command.SHA256(), StopOperationID: stopID, Status: &next}
+			if path == "stop" {
+				if err := c.saveStop(state); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.saveRuntimeReport(old); err != nil {
+				t.Fatal(err)
+			}
+			c.Close()
+			c = open()
+			defer c.Close()
+			configureLifecycle(c, func(context.Context, string, string) (*hostruntime.PersistentStatus, error) {
+				return &next, nil
+			}, nil, func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.PersistentStatus, error) {
+				t.Fatal("unexpected helper stop")
+				return hostruntime.PersistentStatus{}, nil
+			})
+			var err error
+			switch path {
+			case "stop":
+				_, err = c.StopRuntime(t.Context(), command.OperationID)
+				if saved, exists, readErr := c.readStop(command); readErr != nil || !exists || !reflect.DeepEqual(saved, state) {
+					t.Fatal("stop proof changed", readErr)
+				}
+			case "flush":
+				c.lifecycleMu.Lock()
+				err = c.reportRuntime(t.Context(), next, command)
+				c.lifecycleMu.Unlock()
+			default:
+				err = c.ReconcileRuntimes(t.Context())
+			}
+			wantPosts := int32(0)
+			if replaced || path == "flush" {
+				wantPosts = 1
+			}
+			if (err == nil) != (replaced || path == "exact") || posts.Load() != wantPosts {
+				t.Fatal("unexpected replay outcome", posts.Load(), err)
+			}
+			if replaced {
+				records, err := c.readRuntimeReports(map[string]machines.Command{command.OperationID: command})
+				current := records[command.OperationID]
+				if err != nil || current.Receipt == nil || current.Receipt.Applied != (path != "unapplied") ||
+					current.Report.ReportKey == old.Report.ReportKey || !reflect.DeepEqual(current.Report.Status, next) {
+					t.Fatal("replacement observation or receipt missing", err)
+				}
+			} else {
+				old.Receipt = &receipt
+				expected, err := json.Marshal(old)
+				if err != nil {
+					t.Fatal(err)
+				}
+				saved, err := os.ReadFile(filepath.Join(dir, "runtime-reports", command.OperationID+".json"))
+				if err != nil || !bytes.Equal(saved, expected) {
+					t.Fatal("applied terminal or receipt changed", err)
+				}
+			}
+		})
+	}
+}

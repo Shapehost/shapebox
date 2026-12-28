@@ -56,6 +56,9 @@ func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {
 			}
 			c.Write(r.Context(), websocket.MessageBinary, []byte("RFB 003.008\n"))
 			c.Read(r.Context())
+		case strings.HasSuffix(r.URL.Path, "/limited/tickets"):
+			w.WriteHeader(429)
+			w.Write([]byte(`{"error":"desktop_capacity","scope":"user"}`))
 		case strings.HasSuffix(r.URL.Path, "/tickets"):
 			w.Write([]byte(`{"ticket":"one-use","expires_at":"2999-01-01T00:00:00Z"}`))
 		case strings.HasSuffix(r.URL.Path, "/exec"):
@@ -104,8 +107,12 @@ func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {
 	// server-side failure stays an untyped transport failure.
 	_, e = c.AttachDesktop(ctx, "p", "m", "full")
 	var refused *APIError
-	if !errors.As(e, &refused) || refused.Status != 429 || refused.Code != "desktop_capacity" {
-		t.Fatalf("full attach: %v", e)
+	if !errors.As(e, &refused) || refused.Status != 429 || refused.Code != "desktop_capacity" || refused.DesktopCapacityScope != "user" {
+		t.Fatalf("full attach: %#v", e)
+	}
+	_, e = c.AttachDesktop(ctx, "p", "m", "limited")
+	if !errors.As(e, &refused) || refused.Status != 429 || refused.Code != "desktop_capacity" || refused.DesktopCapacityScope != "" {
+		t.Fatalf("ticket refusal: %#v", e)
 	}
 	for _, id := range []string{"garbled", "codeless", "broken"} {
 		if _, e = c.AttachDesktop(ctx, "p", "m", id); e == nil || errors.As(e, &refused) {
@@ -131,5 +138,44 @@ func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(seen, "\n"), `POST /v1/projects/p/machines/m/desktops {"key":"0123456789abcdef","mode":"control","orientation":"portrait"}`) {
 		t.Fatalf("desktop body %v", seen)
+	}
+}
+
+func TestDesktopAttachmentRefusalScope(t *testing.T) {
+	refusal := func(status int, body string) *APIError {
+		return attachRefusal(&http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))})
+	}
+	for _, scope := range []string{"user", "project", "global"} {
+		got := refusal(429, `{"scope":"`+scope+`","error":"desktop_capacity"}`)
+		if got == nil || got.DesktopCapacityScope != scope {
+			t.Fatalf("scope %q: %#v", scope, got)
+		}
+	}
+	const full = `{"error":"desktop_capacity","scope":"user"}`
+	for _, tc := range []struct {
+		status int
+		body   string
+	}{
+		{403, full},
+		{429, `{"error":"rate_limited","scope":"user"}`},
+		{429, `{"error":"desktop_capacity"}`},
+		{429, `{"error":"desktop_capacity","scope":"session"}`},
+		{429, `{"error":"desktop_capacity","scope":true}`},
+		{429, `{"error":"desktop_capacity","Scope":"user"}`},
+		{429, `{"error":"desktop_capacity","scope":"user","extra":0}`},
+	} {
+		if got := refusal(tc.status, tc.body); got == nil || got.DesktopCapacityScope != "" {
+			t.Fatalf("expected unscoped refusal for %d %s: %#v", tc.status, tc.body, got)
+		}
+	}
+	for _, body := range []string{
+		`{"error":"rate_limited","error":"desktop_capacity","scope":"user"}`,
+		`{"error":"desktop_capacity","scope":"project","scope":"user"}`,
+		`{"error":"desktop_capacity","Scope":"global","sc\u006fpe":"user"}`,
+		full + strings.Repeat(" ", 1024-len(full)) + "{}",
+	} {
+		if got := refusal(429, body); got != nil {
+			t.Fatalf("typed ambiguous refusal: %#v", got)
+		}
 	}
 }

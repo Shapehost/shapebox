@@ -253,7 +253,13 @@ tests on a fake tree only; none has run on any host:
     `failure.class` `integrity_mismatch`, the machine `deleted`, and the
     reservation, staging and publication reference are released. The control
     plane's `shapebox_publication_restore_failures_terminal_recent`
-    rises and `ShapeboxPublicationRestoreFailedTerminally` fires. Before:
+    rises and `ShapeboxPublicationRestoreFailedTerminally` fires.
+    If the fifth reply is lost, check for the same terminal line on
+    acknowledgement of the retry, even after release. Match the original
+    import class and operation. An abort error may have its own cause
+    line. The pending report lives only in memory while the command
+    remains available. Record a missing line and any agent restart.
+    Before:
     `pending` until an operator abort.
 - **A7.** Chunks are created with `If-None-Match: *`
   (`internal/snapshotstore/s3.go:280`). The publication journal is written by

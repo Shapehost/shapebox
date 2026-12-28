@@ -200,7 +200,8 @@ func TestSnapshotRecoveryHumanCanceledExport(t *testing.T) {
 
 func TestSnapshotRecoveryCommandImportRelease(t *testing.T) {
 	machine, operation, publication := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
-	views := make(chan string, 1)
+	type page struct{ query, body string }
+	views := make(chan page, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -210,7 +211,10 @@ func TestSnapshotRecoveryCommandImportRelease(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects/project/snapshot-recovery":
 			select {
 			case view := <-views:
-				io.WriteString(w, view)
+				if r.URL.RawQuery != view.query {
+					t.Errorf("recovery query %q, want %q", r.URL.RawQuery, view.query)
+				}
+				io.WriteString(w, view.body)
 			default:
 				t.Error("unexpected recovery read")
 				w.WriteHeader(http.StatusBadRequest)
@@ -234,6 +238,18 @@ func TestSnapshotRecoveryCommandImportRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := append([]string{"snapshot-recovery", "--project", "project"}, common...)
+	run := func(cmd []string, query, view string) string {
+		t.Helper()
+		views <- page{query, view}
+		var out bytes.Buffer
+		if err := userCommandInput(cmd, strings.NewReader(""), &out); err != nil {
+			t.Fatal(err)
+		}
+		if len(views) != 0 {
+			t.Fatal("command did not refresh recovery")
+		}
+		return out.String()
+	}
 	for _, step := range []struct {
 		state   string
 		staging int
@@ -242,21 +258,13 @@ func TestSnapshotRecoveryCommandImportRelease(t *testing.T) {
 		view := fmt.Sprintf(`{"project_id":"project","snapshots":[],"publications":[],"restores":[
 			{"machine_id":%q,"operation_id":%q,"publication_id":%q,"state":%q,
 			"staging_reserved_mib":%d,"reference_held":%t,
-			"failure":{"last_class":"store_missing","terminal_failures":5,"terminal_class":"store_missing","terminal":true}}]}`,
-			machine, operation, publication, step.state, step.staging, step.held)
-		run := func(args []string) string {
-			t.Helper()
-			views <- view
-			var out bytes.Buffer
-			if err := userCommandInput(args, strings.NewReader(""), &out); err != nil {
-				t.Fatal(err)
-			}
-			if len(views) != 0 {
-				t.Fatal("command did not refresh recovery")
-			}
-			return out.String()
+			"failure":{"last_class":"store_missing","terminal_failures":5,"terminal_class":"store_missing","terminal":true}}],
+			"next_restore_before":%q}`,
+			machine, operation, publication, step.state, step.staging, step.held, operation)
+		human := run(args, "restore_page=1", view)
+		if !strings.Contains(human, "--restore-before "+operation) {
+			t.Fatalf("missing page hint in %q", human)
 		}
-		human := run(args)
 		for _, want := range []string{
 			fmt.Sprintf("Import machine %s: %s; publication %s; operation %s", machine, step.state, publication, operation),
 			fmt.Sprintf("Current staging: %d MiB; reference held %t", step.staging, step.held),
@@ -270,9 +278,13 @@ func TestSnapshotRecoveryCommandImportRelease(t *testing.T) {
 		if err := printUserResult(&expected, []byte(view)); err != nil {
 			t.Fatal(err)
 		}
-		if raw := run(append(args, "--json")); raw != expected.String() {
+		if raw := run(append(args, "--json"), "restore_page=1", view); raw != expected.String() {
 			t.Errorf("unexpected JSON output %q", raw)
 		}
+	}
+	older := `{"project_id":"project","snapshots":[],"publications":[],"restores":[]}`
+	if human := run(append(args, "--restore-before", operation), "restore_page=1&restore_before="+operation, older); strings.Contains(human, "--restore-before") {
+		t.Fatalf("page hint on last page in %q", human)
 	}
 }
 
@@ -331,5 +343,20 @@ func TestSnapshotRecoveryHumanReviewedUndoRequiresValidOperation(t *testing.T) {
 				t.Fatal(s)
 			}
 		})
+	}
+}
+
+func TestSnapshotRecoveryRestoreBeforeFlag(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	for _, args := range [][]string{
+		{"snapshot-recovery", "--restore-before="},
+		{"snapshot-recovery", "--restore-before", strings.ToUpper(id)},
+		{"snapshot-recovery", "--restore-before", id + "0"},
+		{"snapshot-recovery", "--restore-before", id, "--restore-before", id},
+		{"snapshots", "--restore-before", id},
+	} {
+		if err := userCommandInput(args, strings.NewReader(""), io.Discard); err == nil || err.Error() != "invalid user command flags" {
+			t.Errorf("%v: expected flag refusal, got %v", args, err)
+		}
 	}
 }

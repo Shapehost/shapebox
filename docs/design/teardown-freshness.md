@@ -1183,6 +1183,17 @@ simulated. The caller must still provide a trusted observer holding the
 original DATA lock throughout and an independent handoff between phases.
 This adapter does not authorize apply or cover warm or mixed histories.
 
+### Final issuer snapshot on 26 December
+
+The final witness and locked installation callbacks run without a SQL
+connection. Either administrator can lose authorization while those
+callbacks run. The observer now takes another read-only issuer snapshot
+after both return. It checks the requester, the co-approver after
+disclosure, the exact audit tip and the installation evidence before
+returning a scope. A failed comparison or expired review returns no
+scope. This check covers changes visible in that snapshot. The caller
+must still revalidate under the original DATA lock before apply.
+
 ### Independent handoff after cold disclosure
 
 The [cold release path](../../internal/machines/teardown_installation_handoff.go)
@@ -1614,10 +1625,10 @@ the pair. The existing database checks still determine whether the
 administrators remain eligible for disclosure.
 
 The Unix assignment and paired issuer restart tests use this path.
-The joint Linux comparisons use it with detached witnesses. The
-extended cold fault case retains its simulated approval pair. The
-coordinator still controls the expected digest and both processes run
-under the same account. Independent administrator authentication,
+The joint Linux comparisons use it even when the extended cold case
+simulates the assignment witness. The coordinator still controls the
+expected digest. In the local process fixture both signers run under
+the same account. Independent administrator authentication,
 retention and an installed review remain open.
 
 ### Linux approval accounts on 26 December
@@ -1641,6 +1652,68 @@ The parent checks the four-byte big-endian UID before reading the
 public key and requires the signature in that slot. Each child
 re-encodes the statement and checks the exact fields before comparing
 the digest. Only the local process fixture runs without separate
-accounts. The simulated approval path for the extended cold faults
-is unchanged. The UID check depends on the trusted fixture launcher.
+accounts. The UID check depends on the trusted fixture launcher.
 It provides no independent evidence of human authorization or custody.
+
+### Retaining the approval statement before release on 26 December
+
+The detached fixture verifies the inventory signature with the pinned
+scope key and retains a private copy of the complete approval statement.
+For assignment reviews it does this when the inventory is signed. For
+paired reviews it uses the signed inventory before requesting release.
+Later changes to the assignment history cannot change the retained bytes.
+
+After the eligibility checks, each child reads the 32-byte digest and
+returns a 32-byte receipt covering the slot, its fresh public key and
+that digest. The coordinator checks both receipts before sending either
+child the statement offered for approval. A receipt only confirms what
+the child read. Both administrator signatures and the database checks
+are still required. Neither child receives the inventory body or its
+signature.
+
+The refusal test changes both the assignment history used to build the
+review and the statement offered to the children after signing. The
+original digest must still prevail. The fixture also tests each slot
+refusing separately and rejects reuse after every attempt. The coordinator
+still selects the initial inputs. Independent provisioning and installed
+review remain open.
+
+### Cold handoff approvals on 26 December
+
+The [cold process handoff](../../internal/machines/teardown_cold_source_integration_test.go)
+retains the approval statement after signing the inventory. Missing
+custody must stop release before either signer is called. The single
+release verifies both signatures again at the first custody observation
+and checks that exactly one export advanced the audit chain. Recovery
+uses the retained signatures after both signer processes have exited.
+
+The [Linux paired comparison](../../internal/machines/teardown_inventory_joint_integration_test.go)
+uses detached approvals for both cold scenarios. The extended fault
+probes still use the simulated assignment witness and main enrollment
+observer. Separating approval signing does not extend the replay budget
+of the witness. The runner requires distinct release records for both
+scenarios and one approval record for each process handoff. These are
+disposable fixtures. Retained installations still require independent
+custody and administrator review.
+
+### Enrollment revision across cold restart on 26 December
+
+The cold process fixture now checks enrollment at each revision used
+for signing, release and recovery. A separate witness process answers
+fresh challenges before and after the enrollment evidence read. Its key
+must differ from the assignment issuer witness, inventory signer,
+custodian and both approval keys. The first custody observation verifies
+the approvals before the enrollment witness can adopt the successor.
+
+| Step | Enrollment challenges |
+| --- | ---: |
+| Signing and three predecessor comparisons | 16 |
+| Successor comparison and refused predecessor retry | 6 |
+| Recovery after restart or a lost reply | 4 |
+| Withhold approval, then restore and check it | 3 |
+
+Pin and seed drift stop recovery before its four challenges. Withholding
+approval must return no enrollment scope even after the witness has
+adopted the successor. This check shares the fixture coordinator and
+database. It does not establish independent deployment or custody for
+an installed node.

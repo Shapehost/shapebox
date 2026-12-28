@@ -211,6 +211,12 @@ digests. A different on-disk kernel hash, kernel build string or command
 line is reported separately. A false flag fails the
 [tier 2 kernel requirement](lw18-two-host-lab.md#11-admission-refuse-the-host-if-any-fails).
 
+Both single-host review and comparison require exactly one `MemTotal`
+line in `/proc/meminfo`. The value must be a positive ASCII decimal
+without leading zeros followed by a space and `kB`. A second declaration
+invalidates the record even if malformed. Different totals appear under
+`memory_kib`. Changes in `MemFree` do not affect this comparison.
+
 The comparison also covers processor identity and feature sets, microcode,
 total memory, the OS image, BIOS, firmware packages and the selected NVMe
 model, firmware, vendor and size. Each processor record must include

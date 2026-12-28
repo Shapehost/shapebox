@@ -41,12 +41,14 @@ func (s *Store) CancelCheckpointDiscovery(ctx context.Context, actor, project, c
 		return zero, false, err
 	}
 	var priorHash, priorResult []byte
-	err = tx.QueryRowContext(ctx, `SELECT request_sha256,observed_state FROM operations WHERE project_id=$1 AND action='machine.checkpoint.cancel' AND idempotency_key=$2`, project, key).Scan(&priorHash, &priorResult)
+	var priorID string
+	err = tx.QueryRowContext(ctx, `SELECT id,request_sha256,observed_state FROM operations WHERE project_id=$1 AND action='machine.checkpoint.cancel' AND idempotency_key=$2`, project, key).Scan(&priorID, &priorHash, &priorResult)
 	if err == nil {
 		var prior CheckpointOperation
 		if !bytes.Equal(priorHash, hash[:]) || json.Unmarshal(priorResult, &prior) != nil {
 			return zero, false, ErrConflict
 		}
+		prior.AdmissionOperationID = priorID
 		return confirmedRelease(prior, true, tx.Commit())
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -119,6 +121,7 @@ func (s *Store) CancelCheckpointDiscovery(ctx context.Context, actor, project, c
 	if err = observationEvent(ctx, tx, operation, "operation.transitioned", 1, proof); err != nil {
 		return zero, false, err
 	}
+	r.AdmissionOperationID = operation
 	return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.discovery.cancel", audit.OutcomeSucceeded).Target(project, r.ID).Operation(operation).With("machine_id", machine, "suspend_operation_id", r.Discovery.Source.SuspendOperationID)))
 }
 

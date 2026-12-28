@@ -143,9 +143,10 @@ func inspectExportWithWitness(t *testing.T, owner, pool *sql.DB, s *Store, ctx c
 	var authority teardownAssignmentAuthority
 	var pins teardownExportPins
 	var approve teardownExportApprover
+	var freeze func()
 	var nonces map[[32]byte]bool
 	if processWitness {
-		authority, pins, approve, nonces = restartExportWitness(t, owner, pool, ctx, scope, func(tip teardownAssignmentAnchor) teardownAssignmentReview {
+		authority, pins, approve, freeze, nonces = restartExportWitness(t, owner, pool, ctx, scope, func(tip teardownAssignmentAnchor) teardownAssignmentReview {
 			return teardownAssignmentReview{inventory: teardownSignedReview{Body: body, Signature: sig}, head: verifiedAssignmentHead{Anchor: tip, AssignmentsSHA256: set.SHA256()}}
 		})
 	} else {
@@ -159,6 +160,9 @@ func inspectExportWithWitness(t *testing.T, owner, pool *sql.DB, s *Store, ctx c
 		signs++
 		body = bytes.Clone(b)
 		sig = ed25519.Sign(key, b)
+		if freeze != nil {
+			freeze()
+		}
 		return sig, nil
 	}, approve)
 	if err != nil || result == nil || result.successor.Anchor.Seq != tip.Seq+1 || result.successor.AssignmentsSHA256 != set.SHA256() || len(nonces) != 7 || reads != 6 || signs != 1 || !bytes.Equal(body, result.inventory.Body) || !bytes.Equal(sig, result.inventory.Signature) {

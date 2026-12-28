@@ -363,20 +363,49 @@ def _check_workloads(rel, run, report):
             raise ReceiptError(f"{rel}: invalid mix.{field}")
         return weight > 0
 
-    def verdict(name, required, actions, minimum=0, all_attempts=None):
+    def workload_check(name, required):
         matches = [c for c in report["checks"] if c["name"] == name]
         if not required and not matches:
-            return 0
+            return None
         if not required or len(matches) != 1 or matches[0].get("target") != run["run_id"]:
             raise ReceiptError(f"{rel}: missing or inconsistent {name} check")
+        return matches[0]
+
+    def verdict(name, required, actions, minimum=0, all_attempts=None):
+        check = workload_check(name, required)
+        if check is None:
+            return 0
         # Check.Final is omitted at zero.
-        count = matches[0].get("final", 0)
+        count = check.get("final", 0)
         if type(count) is not int or not minimum <= count <= min(successes.get(a, 0) for a in actions):
             raise ReceiptError(f"{rel}: inconsistent {name} verdict")
         passed = count > 0 and (all_attempts is None or count == all_attempts)
-        if matches[0]["status"] != ("pass" if passed else "fail"):
+        if check["status"] != ("pass" if passed else "fail"):
             raise ReceiptError(f"{rel}: inconsistent {name} verdict")
         return count
+
+    workers = run.get("session_workers", 0)
+    if type(workers) is not int or not 0 <= workers <= 256:
+        raise ReceiptError(f"{rel}: invalid session_workers")
+    if not workers and "session" in successes:
+        raise ReceiptError(f"{rel}: run_guest_sessions actions without session workers")
+    verdict("run_guest_sessions", workers > 0, ("session",))
+
+    budget = run.get("snapshot_budget")
+    if "snapshot_budget" in run and (type(budget) is not int or not 1 <= budget <= 512):
+        raise ReceiptError(f"{rel}: invalid snapshot_budget")
+    check = workload_check("run_snapshot_budget", budget is not None)
+    if check is not None:
+        # Match soak.addWorkloadChecks. Refused and uncertain captures use
+        # a slot too, and zero attempts can satisfy the budget.
+        attempts = run.get("snapshot_attempts")
+        if type(attempts) is not int or not 0 <= attempts < 2**63:
+            raise ReceiptError(f"{rel}: invalid snapshot_attempts")
+        captures = sum(row["count"] for row in report["actions"] if row["action"] == "snapshot_create")
+        count = check.get("final", 0)
+        passed = captures == attempts and captures <= budget
+        if type(count) is not int or count != captures or check["status"] != ("pass" if passed else "fail"):
+            raise ReceiptError(f"{rel}: inconsistent run_snapshot_budget verdict")
 
     _check_stream_actions(rel, run, report, enabled("stream", 0))
     cycle = ("suspend", "resume", "canary_verify") if canary else ("suspend", "resume")
@@ -391,6 +420,68 @@ def _check_workloads(rel, run, report):
     attempts = sum(row["count"] for row in report["actions"] if row["action"] == "publication_restore")
     verdict("run_publication_restores", enabled("publication_restore", 0), ("publication_restore",),
             all_attempts=attempts)
+
+
+def _check_processes(rel, run, report):
+    # A successful recorded_run includes steady scrapes for every target.
+    # processEvidence checks the gauges on every successful scrape.
+    targets = run.get("targets")
+    if (not isinstance(targets, list) or not targets
+            or not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", t) for t in targets)
+            or len(set(targets)) != len(targets)):
+        raise ReceiptError(f"{rel}: invalid process targets")
+    targets = set(targets)
+    checks = report["checks"]
+
+    def by_target(rows, key, name):
+        result = {}
+        for row in rows:
+            if row.get(key) != name:
+                continue
+            target = row.get("target")
+            if not isinstance(target, str) or target not in targets or target in result:
+                raise ReceiptError(f"{rel}: unknown or repeated {name} target")
+            result[target] = row
+        return result
+
+    processes = by_target(checks, "name", "process_evidence")
+    if processes.keys() != targets or any(c["status"] == "skipped" for c in processes.values()):
+        raise ReceiptError(f"{rel}: incomplete process_evidence checks")
+    gc = by_target(checks, "name", "gc_pause_p99")
+    trends = report.get("trends")
+    if trends is None:  # nil Go slice when all process observations failed
+        trends = []
+    if not isinstance(trends, list) or not all(isinstance(row, dict) for row in trends):
+        raise ReceiptError(f"{rel}: invalid process trends")
+    rss = by_target(trends, "metric", RSS_METRIC)
+    tolerances = run.get("tolerances")
+    tol = tolerances.get("gc_pause_p99_seconds") if isinstance(tolerances, dict) else None
+    for target, process in processes.items():
+        if process["status"] == "fail":
+            if target in gc:
+                raise ReceiptError(f"{rel}: gc_pause_p99 despite failed process_evidence")
+            continue
+        # evaluate skips the GC check without both leak endpoints. trends
+        # still includes steady RSS and leaves an absent baseline at zero.
+        missing = any(c["name"] == "leak_checks" and c.get("target") == target
+                      and c["status"] == "fail" and c.get("detail") == "no successful baseline or final sample"
+                      for c in checks)
+        trend = rss.get(target, {})
+        baseline, maximum, final = (trend.get(k) for k in ("baseline", "max", "final"))
+        if (not all(type(v) in (int, float) and 0 <= v <= sys.float_info.max / RSS_ALERT_MARGIN
+                    and int(v) == v for v in (baseline, maximum, final))
+                or (not missing and baseline == 0) or not baseline <= maximum or not 0 < final <= maximum):
+            raise ReceiptError(f"{rel}: inconsistent RSS trend for {target}")
+        if missing:
+            if target in gc:
+                raise ReceiptError(f"{rel}: gc_pause_p99 without leak endpoints")
+            continue
+        check = gc.get(target, {})
+        pause = check.get("final", 0)  # Check.Final is omitted at zero.
+        if (type(tol) not in (int, float) or not -sys.float_info.max <= tol <= sys.float_info.max
+                or type(pause) not in (int, float) or not 0 <= pause <= sys.float_info.max
+                or check.get("status") != ("pass" if pause <= tol else "fail")):
+            raise ReceiptError(f"{rel}: inconsistent gc_pause_p99 for {target}")
 
 
 def _steady_window(rel, run):
@@ -435,6 +526,11 @@ def _check_recording(rel, run, report):
         return
     _check_totals(rel, records, report)
     _check_workloads(rel, run, report)
+    _check_processes(rel, run, report)
+    capacity = report.get("capacity")
+    peak = capacity.get("peak_running_machines") if isinstance(capacity, dict) else None
+    if type(peak) not in (int, float) or not 0 <= peak < 2**63 or int(peak) != peak:
+        raise ReceiptError(f"{rel}: invalid peak_running_machines")
     steady, drain = _steady_window(rel, run)
     elapsed = report.get("steady_seconds")
     # Go renders duration.Seconds() as a float, but the configured minimum
@@ -610,7 +706,7 @@ def _gc(tenants):
         for c in t.report.get("checks") or []:
             if c.get("name") != "gc_pause_p99":
                 continue
-            target, v = c.get("target"), c.get("final")
+            target, v = c.get("target"), c.get("final", 0 if "record_version" in t.run else None)
             if v is None:
                 continue
             v = float(v)

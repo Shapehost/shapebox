@@ -395,7 +395,7 @@ func TestCombineJudgesStreams(t *testing.T) {
 		t.Fatalf("no streams: %+v %v", rep.Streams, err)
 	}
 	// Run B asked for streams; its one session saw a framebuffer mismatch.
-	b.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Desktop, Streams: 1, Steps: 1, IntegrityFailures: 1, Error: "integrity"}}}
+	b.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Desktop, Streams: 1, Steps: 1, Latency: testStepLatency(1), IntegrityFailures: 1, Error: "integrity"}}}
 	db = writeRun(t, b)
 	rep, err = Combine([]string{da, db})
 	if c := check(rep, "stream_integrity"); err != nil || rep.Pass || c == nil || c.Status != "fail" || c.Final != 1 || len(rep.Streams) != 1 || check(rep, "stream_sessions") == nil || check(rep, "stream_sessions").Status != "fail" {
@@ -483,7 +483,7 @@ func TestCombineChecksEachRequestedWorkload(t *testing.T) {
 	b.events = []Event{{Time: at(6), Phase: PhaseSteady, Action: ActionCanaryVerify, Outcome: "success", Step: "stop_start", Machine: "m00001"}}
 	a.canary, b.canary = true, true
 	a.streams = []StreamRecord{}
-	b.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Desktop, Streams: 1, Steps: 1}}}
+	b.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Desktop, Streams: 1, Steps: 1, Latency: testStepLatency(1)}}}
 	da, db := writeRun(t, a), writeRun(t, b)
 	rep, err := Combine([]string{db, da})
 	if err != nil {
@@ -529,13 +529,13 @@ func TestCombineRefusesRunWithoutOwnSteadyActions(t *testing.T) {
 }
 
 func TestStreamAttemptsCannotSupplyTenantEvidence(t *testing.T) {
-	good := streamdriver.Result{Kind: streamdriver.Desktop, Streams: 1, Steps: 1}
+	good := streamdriver.Result{Kind: streamdriver.Desktop, Streams: 1, Steps: 1, Latency: testStepLatency(1)}
 	for name, trial := range map[string]streamdriver.Result{
 		"login":       {Kind: streamdriver.Desktop, Error: "login_failed"},
-		"no open":     {Kind: streamdriver.Desktop, Steps: 1},
+		"no open":     {Kind: streamdriver.Desktop, Steps: 1, Latency: testStepLatency(1)},
 		"no step":     {Kind: streamdriver.Desktop, Streams: 1},
-		"ended early": {Kind: streamdriver.Desktop, Streams: 1, Steps: 1, Error: "session_ended_early"},
-		"unknown":     {Kind: "unknown", Streams: 1, Steps: 1},
+		"ended early": {Kind: streamdriver.Desktop, Streams: 1, Steps: 1, Latency: testStepLatency(1), Error: "session_ended_early"},
+		"unknown":     {Kind: "unknown", Streams: 1, Steps: 1, Latency: testStepLatency(1)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, b := overlapping()
@@ -564,7 +564,7 @@ func TestStreamAttemptsCannotSupplyTenantEvidence(t *testing.T) {
 
 func TestCombineCountsVerifiedSessionsInTheirOwnWindow(t *testing.T) {
 	a, b := overlapping()
-	session := StreamRecord{Time: at(11), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}
+	session := StreamRecord{Time: at(11), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1, Latency: testStepLatency(1)}}
 	// Both tenants report the same completion time. Only B is still steady.
 	a.streams = []StreamRecord{session}
 	b.streams = []StreamRecord{session}

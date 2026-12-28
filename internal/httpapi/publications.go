@@ -7,6 +7,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
@@ -55,6 +56,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		if e != nil {
 			machineError(w, e)
 		} else {
+			telemetry.Annotate(r.Context(), telemetry.Correlation{Operation: v.Abort.AbortOperationID, Machine: v.Command.MachineID, Node: v.Command.NodeID, Generation: v.Command.Generation}, "machine.restore.abort")
 			writeJSON(w, 202, map[string]any{"abort": v, "replayed": replay})
 		}
 		return true
@@ -132,6 +134,11 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		if e != nil {
 			machineError(w, e)
 		} else {
+			op, action := v.OperationID, "snapshot.publication.delete"
+			if p[3] == "delete-revoke" {
+				op, action = v.RevokeOperationID, "snapshot.publication.delete.revoke"
+			}
+			telemetry.Annotate(r.Context(), telemetry.Correlation{Operation: op, Node: v.NodeID}, action)
 			writeJSON(w, 202, map[string]any{"tombstone": v, "replayed": replay})
 		}
 		return true
@@ -153,6 +160,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 			// target is a typed 409 naming why (SNP-06/SNP-13 S3).
 			publicationHolderError(w, e)
 		} else {
+			telemetry.Annotate(r.Context(), telemetry.Correlation{Operation: v.OperationID, Node: v.ToNodeID}, "snapshot.publication.collection.reassign")
 			writeJSON(w, 202, map[string]any{"assignment": v, "replayed": replay})
 		}
 		return true
@@ -168,7 +176,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		if e != nil {
 			machineError(w, e)
 		} else {
-			h.writeRestore(w, r, v, replay)
+			h.writeRestore(w, r, v, replay, "machine.restore.publication")
 		}
 		return true
 	}
@@ -190,6 +198,11 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		if e != nil {
 			machineError(w, e)
 		} else {
+			op, action := v.OperationID, "snapshot.publish"
+			if !create {
+				op, action = v.CancelOperationID, "snapshot.publish.cancel"
+			}
+			telemetry.Annotate(r.Context(), telemetry.Correlation{Operation: op, Node: v.NodeID}, action)
 			writeJSON(w, 202, map[string]any{"publication": v, "replayed": replay})
 		}
 		return true

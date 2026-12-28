@@ -250,10 +250,15 @@ func testCheckpointDamageFenceIncident(t *testing.T, inject bool) {
 	if _, _, e = s.DeleteCheckpointMachine(ctx, "viewer", execProject, current.MachineID, "d1"); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("viewer deleted", e)
 	}
-	if _, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); e != nil {
+	deleted, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1")
+	if e != nil {
 		t.Fatal("delete", e)
 	}
-	if _, replay, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); e != nil || !replay {
+	var deletionID string
+	if err := db.QueryRowContext(ctx, `SELECT id FROM operations WHERE project_id=$1 AND action='machine.checkpoint.delete' AND idempotency_key='d1'`, execProject).Scan(&deletionID); err != nil || deleted.AdmissionOperationID != deletionID {
+		t.Fatal("delete operation correlation", err)
+	}
+	if again, replay, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); e != nil || !replay || again.AdmissionOperationID != deletionID {
 		t.Fatal("delete replay", e)
 	}
 	if _, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d2"); !errors.Is(e, ErrConflict) {

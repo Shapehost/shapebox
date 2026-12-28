@@ -250,7 +250,7 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 			case "shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
 				out.Error = invalidHolds
 				return out
-			case "shapebox_capacity_reserved", "shapebox_capacity_allocatable",
+			case "shapebox_machines", "shapebox_capacity_reserved", "shapebox_capacity_allocatable",
 				"shapebox_capacity_reserved_machines", "shapebox_observability_snapshot_timestamp_seconds":
 				out.Error = invalidCapacity
 				return out

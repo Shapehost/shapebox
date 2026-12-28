@@ -159,6 +159,14 @@ membership of the project, and a publication id that is unknown or belongs to
 another project, is refused `403 unauthorized` before the key or any state is
 read, so the answer is the same for another project's real id and a random one.
 
+The node checks the returned tombstone on both initial and replayed
+completion. The project, publication, deletion operation, assigned
+collector, plan digest and collection report must match. A revoked
+tombstone or missing collection time also fails the check. If the reply
+is lost or inconsistent, inspect `publication-retention` before assuming
+the charge is still held. The control plane can commit the collection
+before the node receives a reply.
+
 After the move, the previous collector can no longer fetch or complete the
 collection. The new collector must report the same destination identity (backend
 ID, configuration digest and scope) when it asks for work; otherwise it gets

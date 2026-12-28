@@ -169,7 +169,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !machineInventoryQuery(r) && !nodeInventoryQuery(r) && !publicationHolderQuery(r) && !adminInventoryQuery(r) {
+	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !machineInventoryQuery(r) && !nodeInventoryQuery(r) && !publicationHolderQuery(r) && !adminInventoryQuery(r) && !snapshotRecoveryQuery(r) {
 		failure(w, http.StatusBadRequest, "query_not_supported")
 		return
 	}

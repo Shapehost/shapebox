@@ -237,7 +237,7 @@ func (o RestoreOptions) targetConfig(v VerifiedBackup) (config.Config, error) {
 	if err = guardOutputParent(cfg.RecoveryReceiptFile); err != nil || !absent(cfg.RecoveryReceiptFile) {
 		return cfg, errors.New("receipt path must be new under a protected directory")
 	}
-	if o.Mode == ModeFenced && cfg.ExternalOrigin == v.Manifest.Source.ExternalOrigin {
+	if o.Mode == ModeFenced && !distinctRecoveryOrigins(v.Manifest.Source.ExternalOrigin, cfg.ExternalOrigin) {
 		return cfg, errors.New("fenced restore must use a different external origin than the original")
 	}
 	k := v.Manifest.Keys

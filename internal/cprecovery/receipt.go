@@ -239,7 +239,7 @@ func (r Receipt) CheckConfig(cfg config.Config) error {
 	if cfg.ExternalOrigin != r.TargetOrigin {
 		return errStartup
 	}
-	if r.Mode == ModeFenced && cfg.ExternalOrigin == r.SourceOrigin {
+	if r.Mode == ModeFenced && !distinctRecoveryOrigins(r.SourceOrigin, cfg.ExternalOrigin) {
 		return errStartup
 	}
 	if (r.Keys.NodeCACertSHA256 != "") != (cfg.NodeCACertFile != "") || (r.Keys.ExecutionSigningPublicKey != "") != (cfg.ExecutionSigningKeyFile != "") {

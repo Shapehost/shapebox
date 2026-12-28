@@ -33,6 +33,9 @@ func TestPublicationRestoreWriterRejectsRangeBeforeAuthorityOrIO(t *testing.T) {
 	if _, err := w.WriteAt([]byte{1}, snapshotexport.ChunkBytes); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
+	if n, ack, err := w.WriteAtWithAck([]byte{1}, snapshotexport.ChunkBytes); !errors.Is(err, context.Canceled) || n != 0 || ack != (RuntimePublicationRestoreWriteAck{}) {
+		t.Fatal("canceled write returned a receipt", err)
+	}
 	if grants.Load() != 0 {
 		t.Fatal("canceled write fetched authority")
 	}

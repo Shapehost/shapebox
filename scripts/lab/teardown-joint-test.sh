@@ -98,13 +98,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
 case "${1-}" in
-  approval-0|approval-1|approval-1-refuse)
+  approval-0|approval-1|approval-0-refuse|approval-1-refuse)
     slot=0 uid=61004 refuse=0
-    if [[ $1 != approval-0 ]]; then slot=1 uid=61005; fi
-    if [[ $1 == approval-1-refuse ]]; then refuse=1; fi
+    if [[ $1 == approval-1* ]]; then slot=1 uid=61005; fi
+    if [[ $1 == *-refuse ]]; then refuse=1; fi
     cid=$(cat cid-approvals)
     [[ $cid =~ ^[0-9a-f]{64}$ ]]
-    # Only the UID, public key and signature go back on fd 3. Keep test
+    # Only the UID, public key, digest receipt and signature go back on fd 3. Keep test
     # diagnostics off the wire and pass no host or container settings.
     exec docker --config "$PWD/docker" --host "$endpoint" exec -i \
       --user "$uid:$uid" -w /approvals "$cid" sh -ec '
@@ -232,7 +232,7 @@ grep -Fq 'detached approval pair verified under Linux UIDs 61004 and 61005' "$tm
 for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart TeardownPairedIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
 done
-for refusal in swapped_signatures wrong_actor wrong_inventory second_refusal; do
+for refusal in swapped_signatures wrong_actor wrong_inventory changed_history first_refusal second_refusal; do
   grep -Fq -- "--- PASS: TestDetachedTeardownApprovalRefusal/$refusal (" "$tmp/result"
 done
 for purpose in review pre-apply; do
@@ -280,6 +280,16 @@ for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_reque
   TestTeardownColdProcessHandoff{,/process_restart,/lost_reply,/pin_drift,/seed_drift} TestTeardownJointColdProcessHandoff; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
+for scenario in process_restart lost_reply pin_drift seed_drift; do
+  [[ $(grep -c "cold handoff verified detached approvals scenario=$scenario joint=false$" "$tmp/result") == 1 ]]
+  case "$scenario" in
+    process_restart|lost_reply) challenges=29 ;;
+    pin_drift|seed_drift) challenges=25 ;;
+  esac
+  [[ $(grep -c "cold enrollment revisions verified and missing approval refused scenario=$scenario joint=false challenges=$challenges$" "$tmp/result") == 1 ]]
+done
+[[ $(grep -c 'cold handoff verified detached approvals scenario=lost_reply joint=true$' "$tmp/result") == 1 ]]
+[[ $(grep -c 'cold enrollment revisions verified and missing approval refused scenario=lost_reply joint=true challenges=29$' "$tmp/result") == 1 ]]
 for joint in false true; do
   grep -q "cold witness processes before=9 after=11 joint=$joint$" "$tmp/result"
 done
@@ -293,7 +303,7 @@ done
 for name in TestTeardownColdRetainedHandoff{,/restart,/replaced_during_sign,/missing_at_recovery,/changed_at_recovery}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
-for name in TestTeardownColdInstallationSource{,/predecessor,/successor,/stale_predecessor,/missing_approval,/rollback,/wrong_successor,/changed_local,/authority_refusal,/admin_demoted,/restored}; do
+for name in TestTeardownColdInstallationSource{,/predecessor,/successor,/stale_predecessor,/missing_approval,/rollback,/wrong_successor,/changed_local,/authority_refusal,/admin_demoted,/restored,/actor_demoted,/actor_restored,/late_actor_demoted,/late_admin_demoted,/late_append}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestTeardownRetainedDisclosurePair/custody{,/stable,/replay,/reordered,/changed_successor,/final_refusal,/final_cancel,/malformed_successor,/role_alias}; do
@@ -347,6 +357,8 @@ for restart in false true; do
 done
 grep -q 'detached enrollment observer verified both phases and withheld evidence without approval$' "$tmp/result"
 for scenario in detached extended; do
+  [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
+  [[ $(grep -c "service pre-apply refused after demotion and verified after restoration for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/$scenario [(]" "$tmp/result"
 done
 grep -q 'paired Linux review used 221 witness processes for TestTeardownJointPairedFixture$' "$tmp/result"

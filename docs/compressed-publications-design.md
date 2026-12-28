@@ -291,7 +291,15 @@ uses a simulated helper and store. The Linux case exercises the worker
 inbox, grant exchange, reconstruction and saved journal. The portable case
 calls the reconstruction engine directly. Both use a separate Python
 process with simulated service counters. The test supplies its own review
-inputs and state directory. Only the portable fixture projects a journal. An installed transport,
+inputs and state directory. Only the portable fixture projects a journal. In the
+lost Seal test the observer acknowledges all three receipts, but the
+worker receives an error before it can persist the prepared status.
+The observer must reject the intent alone at EOF. After the retry delay
+the worker can recover the prepared status from the helper without
+reopening the store or repeating the transfer. Recovery does not validate
+the discarded observation.
+
+An installed transport,
 independent custody of those inputs and a witnessed measurement remain
 open. No service endpoint or compressed admission was enabled.
 
@@ -318,3 +326,76 @@ directory identities and record again. The supervisor compares the
 entire parsed record with the expected prepared state. These checks do
 not independently prove durability after power loss or the provenance
 of the caller's review inputs.
+
+### Helper write receipts on 26 December
+
+The [restore writer](../internal/localhelper/publication_restore_client.go)
+offers `WriteAtWithAck` for a caller that needs the verified receipt for
+one extent. It checks the peer, response status and exact five fields
+including an explicit zero index. The return value contains only the
+command digest, disk role, index, length and payload digest. No previous
+receipt is cached. An error returns zero bytes and an empty receipt even
+if the helper accepted the write before the reply was lost.
+
+The ordinary writer uses the same checks and discards the receipt.
+The installed node still uses that path. Transport to the independent
+observer and installed measurement remain open.
+
+### Decoder socket fixture on 26 December
+
+The [worker test](../internal/nodeclient/publication_decoder_evidence_test.go)
+uses the production Unix writer for the gzip root and identity data
+extents in the Linux CI container. A [test peer](../internal/nodeclient/publication_decoder_socket_test.go)
+checks each frame against the command and snapshot, hashes the payload
+and returns its acknowledgement. The worker passes the verified root
+receipt to the synchronous observer and the offline comparison. The
+observer reads the prepared journal independently.
+
+When the peer omits the root index, the writer must return zero bytes
+and no receipt. The worker must leave an unprepared intent, record a
+helper failure and stop before the data write or Seal. The observer
+must reject EOF while waiting for the write. Begin, Seal, the peer and
+service telemetry remain fixtures. The installed path is unchanged.
+
+### Sending decoder receipts on 26 December
+
+The [Go sender](../internal/decoderobserver/session.go) takes a private
+pair of deadline-capable streams, a reviewed restore command, the
+canonical version 2 manifest and a selected gzip role and index. Before
+waiting for ready, it checks the manifest digest, source, disk pair and
+selected extent. The supervisor still needs independent review inputs.
+
+Use a single absolute deadline across ready, Begin, Write and Seal.
+Forward the receiving status, the verified acknowledgement for the
+selected extent and the prepared status in order. A mismatch or failed
+exchange ends the session. Close the sending end after publishing the
+prepared journal. On failure close both streams and discard the run.
+Only the supervisor can validate the journal after EOF.
+
+The test harness supplies its own review data before starting the
+receipt protocol. The sender writes only receipt frames. Installed
+stream provisioning, independent witnessing and measurement remain open.
+
+### Worker receipt handling on 26 December
+
+For one serial reconciliation pass, call [Session.Wrap](../internal/decoderobserver/runtime.go)
+with the existing restore runtime. The wrapper matches the reviewed
+operation and command digest. It forwards Begin and Seal statuses and
+calls the helper's acknowledgement method only for the selected disk
+and byte offset. Other writes use the ordinary writer. The wrapper
+preserves the helper's result and never repeats a write. A synchronous
+exchange can delay the worker up to the shared deadline.
+
+Pass the reconciliation error to the returned finish function once,
+after the worker has returned. It closes the sending end. A failed
+observation leaves a successful import intact. If a final reply is
+wrong or journal publication fails after Seal, the sender attempts to
+invalidate the transcript with an extra LF before closing. A broken
+stream may prevent that byte from reaching the supervisor. Require
+both a successful finish and independent supervisor acceptance of the
+prepared journal. Discard either result alone. A later Lookup replay
+cannot complete the observation.
+
+The Linux worker fixture installs the wrapper for its Unix cases.
+The installed service has no new configuration or exposure. Private
+stream provisioning and a witnessed measurement remain open.

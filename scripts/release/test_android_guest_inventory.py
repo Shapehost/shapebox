@@ -15,6 +15,7 @@ import android_guest_inventory as reader
 
 OLD = '2026-12-14'
 NEW = '2026-12-15'
+BUILDS = (OLD, NEW, '2026-12-16')
 
 
 class AndroidInventory(unittest.TestCase):
@@ -58,7 +59,7 @@ class AndroidInventory(unittest.TestCase):
         self.assertNotIn(str(self.path), json.dumps(doc))
 
     def test_cli_build_selection(self):
-        for date in (OLD, NEW):
+        for date in BUILDS:
             with self.subTest(date=date), self.fixture(date=date):
                 output = io.StringIO()
                 with redirect_stdout(output):
@@ -77,12 +78,14 @@ class AndroidInventory(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         reader.inventory(self.path)
-                with self.assertRaises(ValueError):
-                    reader.inventory(self.path, OLD if date == NEW else NEW)
+                for other in BUILDS:
+                    if date != other:
+                        with self.subTest(other=other), self.assertRaises(ValueError):
+                            reader.inventory(self.path, other)
 
     def test_cli_unknown_or_ambiguous_build(self):
         with patch.object(reader, 'inventory') as read, redirect_stderr(io.StringIO()):
-            for args in (['--build-date', '2026-12-16'], ['--build-date', OLD, '--build-date', NEW]):
+            for args in (['--build-date', '2026-12-17'], ['--build-date', OLD, '--build-date', NEW]):
                 with self.assertRaises(SystemExit) as exc:
                     reader.main([str(self.path)] + args)
                 self.assertEqual(exc.exception.code, 2)
@@ -113,7 +116,7 @@ class AndroidInventory(unittest.TestCase):
             parse.assert_not_called()
 
     def test_manifest_and_table_binding(self):
-        for date in (OLD, NEW):
+        for date in BUILDS:
             with self.fixture(date=date), self.assertRaises(ValueError):
                 reader.TRANSFERS[date] = reader.TRANSFERS[date]._replace(manifest='f' * 64)
                 reader.inventory(self.path, date)

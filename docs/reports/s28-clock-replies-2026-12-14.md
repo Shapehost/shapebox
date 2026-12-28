@@ -69,3 +69,20 @@ cross-compiled test binary without cgo or race detection. The socket
 fixtures execute no guest commands. They do not prove an installed
 vsock reset, session survival or peer preservation across helper loss.
 M0-08 and M5-03 remain open. The bounded M5-04 result is unchanged.
+
+## Clock sample order on 26 December
+
+At `d9a3cd92c` the guest date reply could precede the clock setter's
+acknowledgement by one nanosecond and pass. Both host readings were
+within three seconds of the request. The [clock check](../../internal/hostruntime/checkpoint_clock.go)
+now compares each reply with its predecessor using both elapsed time
+and host wall time. Both must stay within three seconds of the initial
+request. The independent context deadline still applies.
+
+The [tests](../../internal/hostruntime/checkpoint_clock_test.go) reproduced
+the reversed reply order before the fix. They now reject either reply
+moving backwards and a total duration one nanosecond over budget. Equal
+readings and the exact three-second boundary pass with a live context.
+The shuffled race command above passed ten repetitions. Synthetic UTC
+samples do not simulate a host clock adjustment under a monotonic timer.
+The installed vsock and session checks remain open.
