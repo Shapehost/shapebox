@@ -3,8 +3,10 @@ package upgradegrant
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"regexp"
+	"strings"
 )
 
 // Pending is the class (ii) service_upgrade capability before completion.
@@ -28,6 +30,27 @@ func ParsePending(raw []byte) (Pending, bool) {
 		return Pending{}, false
 	}
 	return p, true
+}
+
+// MatchesCapabilities checks both the original request and the inventory
+// echo. Callers bound their respective messages before decoding. Permit
+// unrelated capabilities, but never ambiguous names for the two pins.
+func (p Pending) MatchesCapabilities(raw []byte, generation string) bool {
+	var fields map[string]jsontext.Value
+	if !p.Valid() || !receiptDigest.MatchString(generation) || !jsontext.Value(raw).IsValid() || jsonv2.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	normalize := strings.NewReplacer("_", "", "-", "")
+	for key := range fields {
+		name := normalize.Replace(key)
+		if (key != "service_upgrade" && strings.EqualFold(name, "serviceupgrade")) ||
+			(key != "host_generation_sha256" && strings.EqualFold(name, "hostgenerationsha256")) {
+			return false
+		}
+	}
+	pending, ok := ParsePending(fields["service_upgrade"])
+	var got string
+	return ok && pending == p && jsonv2.Unmarshal(fields["host_generation_sha256"], &got) == nil && got == generation
 }
 
 // HeartbeatAck is a local observation for one agent invocation. The reader

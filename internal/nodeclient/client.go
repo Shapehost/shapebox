@@ -956,13 +956,13 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 		c.lastHeartbeat = heartbeatTiming{post: post, ack: ack, end: time.Now()}
 	}()
 	if upgrade != nil {
-		if err := c.checkUpgradeHeartbeat(ctx, identity, upgrade); err != nil {
-			return err
-		}
 		// Record only acceptance of the heartbeat. Qualification can
 		// independently defer, fail or require recovery after this point.
-		if err := upgrade.publish(ctx, upgrade.expected); err != nil {
-			return errUpgradeHeartbeat
+		checkIdentity := func() error {
+			return c.checkUpgradeHeartbeat(ctx, identity, upgrade)
+		}
+		if err := upgrade.publishChecked(ctx, checkIdentity); err != nil {
+			return err
 		}
 	}
 	if c.cfg.AutoQualification {

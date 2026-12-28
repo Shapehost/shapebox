@@ -25,9 +25,15 @@ func scanInterruptedJournal(data *os.File) (*interruptedJournal, error) {
 		return nil, ErrRecoveryRequired
 	}
 	defer state.Close()
+	if !upgradeAgentRecordAbsent(state, nodeHealthAckName+".tmp") {
+		return nil, ErrRecoveryRequired
+	}
 	var st unix.Stat_t
 	err = unix.Fstatat(int(state.Fd()), upgradeReportMarkerName, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if err == unix.ENOENT {
+		if !upgradeAgentRecordAbsent(state, nodeHealthAckName) {
+			return nil, ErrRecoveryRequired
+		}
 		return &interruptedJournal{s, ""}, nil
 	}
 	if err != nil {

@@ -127,7 +127,10 @@ func TestUpgradeHeartbeatAcknowledgement(t *testing.T) {
 			}
 			c := client()
 			defer func() { c.Close() }()
-			u := &upgradeHeartbeat{expected: want, preflight: func(context.Context) bool { return name != "preflight_changed" }, publish: func(ctx context.Context, got upgradegrant.HeartbeatAck) error {
+			u := &upgradeHeartbeat{expected: want, preflight: func(context.Context) bool { return name != "preflight_changed" }, publish: func(ctx context.Context, got upgradegrant.HeartbeatAck, checkIdentity func() error) error {
+				if checkIdentity() != nil {
+					t.Fatal("unexpected identity change")
+				}
 				if published.Add(1) != 1 || got != want || ctx.Err() != nil || posts.Load() != 1 || challenges.Load() != 0 {
 					t.Fatal("unexpected acknowledgement or callback order")
 				}
