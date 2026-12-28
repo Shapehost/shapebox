@@ -87,8 +87,8 @@ var tables = inventoryTables{
 			[]string{"c:outparam:address of runs taken in cmd/soak-harness.run[UNVALIDATED]"}},
 		"soak.WriteReport|path/filepath.Join": {"soak harness operator tool: dir is a recorded run directory from the operator's own repeatable --run flag (cmd/soak-harness, a flag.Var slice since #860, which the analyzer sees as an address-taken outparam, not a flag string); joined only with the constants ReportJSON and ReportMD, the report files the harness writes into the operator's run directory",
 			[]string{"c:outparam:address of runs taken in cmd/soak-harness.run[UNVALIDATED]"}},
-		"cprecovery.guardOutputParent|path/filepath.Join": {"no product caller of ExportKeys since OPS-05 K6 (tests only; control-plane-recovery export-keys calls ExportKeysWithIdentity with its operator flags). Both joins append the constant \".git\" to an ancestor of a path guardOutputParent has already required to be clean and absolute (filepath.Dir of it, or of its EvalSymlinks result) and only Lstat it as a Git work tree probe; nothing is opened or created at the joined path",
-			[]string{"c:entry:parameter output of cprecovery.ExportKeys[UNVALIDATED]"}},
+		"cprecovery.guardOutputParent|path/filepath.Join": {"no product caller of ExportKeys since OPS-05 K6 (tests only; control-plane-recovery export-keys calls ExportKeysWithIdentity with its operator flags). prepare-source-key-compromise supplies one operator --output via a repeated flag. Both joins append the constant \".git\" to an ancestor of a path guardOutputParent has already required to be clean and absolute (filepath.Dir of it, or of its EvalSymlinks result) and only Lstat it as a Git work tree probe; nothing is opened or created at the joined path",
+			[]string{"c:entry:parameter output of cprecovery.ExportKeys[UNVALIDATED]", "c:outparam:address of outputs taken in cmd/control-plane-recovery.prepareSourceKeyCompromise[UNVALIDATED]"}},
 	},
 }
 

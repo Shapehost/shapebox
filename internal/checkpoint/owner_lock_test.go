@@ -36,6 +36,8 @@ var readerMethods = []string{
 	// DiagnoseDamage (CKP-10 S1) reads under the store lock without even the
 	// orphan sweep (TestDamageReaderLeavesOrphanTemporaries).
 	"DiagnoseDamage",
+	// Both inspection paths use withLockedNoSweep and leave publication ownership unchanged.
+	"InspectDamageEvidence", "InspectCleanupDamage",
 	// Recheck the journal after waiting for a grant, also without a sweep.
 	"VerifyDamageSourceExit", "VerifyMissingManifestHold",
 	"Close", "InspectDiskRecovery", "LookupTransitionOwnership", "Ownership", "OwnershipDiskRecovery",

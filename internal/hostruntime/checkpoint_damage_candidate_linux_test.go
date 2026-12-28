@@ -763,7 +763,7 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		}
 	})
 	if strings.HasPrefix(kind, "launch") {
-		checkDamageHandoff(t, f, cmd, trust, grant, f.fleet.ownerProfile(after.damageClaim.Target), kind)
+		checkDamageHandoff(t, f, peer, cmd, trust, grant, f.fleet.ownerProfile(after.damageClaim.Target), kind)
 		now, e := read()
 		if e != nil || !now.active || now.diskMiB != after.diskMiB || now.damageClaim == nil || snapshotHash(*now.damageClaim) != snapshotHash(*after.damageClaim) {
 			t.Fatal("launch released hold", e)
@@ -771,7 +771,7 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		return
 	}
 	t.Run("prepared_handoff", func(t *testing.T) {
-		checkDamageHandoff(t, f, cmd, trust, grant, f.fleet.ownerProfile(after.damageClaim.Target), "")
+		checkDamageHandoff(t, f, peer, cmd, trust, grant, f.fleet.ownerProfile(after.damageClaim.Target), "")
 	})
 	// Only mutate disposable fixture records after proving the intact hold.
 	claimPath := filepath.Join(f.journal(), id+damageClaimSuffix)
@@ -1152,7 +1152,7 @@ func checkStagedDamageHandoff(t *testing.T, action context.Context, f damageFenc
 	return nil
 }
 
-func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, target Profile, kind string) {
+func checkDamageHandoff(t *testing.T, f damageFenceFixture, peer string, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, target Profile, kind string) {
 	ctx := t.Context()
 	boot := strings.HasPrefix(kind, "launch_boot")
 	staged := boot || strings.HasPrefix(kind, "launch_staged")
@@ -1207,6 +1207,20 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 		var intent damageLaunchIntent
 		if e != nil || decode(raw, &intent) != nil || intent.Version != 1 || intent.OperationID != cmd.Candidate.Identity.OperationID || intent.CommandSHA256 != cmd.SHA256() || intent.ProfileSHA256 != profileHash(target) || intent.HostBootID != f.resume.Manifest.Compatibility.HostBootID || !intent.Prepared.valid() || !intent.ExpiresAt.After(intent.IssuedAt) {
 			t.Fatal("unbound launch", e)
+		}
+		if kind == "launch" {
+			if err := launch.intact(8); err != nil {
+				t.Fatal("original launch records", err)
+			}
+			// A genuine pin for another file must not replace a required receipt.
+			intentPin := launch.records["intent.json"]
+			delete(launch.records, "intent.json")
+			launch.records["prepared.json"] = launch.prepared
+			if !errors.Is(launch.intact(8), ErrRecoveryRequired) {
+				t.Fatal("accepted substituted launch receipt")
+			}
+			delete(launch.records, "prepared.json")
+			launch.records["intent.json"] = intentPin
 		}
 		if kind == "launch_replaced" {
 			if e = os.WriteFile(launchPath+".new", raw, 0600); e != nil {
@@ -1382,6 +1396,11 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 			t.Fatal("lost launch boundary", e)
 		}
 		fresh := &PersistentFleet{p: fleet.p, limits: fleet.limits, dir: fleet.dir, ctx: ctx, managers: map[string]*PersistentManager{}, qualification: fleet.qualification}
+		// Recreate the route-only peer for capacity accounting. The source
+		// and recovery target must still be rediscovered from disk.
+		if !staged {
+			fresh.managers[peer] = &PersistentManager{ctx: ctx, p: fleet.managers[peer].p}
+		}
 		if e = fresh.lookupPreparedDamage(ctx, cmd, f.sameBoot); !errors.Is(e, ErrRecoveryRequired) {
 			t.Fatal("lookup after intent", e)
 		}

@@ -16859,3 +16859,29 @@ without selecting it, so PRs based on the prior revision failed after
 all package tests passed. Commit `d99a50eeb` adds that test to the
 selection. The local macOS run cannot prove the Linux openat2 cases,
 so the Linux CI result remains authoritative.
+
+### 28 December · Recovery checks on PR #1691
+
+At `311bc6873`, the unit job identified missing review entries for two
+read-only checkpoint inspections, pending qualification challenges,
+recovery launch grants, the delete request payload and the operator's
+receipt path. Both readers use the owner lock without sweeping. The
+qualification query needs only pending challenges that have yet to
+expire. The outbox check requires the original revision-zero request.
+
+The helper now selects the six journal names from the allocation layout
+on launch and replay. A new Linux case replaces the intent pin with the
+genuine prepared marker under its own name while keeping the count at six.
+The helper must refuse that substitution. The interrupted handoff fixture
+also reconstructs its synthetic peer for capacity checks while reopening
+the source and target from disk.
+
+Focused local runs passed the reader inventory, damage evidence and
+cleanup tests, host path inventory, qualification reader and planted
+reader checks, transfer grant and writer inventories, outbox guards,
+CI compatibility and citation checks. The Linux AMD64 hostruntime test
+binary compiled. Linux execution remains outstanding. The verbose job
+now repeats failure locations after the subtest summary. The PostgreSQL
+other suite includes the failing citation test, but its truncated log
+does not establish which tests failed. Require fresh CI results before
+crediting that suite or the interrupted launch cases.
