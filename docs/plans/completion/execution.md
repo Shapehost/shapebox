@@ -9512,3 +9512,140 @@ Local race tests passed the initial, qualified and upgrade identity cases.
 Linux vet passed with integration tags. Hosted Linux still needs to exercise
 the new lock and capture cases. The installed caller, continuous service
 ownership and independent control-plane evidence remain open.
+
+### Retained successor and controlled start on 25 December
+
+At `f4f55d8` the [joint Linux and PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51797482951/job/160132749579)
+passed all seven signed cold handoff cases, both joint cases and both
+child observations. The custodian still used the simulated audit source.
+
+For S04 the [file reader](../../../internal/machines/teardown_installation_retained.go)
+passed local race tests. PostgreSQL 16.16 passed the seven handoff cases
+and four more under the race detector with a fresh reader, replacement
+during signing, missing evidence and changed evidence. Recovery preserved
+a single export. The fixture simulated initial retention and signing.
+Independent custody and a real process restart remain open.
+
+For S08 the [controlled start](../../design/upgrade-report.md#controlled-node-start)
+now connects stopped sequence capture and running review under one deadline.
+The owner lock guard checks the agent lock acquisition and rejects a
+changed descriptor, duplicate call or blocking mode. Local guard tests and
+Linux integration vet passed. The root-only startup fixtures need hosted
+verification. Installed startup, independent authority and control-plane
+corroboration remain open.
+
+### Custodian process exit and deletion admission on 25 December
+
+S04 passed 12 Unix stream cases and 14 PostgreSQL 16.16 cold handoff cases
+under the race detector. Three [process cases](../../../internal/machines/teardown_cold_process_integration_test.go)
+covered fresh signers, exit after signing before reply and digest change
+before recovery. Recovery after the lost reply preserved the original
+approvals and one audit export. The process cases passed again after
+restricting socket inheritance. The isolated Linux installation comparison
+still needs hosted evidence. Independent operator custody remains open.
+
+For S08 the [hosted Linux job](https://github.com/Shapehost/shapebox/actions/runs/51799162019/job/160138195666)
+at `39e95f9` passed the agent lock, stopped capture and stable acknowledgement
+cases. Linux integration vet passed for the subsequent stage-one continuity
+and start timing checks. Their Linux fixtures and installed verification
+remain open.
+
+For S13 and S14 the [deletion completion test](../../../internal/machines/deletion_integration_test.go)
+changed the project, action, status, revision, observation, desired state
+and request digest separately. PostgreSQL rejected each change without
+publishing transitions, completing deletion or releasing resources. The
+restored admission completed and replayed. Running deletion with a new
+or existing stop, concurrent stop, disposed suspend, outbox rollback
+and lost acknowledgement cases also passed under the race detector.
+
+### Heartbeat acceptance and successor publication on 25 December
+
+At `5cd4a4d` the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51799605661/job/160139498685)
+passed the helper and controlled start cases. The [joint job](https://github.com/Shapehost/shapebox/actions/runs/51799605718/job/160139498250)
+passed all four retained-file cases. This predates the additional stage-one
+comparison and subprocess custody tests.
+
+For S08 local PostgreSQL 16.16 race tests passed 21 [acceptance cases](../../../internal/enrollment/upgrade_acceptance_integration_test.go)
+and both generation invalidation cases. These covered a gap in persisted
+attempts, duplicate and aliased capabilities, a deferred commit failure,
+certificate overlap and revocation. Portable agent echo and pending record
+tests passed under race. Linux integration vet passed. The new lock-loss
+and revocation-file tests need hosted Linux execution.
+
+For S04 all 15 [publisher tests](../../../internal/machines/teardown_installation_publish_test.go)
+and 14 PostgreSQL handoff cases passed under race. The restart case also
+checked missing approval, wrong successor, late witness failure, late
+administrator removal and exact publication. The issuer retained one
+committed export. The fixture simulates trust and custody. Neither this
+run nor the heartbeat comparison establishes installed authority.
+
+### Controlled start and offline receipt review on 25 December
+
+At `37e7ff0` the [joint Linux job](https://github.com/Shapehost/shapebox/actions/runs/51800577887/job/160142598401)
+passed the process restart, lost reply and pin drift cases and
+`TestTeardownJointColdProcessHandoff`. The latter retained the original
+fixture DATA across a simulated signer exit before reply. The
+[startup job](https://github.com/Shapehost/shapebox/actions/runs/51800577981/job/160142599192)
+passed the stage-one restart and invocation timing cases before and
+after dispatch.
+
+S08 now checks the [journal prefix](../../../internal/serviceinstall/upgrade_start_prefix_linux.go)
+before recording startup and pins the saved agent identity through
+acknowledgement. Linux integration vet and both CI shell syntax checks
+passed locally. The 24 new record cases and eight identity cases still
+need hosted Linux execution. Installed startup, single-use delivery and
+independent heartbeat evidence remain open.
+
+For L01H all five [offline comparison tests](../../../scripts/lab/test_review_ckp22_sanctions.py)
+passed with synthetic receipts. The [review procedure](../../runbooks/ckp22-sanction-review.md)
+leaves the original payload unchanged. G2 still needs independent review
+and published pins. G3 still needs stack-change tooling and approval.
+No host action or gate decision followed.
+
+### Stage two journal and hosted evidence on 25 December
+
+At `6111711` the [agent job](https://github.com/Shapehost/shapebox/actions/runs/51801670978/job/160146079528)
+passed the first heartbeat cases including lock loss and revocation at
+both sync boundaries. The [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/51801670975/job/160146079487)
+passed the cold successor publisher and all five process restart checks,
+including late administrator removal and exact publication.
+
+The [controlled start](../../../internal/serviceinstall/upgrade_start_window_linux.go)
+now records `node_verified` after the two running observations and
+heartbeat comparison. The successful fixture uses both durable appends.
+Linux integration vet and shell syntax checks passed locally. The
+20 verification record cases and six additional window cases await
+hosted execution. The installer still needs one-time startup authority,
+an independent control-plane expectation and evidence of agent publication
+before installed use. No completion receipt or readiness claim follows.
+
+### Publication confirmation on 25 December
+
+At `e88d685` the [Linux agent job](https://github.com/Shapehost/shapebox/actions/runs/51802548769/job/160148875221)
+passed all eight saved identity checks, including identical replacements
+at file and directory sync.
+
+S08 now compares [publication confirmation](../../design/upgrade-report.md#publication-confirmation)
+with the control-plane result, the acknowledgement file and both process
+samples. Portable echo, pending and acknowledgement parsing tests passed
+under race. Linux integration vet and both CI shell syntax checks passed.
+Thirteen packet cases, five agent cases, seven startup cases and the
+[separate-account probe](../../../internal/serviceinstall/upgrade_publication_linux_test.go)
+await hosted Linux execution. A fresh installer-owned listener, single-use
+startup authorization and independent control-plane delivery remain open.
+No installed service ran.
+
+### Single-use startup grant on 25 December
+
+At `e88d685` the [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51802548769/job/160148875166)
+passed all 24 startup record cases, including rollback history,
+file and directory sync errors, lock loss and late replacement.
+
+S08 now binds the [startup grant](../../design/upgrade-report.md#single-use-startup-grant)
+to the observed invocation and checks the same process after publication.
+Linux integration vet and both CI shell syntax checks passed locally.
+The 16 transport, 18 agent and 11 installer cases and the updated
+separate-account exchange await hosted Linux execution. The ordinary
+agent entry point has not changed. Installed command selection, coordination
+with qualification, independent control-plane delivery and installed
+acceptance remain open.

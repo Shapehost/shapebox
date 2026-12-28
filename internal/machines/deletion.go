@@ -59,7 +59,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
-	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
+	raw := deleteRequestBytes(machine)
 	hash := sha256.Sum256(raw)
 	if e = machineInProject(ctx, tx, project, machine); e != nil {
 		return empty, false, e
@@ -343,13 +343,21 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 	if r.DeletedAt.After(now.Add(5 * time.Second)) {
 		return empty, false, ErrInvalid
 	}
-	var opStatus string
+	// The implicit or reused stop has its own operation. Only the untouched
+	// delete admission can publish both transitions and release the machine.
+	request := deleteRequestBytes(m.ID)
+	digest := sha256.Sum256(request)
 	var revision int64
-	if e = tx.QueryRowContext(ctx, `SELECT status,revision FROM operations WHERE id=$1 FOR UPDATE`, d.OperationID).Scan(&opStatus, &revision); e != nil {
-		return empty, false, e
-	}
-	if opStatus != "pending" || revision > math.MaxInt64-2 {
+	e = tx.QueryRowContext(ctx, `SELECT revision FROM operations
+ WHERE id=$1 AND project_id=$2 AND action='machine.delete'
+ AND status='pending' AND revision=0 AND observed_state IS NULL
+ AND desired_state=$3::jsonb AND request_sha256=$4 FOR UPDATE`,
+		d.OperationID, m.ProjectID, string(request), digest[:]).Scan(&revision)
+	if errors.Is(e, sql.ErrNoRows) {
 		return empty, false, ErrConflict
+	}
+	if e != nil {
+		return empty, false, e
 	}
 	for _, target := range []string{"running", "succeeded"} {
 		next := revision + 1
@@ -405,6 +413,11 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 		return empty, false, e
 	}
 	return result, false, nil
+}
+
+func deleteRequestBytes(machine string) []byte {
+	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
+	return raw
 }
 
 func deleteStopRequestBytes(machine, operation string) []byte {

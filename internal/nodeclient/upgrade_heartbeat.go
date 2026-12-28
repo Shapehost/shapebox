@@ -17,6 +17,7 @@ type upgradeHeartbeat struct {
 	expected  upgradegrant.HeartbeatAck
 	preflight func(context.Context) bool
 	publish   func(context.Context, upgradegrant.HeartbeatAck, func() error) error
+	confirm   func(context.Context, func() error) error
 }
 
 var errUpgradeHeartbeat = errors.New("first upgrade heartbeat could not be confirmed")
@@ -65,6 +66,16 @@ func (u upgradeHeartbeat) publishChecked(ctx context.Context, checkIdentity func
 	if publishErr != nil {
 		return errUpgradeHeartbeat
 	}
+	// Report the completed publication before independent qualification.
+	// No identity lock spans the send, and a lost reply is never retried.
+	if u.confirm != nil {
+		if err := u.confirm(ctx, checkIdentity); err != nil {
+			if identityErr := checkIdentity(); identityErr != nil {
+				return identityErr
+			}
+			return errUpgradeHeartbeat
+		}
+	}
 	return nil
 }
 
@@ -96,11 +107,5 @@ func (u upgradeHeartbeat) decode(raw []byte, result *heartbeatResponse) bool {
 	if !ok || jsonv2.Unmarshal(raw, result) != nil {
 		return false
 	}
-	caps, ok := upgradeHeartbeatFields(fields["capabilities"], "host_generation_sha256", "service_upgrade")
-	var generation string
-	if !ok || jsonv2.Unmarshal(caps["host_generation_sha256"], &generation) != nil || generation != u.expected.Generation {
-		return false
-	}
-	pending, ok := upgradegrant.ParsePending(caps["service_upgrade"])
-	return ok && pending == u.expected.Pending
+	return u.expected.Pending.MatchesCapabilities(fields["capabilities"], u.expected.Generation)
 }

@@ -368,3 +368,111 @@ returns. All clock reads during the comparison must be nondecreasing.
 Planning and interruption review refuse an orphan acknowledgement or
 temporary file, including a dangling link. No reader deletes evidence.
 A visible record cannot prove the agent completed its final identity check.
+
+### Publication confirmation
+
+The private [publication protocol](../../internal/upgradegrant/publication_linux.go)
+uses a dedicated Linux Unix-domain sequenced packet connection for one
+attempt. The agent checks the root peer before posting. After both syncs
+and the final identity check it sends the canonical acknowledgement and
+its open file’s device, inode, change time and size. This happens before
+qualification. A failed send leaves the file for recovery.
+
+The installer requires a single canonical packet of at most 2,048 bytes
+within the original startup deadline. It compares the acknowledgement
+with independently corroborated control-plane acceptance, the file stamp
+with the original open file and the connecting PID with both live node
+samples. The peer must have UID and GID 61002. A missing or mismatched
+packet stops verification even if the file is visible.
+
+Linux `SO_PEERCRED` identifies the process at connection time. Neither end
+may pass the connection to another process. The private startup adapter owns the listener
+and closes both endpoints on return in their respective processes.
+
+### Single-use startup grant
+
+The [installer channel](../../internal/upgradegrant/start_channel_linux.go)
+binds an abstract Linux Unix socket before starting the service. The pending
+digests select a public name in the shared network namespace. An occupied
+name stops the attempt. The first connection consumes the listener even
+if the peer is wrong. A local process can therefore prevent progress.
+A service restart cannot reuse the listener.
+
+After durable `node_started` the installer compares the connecting PID
+with two observations of the service around the helper generation check.
+It checks both executables, the boot, invocation, dispatch interval and
+stopped identity. It sends the process ID and exact expected heartbeat
+once and closes the write direction. Both later health samples must
+still match the original processes. The installer separately requires
+the control plane to corroborate that heartbeat.
+
+The [agent](../../internal/nodeclient/upgrade_start_linux.go) checks the
+root peer and its own PID, invocation, node, saved identity, lock, pending
+pair and next sequence before the heartbeat. It uses the same connection
+for publication confirmation. Failure requires recovery. Neither a marker
+nor an environment variable grants authority. The installed command has
+yet to select this path before rotation and worker startup. Qualification
+must also preserve the observed state until verification finishes.
+
+### Controlled node start
+
+The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
+borrows the original DATA, unit and configuration locks after stage one,
+durable `admission_reopen_intent` and pending publication. A separate
+authority must keep unrelated service operations excluded throughout.
+The installer compares both stopped samples around sequence capture with
+the final stage-one observation. The helper process and executable, boot,
+unit transitions, forwarding state, node memory properties and host memory
+total must agree. Other host memory counters may change. It rechecks the agent lock and identity before
+issuing a single start. The original pending file stays open.
+
+The same 180-second budget covers the second stopped sample, start,
+durable [`node_started` write](../../internal/serviceinstall/upgrade_start_record_linux.go), acknowledgement wait and running review.
+The invocation must start between dispatch of the synchronous start
+command and its return, measured on the same monotonic clock.
+Both running samples must preserve the helper process, executable, boot
+and forwarding observation. After both samples and independent heartbeat corroboration the installer
+appends `node_verified` under the same deadline. It links the exact
+`node_started` bytes and syncs the new file and attempt directory.
+Both journal records and the original acknowledgement stay open through
+the final checks of ownership, file identity, contents and deadline. An uncertain result requires recovery. The window
+never retries the start or rolls back automatically.
+
+Before dispatch the installer compares the authenticated journal snapshot,
+settled receipt chain, signed plan and every stage through
+`admission_reopen_intent`. It keeps the attempt directory and pending
+marker open. After start it exclusively creates the root-owned 0600
+record, syncs the file and directory and checks the updated journal
+against the expected bytes and file identities. A failed sync leaves
+the record in place for recovery. The agent checks its saved identity
+against the incremented state before posting and through both acknowledgement
+syncs. Even a byte-identical replacement after preflight fails the check.
+
+No installed command invokes this adapter yet. Its caller must authenticate
+the journal prefix, provide continuous service ownership and corroborate
+the accepted heartbeat independently. A visible acknowledgement alone
+cannot prove the agent finished publication. Returning a generation
+does not publish a completion receipt or establish readiness.
+
+### Matching the first heartbeat at the control plane
+
+The private [acceptance path](../../internal/enrollment/upgrade_acceptance.go)
+takes an independently supplied attempt and the original authenticated
+request. The control plane and agent use the same pending capability
+comparison. Duplicate members and ambiguous spellings of the generation
+or upgrade fields fail before JSONB storage. Other capability keys remain
+available. The expected sequence comes from the stopped agent. It can
+exceed the last database sequence by more than one after failed attempts.
+
+Under the node lock the presenting certificate must be active and match
+the expected DER digest and expiry. The transaction checks the node,
+sequence, generation, timestamp and stored capabilities against the
+inventory response. Only a successful commit can return that observation.
+Ordinary heartbeats still allow an overlapping certificate. The existing
+generation invalidation and audit rules apply to both paths.
+
+The agent checks that its open descriptor holds the exclusive state lock
+and that no revocation record exists through acknowledgement publication.
+A pending marker alone cannot select this flow. The installed caller and
+authenticated delivery of the independent attempt and confirmation remain
+open. The local invocation ID stays with the installer.
