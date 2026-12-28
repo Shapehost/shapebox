@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -26,6 +27,12 @@ func (g *testHelperStartGate) Admit(ctx context.Context, before, after func(cont
 		return ErrRecoveryRequired
 	}
 	close(g.ready)
+	if g.mode == "finishing" {
+		// The peer has permission. Let the command complete before
+		// the gate finishes processing the final acknowledgement.
+		synctest.Wait()
+		return ctx.Err()
+	}
 	return nil
 }
 func (g *testHelperStartGate) Abort() { g.aborted = true }
@@ -80,6 +87,25 @@ func TestUpgradeGatedDispatch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUpgradeGatedDispatchApprovedCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &testHelperStartGate{mode: "finishing", running: make(chan struct{}), ready: make(chan struct{})}
+		run := func(step context.Context) error {
+			close(g.running)
+			select {
+			case <-g.ready:
+				return nil
+			case <-step.Done():
+				return step.Err()
+			}
+		}
+		check := func(ctx context.Context, pid int) error { return ctx.Err() }
+		if err := dispatchGatedHelper(t.Context(), g, run, check, check); err != nil || g.aborted || !g.closed {
+			t.Fatal("approved command interrupted its own admission", err)
+		}
+	})
 }
 
 // A skipped condition can make systemctl exit successfully without a
