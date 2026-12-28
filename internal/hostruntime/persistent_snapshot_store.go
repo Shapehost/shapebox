@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"syscall"
 	"time"
 )
 
@@ -30,7 +32,7 @@ type snapshotState struct {
 }
 
 func snapshotDirectory(workspace string) (string, error) {
-	dir := filepath.Join(workspace, "paired-snapshots")
+	dir := filepath.Join(workspace, snapshotArtifactDirectory)
 	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
 		return "", e
 	}
@@ -40,19 +42,29 @@ func snapshotDirectory(workspace string) (string, error) {
 	}
 	return dir, syncDir(workspace)
 }
-func readSnapshots(dir string) (map[string]snapshotState, error) {
+func readSnapshots(path string) (map[string]snapshotState, error) {
 	out := map[string]snapshotState{}
-	fs, e := os.ReadDir(dir)
-	if os.IsNotExist(e) {
-		return out, nil
-	}
-	if e != nil || len(fs) > 4096 {
+	if path != filepath.Clean(path) || filepath.Base(path) != snapshotArtifactDirectory {
 		return nil, ErrRecoveryRequired
 	}
-	for _, f := range fs {
-		n := f.Name()
-		if f.IsDir() {
-			if !operationPattern.MatchString(n) {
+	root, dir, e := openHistoryJournal(filepath.Dir(path), snapshotArtifactDirectory)
+	if e != nil {
+		return nil, e
+	}
+	if dir == nil {
+		return out, nil
+	}
+	defer root.Close()
+	defer dir.Close()
+	names, e := listJournalAt(dir, 4097)
+	if e != nil || len(names) > 4096 {
+		return nil, ErrRecoveryRequired
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		if operationPattern.MatchString(n) {
+			st, err := lstatJournalAt(dir, n)
+			if err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
 				return nil, ErrRecoveryRequired
 			}
 			continue
@@ -62,7 +74,7 @@ func readSnapshots(dir string) (map[string]snapshotState, error) {
 		}
 		id := n[:32]
 		suffix := n[32:]
-		raw, e := readJournalFile(filepath.Join(dir, n), true)
+		raw, e := readJournalAt(dir, n, true)
 		if e != nil {
 			return nil, e
 		}
@@ -104,20 +116,23 @@ func readSnapshots(dir string) (map[string]snapshotState, error) {
 		out[id] = s
 	}
 	// One directory barrier for every record read above (see scanJournal).
-	if e := syncDir(dir); e != nil {
+	if e := syncJournalDir(dir); e != nil {
 		return nil, e
 	}
 	for id, s := range out {
 		if !s.IntentSeen || s.Intent.Command.Version == 0 || s.Delete != nil && (!s.Ready || s.Delete.SnapshotManifestSHA256 != s.Intent.Manifest.SHA256() || s.Delete.ProjectID != s.Intent.Command.ProjectID) || s.Deleted && !s.DeleteIntent {
 			return nil, ErrRecoveryRequired
 		}
-		if _, e := os.Lstat(filepath.Join(dir, id)); s.Ready && !s.Deleted && e != nil {
-			return nil, ErrRecoveryRequired
+		if s.Ready && !s.Deleted {
+			st, err := lstatJournalAt(dir, id)
+			if err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+				return nil, ErrRecoveryRequired
+			}
 		}
 	}
-	for _, f := range fs {
-		if f.IsDir() {
-			if _, ok := out[f.Name()]; !ok {
+	for _, name := range names {
+		if operationPattern.MatchString(name) {
+			if _, ok := out[name]; !ok {
 				return nil, ErrRecoveryRequired
 			}
 		}
