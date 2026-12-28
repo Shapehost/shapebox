@@ -219,6 +219,9 @@ and recording time. The state is `journal_hold` for a damaged ownership
 journal and `recorded` for other damage. Journal damage requires
 operator review. None of these states permits disposal or a restart.
 The resume diagnosis page limit does not hide this hold.
+If the retained suspension command, receipt or operation IDs disagree,
+the report returns a conflict. Preserve the checkpoint and its reservations
+while investigating the discrepancy. A failed report cannot clear a hold.
 
 The design's tenant-visible reasons are `artifact_damaged` (D1, D2), `artifact_missing`
 (D3 with a missing object), `artifact_unreadable` (D5), `legacy_checkpoint` (D6) and

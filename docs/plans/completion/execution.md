@@ -16885,3 +16885,18 @@ now repeats failure locations after the subtest summary. The PostgreSQL
 other suite includes the failing citation test, but its truncated log
 does not establish which tests failed. Require fresh CI results before
 crediting that suite or the interrupted launch cases.
+
+### 28 December · Retained suspension identity
+
+On `0ab207da6`, a PostgreSQL 16 fixture changed the separately stored
+suspend command's checkpoint ID without changing the cleanup inspection.
+Exact replay refused the change, but the administrator report still
+returned a recorded hold. Both paths now validate the retained suspension
+against the command, discovery and checkpoint row. The report also checks
+the source and suspend operation IDs against the command.
+
+The PostgreSQL 16 race run of `^TestManagedCheckpointCleanup` passed both
+receipt tests and all five inspection cases. The D1 case changes the
+command and the journal case changes the suspend operation ID. Both
+require a conflict on replay and a conflict with no hold summary on read.
+This fixture provides no installed proof or authority to release storage.

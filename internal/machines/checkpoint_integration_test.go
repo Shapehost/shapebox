@@ -443,6 +443,24 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 			checkReport("recorded", d.Class)
 		}
 		checkHold()
+		// Keep the inspection digest intact but change an independent
+		// suspension record. Reporting and exact replay must both refuse.
+		drift := `UPDATE machine_checkpoints
+ SET suspend_command=jsonb_set(suspend_command,'{checkpoint_id}',to_jsonb($2::text)) WHERE id=$1`
+		otherID := peer.ID
+		if kind == "journal" {
+			drift = `UPDATE machine_checkpoints SET suspend_operation_id=$2 WHERE id=$1`
+			otherID = cc.OperationID
+		}
+		if _, err := db.ExecContext(ctx, drift, r.ID, otherID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.recordCleanupDiagnosis(ctx, cert, q, d); !errors.Is(err, ErrConflict) {
+			t.Fatal("replayed with mismatched suspension", err)
+		}
+		if report, err := s.CheckpointDamageDiagnoses(ctx, "admin", c.MachineID); !errors.Is(err, ErrConflict) || report.CleanupHold != nil {
+			t.Fatal("reported with mismatched suspension", err)
+		}
 		return
 	}
 	bad := receipt

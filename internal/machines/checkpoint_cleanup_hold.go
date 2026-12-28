@@ -53,18 +53,19 @@ func readCheckpointCleanupHold(ctx context.Context, tx *sql.Tx, machine string) 
 		return nil, err
 	}
 	r, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints
- WHERE id=$1 AND machine_id=$2 AND cleanup_operation_id=$3`, h.CheckpointID, machine, h.OperationID))
+ WHERE id=$1 AND machine_id=$2 AND cleanup_operation_id=$3
+ AND source_operation_id=suspend_command #>> '{source,start_operation_id}'
+ AND suspend_operation_id=suspend_command #>> '{source,suspend_operation_id}'`, h.CheckpointID, machine, h.OperationID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrConflict
 	}
 	if err != nil {
 		return nil, err
 	}
-	if r.CleanupCommand == nil || r.SuspendReceipt == nil || r.CleanupCommand.OperationID != h.OperationID ||
-		r.CleanupCommand.MachineID != machine || r.CleanupCommand.NodeID != r.NodeID || r.SuspendReceipt.Manifest.CheckpointID != h.CheckpointID {
+	q.Target, err = retainedCleanupDamageTarget(r)
+	if err != nil || q.Target.Cleanup.OperationID != h.OperationID || q.Target.Cleanup.MachineID != machine || q.Target.Cleanup.NodeID != r.NodeID {
 		return nil, ErrConflict
 	}
-	q.Target = hostruntime.CleanupDamageTarget{Cleanup: *r.CleanupCommand, Suspended: *r.SuspendReceipt}
 	q.IssuedAt, q.ExpiresAt = q.IssuedAt.UTC(), q.ExpiresAt.UTC()
 	if digest == "" || q.SHA256() != digest || now.Before(q.IssuedAt) {
 		return nil, ErrConflict

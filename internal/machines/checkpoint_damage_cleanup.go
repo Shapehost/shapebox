@@ -35,18 +35,11 @@ func lockedCleanupDamageTarget(ctx context.Context, tx *sql.Tx, leaf *x509.Certi
 	if err != nil {
 		return zero, err
 	}
-	if r.State != "cleaning" || r.CleanupCommand == nil || r.CleanupReceipt != nil || r.CleanupCommand.SHA256() != hash ||
-		r.SuspendCommand == nil || r.SuspendReceipt == nil || !r.SuspendReceipt.ValidFor(*r.SuspendCommand) ||
-		r.Discovery.CheckpointID != id || r.SuspendCommand.CheckpointID != id || r.Discovery.Source != r.SuspendCommand.Source ||
-		r.ResumeCommand != nil || r.ResumeReceipt != nil || r.AbortCommand != nil || r.AbortReceipt != nil ||
-		r.CollectCommand != nil || r.CollectReceipt != nil || r.SuspendAbortCommand != nil || r.SuspendAbortReceipt != nil {
+	target, err := retainedCleanupDamageTarget(r)
+	if err != nil || r.ID != id || target.Cleanup.SHA256() != hash {
 		return zero, ErrConflict
 	}
-	target := hostruntime.CleanupDamageTarget{Cleanup: *r.CleanupCommand, Suspended: *r.SuspendReceipt}
 	src := target.Suspended.Manifest.Source
-	if !target.Valid() || src.MachineID != r.MachineID || src.NodeID != r.NodeID || src.ProjectID != r.ProjectID {
-		return zero, ErrConflict
-	}
 
 	// Bind the stored operation IDs independently of the embedded JSON and
 	// refuse even a prior resume attempt with no current command or receipt.
@@ -89,6 +82,25 @@ func lockedCleanupDamageTarget(ctx context.Context, tx *sql.Tx, leaf *x509.Certi
 	}
 	if err = lockSuspendedReservations(ctx, tx, r, source); err != nil {
 		return zero, err
+	}
+	return target, nil
+}
+
+// Reporting and authenticated replay must agree on the retained suspension.
+// Live authorization also requires the locked operation and reservation checks.
+func retainedCleanupDamageTarget(r CheckpointOperation) (hostruntime.CleanupDamageTarget, error) {
+	var zero hostruntime.CleanupDamageTarget
+	if r.State != "cleaning" || r.CleanupCommand == nil || r.CleanupReceipt != nil ||
+		r.SuspendCommand == nil || r.SuspendReceipt == nil || !r.SuspendReceipt.ValidFor(*r.SuspendCommand) ||
+		r.Discovery.CheckpointID != r.ID || r.SuspendCommand.CheckpointID != r.ID || r.Discovery.Source != r.SuspendCommand.Source ||
+		r.ResumeCommand != nil || r.ResumeReceipt != nil || r.AbortCommand != nil || r.AbortReceipt != nil ||
+		r.CollectCommand != nil || r.CollectReceipt != nil || r.SuspendAbortCommand != nil || r.SuspendAbortReceipt != nil {
+		return zero, ErrConflict
+	}
+	target := hostruntime.CleanupDamageTarget{Cleanup: *r.CleanupCommand, Suspended: *r.SuspendReceipt}
+	src := target.Suspended.Manifest.Source
+	if !target.Valid() || src.MachineID != r.MachineID || src.NodeID != r.NodeID || src.ProjectID != r.ProjectID {
+		return zero, ErrConflict
 	}
 	return target, nil
 }
