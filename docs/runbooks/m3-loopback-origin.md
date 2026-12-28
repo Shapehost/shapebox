@@ -865,6 +865,12 @@ Two offline W1 packages matched byte for byte.
 
 ### Current executor pins
 
+> **28 December publication hold.** The synthetic desktop server now
+> converts its module URL to a filesystem path before reading dashboard
+> assets. The table still records the previous source. Before staging,
+> review all ten source files at the new merge, publish their digests
+> and verify two fresh offline packages against the reviewed revision.
+
 For the next drill, use these files from PR #1264 merge
 `8e128dd4278543c2ade6931c96e0cae32364c23a`. Check all source hashes before staging.
 Compare the seven staged files with the manifest, then repeat validation
