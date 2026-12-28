@@ -560,7 +560,10 @@ sandbox or continuously sample a retained unit. The installed R4 watch
 and 120-second control-plane observation remain separate.
 
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
-the existing Linux jobs. The unit job requires the six newest-backup
+the existing Linux jobs. Before starting Go, the script checks that the
+package selector matches the parent of every required test or subtest.
+It still requires an explicit pass for each full name in the test log.
+The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
 replacement refusals and successful cleanup of an incomplete entry.
 The host runtime job requires a parent pass

@@ -224,6 +224,13 @@ if [[ $1 == hostruntime ]]; then
   required+=(TestCandidateLimits TestCheckpointContextReaderCancellation
              TestCheckpointContextReaderAfterBlockedRead{,/data,/data_and_EOF,/EOF,/read_error,/data_and_read_error,/live_data_and_EOF})
 fi
+# Go selects the parent first, even when only a subtest pass is required.
+for name in "${required[@]}"; do
+  if ! [[ ${name%%/*} =~ $pattern ]]; then
+    echo "$1 selector excludes required test $name" >&2
+    exit 1
+  fi
+done
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 go test -count=1 -timeout 3m -v -run "$pattern" "./internal/$1" | tee "$log"

@@ -16900,3 +16900,18 @@ receipt tests and all five inspection cases. The D1 case changes the
 command and the journal case changes the suspend operation ID. Both
 require a conflict on replay and a conflict with no hold summary on read.
 This fixture provides no installed proof or authority to release storage.
+
+### 28 December · Checkpoint CI coverage
+
+At `4765b22ee`, a disposable PostgreSQL 16 instance passed the CI race
+commands and every required log check for the six schema upgrades from
+111 through 116 and the checkpoint ownership and recovery group. The
+latter includes all five cleanup inspection cases. These focused runs
+leave the full PostgreSQL suites and installed recovery unverified.
+
+The interruption script now checks required parent names before running
+Go. All eleven package selectors passed locally, including the three
+invoked through the service lock script. Injecting an unselected
+nodeclient subtest into the preflight caused the expected refusal.
+This checks selection only. Linux still has to execute the cases and
+produce each required pass.
