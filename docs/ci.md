@@ -557,6 +557,10 @@ It does not run as the installed node account, reproduce the complete
 sandbox or continuously sample a retained unit. The installed R4 watch
 and 120-second control-plane observation remain separate.
 
+The [offline KVM variant](testing/revocation-systemd-guest.md) exercises the
+same two starts on a newly provisioned VM. It has its own guest and boot
+checks. The hosted runner opt-in stays unset.
+
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
