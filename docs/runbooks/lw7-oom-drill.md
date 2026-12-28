@@ -395,7 +395,7 @@ Run last, and only with P-3 holding. It kills every VMM on the host.
    ```
 
    The flags and the root check are in `cmd/shapebox/runtime_recovery.go:21-33`,
-   and the dispatch is at `cmd/shapebox/main.go:43-45`. Expect a receipt with
+   and the dispatch is at `cmd/shapebox/main.go:49-51`. Expect a receipt with
    cause `helper_owner_lost` and retained disks. Then expect compute released
    and the machine `stopped` in the CP. A lost response is retried only with
    the same `--recovery-id`.

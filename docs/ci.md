@@ -67,6 +67,12 @@ byte. The build reports contain different output paths and are excluded.
 This checks repeatability on one runner. The lint job keeps a single
 build on pull requests and pushes.
 
+The optional [Linux release rehearsal](../scripts/ci/release-lab-linux.sh)
+requires an ephemeral GitHub-hosted VM and an exact, clean revision.
+It builds a separate CLI with the pinned Go image, verifies extraction
+and compares an Android builder plan with its replay. It uses disposable
+signing and starts no guests. No current workflow schedules this script.
+
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)
 runs separately on manual dispatch and on same-repository pull requests
 that change the listed build or verification inputs. Two GitHub-hosted
@@ -318,7 +324,27 @@ transfer. For bootstrap changes, check the PostgreSQL results for
 
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
-It requires explicit passes for all 13 service root cases, 18 directory
+The [launcher test](../internal/serviceinstall/upgrade_launcher_linux_test.go)
+uses the compiled CLI in the existing disposable Linux probe step.
+It requires one live self-exec exchange and ten refusal cases. The
+revoked descriptor fixture also uses a different parent executable.
+The separate supervisor EOF and cancellation tests isolate channel loss.
+
+The [supervisor cases](../internal/serviceinstall/upgrade_supervisor_linux_test.go)
+use a direct child and an inherited descriptor. The step requires passes
+for the live peer, failed handoffs, deadline checks, cancellation and
+thaw after cancellation. Two cases change the expected executable
+identity during forward work and cleanup and require permanent refusal.
+A third holds a real child past the forward deadline and checks that
+cleanup can still run. The fleet dispatch tests also require refusal
+on authority loss between releasing the lock and starting the helper.
+
+The [rollback observer tests](../internal/serviceinstall/upgrade_restore_fleet_linux_test.go)
+require seven source capture cases and sixteen restart comparisons.
+Nine additional listener cases cover missing ownership checks and loss
+of the holder before or during readiness and each of three reads.
+
+The step requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. The teardown configuration test must also pass.
 It checks contention before fresh writes and on resume, forwarding with
@@ -459,6 +485,22 @@ The job prepares the environment from
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
+Run the fleet lock tests separately in a fresh Linux root container
+with its own writable tmpfs mounted at `/run` and no existing fleet lock.
+Use the test environment above and set `SHAPEBOX_TEST_FLEET_STARTUP=1`.
+The regular source guard job does not supply this mount or opt in.
+Run these tests in order in the same container and require explicit passes.
+
+1. [TestDelegatedFleetStartup](../internal/hostruntime/fleet_startup_linux_test.go)
+   checks contention, a second link and cancellation during simulated
+   preparation without writing cgroups.
+2. [TestFleetHandoff](../internal/hostruntime/fleet_handoff_linux_test.go)
+   uses the unlocked file left by startup. It checks forward and rollback
+   contention, a busy lock, an alias, lock loss and a missing file.
+3. [TestFleetHolder and TestFleetHolderInfo](../internal/hostruntime/fleet_holder_linux_test.go)
+   check parsing, a child holding the lock, a different process with the
+   file open, release, shared access, cancellation and another installer.
+
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
@@ -519,6 +561,32 @@ and `TestReleaseNServices`, `TestReleaseNPlanReview` and
 The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
+
+For separate Linux upgrade qualification, run `TestInheritedUpgradeObserver`
+in `./cmd/control-plane`. Require the inherited stream socket pair to work
+and named, abstract, unconnected and sequenced-packet sockets to fail.
+
+Use a disposable PostgreSQL 16 database and the race detector for the
+`httpapi` review routing and `machines` operator tests. Check concurrent
+offers, cancellation, mixed capacity, stale reviews, private stream
+handshakes, malformed frames and cancellation around offer receipts.
+
+The normal package run exercises the in-process handler. To check the
+[compiled operator flow](../internal/machines/upgrade_operator_flow_integration_test.go),
+set both `SHAPEBOX_UPGRADE_CLI` and `SHAPEBOX_UPGRADE_CONTROL_PLANE`
+to absolute executable paths built from the same revision. Check both
+packet directions, all eleven operator cases and the installer and
+custodian readiness refusals. Each success uses one HTTPS handler,
+the test profile and a pinned review directory.
+
+Three observer cases start a
+[control-plane child](../internal/machines/upgrade_operator_process_integration_test.go)
+with the inherited socket. Before migration, the fixture verifies that
+the child URL resolves the same disposable schema, database user and
+upgrade table as the parent. The child reads its database URL from a
+private file. Neither child inherits database environment variables.
+Require three verified mutual TLS heartbeats and three clean exits.
+The compiled run is separate from CI. Restart measurements remain simulated.
 
 The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
 with the race detector and the pinned image's Python interpreter. It

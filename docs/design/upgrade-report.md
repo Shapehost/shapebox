@@ -657,11 +657,19 @@ cgroup identity. Only then can it append `helper_verified` and sync the
 attempt directory. The running generation must match again before the
 startup grant.
 
-This path currently requires an installation without a resource envelope.
-The [resource measurement](../../internal/hostruntime/resource_envelope_linux.go)
-requires a running node. The stopped continuity diagnostic cannot supply
-that measurement. The installer refuses this case before recording helper
-verification. A separate stopped-node design awaits an owner decision.
+For resource envelopes the owner requires a separate stopped stack
+check plus resource continuity. The [original helper](../../internal/serviceinstall/upgrade_forward_observe_linux.go)
+must still have the same PID, executable and delegated cgroup after thaw.
+The installer compares its stopped stack between resource samples.
+The replacement or restored helper must pass its own stopped stack and
+continuity checks. Only the running node can supply the full
+[resource measurement](../../internal/hostruntime/resource_envelope_linux.go).
+Require the complete generation before releasing that node.
+
+Installed envelope apply remains disabled. The probe currently cannot
+distinguish an unavailable observation from a failed candidate. An
+uncertain result cannot authorize stopping the candidate or appending
+a verified record. Keep the original journal and require recovery.
 
 ### Controlled node start
 
@@ -764,8 +772,8 @@ The reader locks the node before checking time, certificate, revocation,
 sequence and current capabilities. Only a committed removal returns the
 acceptance time. The registration expires after at most 180 seconds and
 cannot extend the installer's remaining time. An expired value takes no
-additional history and can be replaced. The private registration and
-reader still need an authenticated installer transport. No agent route
+additional history and can be replaced. The [operator transport](#operator-http-transport) requires a separately
+verified installation snapshot. No agent route
 can create a registration. This observation neither establishes readiness
 nor acknowledges a terminal receipt.
 
@@ -786,10 +794,10 @@ change of generation. Confirmation cannot authorize another apply or
 mark the upgrade complete.
 
 The [offline apply design](node-service-upgrade.md#42-two-step-where-destructive)
-still needs an owner decision on how the independent installer review
-reaches this private operation. A node certificate authenticates the
+uses a [separate operator coordinator](#operator-coordination-on-26-december)
+with existing administrator authentication. A node certificate authenticates the
 heartbeat sender only. The grant cannot independently attest to a plan
-created after issuance. No new credential or network route is enabled.
+created after issuance. Registration remains disabled without independent evidence.
 
 ### Repeating the completed report
 
@@ -1103,14 +1111,16 @@ records that inode and the UTC health verification time separately from
 the journal stage times. It makes no Ready claim.
 
 Only the authenticated snapshot path can accept this format in history.
-The installed path still needs independent source evidence, a decision on
-modern heartbeat proof and an installed recovery drill.
+Modern sources require independent control-plane confirmation bound to
+the restored generation and service restart with the pending marker absent.
+The installed path still needs independent source evidence and a recovery drill.
 
 ## Read-only review of successful rollback
 
 The [rollback reader](../../internal/serviceinstall/upgrade_rollback_review_linux.go)
-takes independent digests for the approved legacy manifest and executable,
-the receipt and the restored generation. The operator must protect the
+takes independent digests for the approved source manifest and executable,
+the receipt and the restored generation. Modern sources also require
+[retained restart evidence](#live-review-before-proposing-rollback-inventory). The operator must protect the
 installation and exclude service changes while holding the DATA lock.
 The reader checks the journal links, the original signed archive, both
 witnesses, the retained candidate, the restored files and their backups.
@@ -1132,8 +1142,9 @@ receipt and health evidence remains necessary.
 ## Signed rollback history
 
 The [history reader](../../internal/serviceinstall/upgrade_rollback_history.go)
-and challenge responder each need independent approval of the original
-legacy manifest and executable. Each verifies the signed snapshot against
+and challenge responder each need independent approval of the manifest
+and executable in effect at the attempt. The legacy exception is limited
+to the original approved source. Each verifies the signed snapshot against
 the full receipt bytes, then checks the authorization, stage links,
 publisher archives, original service files and staged target. A matching
 receipt alone cannot establish approval.
@@ -1370,3 +1381,587 @@ process checks must agree on the device and on the helper unit, node
 and supervisor inodes. The helper unit inode remains the generation
 binding. A pair of observations cannot exclude a change between samples
 or establish continuous service ownership.
+
+### Operator coordination on 26 December
+
+The operator runs a separate coordinator using existing administrator
+authentication and step-up. It registers the reviewed attempt and obtains
+confirmation directly from the control plane. Apply stays offline. Never
+copy administrator credentials to the node or accept an installer report
+as independent confirmation. Recheck administrator authority before taking
+the node lock and bind registration to the current issuer history.
+
+For a modern rollback keep the pending marker absent throughout. Arm a
+distinct one-use confirmation before dispatch. Bind it to the authenticated
+rollback intent, source release, node, active certificate and expected next
+sequence. Match the first accepted ordinary heartbeat against independent
+observations of the new service invocation after dispatch and the full
+restored generation, including the fresh cgroup inode. A forward upgrade
+acknowledgement cannot serve this purpose. Missing proof, a second restart
+or disagreement leaves recovery pending. The legacy exception remains
+limited to its independently pinned source. This protocol still needs
+end-to-end implementation and installed evidence.
+
+### Restored restart confirmation in PostgreSQL
+
+The [rollback registration](../../internal/upgradegrant/rollback_heartbeat.go)
+separates the signed source digest from the expected restored generation.
+The [store](../../internal/enrollment/rollback_confirmation.go) requires
+an administrator authorization callback before locking the node and an
+issuer review callback under that lock. Both must succeed in the same
+transaction. The coordinator must supply trusted implementations and
+independently verify the rollback journal, grant and latest issuer state.
+
+Forward and restored registrations contend for the same 49-byte slot.
+Phases 3 and 4 reserve and commit rollback evidence. The first digest
+binds the registration, deadline and baseline. The second binds those
+bytes to the actual node, certificate, expiry, sequence, generation and
+systemd invocation. Both the original capabilities and inventory must
+agree on the generation and `service_invocation_id`. Even a null
+`service_upgrade` disqualifies that POST. The verifier compares the
+commitment using independent restart observations and consumes it once.
+An unmatched commitment stays reserved until superseded by a later
+heartbeat or expiry. None of these transitions grants readiness.
+The installed service supplies restart evidence on its first ordinary
+heartbeat. Production activation and the installed trial remain open.
+
+### First ordinary heartbeat of the installed service
+
+[OpenService](../../internal/nodeclient/upgrade_open_linux.go) captures
+the startup invocation only for an already enrolled, expected node with
+no marker. The [first ordinary heartbeat](../../internal/nodeclient/restart_linux.go)
+can send that invocation alongside a measured generation. It must still
+hold the original state lock and identity. The pending marker, final
+acknowledgement and temporary acknowledgement must all be absent. A
+failed first observation or lost reply cannot move this evidence to the
+next sequence. Omit optional evidence if the request would exceed 16 KiB.
+
+The [operator component](../../internal/userclient/upgrade_coordinator.go)
+uses the administrator's current session before and after registration
+and consumption. Match the installer request to independently reviewed
+pins. A waiter is single-use, even on an uncertain reply. Its deadline
+cannot outlive the session, certificate or original startup window.
+Registration has a 30-second ceiling and the whole window has a
+180-second ceiling. The operator and control plane require synchronized
+clocks for the acceptance timestamp comparison. For rollback, independently
+observe the invocation on both sides of consumption.
+
+The [issuer review](../../internal/machines/upgrade_rollback_registration.go)
+requires the canonical rollback intent after swap intent or helper start,
+the prior resolved journal and the pinned issuer history. The store
+rechecks administrator authority before taking the node lock on every
+poll in either direction. Registration and consumption use separate
+requests within the original startup deadline.
+The observer must continuously protect the restored process, files,
+marker absence and full running generation through release.
+
+### Operator HTTP transport
+
+The [operator client](../../internal/userclient/upgrade_transport.go)
+uses the existing administrator session, origin and CSRF token. Send the
+[canonical JSON](../../internal/upgradegrant/coordination.go) in a POST
+to `/v1/nodes/{node}/upgrade-heartbeat/register`. Supply one forward
+or rollback proposal. The [server](../../internal/httpapi/upgrade_heartbeat.go)
+compares the proposal with a [separate review](../../internal/machines/upgrade_heartbeat_reviewer.go).
+A proposal cannot establish the review. The default server has no
+reviewer and returns 404 for a valid administrator request.
+
+Registration returns an opaque identifier scoped to the node, user,
+session and control-plane process. POST it to
+`/v1/nodes/{node}/upgrade-heartbeat/confirm` with the independently
+observed invocation for rollback only. A successful response containing
+only the identifier means the original registration is pending. Wait a
+second before another poll. Each poll runs one database transaction.
+The database checks the administrator, session and configured maximum
+authentication age before the node lock and again after lock waits.
+A response carrying confirmation must match the registration and
+direction. A new invocation cannot take over a pending poll.
+
+Keep at most 64 registrations per process and one per node. The
+database slot remains authoritative across processes. Direct operator
+polls to the registering process. A lost process, uncertain response or
+expired handle requires recovery. Never retry registration automatically.
+These endpoints confer no permission to dispatch a service, reapply a
+grant, declare readiness or settle a terminal outcome. Production still
+requires a trusted source for the live installation review and a
+continuous hold on the node through release.
+
+The trusted observer must supply a cancellable observation with at most
+180 seconds remaining and cancel it on any gap in observation. Copies
+share a single registration claim. Ending the registration HTTP request
+does not end observation. Each poll retains its own cancellation and
+inherits the original deadline. Observation loss interrupts database
+waits and prevents the caller from receiving confirmation. If the
+commit outcome is uncertain, keep the node on hold for recovery.
+
+### Resource continuity for the restored helper
+
+The [stopped resource check](../../internal/serviceinstall/upgrade_continuity_linux.go)
+accepts a rollback intent linked to either `swap_intent` or
+`helper_started` for the active writer. Both agent markers must be
+absent. In the second case the earlier helper start belongs to the
+failed target. The observer checks the restored source executable,
+a later process start and a fresh helper cgroup inode on the original
+device. Both samples around each node-account probe must match the
+Stage 1 invocation, process and resource limits. A change to the
+journal invalidates the observation.
+
+Keep the node on hold until the full running
+generation matches and the control plane confirms the restored restart.
+
+### Locked Stage 1 checks
+
+The [active writer](../../internal/serviceinstall/upgrade_writer_stack_linux.go)
+uses the settled attempts from the same authenticated replay that
+approved the proposal. The operator supplies the reviewed plan digest
+independently. Before and after each resource observation the writer
+checks DATA ownership, the stopped agent, marker absence, the protected
+files and the exact journal. During the forward append it supplies the
+expected inventory on each side of the write. A scan alone cannot
+authorize an advance from `helper_started` to `helper_verified`.
+Rollback keeps its original intent and never writes a forward stage.
+
+The installed preflight and freeze handoff continue to refuse envelope
+apply before mutation. The stopped observations produce only the
+expected running digest. Enabling apply still requires the installed
+operator channel, a held modern source restart, the full running check
+and independent proof before release in both directions.
+
+### Holding a modern rollback before qualification
+
+A supported source must recognize the [rollback selector](../../internal/upgradegrant/rollback_selector_linux.go).
+The proposed location is `/etc/shapebox-rollback.json`, owned by root,
+group 61002, mode 0440. It contains only the reviewed registration.
+The installer must create it exclusively under service exclusion and
+sync the file and directory before dispatch. The service treats an
+unreadable, changed, partial or expired selector as recovery required.
+A service restart cannot extend the 180-second file lifetime. Keep the
+agent pending and acknowledgement paths absent. The selector provides
+no administrator credentials or permission to post.
+
+The [local channel](../../internal/upgradegrant/rollback_channel_linux.go)
+checks kernel peer credentials. The installer must compare the peer PID
+and invocation with systemd before granting one ordinary POST. The agent
+checks the source identity, certificate, sequence and generation, then
+validates the echoed invocation and generation. It holds the heartbeat
+sequence lock until the [release check](../../internal/nodeclient/rollback_hold.go)
+finishes. A failed release cannot produce a deferred qualification result
+or permit a retry. The ordinary service loop starts only after release.
+
+The installer must obtain independent confirmation from the authenticated
+operator, recheck the same running service, then release the agent.
+Selector retirement needs a durable terminal decision and an exact
+identity check under service exclusion. Do not publish a selector on a
+live installation yet. Only the private installer path accepts a separately provided operator
+review. Older agents may ignore the selector.
+
+The [stopped registration](../../internal/serviceinstall/upgrade_restore_registration_linux.go)
+requires independent manifest and executable pins for a source known to
+support this protocol. The active writer must provide the current issuer
+head and its original locked identity. The next sequence comes from the
+reopened identity. The reviewed attempt and exact rollback intent bind
+the request to the source generation and its replacement cgroup inode.
+
+The [running review](../../internal/serviceinstall/upgrade_restore_hold_linux.go)
+compares both services, the full generation and the journal before the
+POST, after independent confirmation and again after release. All three
+reads use the original cursor and deadline. A changed PID, invocation,
+executable or generation ends the attempt. Failure after release requires
+recovery even though the agent may already be running.
+
+The agent checks the selector immediately before confirming release.
+After that reply it still checks identity, invocation, expiry and marker
+absence. The installer may retire the exact selector only after verifying
+a durable successful receipt under continued exclusion. A directory sync
+failure after removal leaves durability uncertain. Never repeat the start
+or infer successful retirement from absence alone.
+
+### Retaining independent evidence for a modern rollback
+
+The receipt remains an operational record. It contains neither private
+journal messages nor administrator credentials. The separate
+[observation store](../../internal/serviceinstall/upgrade_rollback_storage.go)
+preserves version 1 bytes for legacy observations. Version 2 includes
+the control-plane confirmation in addition to the pre-start anchor,
+dispatch time, journal window, historical proof and exact receipt.
+Retain its digest independently. A failed write or uncertain sync cannot
+supply that digest for recovery.
+
+Each reader needs its own trusted mapping from source manifest digest to
+the agent digest that implements controlled restart. Replay checks the
+source in effect at that attempt, including after an earlier upgrade.
+A manifest cannot select both protocols. A missing confirmation cannot
+turn a modern restart into a legacy restart.
+
+Before and after signing or advancing the inventory head, the
+[signer](../../internal/serviceinstall/upgrade_rollback_witness.go)
+compares the observation to a separately retained operator confirmation.
+It rechecks the issuer head, receipt predecessor, restored generation,
+rollback intent and invocation. A mismatch after promotion requires
+recovery. The signer cannot infer the outcome from a lost reply or
+compensate by writing an older head.
+
+The receipt writer checks the independent observation between live
+process samples on both sides of publication. It retires the selector
+only after file and directory sync and final checks. These internal
+interfaces still require a configured operator evidence provider and
+installed dispatch. Keep envelope apply disabled.
+
+### Dispatching the restored source
+
+The [active installer](../../internal/serviceinstall/upgrade_restore_installed_linux.go)
+uses the verified helper observation from the original swap or candidate
+failure. A retained journal cannot initiate another start. The private
+operator integration must supply an independent observer, an authenticated
+confirmation waiter and a reader for the retained observation. Administrator
+credentials stay on the operator side.
+
+The [dispatch sequence](../../internal/serviceinstall/upgrade_restore_dispatch_linux.go)
+uses one deadline for registration, observation, node startup and receipt
+publication. The observer captures its own journal anchor before the
+writer. After registration the installer opens the listener, publishes
+the selector, checks the stopped helper and releases the agent lock.
+It keeps DATA locked and retains the original identity descriptor.
+The node must replace the identity atomically and advance the sequence
+exactly once. Check the original before authorizing the POST and the new
+identity after independent confirmation. Keep checking for markers and
+revocation during the transition.
+
+The [observer](../../internal/serviceinstall/upgrade_restore_modern_observer_linux.go)
+must independently reconstruct the receipt and compare the same services,
+journal bytes, invocation and operator confirmation. A successful rollback
+still reports failure of the requested upgrade. The caller must reconcile
+the durable outcome with the independent inventory before another apply.
+No production operator provider is configured. The resource-envelope
+preflight and freeze restrictions remain in force.
+
+### Installer and operator exchange
+
+The operator connects to the installer on a [dedicated mutual TLS stream](../../internal/upgradegrant/operator_stream.go).
+Provision the operator and installer identities separately from the
+enrolled node. Verify the peer chain and the independently supplied SHA-256
+digest of its DER leaf certificate. Use TLS 1.3, ALPN
+`shapebox-upgrade-operator/1`, distinct public keys and a full handshake.
+Never use the enrolled node certificate for either endpoint. The original
+startup deadline, certificate lifetimes and a 180-second ceiling bound the
+exchange. Close on cancellation or any uncertain result.
+
+Each frame has a four-byte big-endian length and one canonical JSON
+document of at most 16 KiB. One connection handles one direction and
+one attempt.
+
+1. The [installer](../../internal/serviceinstall/upgrade_operator_linux.go)
+   sends the stopped rollback registration or forward startup registration.
+2. The [operator](../../internal/userclient/upgrade_operator.go) compares
+   that proposal with independently obtained review pins. It uses its
+   existing administrator session to register with the control plane.
+   The installer receives a fresh exchange identifier. The issuer handle,
+   administrator cookie and CSRF token stay on the operator host.
+3. The installer sends the identifier once. For rollback it also sends
+   the invocation it observed. The operator checks that invocation against
+   its own observation before and after consuming the heartbeat.
+4. For rollback the operator durably saves the confirmation through
+   [OperatorConfirmationArchive](../../internal/serviceinstall/upgrade_operator_store.go),
+   publishes its digest independently, reopens it and rechecks session
+   and invocation. The installer accepts only a matching confirmation
+   for the armed exchange. An uncertain reply consumes the attempt.
+
+The archive directory belongs on the operator host outside DATA and the
+private journal store. Bind both digest callbacks to the same reviewed
+node and plan. Publish exclusively once and read the digest independently
+on each side of a cold reopen. Never derive the expected digest from the
+record under review. Failure after publication may leave durable evidence.
+
+The exchange has been exercised with disposable identities and a test
+control plane. Live use still needs provisioned endpoints, independent
+review and observation services, a durable external digest store and
+installed trials. No public listener or default reviewer is enabled.
+
+### Control-plane heartbeat review
+
+An independent observer supplies a [review snapshot](../../internal/machines/upgrade_heartbeat_source.go)
+in process. Authenticate the operator session and separately verify the
+installer, generation, signed issuer head and journal under continuous
+observation. Preserve the original registration deadline (at most 30
+seconds) and observation deadline (at most 180 seconds). Cancel observation
+on any gap. Never use the HTTP proposal or a database read as the
+independent issuer pin. Never reconstruct a fresh review after a lost reply.
+
+For rollback include the resolved prior receipt chain, target manifest,
+helper digest and exact rollback intent. The reviewer replays the intent
+links and checks the attempt against the prior journal. A signed grant
+alone cannot establish the restored generation or the restart.
+
+The [opt-in handler](../../internal/httpapi/upgrade_heartbeat_server.go)
+requires TLS and one database pool for authentication, machines and review.
+A matching authenticated registration claims the review across all copies.
+The operator polls with the original session. Losing the observer invalidates
+outstanding polls even after the heartbeat arrives. The default handler
+still has no reviewer. The enrolled node uses its existing heartbeat route.
+This constructor does not provision the observer or open a listener.
+
+### Live review before proposing rollback inventory
+
+The [proposal reader](../../internal/serviceinstall/upgrade_rollback_proposal_linux.go)
+uses the authenticated predecessor of the interrupted attempt to select
+the source protocol. A modern source requires an approved manifest and
+agent pair. A missing approval or observation stops the review.
+
+With DATA locked, the [live review](../../internal/serviceinstall/upgrade_rollback_review_linux.go)
+compares the boot, invocation, PID and start time to the retained restart
+window. It checks the exact receipt and historical proof against that
+window and the issuer head against the independent operator confirmation.
+Both readers must agree again after journal replay. The pending marker,
+acknowledgement and rollback selector must remain absent. A proposal
+cannot sign or advance the inventory, authorize a retry or release a node.
+
+### Independent custody of rollback confirmation digests
+
+Use a separate custodian for the digest of each operator confirmation.
+The [operator client](../../internal/serviceinstall/upgrade_operator_custody.go)
+binds both archive callbacks to one reviewed node and plan. Each call
+opens a new mutually authenticated TLS 1.3 connection using
+`shapebox-upgrade-custody/1`. Pin the peer certificates separately from
+the installer connection. A fresh request nonce and the hash of the
+canonical request bind each response to one operation. Each call has a
+ten-second limit within the caller's remaining budget.
+
+Provision the custodian with its own protected directory, node and plan.
+The custodian supervisor grants publication to the authenticated writer
+only. A later reader needs no write authority. The [store](../../internal/serviceinstall/upgrade_operator_pin.go)
+reserves the plan filename once, syncs the record and directory and reads
+the result back under an exclusive lock. A lost reply leaves the attempt
+uncertain. Preserve any files and never retry publication. Reviewers read
+the remote pin before and after reopening the local confirmation.
+
+The custodian receives only the request metadata and digest. Keep the
+confirmation, authentication session and administrator credentials on the
+operator host. The custodian must protect the directory against deletion
+and rollback independently of the installation and operator. The file
+checks cannot detect restoration of an entire older directory. The
+loopback tests establish protocol behavior. Live deployment still needs
+separate hosts, provisioned identities and supervised endpoints.
+
+### Prepare operator retention before registration
+
+Before opening the installer stream, call [PrepareRetention](../../internal/serviceinstall/upgrade_operator_prepare.go)
+with the reviewed rollback registration, the startup context and the
+private archive directory. Keep both the context and directory open.
+Pass the returned callback to `ServeUpgradeOperator`. Preparation checks
+the node, plan, time window and local directory. It does not reserve a
+remote pin or prove that the custodian is available.
+
+The callback checks the same registration and directory again. Even a
+refused invocation consumes it. If publication loses its acknowledgement,
+withhold installer success. Keep the original confirmation for independent
+review. A fresh reader can use `Archive(dir).Load` with a read-only
+custodian connection. A later successful read cannot authorize resuming
+that installer exchange.
+
+### Operator connections for one startup
+
+Call [RunUpgradeOperator](../../internal/userclient/upgrade_endpoint.go)
+on the operator host with exclusive use of the current administrator
+client. Supply the reviewed registration independently of the installer.
+For each endpoint provision a TCP address, TLS server name, trusted
+roots, immutable client identity and SHA-256 of the remote leaf DER.
+Use distinct certificates for the enrolled node and each endpoint role.
+The operator checks administrator status before opening the installer
+connection. It limits the initial connection and handshake to the
+review deadline. The original startup window continues through the
+exchange and cannot outlive the session or enrolled certificate.
+
+Forward review uses only the installer endpoint. For rollback supply
+the independent invocation observer, open private confirmation directory
+and separate custodian endpoint. Keep the directory open until return.
+The operator checks local retention eligibility before dialing the
+installer. Each custody operation opens a fresh authenticated connection.
+Neither peer receives the administrator session. A failed exchange
+requires review even if the custodian retained the digest.
+
+### Supervised installer and custodian listeners
+
+The [listener](../../internal/serviceinstall/upgrade_listener.go) borrows
+a TCP socket bound by the supervisor to one specific address. Keep the
+listener and server identity private to one role. Supply a separate
+trusted client CA pool and operator certificate pin. Use one bounded
+context per operation and serialize calls on each socket. The supervisor
+owns shutdown. The installer checks the listener before starting work
+and rejects reuse of the enrolled certificate on either side.
+
+Each call accepts one connection. It verifies the client certificate,
+peer pin and negotiated protocol before reading a request. Cancellation
+interrupts a blocked accept or handshake. A failed installer handshake
+consumes the one attempt. On the custodian host, provide the reviewed
+node, plan and publication permission independently on every call.
+A fresh read needs a fresh authenticated connection. No default listener
+or permission to apply an upgrade follows from these checks.
+
+### Pairing an upgrade with an administrator login
+
+Before serving, a trusted supervisor can enable
+[review routing](../../internal/httpapi/upgrade_heartbeat_server.go)
+on the same HTTPS handler that serves login and machine requests.
+The registry starts empty. Only the in-process supervisor receives the
+function that offers a review. Normal startup leaves this disabled.
+
+The supervisor must independently select the administrator and the
+exact successful login event. The control plane checks the event row
+and its hash, resolves the session and checks current administrator
+status and session freshness. A single event check cannot establish
+the integrity of the whole audit chain. The operator still authenticates
+each request. Neither the login reference nor an HTTP proposal supplies
+the installer observations or grants permission to apply.
+
+Each node can have one live review or active registration. They share
+a limit of 64 nodes per process. A busy registration keeps its place
+during database work. The original observation deadline still applies.
+An expired idle handle can be reclaimed. Losing observation prevents
+confirmation, and a pending handle may occupy its place until the next
+poll or timeout. There is no automatic replacement after a restart.
+
+### Inherited control-plane observation stream
+
+The [startup option](../operator/upgrade.md#attach-the-control-plane-observer-for-a-rehearsal)
+connects the supervisor to the HTTPS handler before serving. Trust
+comes from the launcher and exclusive descriptor ownership. No network
+listener accepts evidence. Each private stream can offer one observation.
+
+A four-byte big-endian length bounds the
+[version 1 packet](../../internal/machines/upgrade_heartbeat_packet.go)
+to 512 KiB. Both peers validate canonical JSON, UTC times, the original
+deadlines and one direction. The control plane requires a fresh 32-byte
+challenge echo before login pairing. It returns the SHA-256 digest of
+the exact packet once the review is available. The receipt acknowledges
+only that offer. HTTP registration and confirmation still require the
+original authenticated administrator session.
+
+The control plane starts watching for disconnects before waiting on
+database locks. Extra data, EOF, shutdown or expiration cancels the
+review. The sender also keeps cancellation active after receipt. A
+live but stalled supervisor cannot prove continuing measurements.
+Independent supervision must enforce that condition and close the
+stream if it cannot verify continuity.
+
+### Authenticated operator integration
+
+[The PostgreSQL flow](../../internal/machines/upgrade_operator_flow_integration_test.go)
+logs in through HTTPS as the fixture administrator. It binds the reviewed
+attempt to that session, arms the installer over mutual TLS and records
+the first enrollment heartbeat. The installer receives no administrator
+credentials. The rollback path publishes a digest and reads it twice
+over separate connections to the custodian.
+
+A changed invocation before confirmation prevents a confirmation audit
+event. A change after retention still prevents a successful reply even
+though the control plane recorded confirmation. A refusal to store the
+digest leaves the custodian directory empty. Each case checks audit
+attribution and rejects reuse of the attempt.
+
+In the three compiled control-plane cases the fixture issues a fresh
+node certificate and seeds its inventory before signing the upgrade.
+The child receives a private observer socket at descriptor 3. The test
+posts the same heartbeat sequence first without a certificate, then
+with the enrolled identity, then again with that identity. Only the
+middle request may advance the stored sequence and acceptance time.
+Losing the supervisor after acceptance still prevents consumption.
+
+The journal, service invocation, installed process observations and
+enrollment client identity are fixtures. The test uses loopback sockets
+and separate directories on one host. Installed service supervision,
+independent observation and separate custody still need a rehearsal.
+
+### Restored process checks around confirmation
+
+Before requesting operator confirmation, the installer asks the restart
+observer to sample both processes around a fresh generation read. The
+observer receives no proposed invocation. The installer compares the
+result with the units pinned before authorizing the kernel peer. This
+includes process start times, executable identities, forwarding and
+cgroup observations. The observer repeats the check after confirmation
+and before release. Its subsequent journal review must still see those
+units. The samples share the original startup and certificate deadlines.
+
+The observer reads the archived confirmation only during journal review.
+An earlier sample cannot depend on an archive entry the operator has yet
+to create. The separate operator still requires its own trusted source
+for the invocation. No installer reply supplies that observation.
+
+### Independent observation channel
+
+Configure one invocation source for rollback. Use a separately pinned
+observer endpoint or an independent reader already trusted by the
+operator. Providing both fails before the installer connection. A remote
+failure ends the attempt without switching to a local reader.
+
+The [observation protocol](../../internal/upgradegrant/observation_stream.go)
+uses a new mutually authenticated TLS 1.3 connection for each read. Both
+peers select the registration independently and normalize its times to
+UTC. The request contains the SHA-256 digest of the JSON registration
+and a fresh 32-byte challenge. The observer checks the digest before
+sampling. Its reply must echo the request followed by the 32-character
+service invocation. The operator reads before and after confirmation
+and again after retention. No administrator credential or proposed
+invocation travels to the observer.
+
+The supervisor must independently provision the approved registration,
+the observer identity and a live reader that verifies the restored
+generation and process. The socket alone cannot establish those facts.
+The PostgreSQL fixture uses an independent loopback endpoint with a
+simulated reader and includes a mismatched registration case.
+
+### Linux restart observation service
+
+The [independent supervisor entry point](../../internal/serviceinstall/upgrade_restore_observation_listener_linux.go)
+uses the system journal, monotonic clock, stopped service comparison,
+running process observations and helper generation reader. It checks the
+stopped helper against the reviewed baseline before reporting readiness.
+The supervisor supplies its own reviewed registration, evidence,
+directory descriptors and dedicated listener. It must coordinate node
+dispatch with readiness and cancel the observation on an aborted start.
+
+Before allowing shutdown, the observer opens its own fleet lock descriptor
+without claiming the lock. It [samples the running source](../../internal/serviceinstall/upgrade_restore_fleet_linux.go)
+on both sides of a live generation read and verifies the helper holds
+the lock. Only then can it wait for the separately reviewed rollback
+registration. It keeps the descriptor open throughout the wait.
+
+The restored helper must use the original release executable on the same
+boot with the reviewed plan, source generation and capacity. The systemd
+invocation must change, process start ticks must advance and the new
+monotonic start must follow the source observation. PID reuse alone
+cannot establish a restart. The observer checks ownership around readiness
+and around each authenticated read. These checks cover sample boundaries.
+The installer remains responsible for exclusion between samples.
+
+The [directory checks](../../internal/serviceinstall/upgrade_restore_observer_state_linux.go)
+compare the held DATA directory and its current path with the installed
+device and inode. Each lookup of service-agent must match the pinned
+mount, device, inode, ownership and mode. Both sides of a process sample
+require absence of the pending marker, revocation and any completed or
+partial upgrade acknowledgement. The agent may replace identity.json
+during its first heartbeat. The writer still checks the exact identity
+and sequence before authorization and after confirmation.
+
+One observation window accepts three authenticated reads and stops at
+the first error. This reader cannot consume an operator confirmation or
+retain a receipt. The separate receipt witness uses the same directory
+checks. Independent provisioning and startup orchestration are still
+needed before running this on an installed node.
+
+### Observer readiness before installer contact
+
+For a remote rollback observer, the operator first opens a separate
+mutually authenticated connection using the readiness protocol. Both
+peers select the same registration independently. The operator requires
+the observer to echo the registration digest and a fresh challenge.
+The Linux supervisor checks the stopped helper again, checks the pinned
+directories around its readiness callback and checks the remaining
+startup budget. The callback must keep the node stopped. Dispatch still
+requires installer authorization.
+
+The operator rechecks its administrator session within the original
+review deadline before dialing the installer. Readiness cannot supply
+an invocation, consume a heartbeat or replace any of the three later
+measurements. A refusal ends the attempt. The supervisor must cancel
+the listener if the operator aborts after readiness.

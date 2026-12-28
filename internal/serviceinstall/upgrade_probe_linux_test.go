@@ -51,6 +51,44 @@ func TestUpgradeGenerationProbeOutput(t *testing.T) {
 	}
 }
 
+func upgradeStackFixture() hostruntime.StoppedStackObservation {
+	return hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: strings.Repeat("a", 64)}
+}
+
+func TestUpgradeStoppedStackProbeOutput(t *testing.T) {
+	want := upgradeStackFixture()
+	raw := string(upgradeJSON(t, want))
+	got, err := parseUpgradeStoppedStack(t.Context(), raw)
+	if err != nil || got != want {
+		t.Fatal("valid stopped stack refused", err)
+	}
+	if _, err := parseUpgradeGeneration(t.Context(), raw); err != ErrRecoveryRequired {
+		t.Fatal("partial evidence admitted as a running generation")
+	}
+	for _, bad := range []string{
+		"", raw + "\n", raw + "{}", strings.Repeat(" ", maxJSON) + raw,
+		string(upgradeJSON(t, upgradeGenerationFixture(t))),
+		strings.Replace(raw, want.SHA256, "invalid", 1),
+		strings.Replace(raw, want.Scope, "generation_observation", 1),
+		strings.Replace(raw, "{", `{"ready":true,`, 1),
+	} {
+		got, err := parseUpgradeStoppedStack(t.Context(), bad)
+		if err != ErrRecoveryRequired || got != (hostruntime.StoppedStackObservation{}) {
+			t.Fatal("invalid observation returned stopped stack evidence")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := parseUpgradeStoppedStack(ctx, raw); err != ErrRecoveryRequired || got != (hostruntime.StoppedStackObservation{}) {
+		t.Fatal("canceled observation returned stopped stack evidence")
+	}
+	for _, bad := range []UpgradeProbeCommand{"", "release", UpgradeProbeStoppedStack + " "} {
+		if bad.Valid() {
+			t.Fatal("unknown child command accepted")
+		}
+	}
+}
+
 // Run sequentially with TestHelperNodeProbe in the same disposable Linux
 // environment. The fixture exclusively creates its private socket directory.
 func TestUpgradeGenerationNodeProbe(t *testing.T) {
@@ -74,11 +112,22 @@ func TestUpgradeGenerationNodeProbe(t *testing.T) {
 	cli, err := os.OpenFile("/tmp/shapebox", os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	journalOK(t, err)
 	defer cli.Close()
+	t.Run("generation", func(t *testing.T) {
+		checkUpgradeNodeProbe(t, listener, cli, runUpgradeGenerationProbe, "/v1/linux-smoke/generation", upgradeGenerationFixture(t))
+	})
+	t.Run("stopped stack", func(t *testing.T) {
+		checkUpgradeNodeProbe(t, listener, cli, runUpgradeStoppedStackProbe, "/v1/linux-smoke/stopped-stack", upgradeStackFixture())
+	})
+}
+
+func checkUpgradeNodeProbe[T any](t *testing.T, listener *net.UnixListener, cli *os.File, probe func(context.Context, int, *os.File) (T, error), path string, want T) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	pid := os.Getpid()
-	if got, err := runUpgradeGenerationProbe(ctx, pid+1, cli); err != ErrRecoveryRequired || ctx.Err() != nil ||
-		!reflect.DeepEqual(got, hostruntime.GenerationObservation{}) {
+	var zero T
+	if got, err := probe(ctx, pid+1, cli); err != ErrRecoveryRequired || ctx.Err() != nil ||
+		!reflect.DeepEqual(got, zero) {
 		t.Fatal("wrong listener PID did not promptly refuse")
 	}
 	// The refused connection must close before sending an HTTP request.
@@ -92,7 +141,7 @@ func TestUpgradeGenerationNodeProbe(t *testing.T) {
 	}
 
 	type result struct {
-		g   hostruntime.GenerationObservation
+		g   T
 		err error
 	}
 	done := make(chan result, 1)
@@ -102,7 +151,7 @@ func TestUpgradeGenerationNodeProbe(t *testing.T) {
 	}()
 	go func() {
 		defer close(done)
-		g, err := runUpgradeGenerationProbe(ctx, pid, cli)
+		g, err := probe(ctx, pid, cli)
 		done <- result{g, err}
 	}()
 	conn, err := listener.AcceptUnix()
@@ -117,20 +166,19 @@ func TestUpgradeGenerationNodeProbe(t *testing.T) {
 		peer, peerErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}))
 	if peerErr != nil || peer == nil || peer.Uid != UID || peer.Gid != GID {
-		t.Fatal("generation request did not use the node identity")
+		t.Fatal("observation request did not use the node identity")
 	}
 	req, err := http.ReadRequest(bufio.NewReader(conn))
 	journalOK(t, err)
 	defer req.Body.Close()
-	if req.Method != http.MethodGet || req.RequestURI != "/v1/linux-smoke/generation" || req.ContentLength != 0 {
+	if req.Method != http.MethodGet || req.RequestURI != path || req.ContentLength != 0 {
 		t.Fatal("unexpected helper request")
 	}
-	want := upgradeGenerationFixture(t)
 	body := upgradeJSON(t, want)
 	_, err = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 	journalOK(t, err)
 	got := <-done
 	if got.err != nil || !reflect.DeepEqual(got.g, want) {
-		t.Fatal("unexpected CLI generation", got.err)
+		t.Fatal("unexpected CLI observation", got.err)
 	}
 }

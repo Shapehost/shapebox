@@ -282,6 +282,12 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 				if calls != 0 || probes != 0 {
 					t.Fatal("invalid installed agent reached authority", calls, probes)
 				}
+			} else if name == "first refresh" {
+				// The pinned receipt changed before replay. Do not query
+				// the host or request the second issuer challenge.
+				if calls != 1 || probes != 0 {
+					t.Fatal("receipt replacement reached live review", calls, probes)
+				}
 			} else if name != "unreviewed" && name != "wrong DATA" && name != "missing probe" && name != "competing owner" && probes != 1 {
 				t.Fatal("missing probe", probes)
 			}

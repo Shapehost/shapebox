@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,7 +17,7 @@ import (
 func TestUpgradePreflightHandoff(t *testing.T) {
 	for _, name := range []string{
 		"initial", "after_rollback", "callback_failure", "no_approval", "no_review", "document", "journal", "release",
-		"missing_issuance", "canceled", "unlocked", "late_unlock", "late_pending", "late_replacement",
+		"missing_issuance", "canceled", "unlocked", "late_unlock", "late_pending", "late_replacement", "before_replay",
 		"changed_certificate", "changed_host", "changed_generation", "changed_agent", "probe_error", "late_cancel",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -85,11 +86,19 @@ func TestUpgradePreflightHandoff(t *testing.T) {
 				}
 				return o, nil
 			}
-			// Introduce drift only after the final signed challenge. Repeating
-			// the challenge or acquiring a new lock would hide this boundary.
+			// A byte-identical replacement before replay must stop the
+			// observation. Drift after the final challenge must stop handoff.
+			replaceReceipt := func() {
+				path := filepath.Join(data.Name(), "service-install", "complete.json")
+				journalOK(t, exclusive(path+".new", []byte(before.install["complete.json"]), 0600))
+				journalOK(t, os.Rename(path+".new", path))
+			}
 			fetch := c.w.Fetch
 			c.w.Fetch = func(step context.Context, node, install string, challenge [32]byte) (upgradeIssuerHead, []byte, error) {
 				head, signature, err := fetch(step, node, install, challenge)
+				if *c.reads == 2 && name == "before_replay" {
+					replaceReceipt()
+				}
 				if *c.reads == 4 {
 					switch name {
 					case "late_unlock":
@@ -99,9 +108,7 @@ func TestUpgradePreflightHandoff(t *testing.T) {
 					case "late_pending":
 						journalOK(t, exclusive(c.j.pending, []byte("hold"), 0600))
 					case "late_replacement":
-						path := filepath.Join(data.Name(), "service-install", "complete.json")
-						journalOK(t, exclusive(path+".new", []byte(before.install["complete.json"]), 0600))
-						journalOK(t, os.Rename(path+".new", path))
+						replaceReceipt()
 					case "changed_agent":
 						journalOK(t, exclusive(agent+".new", []byte("old"), 0555))
 						journalOK(t, os.Rename(agent+".new", agent))
@@ -109,7 +116,7 @@ func TestUpgradePreflightHandoff(t *testing.T) {
 				}
 				return head, signature, err
 			}
-			run := func(journal *upgradeJournalSnapshot, evidence upgradePlanEvidence, pins upgradeHistoryPins) error {
+			run := func(journal *upgradeJournalSnapshot, evidence upgradePlanEvidence, pins upgradeHistoryPins, settled upgradeReplayHistory) error {
 				calls++
 				if calls != 1 || probes != 1 || *c.reads != 4 || ctx.Err() != nil {
 					t.Fatal("premature or repeated handoff")
@@ -119,6 +126,16 @@ func TestUpgradePreflightHandoff(t *testing.T) {
 				}
 				if !reflect.DeepEqual(journal, before) || string(upgradeJSON(t, evidence)) != next.Observation || !pins.matches(evidence) {
 					t.Fatal("handoff differs from approved observation or settled journal")
+				}
+				used, err := consumedUpgradeAuthorizations(settled, evidence.HeadReceiptSHA256)
+				if err != nil || !maps.Equal(used, evidence.Consumed) || settled.InstallReceiptSHA256 != hash([]byte(before.install["complete.json"])) || len(settled.Attempts) != len(before.attempts) {
+					t.Fatal("handoff lacks the authenticated replay", err)
+				}
+				for i, attempt := range settled.Attempts {
+					dir := before.attempts[i]
+					if attempt.DirectoryPlanSHA256 != dir[5:] || attempt.ReceiptSHA256 != hash([]byte(before.records[dir]["receipt.json"])) {
+						t.Fatal("attempt differs from the locked records")
+					}
 				}
 				target, _, ok := pins.target(evidence, c.s.Initial)
 				if !ok || target.Agent.SHA256 != f.b.TargetAgentSHA256 {
@@ -140,6 +157,10 @@ func TestUpgradePreflightHandoff(t *testing.T) {
 				wantCalls, wantErr = 1, nil
 			case "callback_failure":
 				wantCalls = 1
+			case "before_replay":
+				if *c.reads != 2 || probes != 0 {
+					t.Fatal("replacement must stop replay before the live probe", *c.reads, probes)
+				}
 			case "late_unlock", "late_cancel", "late_pending", "late_replacement", "changed_agent":
 				if *c.reads != 4 {
 					t.Fatal("late drift not exercised")

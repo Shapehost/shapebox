@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"slices"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/nodepki"
@@ -15,25 +17,77 @@ import (
 // Supplied by an independent owner of the installed paths and service
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
+	operator *installedOperator
+	// Consumed by run. A live launcher cannot substitute for exclusive.
+	launcherImage, supervision            *os.File
 	opt, units, config, freezeDir, source *os.File
 	exclusive                             func(context.Context) error
-	prepare                               prepareUpgradeHeartbeat
 }
 
-func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (upgradegrant.Terminal, error) {
+func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (terminal upgradegrant.Terminal, resultErr error) {
 	var zero upgradegrant.Terminal
+	// Refuse malformed proposals without leaving an inherited endpoint open.
+	defer func() {
+		if a.launcherImage != nil {
+			a.launcherImage.Close()
+		}
+		if a.supervision != nil {
+			a.supervision.Close()
+		}
+	}()
 	var plan upgradeJournalPlan
 	var e upgradePlanEvidence
-	if upgradeReviewExpired(ctx) || a.exclusive == nil || a.prepare == nil || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
+	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil || !a.operator.available() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
 		return zero, ErrRecoveryRequired
 	}
+	if !s.boundedPins() || len(rows) > 1024 {
+		return zero, ErrRecoveryRequired
+	}
+	supervisor, err := acceptUpgradeLauncher(ctx, a.launcherImage, a.supervision, reviewed, e.Generation.BootID)
+	a.launcherImage, a.supervision = nil, nil
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	ctx = context.WithValue(ctx, upgradeThawLimit{}, supervisor.until)
+	// Check again after the install and fleet descriptors have closed.
+	defer func() {
+		final := supervisor.check(ctx)
+		if supervisor.Close() != nil || final != nil {
+			terminal, resultErr = zero, ErrRecoveryRequired
+		}
+	}()
+	s = s.clonePins()
+	rows = slices.Clone(rows)
 	data, err := lockData(path)
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	defer data.Close()
+	defer func() {
+		if data.Close() != nil {
+			terminal, resultErr = zero, ErrRecoveryRequired
+		}
+	}()
+	if e.Installed.Config.Runtime == nil {
+		return zero, ErrRecoveryRequired
+	}
+	lease, err := hostruntime.PinFleetHandoff(e.Installed.Config.Runtime.Capacity)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	defer func() {
+		if lease.Close() != nil {
+			terminal, resultErr = zero, ErrRecoveryRequired
+		}
+	}()
 	intact := func(step context.Context) error {
-		if upgradeReviewExpired(step) || a.exclusive(step) != nil || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) || upgradeReviewExpired(step) {
+		check := supervisor.check
+		if step != nil && step.Value(upgradeThawOnly{}) == true {
+			check = supervisor.checkThaw
+		}
+		if check(step) != nil || a.exclusive(step) != nil || !lease.Intact() || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) {
+			return ErrRecoveryRequired
+		}
+		if _, err := lockedUpgradeDataStamp(data); err != nil || check(step) != nil {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -42,7 +96,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		return zero, ErrRecoveryRequired
 	}
 	next.Clock = time.Now
-	h := freezeHandoff{opt: a.opt, source: a.source, nodeConfig: []byte(s.Initial.NodeConfig), prepare: a.prepare}
+	h := freezeHandoff{lease: lease, opt: a.opt, source: a.source, nodeConfig: []byte(s.Initial.NodeConfig), prepare: a.operator.forward}
 	var live runningUpgradeUnits
 	observe := func(step context.Context) (upgradeGenesisObservation, error) {
 		var none upgradeGenesisObservation
@@ -73,7 +127,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		}
 		defer identity.close()
 		_, cert, expires, ok := nodeclient.ReviewUpgradeIdentity(identity.raw, pins.nodeCA, pins.node, pins.serverURL, pins.serverCAHash)
-		if !ok || !cleanUpgradeStart(identity.state) || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) || p.RuntimeTrust == nil {
+		if !ok || !a.operator.separate(cert) || !cleanUpgradeStart(identity.state) || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) || p.RuntimeTrust == nil {
 			return none, ErrRecoveryRequired
 		}
 		trust, err := readPinned(Pin{configRoot + "/runtime-trust.json", p.RuntimeTrust.SHA256}, maxJSON)
@@ -86,13 +140,28 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			return none, ErrRecoveryRequired
 		}
 		current, err := observeRunningUpgrade(step, p, p.Agent.SHA256)
-		if err != nil || current != live || intact(step) != nil {
+		if err != nil || current != live || !current.process.holdsFleet(step, lease.HeldBy) || intact(step) != nil {
 			return none, ErrRecoveryRequired
 		}
 		return upgradeGenesisObservation{NodeID: pins.node, RuntimeTrustSHA256: hash(trust), CertificateExpires: expires, Host: host, Helper: generation}, nil
 	}
-	err = w.withLockedProposal(ctx, data, a.opt, s, prior, rows, next, reviewed, &approval, observe, func(before *upgradeJournalSnapshot, verified upgradePlanEvidence, pins upgradeHistoryPins) error {
+	err = w.withLockedProposal(ctx, data, a.opt, s, prior, rows, next, reviewed, &approval, observe, func(before *upgradeJournalSnapshot, verified upgradePlanEvidence, pins upgradeHistoryPins, settled upgradeReplayHistory) error {
 		p := verified.Installed
+		// The locked proposal review has authenticated every row through the
+		// challenged issuer head. Never substitute the journal receipt digest.
+		if !pins.sourceWithoutCompat {
+			if !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
+				return ErrRecoveryRequired
+			}
+			source := s.modernSource(pins.manifestSHA256)
+			if len(rows) == 0 || a.operator.observer == nil || a.operator.load == nil {
+				return ErrRecoveryRequired
+			}
+			h.rollback = installedModernRollback{source, upgradeIssuerHead{len(rows), hash([]byte(rows[len(rows)-1]))}, a.operator.rollback}
+			if !h.rollback.eligible(pins, verified, plan) {
+				return ErrRecoveryRequired
+			}
+		}
 		proof := upgradeHistoricalProof{upgradePlanEvidence: verified}
 		if intact(ctx) != nil || checkUpgradeConfig(ctx, p, s.Initial) != nil || checkUpgradeOriginals(ctx, a.units, a.config, proof, s.Initial) != nil {
 			return ErrRecoveryRequired
@@ -110,7 +179,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			return err
 		}
 		current, err := observeRunningUpgrade(ctx, p, p.Agent.SHA256)
-		if err != nil || current != live || intact(ctx) != nil {
+		if err != nil || current != live || !current.process.holdsFleet(ctx, lease.HeldBy) || intact(ctx) != nil {
 			return ErrRecoveryRequired
 		}
 		stage, backups, err := prepareUpgradeRoots(ctx, data, intact, (*os.File).Sync)
@@ -124,13 +193,13 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			return ErrRecoveryRequired
 		}
 		h.stageDir, h.backupRoot = stage, backups
-		h.input = upgradeCompletionInput{initial: s.Initial, pins: pins}
+		h.input = upgradeCompletionInput{initial: s.Initial, pins: pins, settled: settled, reviewed: reviewed}
 		return runInstalledForwardFreezeThen(ctx, data, a.freezeDir, a.units, a.config, next.Plan, after, verified, live.process, nil, intact, &h)
 	})
 	if err != nil {
 		return zero, err
 	}
-	if !h.terminal.Valid() {
+	if !h.terminal.Valid() || intact(ctx) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	return h.terminal, nil

@@ -75,13 +75,25 @@ func (next upgradeProposal) matchesReview(reviewed string) bool {
 // Historical diagnosis checks authority only at the independently supplied
 // intent time. It cannot return a current issuer checkpoint.
 func (w upgradeIssuerWitness) verifyIntent(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, plan, reviewed string, proof upgradeHistoricalProof) error {
-	observation, err := json.Marshal(proof.upgradePlanEvidence)
-	next := upgradeProposal{Plan: plan, Observation: string(observation)}
-	if err != nil || proof.IntentTime.IsZero() || !next.matchesReview(reviewed) {
-		return ErrRecoveryRequired
-	}
-	_, err = w.review(ctx, s, scan, prior, rows, &next, proof.IntentTime)
+	_, _, err := w.verifyIntentHistory(ctx, s, scan, prior, rows, plan, reviewed, proof)
 	return err
+}
+
+// Use the authenticated predecessor and challenged head only to corroborate
+// this diagnosis. A historical authorization cannot advance a checkpoint.
+// Never expose intermediate pins after a failed second challenge.
+func (w upgradeIssuerWitness) verifyIntentHistory(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, plan, reviewed string, proof upgradeHistoricalProof) (upgradeHistoryPins, upgradeIssuerHead, error) {
+	var pins upgradeHistoryPins
+	observation, err := json.Marshal(proof.upgradePlanEvidence)
+	next := upgradeProposal{Plan: plan, Observation: string(observation), history: &pins}
+	if err != nil || proof.IntentTime.IsZero() || !next.matchesReview(reviewed) {
+		return upgradeHistoryPins{}, upgradeIssuerHead{}, ErrRecoveryRequired
+	}
+	head, err := w.review(ctx, s, scan, prior, rows, &next, proof.IntentTime)
+	if err != nil {
+		return upgradeHistoryPins{}, upgradeIssuerHead{}, err
+	}
+	return pins, head, nil
 }
 
 func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, next *upgradeProposal, intent time.Time) (upgradeIssuerHead, error) {
@@ -105,15 +117,12 @@ func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource
 	// Own every mutable input before the first callback, including publisher
 	// pins which the nested journal review will consume only later.
 	w.Key = bytes.Clone(w.Key)
-	s.Witness = bytes.Clone(s.Witness)
+	s = s.clonePins()
 	rows = slices.Clone(rows)
-	s.Releases = maps.Clone(s.Releases)
-	for digest, archive := range s.Releases {
+	for _, archive := range s.Releases {
 		if bytes.Equal(w.Key, archive.Key) {
 			return zero, ErrRecoveryRequired
 		}
-		archive.Key = bytes.Clone(archive.Key)
-		s.Releases[digest] = archive
 	}
 	install, trustHash := hash([]byte(s.Initial.Completion)), hash(trust)
 	var timer upgradeReviewClock

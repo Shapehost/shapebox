@@ -21,6 +21,7 @@ import (
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/previewrelay"
 	"github.com/shapehost/shapebox/internal/transitiontest"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // authzClass describes who may reach a browser-facing route.
@@ -202,6 +203,23 @@ func authzJSON(v any) string {
 	return string(raw)
 }
 
+// The coordination protocol requires a 32-digit hexadecimal node ID.
+// These synthetic pins exercise decoding without installing issuer evidence.
+const authzHeartbeatPath = "/v1/nodes/{node}/upgrade-heartbeat/"
+
+var authzHeartbeatRegistration = authzJSON(upgradegrant.CoordinationRegistration{
+	Forward: &upgradegrant.HeartbeatRegistration{
+		HeartbeatAttempt: upgradegrant.HeartbeatAttempt{
+			Node: hex32a, Certificate: [32]byte{1}, Expires: time.Unix(2000000000, 0).UTC(),
+			Sequence: 1, Generation: hex64a,
+			Pending: upgradegrant.Pending{Authorization: hex64a, Plan: hex64a},
+		},
+		Intent: time.Unix(1800000000, 0).UTC(), SourceGeneration: strings.Repeat("b", 64),
+		TargetManifest: hex64a, TargetHelper: hex64a,
+	},
+})
+var authzHeartbeatPoll = authzJSON(upgradegrant.CoordinationPoll{ID: hex32a})
+
 func authzTransitionPreparationBodies() (string, string) {
 	p, e := transitiontest.Preparation(time.Now())
 	policy := authzJSON(struct {
@@ -353,6 +371,8 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: "/v1/node-ca-rotation/stage", Class: authzAdmin, Body: `{"verify_ca_sha256":"` + hex64a + `"}`},
 	{Method: "POST", Path: "/v1/node-ca-rotation/retire", Class: authzAdmin, Body: `{"ca_pem":""}`},
 	{Method: "POST", Path: "/v1/node-ca-rotation/cutover", Class: authzAdmin, Body: authzEmpty},
+	{Method: "POST", Path: authzHeartbeatPath + "register", Class: authzAdmin, Body: authzHeartbeatRegistration},
+	{Method: "POST", Path: authzHeartbeatPath + "confirm", Class: authzAdmin, Body: authzHeartbeatPoll},
 	{Method: "POST", Path: "/v1/nodes/{node}/maintenance-mode", Class: authzAdmin, Body: `{"from":"active","to":"draining"}`},
 	// Publication credential holders (publication_holders.go, SNP-06/SNP-13
 	// S1). The fixture configures no publication destination and holds no

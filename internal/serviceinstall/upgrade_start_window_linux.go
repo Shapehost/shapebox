@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
@@ -43,7 +44,7 @@ type upgradeStartWindow struct {
 // must register the attempt independently before the startup grant and return
 // a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, lease *hostruntime.FleetHandoff, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, rollback installedModernRollback, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
@@ -75,8 +76,13 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return zero, ErrRecoveryRequired
 	}
 	if !original.pinned() || original.digest != proof.Generation.HelperSHA256 || original.digest != proof.Installed.Agent.SHA256 ||
-		proof.Generation.ResourceEnvelope != nil || proof.Installed.Config.ResourceEnvelope || !rollbackRootMatches(opt, "/opt") || len(last) < 6 {
+		(proof.Generation.ResourceEnvelope != nil) != proof.Installed.Config.ResourceEnvelope || freezer == nil || freezer.root == nil || !rollbackRootMatches(opt, "/opt") || len(last) < 6 {
 		return zero, ErrRecoveryRequired
+	}
+	if proof.Generation.ResourceEnvelope != nil {
+		if !stoppedUpgradeRoot(freezer.root) || !in.matchesSettledPlan(proof, last) {
+			return zero, ErrRecoveryRequired
+		}
 	}
 	releases := interruptedReleases{opt: opt}
 	scan := func(step context.Context, verify bool) (interruptedReleaseStamps, error) {
@@ -101,6 +107,42 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return zero, ErrRecoveryRequired
 	}
 
+	source := proof.Installed.Config.Runtime
+	if source == nil || installed.Config.Runtime == nil || source.Capacity != installed.Config.Runtime.Capacity {
+		return zero, ErrRecoveryRequired
+	}
+	if !lease.Intact() {
+		return zero, ErrRecoveryRequired
+	}
+	// Stop and claim clear the old process only after exclusive ownership
+	// has moved to the installer. After dispatch, bind the first observed
+	// helper before accepting any health probe, including a failed probe.
+	holder := original
+	independent := exclusive
+	fleet := &upgradeFleetWindow{pin: lease}
+	fleet.authority = func(step context.Context) error {
+		if independent(step) != nil {
+			return ErrRecoveryRequired
+		}
+		if fleet.held {
+			holder = upgradeHelperProcess{}
+		} else if holder != (upgradeHelperProcess{}) && !holder.holdsFleet(step, lease.HeldBy) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	observeHolder := func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
+		now, e := observeStoppedUpgrade(step, digest, p)
+		if e != nil || fleet.held || now.helper.MainPID != now.process.pid || !now.process.pinned() || (holder != (upgradeHelperProcess{}) && holder != now.process) {
+			return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		}
+		holder = now.process
+		if fleet.check(step) != nil {
+			return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return now, nil
+	}
+	exclusive = fleet.check
 	owned := func(step context.Context) error {
 		if !roots.intact() || exclusive(step) != nil || !proof.CertificateExpires.After(time.Now()) || !rollbackRootMatches(opt, "/opt") {
 			return ErrRecoveryRequired
@@ -124,7 +166,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
-	authenticated, halted, err := stopBeforeSwap(ctx, freezer, original, proof, plan, &in, authenticated, func(step context.Context) error {
+	authenticated, halted, err := stopBeforeSwap(ctx, freezer, original, proof, plan, &in, authenticated, fleet, func(step context.Context) error {
 		if swapCheck(step) != nil {
 			return ErrRecoveryRequired
 		}
@@ -179,11 +221,16 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				return protected(current)
 			},
 			start: func(current context.Context) error {
-				dispatched = true
-				return runSystemctl(current, "start", helperUnitName)
+				return fleet.start(current, func(ctx context.Context) error {
+					dispatched = true
+					return runUpgradeUnitJob(ctx, "start", helperUnitName)
+				})
 			},
 		}
-		health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+		health := helperHealthReview{clock: nodeHealthUsec, observe: observeHolder, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+		if proof.Generation.ResourceEnvelope != nil {
+			health.stack = in.writerStack(freezer.root, proof, plan, original, true, func() *upgradeJournalSnapshot { return restored.journal }, protected)
+		}
 		health.cgroup = func() (uint64, uint64, error) {
 			dev, ino, e := runningUpgradeCgroup()
 			if ino == inode {
@@ -191,7 +238,25 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return dev, ino, e
 		}
-		_, _, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected)
+		helper, generation, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected)
+		if e == nil && rollback.prepare != nil {
+			// During node startup the lock passes to the agent and the sequence
+			// advances. Keep checking the other roots, releases and files through
+			// receipt publication. The writer checks each changing journal prefix.
+			stable := func(current context.Context) error {
+				if !roots.intact() || exclusive(current) != nil || !proof.CertificateExpires.After(time.Now()) || !rollbackRootMatches(opt, "/opt") || !in.stage.intact() ||
+					!cleanUpgradeStart(identity.state) || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) {
+					return ErrRecoveryRequired
+				}
+				live, err := scan(current, false)
+				if err != nil || live != pinned {
+					return ErrRecoveryRequired
+				}
+				_, _, err = files.confirm(current, restored.forms)
+				return err
+			}
+			return rollback.restart(step, restored, in, proof, plan, pins, agent, helper, generation, protected, stable)
+		}
 		if e != nil && dispatched && !lost {
 			// The append checks the journal on both sides of the write.
 			// Check the remaining pins independently of its changing prefix.
@@ -258,7 +323,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return protected(step)
 		},
-		start: func(step context.Context) error { return runSystemctl(step, "start", helperUnitName) },
+		start: func(step context.Context) error {
+			return fleet.start(step, func(ctx context.Context) error { return runUpgradeUnitJob(ctx, "start", helperUnitName) })
+		},
 		record: func(step context.Context) error {
 			var e error
 			started, e = recordHelperStarted(step, in.stage, authenticated, proof, plan, protected, (*os.File).Sync)
@@ -272,20 +339,32 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	}
 	in.prior = append(in.prior, at)
 	observe := func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
-		now, e := observeStoppedUpgrade(step, digest, p)
+		now, e := observeHolder(step, digest, p)
 		if e != nil || !before.unchangedPeers(now) {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return now, nil
 	}
 	health := helperHealthReview{clock: nodeHealthUsec, observe: observe, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+	currentJournal := started
+	if proof.Generation.ResourceEnvelope != nil {
+		health.stack = in.writerStack(freezer.root, proof, plan, original, false, func() *upgradeJournalSnapshot { return currentJournal }, func(step context.Context) error {
+			if swapCheck(step) != nil {
+				return ErrRecoveryRequired
+			}
+			return protected(step)
+		})
+	}
 	var failed stoppedUpgradeUnits
 	var inode uint64
 	health.failedProbe = func(sample stoppedUpgradeUnits, group uint64) { failed, inode = sample, group }
 	var afterHelper *upgradeJournalSnapshot
 	recordHelper := func(step context.Context, stable func(context.Context) error) error {
 		var writeErr error
-		afterHelper, writeErr = recordHelperVerified(step, in.stage, started, proof, plan, stable, (*os.File).Sync)
+		afterHelper, _, writeErr = appendCheckedJournal(step, in.stage, started, proof, plan, 8, false, func(current context.Context, expected *upgradeJournalSnapshot) error {
+			currentJournal = expected
+			return stable(current)
+		}, (*os.File).Sync, nil)
 		return writeErr
 	}
 	verified, verifiedGeneration, err := health.verify(ctx, proof, plan, target, original, from, protected, recordHelper)
@@ -305,7 +384,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return swapCheck(step)
 		}
-		stop := candidateStop(pin, proof, installed, failed.process, swapCheck)
+		stop := candidateStop(pin, proof, installed, failed.process, fleet, swapCheck)
 		restored, sample, e := recoverStartedCandidate(ctx, roots, files, forms, in, proof, plan, started, halted, failed, inode, stop, revalidate, installedSwapReload())
 		if e != nil || restartFrom(ctx, restored, sample, inode) != nil {
 			return zero, ErrRecoveryRequired
@@ -415,7 +494,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		},
 		start: func(step context.Context) error {
 			mayRecordFailure = true
-			return runSystemctl(step, "start", nodeUnitName)
+			return runUpgradeUnitJob(step, "start", nodeUnitName)
 		},
 		reader: nodeHealthReader{readNodeHealthJournal, nodeHealthUsec},
 		live: runningReportReview{func(step context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {

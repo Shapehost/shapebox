@@ -11927,3 +11927,827 @@ isolation. Integration vet and shell syntax checks passed. The
 [Linux runner](../../../scripts/lab/teardown-joint-test.sh) now requires
 the five new cases. Installed custody and the final check under the
 original DATA lock remain open for INS-46 and L14.
+
+## Boot shutdown timing and cleanup evidence
+
+**S39 and S34.** The [measurement runbook](../../runbooks/m0-baseline-measurement-tools.md)
+now separates timed shutdown, serial drain and verified resource removal.
+The [fake host tests](../../../scripts/lab/test_boot_timing.py) distinguish
+a timed-out wait with successful cleanup from a completed measurement
+with a busy cgroup. Neither contributes a valid sample. A namespace
+creation timeout leaves no serial log and fails run cleanup verification.
+Locally 38 tests passed. The separate mount test skipped because it
+requires `/dev/shm`. No guest was booted. M0-11 and INS-18 still need
+dedicated-host measurements.
+
+## Source loss and pointer timing on 26 December
+
+**S23 and S34.** The [source loss scenarios](../../reports/m4-recovery-2026-12-16.md#terminal-abort-with-the-source-unavailable-on-26-december)
+passed twice on PostgreSQL 16.16 with the race detector, including one
+run through the focused CI selection. The [desktop measurement](../../reports/m0-interaction-deadlines-2026-12-14.md#split-desktop-headers-on-26-december)
+regression failed with the earlier eligibility predicate and passed
+with the type-byte check. Both Go vet configurations passed for machines
+and the interaction client. M4-02 and M0-11 need installed measurements.
+
+## Android launch and readiness evidence on 26 December
+
+**S31.** The [live and archived reviews](../../reports/m0-10-checkpoint-identity-2026-12-14.md#launch-screenshots-and-readiness-on-26-december)
+now reject repeated before and after PNG digests within one launch and
+readiness that precedes the measured resume. M0-10 needs installed
+cycles. The [paired Linux builds for the #1437 test merge](../../reports/merged-build-2026-12-14.md#cleanup-and-teardown-test-merge-on-26-december)
+matched before these changes. Their disposable signatures provide no
+production signing approval.
+
+## Gate recommendations and Linux verification on 26 December
+
+At `62fe6a5cc` the [G0 and G4 reviewers](../../reports/g0-g4-review-2026-12-26.md)
+recommended holding both gates. A separate recount of the disk campaign
+matched all 100 cycle IDs, 99 collections and zero failed events.
+The current register and the baseline ledger differ on eight of 117
+assigned findings. LAB-12, LAB-17, LAB-57, SNP-21 and SNP-24 now have
+fixed status, SNP-25 is an accepted risk and SNP-59 and SNP-60 require
+lab evidence. The baseline columns remain unchanged.
+
+**S04.** The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51907847990/job/160486020530)
+ran on test merge `da03969f67d09367401363058958b2778de3ad04` for #1436.
+All 15 `TestTeardownColdInstallationSource` subtests passed, including
+`late_actor_demoted`, `late_admin_demoted` and `late_append`. These are
+fixture results. They grant no authority to alter retained records.
+
+## Installation, Linux and browser findings on 26 December
+
+The [G1, G2 and G3 reviews](../../reports/g1-g3-review-2026-12-26.md)
+at `62fe6a5cc` cover 16 tasks and 154 findings. The reviews retain
+three bounded passes and recommend holding all three gates. BRW-17 now
+distinguishes the historical installation from later browser simulations.
+The LW4 runbook identifies the source tool while keeping both release
+pins outstanding.
+
+At `094b0f49e` the [offline cleanup reviewer](../../../scripts/lab/m1_restart_cleanup_review.py)
+accepted 21 inconsistent precheck and helper observations. It now
+requires a Ready plan and current heartbeat at both steps. The helper
+plan cannot predate the node read. All eight restart tests passed,
+including equal and advancing heartbeat times for changed and unchanged
+generations. Three lab payload pin tests passed. The pinned writer and
+payloads are unchanged. R2 remains held.
+
+## Final three gate reviews on 26 December
+
+The [G5 through G7 review](../../reports/g5-g7-review-2026-12-26.md)
+covers the remaining 17 tasks and 431 findings at `62fe6a5cc`. Across
+all eight gates the reviewers retained seven bounded passes among 50
+tasks. All 702 assignments were reviewed. No gate closed. The
+[owner decisions](../../decisions-brief.md#owner-decisions-on-26-december-2026)
+allow signed RFB subject to installed measurements and specify independent
+upgrade and rollback confirmation.
+
+The Android driver reserves the built-in probe upload name for both
+durable and ABI rejection fixtures. The configuration refusal and
+passing app-set tests passed under the race detector. Vet passed for
+the driver and command. These tests use simulated devices.
+
+## Stage 1 observation on 26 December
+
+The [stopped stack](../../../internal/hostruntime/stopped_stack.go)
+has its own digest domain. The local helper exposes it separately from
+running generation observations. The installer probe pins the helper
+PID and requests the stack as the node account. Projection, invalid
+inputs, route handling and handler inventory passed under the race
+detector. Linux AMD64 vet passed for hostruntime, localhelper,
+serviceinstall and the CLI. The privileged Linux probe still needs a
+hosted run. This change confers no upgrade eligibility. Binding the
+probe to resource continuity and checking restored startup remain open.
+
+The [Linux timing job](https://github.com/Shapehost/shapebox/actions/runs/51908175212/job/160487052627)
+at test merge `7ab19e534` ran all 39 boot timing tests without failure
+or skip. This covers the Linux staging fixture only.
+
+## Rollback heartbeat and stack comparison on 26 December
+
+At base `2b7d57649` the [installer comparison](../../../internal/serviceinstall/upgrade_report_generation.go)
+now derives the expected full digest from the signed plan and fresh
+delegation for forward and restored helpers. The private health check
+requires continuity before and after the stopped stack probe and across
+the journal append. Production entry points remain held. Linux health
+cases require hosted execution. Both comparison tests passed locally
+under race detection and Linux AMD64 vet passed for serviceinstall.
+
+The [rollback confirmation](../../design/upgrade-report.md#restored-restart-confirmation-in-postgresql)
+and capability parser passed race tests. On PostgreSQL 16.16, separate
+store instances registered and committed an ordinary heartbeat. Both
+forward and restored confirmation suites passed under race detection.
+Seven restored cases rejected the wrong generation, missing invocation,
+null marker, pending marker, intervening sequence, second post and wrong
+restart. An initial test tried to replace an unmatched commitment. The
+test now verifies the conflict and sends the next ordinary heartbeat
+before reusing the slot. The database was stopped and removed. This
+exercise used test authorization callbacks and no installed services.
+
+A six-zone hourly Scaleway catalog check found no stock for the prepared
+Amsterdam EPYC 8124P configuration. Paris SSD inventory differs from
+that configuration and lacks the independent NVMe device required by
+[L18](../../runbooks/lw18-two-host-lab.md). The available Amsterdam
+EPYC 8434P had low stock at €1.562 per hour. This observation establishes
+neither two-host availability nor runtime qualification. No order was placed.
+
+## Operator heartbeat audit on 26 December
+
+The [unit](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501404807)
+and [PostgreSQL other](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501405241)
+jobs on the test merge of `dc45de7` both detected missing administrator
+coverage. Registration and confirmation now commit their audit events
+with the slot change. The client precheck grants no server authority.
+
+PostgreSQL 16.16 race tests passed for both enrollment and registration
+directions. Forced event rejection left registration empty and preserved
+the accepted slot byte for byte on failed consumption. Successful retries
+and both rollback prefixes recorded exactly one event per change with
+matching session, administrator, node, direction and digests. Audit and
+grant unit tests and vet of the four affected packages passed.
+The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501405156)
+passed all eleven installed restart heartbeat cases on the earlier merge.
+These fixtures leave installed observer integration open.
+
+## Installed restart evidence and operator checks on 26 December
+
+At base `ad2615637` the [restart path](../../design/upgrade-report.md#first-ordinary-heartbeat-of-the-installed-service)
+separates the first ordinary service invocation from the pending upgrade
+acknowledgement. The operator tests used a loopback session server and
+test registration callbacks. All 19 forward and restored cases passed
+under race detection, including changed sessions, demotions, lost
+replies and a second restart.
+
+PostgreSQL 16.16 ran both enrollment confirmation and both issuer
+registration suites under race detection. Both permitted rollback
+prefixes confirmed. Removing the administrator role between heartbeat
+and consumption prevented consumption. The disposable database was
+stopped and removed. The grant parser tests and Linux AMD64 node-client
+vet passed. Local host-stack reporting and generation deadline tests
+require Linux openat2 and could not run on macOS. The Linux interruption
+job requires eleven installed restart cases. Hosted execution, production
+transport, installed rollback and running resource continuity remain open.
+
+## Operator transport and hosted evidence on 26 December
+
+At base `dc45de749`, [operator HTTP coordination](../../design/upgrade-report.md#operator-http-transport)
+passed loopback tests with PostgreSQL 16.16 login and session checks.
+The issuer and node were simulated in the HTTP test. Both directions
+registered once, returned pending once and then confirmed. A different
+session of the same administrator, an overlapping registration, the
+wrong invocation shape and a repeated consume failed. The first
+isolation fixture used a future intent and correctly failed confirmation.
+The corrected fixture uses an intent one minute before registration.
+All 16 concurrent poll contenders together acquired one handle.
+
+Both registration suites and both enrollment confirmation suites passed
+separately under race detection against PostgreSQL 16.16. The databases
+were stopped and removed. Wire, client, coordinator, route inventory,
+step-up classification and ten decoder seeds passed under race detection.
+The inventory found 149 browser and 172 node routes. The full hosted
+authorization matrix and installed upgrade remain open. No live reviewer
+was configured.
+
+The [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51911322276/job/160497044549)
+on test merge `e35a9d3` passed the stopped-stack parser and both
+privileged node-account probes. The [separate-cluster restore job](https://github.com/Shapehost/shapebox/actions/runs/51908806064/job/160489049386)
+on test merge `35a6e66` passed source loss before release for control,
+missing store and integrity mismatch, both terminal abort cases and
+both fifth-failure cases. No restore target database remained. These
+fixtures do not establish installed recovery.
+
+## Installer observation lifetime on 26 December
+
+The control plane now shares one registration claim across copies of
+an installer review. Its deadline covers registration and subsequent
+polls even when an HTTP request finishes. A new review requires fresh
+independent evidence. The server still has no installed observer.
+
+PostgreSQL 16.16 race tests exercised observation loss during a blocked
+registration, a pending poll, an accepted heartbeat and blocked
+consumption. The lock cases observed the database blocker before
+cancellation. None returned proof or changed the slot after cancellation.
+Both registration directions, HTTP coordination and handle isolation
+passed. The audit guard, route inventory, sensitive route check and ten
+decoder seeds also passed.
+
+The [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51911915603/job/160498935007)
+passed all nine stack cases for each of the target and restored helper.
+The fixtures tested missing or incorrect stack evidence, observation
+changes, restart, inode replacement and timeout alongside success.
+They leave live resource continuity and running release open.
+
+The [HTTP unit job](https://github.com/Shapehost/shapebox/actions/runs/51913889156/job/160505202515)
+on the test merge of `b515cc5` also flagged a whole-stream read inside
+the 16 KiB wrapper. The handler now uses fixed storage and checks for
+overflow before parsing either message. The complete HTTP and audit
+unit packages passed under race detection, including the body guard
+and endless-stream seeds. Both HTTP integration tests passed again on
+PostgreSQL 16.16 with the simulated reviewer.
+
+## Restored resource continuity on 26 December
+
+The private Stage 1 callback now compares the source process, cgroup
+and rollback journal around the node-account probe. The Linux AMD64
+installer test binary cross-compiled and the service test script passed
+Bash syntax validation. The script requires all 21 cases in
+[TestRestoredResourceContinuity](../../../internal/serviceinstall/upgrade_restored_continuity_linux_test.go)
+including both permitted predecessors, an altered executable stamp,
+a different invocation, changed limits and loss of the rollback intent.
+Execution on Linux remains pending. These simulated observations do
+not establish an installed rollback. The live writer still needs the
+locked callback, running generation check and independent confirmation.
+
+## Receipt replacement during issuer refresh on 26 December
+
+The [PostgreSQL other job](https://github.com/Shapehost/shapebox/actions/runs/51916733821/job/160514291109)
+on the test merge of `c2a2759` reached the byte-identical receipt
+replacement and refused before the probe. The previous assertion
+required one probe. The first refresh must now stop after one issuer
+challenge and zero probes. Replacement on the final refresh still
+requires a probe. Both cases require recovery and release the lock.
+
+## Locked Stage 1 observation on 26 December
+
+Both [audit unit tests](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501404807)
+and the PostgreSQL other job originally failed on the administrator
+checks. The replacement jobs 160509039639 and 160509039872 for
+`8e3254362` passed.
+
+The installer passes the original settled replay and reviewed digest
+to the writer and checks the expected journal around the resource
+scans. Linux AMD64 cross-compilation of the installer tests and Bash
+syntax validation passed. The Linux service suite requires eight
+locked journal cases, eighteen target continuity cases, receipt
+replacement before replay, restored dispatch and refusal without a
+continuity observer. Runtime results remain pending. The installed
+envelope preflight remains closed pending the independent operator
+channel and modern rollback hold. No installed drill or gate closure
+is claimed.
+
+## Modern rollback startup hold on 26 December
+
+Both replacement jobs for `0220fb7d4` passed, including HTTP unit job
+160511252453 and PostgreSQL other job 160511252821. The
+[Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51915973366/job/160511840494)
+for `8f58d069b` passed all 21 restored resource cases including both
+eligible rollback prefixes.
+
+The agent now recognizes a separate root-owned selector and holds
+qualification until installer release. Portable forward and rollback
+echo, confirmation and capabilities tests passed under race detection.
+Broader local heartbeat tests require Linux openat2. The node client
+and grant tests cross-compiled for Linux AMD64 and Linux vet passed
+for both packages and the agent. The interruption suite requires
+25 held heartbeat cases, 24 channel cases and 28 selector cases.
+Linux execution is pending. No selector was installed. Source support
+checks, installer dispatch, operator proof, terminal retirement and
+installed qualification remain open.
+
+The [earlier Linux job](https://github.com/Shapehost/shapebox/actions/runs/51916733821/job/160514290939)
+for `c2a2759` passed all 18 target continuity cases, all eight locked
+journal cases, both restored dispatch checks and replacement before
+replay. Its sole failed subtest was the same first refresh assertion
+reported by the PostgreSQL job. The updated assertion awaits CI.
+
+### S08 modern source restart review, 26 December
+
+At `97353fedb` the replacement [PostgreSQL other job](https://github.com/Shapehost/shapebox/actions/runs/51918005398/job/160518423614)
+and [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51918005398/job/160518423731)
+both passed. The Linux log explicitly recorded a pass for
+`TestUpgradeIssuerLockedNext/first_refresh`.
+
+The [modern rollback review](../../design/upgrade-report.md#holding-a-modern-rollback-before-qualification)
+now has separate stopped registration, running confirmation and exact
+selector retirement checks. The agent permits retirement after its final
+reply and still rejects loss before confirmation. Portable race tests for
+both heartbeat echoes, confirmation and capability parsing passed.
+Linux AMD64 test binaries for serviceinstall, nodeclient and upgradegrant
+compiled and vet passed for those packages and the node command. Hosted
+execution of the 23 registration, 27 running review, 22 retirement and
+two selector timing cases remains pending. Live dispatch, the operator
+connection, terminal receipt integration and installed trials remain open.
+No installed service or lab state changed.
+
+### S08 independent rollback evidence, 26 December
+
+At `d71ddfb4e`, the [node-client job](https://github.com/Shapehost/shapebox/actions/runs/51918151931/job/160518809849)
+passed all 25 held heartbeat cases. The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51918151931/job/160518809903)
+passed 28 selector and 24 channel cases. These counts precede the
+retirement and timing changes in `149d56366`.
+
+The [retained evidence implementation](../../design/upgrade-report.md#retaining-independent-evidence-for-a-modern-rollback)
+passed 14 modern history cases, 14 signer and promotion cases and
+15 storage cases, including a separate writer process and cold reopen.
+Focused race tests also passed for legacy replay and successors, both
+release catalogs and issuer review. Linux AMD64 serviceinstall tests
+compiled and vet passed. The 19 Linux receipt cases still need hosted
+execution. The independent operator store, installed dispatch and live
+recovery remain unverified. No gate changed.
+
+### S08 restored node dispatch, 26 December
+
+At `149d56366`, the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51919004323/job/160521540934)
+passed 23 registration, 27 running review and 22 selector retirement cases.
+The [node-client job](https://github.com/Shapehost/shapebox/actions/runs/51919004323/job/160521541149)
+passed all 27 held restart cases, including both selector timing cases.
+
+The [private dispatch sequence](../../design/upgrade-report.md#dispatching-the-restored-source)
+connects both restored helper paths to an independently supplied operator
+review. Linux AMD64 serviceinstall tests compiled, vet and shell syntax
+checks passed. Hosted execution remains pending for 25 identity, 24
+observer and 25 dispatch cases. These fixtures substitute the operator
+and service manager. Installed acceptance still requires the separate
+operator integration and a real restart, heartbeat, recovery and inventory
+advance. No installed apply was attempted.
+
+### S08 operator exchange, 26 December
+
+At `ee8204b63`, the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51919730409/job/160523893092)
+passed 19 receipt, 14 history, 14 signing and promotion, and 15 storage
+cases. This includes refusal after uncertain publication or promotion.
+
+The [operator exchange](../../design/upgrade-report.md#installer-and-operator-exchange)
+passed 112 portable cases under the race detector. These covered 25 TLS
+stream cases, 24 installer attempts, 22 operator session cases, four
+mutual TLS exchanges with authenticated HTTP fixtures, 29 archive cases
+and eight independent pin checks. Linux AMD64 serviceinstall tests
+compiled and vet passed for all three packages. Eleven installer adapter
+cases await Linux execution. Fixtures do not establish deployment,
+installed acceptance, production signing custody or readiness.
+
+### S08 independent control-plane review, 26 December
+
+At `5d71e0ae4`, the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51920569165/job/160526576125)
+passed 25 restored identity, 24 restart observer and 25 dispatch cases.
+
+The [control-plane review](../../design/upgrade-report.md#control-plane-heartbeat-review)
+passed four source cases, 25 snapshot refusals, 11 handler cases and two
+authenticated HTTP confirmation cases on disposable PostgreSQL 16.16
+under the race detector. Both directions returned a pending handle before
+the enrolled heartbeat, then the matching acceptance time. Replay failed.
+Registration and consumption each left one audit record for the original
+session. The fixture substituted the OIDC identity, issuer inputs, installer
+observation and node. It used in-process HTTPS requests and real session,
+CSRF and database checks. Integration vet passed. The observer remains
+unprovisioned. No installed service was changed or release gate closed.
+
+The [first operator CI run](https://github.com/Shapehost/shapebox/actions/runs/51921781513/job/160530494194)
+rejected two calls named `Claim` under the outbox consumer guard.
+At `9562cf523`, the TLS method is named `ReserveRegistration`. The
+unchanged guard passed locally along with the focused operator race tests,
+Linux AMD64 installer compilation and vet.
+
+### S08 modern rollback proposals, 26 December
+
+The [live review](../../design/upgrade-report.md#live-review-before-proposing-rollback-inventory)
+now checks the restored process against independently retained restart
+and operator evidence around replay. Issuer witness, cancellation,
+rollback snapshot and modern history tests passed under the race
+detector. The local run skipped the root ownership case. Linux AMD64
+compilation, vet and shell syntax checks passed. The Linux service
+lock job requires 24 new proposal cases, including a prior compact
+rollback, loss of either observation and refusal of legacy fallback.
+Hosted execution and installed qualification remain outstanding.
+
+### S08 original helper after thaw, 26 December
+
+At `9562cf523`, [PostgreSQL integration](https://github.com/Shapehost/shapebox/actions/runs/51922601323/job/160533261513)
+passed with the outbox guard unchanged. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51922601323/job/160533261161)
+passed all 11 installed operator adapter cases.
+
+The [post-thaw check](../../../internal/serviceinstall/upgrade_forward_observe_linux.go)
+now compares the original helper's stopped stack between service and
+resource observations. Ten new cases cover the probe and its authority.
+Ten more require refusal for uncertain target and restored helper results.
+Linux AMD64 test compilation, vet and shell syntax checks passed.
+Hosted execution remains pending. Installed envelope apply stays disabled.
+The current helper protocol has no distinct authenticated negative result.
+An unavailable observation cannot authorize a candidate stop.
+
+The [administrator audit checks](https://github.com/Shapehost/shapebox/actions/runs/51922769186/job/160533713890)
+flagged the missing registration for the in-memory snapshot constructor.
+At `6f13a0a69` both guards passed locally in unit and integration mode.
+The authenticated PostgreSQL fixture again verified one registration
+event and one confirmation event per session and direction under the
+race detector. The constructor performs no database writes.
+
+### S08 hosted review on 26 December
+
+At `6f13a0a69`, both [unit tests](https://github.com/Shapehost/shapebox/actions/runs/51923895761/job/160537384318)
+and [PostgreSQL integration](https://github.com/Shapehost/shapebox/actions/runs/51923895761/job/160537384487)
+passed after registration of the read-only snapshot check. At `6f39f0890`
+the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51924005876/job/160537790012)
+passed all 24 modern proposal cases and 41 existing rollback review cases.
+The fixtures cover restart comparison and evidence retention. They cannot
+establish installed rollback.
+
+At `14ae50375` the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51924281382/job/160538562470)
+passed 73 forward observation cases including all ten new stopped-stack
+checks. All ten target and restored helper uncertainty cases passed.
+
+### Installed Android qualification on 26 December
+
+The [Amsterdam drill](../../reports/android-qualification-2026-12-26.md)
+matched the effective initrd for `099cfea86` in a current accepted Linux
+smoke receipt. Offline comparison and independent cleanup checks passed.
+This covers the qualification prerequisite for that installation only.
+No registration or Android cycles ran. A future host needs fresh evidence.
+
+At `0de866b9f`, the [Android registration pins](../../runbooks/release-n-lab02-install-tooling.md#pins-of-the-release-n-android-files-m6-s5)
+matched the original B.3a verification output and the six artifacts in
+the service review. The computed policy manifest was
+`e19956b842ca2c56cf366d51495196a5173a0ec8360fba32e3bbbcc561afb85c`.
+The Android, pin and format 4 suites passed 47, 11 and 56 tests respectively.
+The format 4 commands reject another build record even with the same agent.
+They still require a separate loose disk review. No live policy was issued.
+
+### S08 rollback eligibility before intent on 26 December
+
+The installed preflight and writer check the modern source manifest,
+helper, issuer history and restart coordinator before publishing a plan.
+Both apply the stricter rollback floors for a candidate that could have
+started before its journal entry. The writer checks signed authority at
+the actual intent time and repeats the selector check before recording
+intent. An unreadable selector stops publication.
+
+The Linux test binary compiled and targeted native service tests passed.
+The [hosted job](https://github.com/Shapehost/shapebox/actions/runs/51928697143/job/160552510906)
+passed all 30 cases at `33f1df27c`. Both resource envelope
+holds remain. An ambiguous stopped-stack failure cannot authorize stopping
+the candidate. Installed rollback still requires independent confirmation.
+
+### S08 independent digest custody on 26 December
+
+The [confirmation digest exchange](../../design/upgrade-report.md#independent-custody-of-rollback-confirmation-digests)
+passed 43 cases with Go's race detector. Seven checked protocol separation,
+28 checked the private store and eight used mutually authenticated TCP
+loopback connections. A reader reopened the archive with fresh directory
+descriptors and independently retrieved the digest on both sides of the
+read. Duplicate publication, changed scope, read-only publication and
+incorrect acknowledgements failed. The Linux service and grant test
+binaries compiled. Hosted execution and independent installed custody
+remain open. Neither envelope hold changed.
+
+### S08 administrator exchange and custody on 26 December
+
+The [retention callback](../../design/upgrade-report.md#prepare-operator-retention-before-registration)
+passed 19 refusal cases and three [exchange cases](../../../internal/userclient/upgrade_custody_test.go)
+with the race detector. The client used the test administrator session
+with separate installer and custodian TLS connections. A read-only
+custodian prevented release. Dropping the acknowledgement after the
+custodian synced its pin also prevented release. A new reader recovered
+the exact confirmation after that lost reply. The user client CI script
+passed locally and both Linux test binaries compiled. The control plane
+was a fixture. No installed restart or production custody was exercised.
+
+### S08 operator connections on 26 December
+
+At `1a2da1800` the [hosted source guard](https://github.com/Shapehost/shapebox/actions/runs/51930246249/job/160557456151)
+accepted the custodian directory lock. The guard checks the exact single
+nonblocking acquisition and rejects a different descriptor or mode.
+
+The [operator client](../../design/upgrade-report.md#operator-connections-for-one-startup)
+passed 50 preflight cases including two connection controls and five TCP
+exchanges with the race detector. Forward and rollback succeeded against
+the test endpoints. A wrong installer certificate pin, refusal by the
+custodian and a lost acknowledgement withheld success. The user client
+CI script reported 89 passes including parent tests. The Linux client
+test binary compiled. Installed endpoint provisioning, independent
+observation and a real service restart remain open.
+
+### Android two-cycle composition on 26 December
+
+The [comparison](../../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+reproduced the historical guest agent and bootstrap. Both changed at
+`e4d81d215`. The current build checker also refused the historical
+bootstrap verifier digest. No old record was modified. The signed
+launcher probe passed a streaming bundle check and a private staging
+check. Fourteen bundle tests, ten input inventory tests and targeted
+template and observer tests passed. L15 remains open.
+
+### S08 supervised listeners on 26 December
+
+The [installer and custodian listeners](../../design/upgrade-report.md#supervised-installer-and-custodian-listeners)
+passed 19 listener and 20 certificate identity cases with the race
+detector. Seven operator exchanges exercised both directions and refused
+incorrect installer or custodian pins. Cancellation during a stalled
+handshake allowed a later independent connection. The user client CI
+script returned 91 named passes including parent tests. All three Linux
+test binaries compiled. The disconnected installer and closed socket
+cases still need hosted Linux execution.
+
+The [Linux job at 1a2da1800](https://github.com/Shapehost/shapebox/actions/runs/51930246249/job/160557455921)
+passed seven custody stream, 28 pin storage and eight archive exchange
+cases. The [job at 42d6e6585](https://github.com/Shapehost/shapebox/actions/runs/51930458582/job/160558042662)
+also passed all 19 retention checks and the three operator custody cases.
+These fixtures do not establish installed service ownership or release
+the resource envelope holds.
+
+### S08 authenticated operator integration on 26 December
+
+The [Linux endpoint job at e4d81d215](https://github.com/Shapehost/shapebox/actions/runs/51931017961/job/160559820840)
+passed five exchanges and 50 refusal cases. The separate
+[PostgreSQL flow](../../design/upgrade-report.md#authenticated-operator-integration)
+passed all five cases locally on PostgreSQL 16.16 with the Go race
+detector. Forward and rollback returned the recorded acceptance time.
+Custody refusal and restart changes before confirmation and after
+retention returned no release result. Hosted integration and installed
+recovery remain open.
+
+### S08 process checks around confirmation on 26 December
+
+The [restart observer](../../design/upgrade-report.md#restored-process-checks-around-confirmation)
+now samples the restored processes and generation on both sides of
+operator confirmation. The Linux AMD64 service installation test binary
+compiled and the CI script passed shell syntax validation. Hosted Linux
+execution must verify three refusals before confirmation and two after
+confirmation with no peer release. These checks use fixture readers.
+Independent installed observation and the rollback rehearsal remain open.
+
+### S08 independent observation channel on 26 December
+
+The [observation channel](../../design/upgrade-report.md#independent-observation-channel)
+passed 18 stream tests under the race detector. Cancellation initially
+exposed a return before socket closure completed. The stream now waits
+for the concurrent close. The cancellation case passed 20 consecutive
+runs. The user client CI script produced 96 named passes including
+parents. Go vet passed for the grant and user client packages.
+
+All six PostgreSQL 16.16 flow cases passed locally under the race
+detector with separate installer, observer and custodian connections
+for rollback. A different sequence at the observer produced no
+confirmation audit event or release. Linux CI and independent installed
+provisioning remain open.
+
+The [hosted Python job at 97c926621](https://github.com/Shapehost/shapebox/actions/runs/51931582541/job/160561630707)
+also passed all 14 Android probe bundle tests. L15 still requires
+installed measurements.
+
+### S08 Linux restart observation service on 26 December
+
+The [Linux job at ead8b2c56](https://github.com/Shapehost/shapebox/actions/runs/51932473157/job/160564393850)
+passed 19 listener, 20 certificate identity, seven endpoint exchange
+and 25 earlier restart dispatch cases. These include the disconnected
+installer and closed listener checks.
+
+The [Linux observation service](../../design/upgrade-report.md#linux-restart-observation-service)
+adds seven listener cases, five state checks and six dispatch cases.
+The Linux AMD64 test binary compiled, Go vet passed for serviceinstall
+and the CI script passed shell syntax validation. Hosted execution of
+the new cases remains pending. They use agent-owned fixture directories
+and simulated service readings. Installed supervision remains open.
+
+### S08 observer readiness on 26 December
+
+The [Linux job at 486a1acbc](https://github.com/Shapehost/shapebox/actions/runs/51933430178/job/160567438312)
+passed all 30 dispatch cases, including all five process and generation
+refusals around operator confirmation. This predates the directory
+checks and the independent observation listener.
+
+The [readiness protocol](../../design/upgrade-report.md#observer-readiness-before-installer-contact)
+passed nine cases under the race detector. The updated CI command
+required and found all eight named PostgreSQL 16.16 flow passes locally.
+A different readiness registration and an explicit refusal both left
+the installer and custodian queues empty, the heartbeat slot unused,
+the archives empty and the audit log free of registration and
+confirmation events for the node. Linux AMD64 compilation and vet
+passed. Hosted readiness tests, installed supervision and the
+interruption rehearsal remain open.
+
+### S08 operator command on 26 December
+
+The [hosted job at 6f0c2353b](https://github.com/Shapehost/shapebox/actions/runs/51934110007/job/160569589505)
+passed 18 observation stream, 55 endpoint preflight and seven operator
+exchange cases. It predates the readiness and command changes.
+
+The [operator command](../../operator/upgrade.md#coordinate-a-supervised-upgrade-rehearsal)
+now reads a pinned review document and private role keys on the
+administrator host. All 24 document and file cases and the flag,
+profile and coordination tests passed under the race detector. The
+user client CI script produced 121 named passes including parents.
+Linux AMD64 vet passed for the CLI, user client and machine packages
+with integration tests enabled.
+
+Both local PostgreSQL 16.16 runs passed eight cases under the race
+detector. One used the reviewed client directly. The second started
+the compiled CLI as a separate process for forward and rollback. It
+reopened the existing profile, returned the fixed coordination result
+and preserved the exact rollback confirmation. The child binary ran
+without the race detector. These runs used loopback peers and fixture
+process readings. Hosted CLI execution, independent provisioning,
+installed service ownership and recovery remain open.
+
+### S08 login pairing on 26 December
+
+The [Linux job at c533294da](https://github.com/Shapehost/shapebox/actions/runs/51935022487/job/160572489932)
+passed seven listener, 29 restart observer and 36 dispatch cases before
+readiness changed. The required operator flow step passed at
+[2f55f1aff](https://github.com/Shapehost/shapebox/actions/runs/51935662575/job/160574495599)
+with readiness and at
+[26f673682](https://github.com/Shapehost/shapebox/actions/runs/51936449668/job/160576987738)
+with the compiled CLI. Neither run included login pairing.
+
+The [review registry](../../design/upgrade-report.md#pairing-an-upgrade-with-an-administrator-login)
+keeps the original HTTPS handler through login, registration and
+confirmation. PostgreSQL 16.16 tests under the race detector accepted
+only the reviewed session even when the administrator logged in again.
+Concurrent startup and offers admitted one winner each. A busy
+registration counted once at the 64-node limit. After expiration,
+only an idle handle could make room for a new review.
+
+All eight local operator cases passed again with the login reference
+and a single handler. Both successful directions used the compiled
+CLI. An additional live review could not replace either registration.
+Audit unit tests and integration vet passed. The observer still needs
+an independent source of installed evidence and a production supervisor
+to select the event, offer the review and cancel on lost continuity.
+No installed recovery or release gate changed.
+
+### S08 supervisor connection on 26 December
+
+The control plane can receive one reviewed observation on a
+[private inherited socket](../../operator/upgrade.md#attach-the-control-plane-observer-for-a-rehearsal).
+The feature stays off by default. Eight macOS descriptor cases and
+15 stream cases passed under the race detector, including cancellation
+during pairing and after receipt. Integration vet passed for the machine,
+HTTP and control-plane packages. Linux AMD64 vet passed for the control
+plane. Linux abstract and sequenced-packet refusals require hosted runs.
+
+PostgreSQL 16.16 passed both packet directions and eleven operator
+cases under the race detector. The compiled CLI ran without race
+instrumentation. Forward and rollback passed with a separate supervisor
+socket. Closing that socket after an accepted rollback heartbeat left
+the heartbeat unconsumed, with no confirmation event or retained result.
+
+The socket pair and handler ran in a test process with fixture
+measurements. The control-plane executable still needs a supervised
+startup rehearsal with independently measured evidence. Exclusive
+service ownership and installed interruption recovery remain open.
+
+### S08 compiled control plane on 26 December
+
+At d5429f0fd the [hosted HTTP job](https://github.com/Shapehost/shapebox/actions/runs/51937724769/job/160581015995)
+passed 13 review offer cases. At 1fa1ca799 the Linux steps for
+[inherited descriptors](https://github.com/Shapehost/shapebox/actions/runs/51938778228/job/160584302928),
+[review routing](https://github.com/Shapehost/shapebox/actions/runs/51938778228/job/160584303107)
+and [operator flows](https://github.com/Shapehost/shapebox/actions/runs/51938778228/job/160584302898)
+passed. Those steps predate the control-plane process fixture.
+
+All eleven local PostgreSQL 16.16 operator cases passed with the
+test process under the race detector. Three started a separate compiled
+control plane with a private observer socket. Forward and rollback
+successes used the compiled CLI. Neither binary used race instrumentation.
+All three control planes shut down cleanly after SIGTERM.
+
+An initial run called enrollment directly. The second run used the
+[node HTTPS route](../../design/upgrade-report.md#authenticated-operator-integration)
+in all three processes. Each returned 401 without a node certificate,
+200 with the enrolled certificate and 409 for a duplicate. The stored
+sequence and timestamp matched the accepted reply after the duplicate.
+Loss of supervision still prevented rollback confirmation and retention.
+Integration vet passed for the machine package.
+
+The tests seed the node certificate inventory and use disposable
+PostgreSQL schemas. They do not prove installed enrollment, process
+ownership, independent host measurement or recovery after power loss.
+
+### S08 fleet startup on 26 December
+
+The [Linux descriptor job](https://github.com/Shapehost/shapebox/actions/runs/51938778228/job/160584302928)
+passed all ten inherited socket cases at 1fa1ca799. The
+[compiled operator step](https://github.com/Shapehost/shapebox/actions/runs/51939713592/job/160587248669)
+passed at 4d1ecff7e. It required three mutual TLS node heartbeats
+and three clean child exits. Neither run exercised delegated startup.
+
+For [fleet exclusion](../../design/upgrade-interruption-review.md#fleet-exclusion-before-delegated-setup-on-26-december)
+the local host path inventory, both teardown specifications, runtime
+open checks and owner lock fence checks passed. Linux AMD64 vet passed
+for hostruntime, the helper and node command. The new two-process
+contention and cancellation cases require the disposable Linux CI job.
+Installed service ownership, real cgroup transitions and rollback
+across a power interruption remain open.
+
+### S08 stopped fleet handoff on 26 December
+
+The [Linux startup step](https://github.com/Shapehost/shapebox/actions/runs/51941069110/job/160591526474)
+at 906a17d75 passed the competing process, alias and both cancellation
+cases. It used a simulated preparation callback.
+
+For the [stopped interval](../../design/upgrade-interruption-review.md#stopped-fleet-handoff-on-26-december),
+15 scripted installer cases passed locally, including rollback, command
+failure and loss of authority around dispatch. Linux AMD64 vet passed for
+hostruntime and serviceinstall. The host path and reboot lock inventory
+checks passed. The two-process handoff test awaits disposable Linux CI.
+Installed supervision, running holder verification and a real upgrade
+and rollback rehearsal remain open.
+
+### S08 running fleet holder on 26 December
+
+At 30b2dcc05 the [Linux handoff step](https://github.com/Shapehost/shapebox/actions/runs/51941784028/job/160593755205)
+passed forward and rollback contention, busy, alias, lock loss and
+missing-file cases. This step checked the stopped interval only.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/51941069110/job/160591526438)
+at 906a17d75 found a stale runtime trust source check. The corrected
+check follows both direct startup calls and still rejects trust loads
+in closures or request handlers. It passed locally. The Linux service
+job also requires the behavioral test with a replaced trust file.
+
+For [running holder verification](../../design/upgrade-interruption-review.md#running-fleet-holder-on-26-december),
+Linux AMD64 vet, both local inventory checks and all 15 dispatch cases
+passed. Real child lock ownership and process observations require Linux
+CI. Installed service exclusion and an end-to-end rehearsal remain open.
+
+### S08 installer supervisor lifetime on 26 December
+
+At cfa4a3653 the [Linux fleet step](https://github.com/Shapehost/shapebox/actions/runs/51943091881/job/160597943596)
+passed the lock parser and all six child cases. These covered the
+exclusive holder, release, another process with the same file open,
+shared access, cancellation and an installer claim.
+
+At cc11c43c3 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/51942516436/job/160596143008)
+and [other PostgreSQL packages](https://github.com/Shapehost/shapebox/actions/runs/51942516436/job/160596143098)
+both caught the fleet method name reserved for the outbox consumer.
+The unchanged outbox guard passed locally after the method became
+`ClaimFleet`. No outbox consumer was added.
+
+The [supervisor lifetime change](../../design/upgrade-interruption-review.md#installer-supervisor-lifetime-on-26-december)
+adds a check after fleet release. All 16 scripted dispatch cases passed
+locally, including loss of authority before start. The Linux parent
+and child tests require hosted verification. Installed exclusion and
+interruption rehearsal remain open.
+
+The [reboot lock guard](https://github.com/Shapehost/shapebox/actions/runs/51944180205/job/160601396791)
+caught two stale references after the rename. Both lock inventory tests,
+the outbox guard and the dispatch cases then passed together locally.
+Linux AMD64 vet passed for serviceinstall. CI also requires both
+supervisor deadline cases for a late freezer return, with remaining
+time and with the cleanup interval exhausted.
+
+### S08 supervisor launcher on 26 December
+
+At bb8d2fb2e the [Linux source guards](https://github.com/Shapehost/shapebox/actions/runs/51944590716/job/160602698909)
+passed after both reboot lock entries were updated. The fleet exclusion
+step passed in the same job.
+
+For the [launcher rehearsal](../../design/upgrade-interruption-review.md#launcher-rehearsal-on-26-december)
+Linux AMD64 vet passed for the CLI and service installer. The local
+argument refusal, fleet dispatch, outbox and host path checks passed.
+The compiled self-exec and refusal cases still need Linux CI. No
+installed host, service manager or rollback was exercised by these checks.
+
+### S08 rollback fleet observation on 26 December
+
+The [supervisor unit job](https://github.com/Shapehost/shapebox/actions/runs/51945078119/job/160604098471)
+passed at e9894a1b6. The [launcher job](https://github.com/Shapehost/shapebox/actions/runs/51945857352/job/160606553236)
+passed at 3041cc7f1 with all eleven compiled launcher cases.
+
+The [Linux observer](../../design/upgrade-report.md#linux-restart-observation-service)
+now retains a separate fleet descriptor across source shutdown and rollback.
+Linux AMD64 vet, shell syntax, host path inventory, outbox and fleet
+dispatch checks passed locally. The added capture, restart comparison
+and listener cases require Linux CI. Independent registration provisioning,
+service exclusion and a timed installed rollback remain open.
+
+### S08 supervisor image continuity on 26 December
+
+The [launcher and installer](../../design/upgrade-interruption-review.md#launcher-rehearsal-on-26-december)
+share the executable and channel checks. A forward timeout leaves the
+supervised cleanup interval available. Linux AMD64 vet, shell syntax,
+host path inventory, outbox and fleet dispatch passed locally. The two
+image mismatch cases and delayed cleanup case require hosted Linux.
+Neither the launcher check nor these fixtures perform an installed
+freeze, update or rollback. The service exclusion requirement remains open.
+
+### S08 service job conflicts on 26 December
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51947099904/job/160610412563)
+passed all 40 observer listener, source capture and restart comparison
+subtests at 18fd78a62. The [dispatch tests](../../design/upgrade-interruption-review.md#conflicting-systemd-jobs-on-26-december)
+used an injected command runner. Conflict propagation, argument checks,
+deadlines, fleet dispatch, outbox, host path inventory and Linux AMD64 vet
+passed locally. These results leave live service exclusion and rollback open.
+
+### Linux release rehearsal on 26 December
+
+The [Linux verifier](../../runbooks/release-n-lab02-install-tooling.md#disposable-linux-verifier)
+uses a separate binary and record field. Test fixtures cover both profiles,
+changed files, extraction, Android planning and receipt replay. The hosted
+job must still prove a real double build and extraction. A retained release,
+new disks, qualification, registration and installed viewer measurements
+remain outstanding. Disposable CI signing cannot satisfy REL-02.
+
+### Supervisor test isolation on 26 December
+
+At 09d3d1f1c the [integration job](https://github.com/Shapehost/shapebox/actions/runs/51947638738/job/160612099226)
+reported EOF before readiness in both executable drift cases. An earlier
+[helper fixture](../../../internal/serviceinstall/upgrade_process_linux_test.go)
+changes its filesystem group. Linux can reset process dumpability during
+that change, affecting later procfs reads even after group restoration.
+The fixture now runs in a separate process and must report an explicit
+pass. The installer and both drift assertions are unchanged. Linux CI
+must verify this diagnosis.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/51947638738/job/160612099279)
+on that same revision reproduced both failures and passed the delayed
+cleanup case in 0.10 seconds.

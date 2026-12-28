@@ -525,14 +525,27 @@ is accepted as is (members-visible) and CKP-116 as not reachable. Each can be re
   S5 Q8, U4 `exit_class` and M4 (on-disk, CP state and wire formats), the N4 domain, and O3 and M6
   (money). M7 is optional.
 
+## Owner decisions on 26 December 2026
+
+- **M6-02.** The signed native RFB viewer may qualify for beta after
+  [installed acceptance](runbooks/android-managed-acceptance.md#beta-viewer-acceptance).
+  Measure frame rate and interaction on the installed system. Disclose
+  the two-second minimum capture interval, separate typing action and
+  absence of audio, clipboard and multi-touch.
+- **Test capacity.** The operator may provision disposable Scaleway
+  servers for testing and delete them afterward. Keep existing lab holds,
+  retained artifacts, installation checks and fencing restrictions in force.
+  Record deadlines, costs and cleanup for each allocation.
+- **S08.** A separate operator coordinator uses existing administrator
+  authentication. Keep administrator credentials off the node and apply
+  offline. For resource envelopes, check the stopped stack and resource
+  continuity together, then verify the full running generation before
+  release. For modern rollback, keep the pending marker absent and require
+  [independent control-plane proof](design/upgrade-report.md#operator-coordination-on-26-december)
+  of the restored source generation and restart.
+
 ## Still open after 5 December
 
-- **M6-02 Android viewer.** The tracker requires scrcpy. Decide whether
-  the signed native RFB viewer can qualify for beta after installed
-  acceptance and measurement. It waits at least two seconds between
-  captures and has no audio, clipboard or multi-touch. Typing uses
-  a separate action. See the [viewer tradeoffs](design/android-host-capacity-plan.md#owner-decisions-in-order).
-  The updated disclosure leaves this decision open.
 - **A1 IdP name.** The owner confirmed on 13 December that there is no shared login provider. Choose one and verify MFA claims before requiring it.
 - **G6 Q9 name clearance: done** ([Shapebox rename](#shapebox-rename-7-dec)): the owner confirmed the checks for "Shapebox" on 2026-12-09; the repository was transferred to `Shapehost/shapebox` and made public on 2026-12-10.
 - **N4 domain name.** Each operator supplies their own domain. Verify site separation before DNS or public exposure.

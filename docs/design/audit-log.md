@@ -72,7 +72,7 @@ stop application bugs, not the role that owns the table.
 | Password change (self-service) | `internal/httpapi/server.go:378`, `internal/auth/password.go:23` | `auth_password_changes` (`password.go:151`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
 | Local administrator recovery | `cmd/shapebox/auth_recovery.go:112`, `password.go:92` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
 | OIDC bind and unbind | `cmd/shapebox/auth_oidc.go:84`, `:87`; `internal/auth/oidc.go:40`, `:80` | `auth_oidc_changes` (`internal/auth/oidc.go:206`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
-| Bootstrap token issue and renew | `cmd/shapebox/main.go:173`, `:171`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
+| Bootstrap token issue and renew | `cmd/shapebox/main.go:179`, `:177`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
 | Bootstrap redeem (first admin) | `internal/httpapi/server.go:297`, `auth.go:252` | `auth_bootstrap.consumed_at` (`auth.go:288`), plus a new user, project and membership | new user | state; no separate event |
 | Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:121`, `desktop_ticket.go:83`, `preview_session.go:124` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:54`, `desktop_ticket.go:63`, `preview_session.go:106`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
@@ -231,6 +231,16 @@ for the first release, keyed to §1:
   The event targets one node and records the secondary administrator and
   approval digests without copying the customer history. No live export
   endpoint is installed.
+  [Upgrade heartbeat coordination](upgrade-report.md#operator-http-transport)
+  records `node.upgrade.heartbeat.register` when the administrator arms
+  an observation and `node.upgrade.heartbeat.confirm` when the administrator
+  consumes it. Each successful mutation requires its event in the same
+  transaction. Pending polls are reads. Both actions require a platform
+  administrator session and target the node. The four required details are
+  `direction` (`forward` or `rollback`), `authorization_sha256`, `plan_sha256`
+  and `generation_sha256`. The generation identifies the expected running
+  target or restored source. Keep handles, invocation IDs and credentials
+  out of the details. Neither event certifies readiness or a terminal outcome.
 - **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
   `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
   `checkpoint.resume.abort`, `checkpoint.damage.fence`, `checkpoint.machine.delete`,

@@ -3,9 +3,12 @@
 package localhelper
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"golang.org/x/sys/unix"
@@ -60,4 +63,34 @@ func clientIdentity(conn net.Conn) (clientPeer, error) {
 		return clientPeer{}, errors.New("peer credentials unavailable")
 	}
 	return clientPeer{uid: cred.Uid, pid: int(cred.Pid)}, nil
+}
+
+// StoppedStackProcess pins the root listener on the connection that reads
+// the partial stack. The installer must independently bind its lifetime and
+// executable across this read and verify the stopped node and resources.
+func StoppedStackProcess(ctx context.Context, socketPath string, expectedPID int) (hostruntime.StoppedStackObservation, error) {
+	if expectedPID <= 1 || expectedPID > 1<<31-1 {
+		return hostruntime.StoppedStackObservation{}, errors.New("invalid helper process ID")
+	}
+	return stoppedStackForPeer(ctx, socketPath, clientPeer{uid: 0, pid: expectedPID})
+}
+
+func stoppedStackForPeer(ctx context.Context, path string, peer clientPeer) (hostruntime.StoppedStackObservation, error) {
+	var raw json.RawMessage
+	if err := helperRequestForPeer(ctx, path, peer, generationTimeout, http.MethodGet, stoppedStackPath, nil, &raw); err != nil {
+		return hostruntime.StoppedStackObservation{}, err
+	}
+	var s hostruntime.StoppedStackObservation
+	if decodeHelperResponse(raw, &s) != nil || !s.Valid() {
+		return hostruntime.StoppedStackObservation{}, errors.New("invalid stopped stack observation")
+	}
+	// Reject duplicate fields and aliases before forwarding the digest.
+	canonical, err := json.Marshal(s)
+	if err != nil || !bytes.Equal(canonical, raw) {
+		return hostruntime.StoppedStackObservation{}, errors.New("noncanonical stopped stack observation")
+	}
+	if err := ctx.Err(); err != nil {
+		return hostruntime.StoppedStackObservation{}, err
+	}
+	return s, nil
 }

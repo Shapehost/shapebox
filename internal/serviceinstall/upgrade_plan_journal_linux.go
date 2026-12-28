@@ -101,37 +101,46 @@ func readUpgradeJournal(data *os.File, pins upgradeJournalPins, verify verifyUpg
 // Only the first-delivery report path supplies a terminal marker. Never
 // treat that comparison as a planning scan or acknowledge it from here.
 func reviewUpgradeJournal(data *os.File, pins upgradeJournalPins, verify verifyUpgradeRecords, delivery *upgradeDeliveryReview) (upgradeConsumption, error) {
+	used, _, err := replayUpgradeJournal(data, pins, verify, delivery, nil)
+	return used, err
+}
+
+// The active writer needs the settled attempts from this exact replay.
+// Its verifier advances issuer and release history and cannot be called a
+// second time. Bind the scan to the inventory pinned before the challenges.
+func replayUpgradeJournal(data *os.File, pins upgradeJournalPins, verify verifyUpgradeRecords, delivery *upgradeDeliveryReview, expected *upgradeJournalSnapshot) (upgradeConsumption, upgradeReplayHistory, error) {
 	if data == nil || verify == nil || !validHash(pins.HeadSHA256) {
-		return nil, ErrRecoveryRequired
+		return nil, upgradeReplayHistory{}, ErrRecoveryRequired
 	}
 	var terminal *upgradeReport
 	if delivery != nil {
 		terminal = &delivery.report
 		if delivery.snapshot != nil || terminal.Receipt != pins.HeadSHA256 {
-			return nil, ErrRecoveryRequired
+			return nil, upgradeReplayHistory{}, ErrRecoveryRequired
 		}
 	}
 	before, err := scanUpgradeJournal(data, terminal)
-	if err != nil || hash([]byte(before.install["intent.json"])) != pins.InstallIntentSHA256 ||
+	if err != nil || expected != nil && !reflect.DeepEqual(before, expected) ||
+		hash([]byte(before.install["intent.json"])) != pins.InstallIntentSHA256 ||
 		hash([]byte(before.install["complete.json"])) != pins.InstallReceiptSHA256 {
-		return nil, ErrRecoveryRequired
+		return nil, upgradeReplayHistory{}, ErrRecoveryRequired
 	}
 	h, err := before.settledHistory(pins.InstallReceiptSHA256, before.attempts, verify)
 	if err != nil {
-		return nil, ErrRecoveryRequired
+		return nil, upgradeReplayHistory{}, ErrRecoveryRequired
 	}
 	used, err := consumedUpgradeAuthorizations(h, pins.HeadSHA256)
 	if err != nil {
-		return nil, ErrRecoveryRequired
+		return nil, upgradeReplayHistory{}, ErrRecoveryRequired
 	}
 	after, err := scanUpgradeJournal(data, terminal)
 	if err != nil || !reflect.DeepEqual(before, after) {
-		return nil, ErrRecoveryRequired
+		return nil, upgradeReplayHistory{}, ErrRecoveryRequired
 	}
 	if delivery != nil {
 		delivery.snapshot = before
 	}
-	return used, nil
+	return used, h, nil
 }
 
 // Every directory supplied here must be settled. Ordinary replay always

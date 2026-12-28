@@ -750,6 +750,9 @@ class RunTests(Fixture):
         self.assertFalse(sample['cleanup_verified'])
         self.assertFalse(sample['valid'] or sample['completed'])
         self.assertIn('namespace creation unconfirmed', sample['cleanup_errors'][0])
+        self.assertFalse(rec['cleanup_verified'])
+        report = self.host.base / 'reports' / rec['run_id']
+        self.assertFalse((report / (sample['id'] + '.serial.log')).exists())
         self.assertEqual(list((self.host.base / 'runs').iterdir()), [])
 
     def test_early_exit_fails_closed_and_cleans(self):
@@ -836,9 +839,12 @@ class RunTests(Fixture):
     def test_stubborn_vmm_is_killed(self):
         os.environ['FAKE_MODE'] = 'stubborn'
         code, exc, rec = self.main(pairs='1')
-        self.assertIsInstance(exc, Exception)  # terminate wait times out after 10 s
-        s = rec['samples'][0]
-        self.assertTrue(s['cleanup_verified'])
+        self.assertIsInstance(exc, bt.subprocess.TimeoutExpired)
+        s, = rec['samples']
+        self.assertNotIn('teardown_seconds', s)
+        self.assertFalse(s['completed'] or s['valid'] or rec['passed'])
+        self.assertTrue(s['cleanup_verified'] and rec['cleanup_verified'])
+        self.assertEqual(rec['summary']['cold']['valid_samples'], 0)
 
     def test_busy_cgroup_retains_runtime_files(self):
         os.environ['FAKE_MODE'] = 'busy'
@@ -846,6 +852,9 @@ class RunTests(Fixture):
         self.assertEqual(code, 1)
         s = rec['samples'][0]
         self.assertFalse(s['cleanup_verified'] or s['valid'])
+        self.assertTrue(s['completed'])
+        self.assertIn('teardown_seconds', s)
+        self.assertFalse(rec['cleanup_verified'] or rec['passed'])
         self.assertIn('cgroup still has processes; retaining runtime files', s['cleanup_errors'])
         self.assertTrue((self.host.base / 'runs' / rec['run_id'] / s['id']).exists())
         self.assertEqual(len(rec['samples']), 1)

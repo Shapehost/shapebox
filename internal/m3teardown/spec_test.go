@@ -642,7 +642,14 @@ func TestHelperDelegationMatchesProduct(t *testing.T) {
 		},
 		"../../cmd/node-agent/helper.go": {
 			`if cfg.SmokeProfileFile != "" {`,
-			`hostruntime.PrepareDelegatedCgroups(ctx, profile, limits...)`,
+			`hostruntime.PrepareDelegatedCgroups(ctx, profile)`,
+			`localhelper.ServeDelegatedFleet(ctx, cfg)`,
+		},
+		"../localhelper/server.go": {
+			`hostruntime.NewDelegatedPersistentFleet(ctx, profile, *c.RuntimeCapacity)`,
+		},
+		"../hostruntime/fleet.go": {
+			`newPersistentFleet(ctx, p, limits, PrepareDelegatedCgroups)`,
 		},
 		"../serviceinstall/plan.go":  {`const configRoot = "/etc/agents-cloud-services"`},
 		"../serviceinstall/apply.go": {`helper["smoke_profile_file"] = configRoot + "/smoke-profile.json"`, `add(configRoot+"/smoke-profile.json", *p.SmokeProfile, maxJSON, 0600)`},

@@ -114,7 +114,7 @@ failure evidence, and bound all helper/CLI/node exec journals through the existi
 retirement protocol. Verify the peer each cycle and require normal typed cleanup
 of all lineage/resource obligations. Run exactly two cycles first, then a separate
 exact100-cycle gate. Product scheduling/UI readiness, APK/native compatibility,
-scrcpy viewing and forked Android identifiers remain M6 work; this increment closes
+installed RFB viewer acceptance and forked Android identifiers remain M6 work; this increment closes
 none of those acceptance gates.
 
 ## Validation

@@ -79,12 +79,57 @@ type PersistentFleet struct {
 }
 
 func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
+	return newPersistentFleet(ctx, p, limits, nil)
+}
+
+// NewDelegatedPersistentFleet holds the existing host-wide fleet lock
+// continuously from before the first cgroup write until fleet shutdown.
+// Recovery-only opens never prepare delegated cgroups.
+func NewDelegatedPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
+	return newPersistentFleet(ctx, p, limits, PrepareDelegatedCgroups)
+}
+
+func newPersistentFleet(ctx context.Context, p Profile, limits FleetLimits, prepare func(context.Context, Profile, ...FleetLimits) error) (*PersistentFleet, error) {
 	p = copyPreviewPolicy(p)
 	if e := recoveryAdmissionFence(p); e != nil {
 		return nil, e
 	}
 	if !validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) || !limits.Valid() || limits.VCPUs > int64(runtime.NumCPU()) {
 		return nil, ErrInvalid
+	}
+	var identity *os.File
+	defer func() {
+		if identity != nil {
+			identity.Close()
+		}
+	}()
+	if prepare != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var err error
+		identity, err = fleetIdentityLock(limits)
+		if err != nil {
+			return nil, err
+		}
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err = recoveryAdmissionFence(p); err != nil {
+			return nil, err
+		}
+		if !fleetIdentityIntact(identity, limits) {
+			return nil, ErrRecoveryRequired
+		}
+		if err = prepare(ctx, p, limits); err != nil {
+			return nil, fmt.Errorf("prepare delegated cgroups: %w", err)
+		}
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !fleetIdentityIntact(identity, limits) {
+			return nil, ErrRecoveryRequired
+		}
 	}
 	if e := validateProfile(ctx, p); e != nil {
 		return nil, e
@@ -106,32 +151,34 @@ func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*Pe
 	if e = syncDir(p.Workspace); e != nil {
 		return nil, e
 	}
-	identity, e := fleetIdentityLock(limits)
-	if e != nil {
-		return nil, e
+	if identity == nil {
+		identity, e = fleetIdentityLock(limits)
+		if e != nil {
+			return nil, e
+		}
+	} else if !fleetIdentityIntact(identity, limits) {
+		return nil, ErrRecoveryRequired
 	}
 	lock, e := persistentLock(dir)
 	if e != nil {
-		identity.Close()
 		return nil, e
 	}
 	if e = recoveryAdmissionFence(p); e != nil {
 		lock.Close()
-		identity.Close()
 		return nil, e
 	}
 	if e = bindFleetWorkspace(p); e != nil {
 		lock.Close()
-		identity.Close()
 		return nil, e
 	}
 	service, cancel := context.WithCancel(ctx)
 	f := &PersistentFleet{ctx: service, cancel: cancel, p: p, limits: limits, dir: dir, lock: lock, identityLock: identity, managers: map[string]*PersistentManager{}}
+	identity = nil // The fleet now owns the original open file description.
 	f.ancestorMemory = fleetAncestorObserver(p)
 	entries, e := f.entries()
 	if e != nil {
 		lock.Close()
-		identity.Close()
+		f.identityLock.Close()
 		cancel()
 		return nil, e
 	}

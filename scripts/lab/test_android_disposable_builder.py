@@ -42,6 +42,20 @@ class DisposableBuilder(unittest.TestCase):
         self.assertEqual(code, 0, err.getvalue())
         return json.loads(out.getvalue())
 
+    def test_linux_verifier_round_trip(self):
+        with fixtures.setup() as (base, _):
+            self.cfg = fixtures.tool.Config(base.checkout, base.rev, base.day, base.tools,
+                                            fixtures.tool.KEY_MODE, linux_go=fixtures.LINUX_GO)
+            self.host = fixtures.FakeHost(self.cfg)
+            record = fixtures.tool.build(self.cfg, self.host)
+            self.pin = fixtures.sha(fixtures.tool.record_text(record).encode())
+            self.host.argvs.clear()
+            extra = ('--linux-go', fixtures.LINUX_GO)
+            receipt = self.invoke(extra=extra)
+            self.assertEqual(self.invoke(receipt['plan_sha256'], extra=extra), receipt)
+            self.assertEqual(len(self.host.ran(str(self.cfg.verifier))), 4)
+            self.assertFalse(receipt['qualified'])
+
     def test_round_trip_build_only(self):
         receipt = self.invoke()
         self.assertEqual(self.invoke(receipt['plan_sha256']), receipt)

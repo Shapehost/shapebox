@@ -441,18 +441,55 @@ func TestRFBHandshakeRefusals(t *testing.T) {
 
 func TestHitsIgnoresUpdatesStartedBeforeTheEvent(t *testing.T) {
 	t0 := time.Unix(100, 0)
-	at := update{header: t0, rects: []rect{{0, 0, 2, 2}, {90, 90, 4, 4}}}
+	at := update{started: t0, header: t0, rects: []rect{{0, 0, 2, 2}, {90, 90, 4, 4}}}
 	if !hits(at, t0, 100, 100) {
 		t.Fatal("update at t0 with a near rectangle missed")
 	}
 	early := at
-	early.header = t0.Add(-time.Nanosecond)
+	early.started = t0.Add(-time.Nanosecond)
+	early.header = early.started
 	if hits(early, t0, 100, 100) {
 		t.Fatal("update that began before the event counted")
 	}
-	far := update{header: t0.Add(time.Millisecond), rects: []rect{{0, 0, 2, 2}}}
-	if hits(far, t0, 100, 100) || hits(update{header: t0}, t0, 100, 100) {
+	far := update{started: t0, header: t0.Add(time.Millisecond), rects: []rect{{0, 0, 2, 2}}}
+	if hits(far, t0, 100, 100) || hits(update{started: t0, header: t0}, t0, 100, 100) {
 		t.Fatal("far or empty update counted")
+	}
+}
+
+// A type byte and the other three header bytes are separate reads. Map
+// the byte position to a clock so a pointer can fall between those reads.
+type timedRFBInput struct {
+	net.Conn
+	input *bytes.Reader
+}
+
+func (c timedRFBInput) Read(p []byte) (int, error) { return c.input.Read(p) }
+
+func TestDesktopSplitHeaderExcludesPrePointerUpdate(t *testing.T) {
+	// Two identical one-pixel updates at the pointer position.
+	frame := []byte{0, 0, 0, 1, 0, 100, 0, 100, 0, 1, 0, 1, 0, 0, 0, 0, 42}
+	wire := bytes.Repeat(frame, 2)
+	input := bytes.NewReader(wire)
+	base := time.Unix(100, 0)
+	d := display{
+		conn: timedRFBInput{input: input}, width: 320, height: 200, bpp: 8,
+		events: make(chan update, 3), // Two updates followed by EOF.
+		now: func() time.Time {
+			return base.Add(time.Duration(len(wire)-input.Len()) * time.Millisecond)
+		},
+	}
+	d.reader()
+	t0 := base.Add(2 * time.Millisecond)
+	old, fresh := <-d.events, <-d.events
+	if old.err != nil || old.header.Sub(t0) != 2*time.Millisecond || hits(old, t0, 100, 100) {
+		t.Fatal("counted an update whose type byte preceded the pointer", old)
+	}
+	if fresh.err != nil || !hits(fresh, t0, 100, 100) || fresh.header.Sub(t0) != 19*time.Millisecond || fresh.done.Sub(t0) != 32*time.Millisecond {
+		t.Fatal("lost the fresh update or changed its header and completion timing", fresh)
+	}
+	if got := d.bytes.Load(); got != int64(len(wire)) {
+		t.Fatal("expected both updates in traffic totals", got)
 	}
 }
 
@@ -863,7 +900,7 @@ func TestDesktopSampleRequiresCompleteFrameWithinDeadline(t *testing.T) {
 			// Receive the pointer event and the next incremental update request.
 			go io.Copy(io.Discard, b)
 			d := display{conn: a, width: 320, height: 200, now: func() time.Time { return t0 }, events: make(chan update, 1)}
-			d.events <- update{header: t0.Add(tc.header), done: t0.Add(tc.done), rects: []rect{{100, 100, 1, 1}}}
+			d.events <- update{started: t0, header: t0.Add(tc.header), done: t0.Add(tc.done), rects: []rect{{100, 100, 1, 1}}}
 			var s Sample
 			err := d.pointerSample(t.Context(), &s, 100, 100)
 			if (err == nil) != tc.ok || tc.ok && (s.LatencyNS != int64(tc.header) || s.CompleteNS != int64(tc.done)) {

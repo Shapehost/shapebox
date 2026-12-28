@@ -92,7 +92,9 @@ For M0-10, derive and verify the staged initrd from the selected release's
 node's effective initrd](../../runbooks/android-qualification-review.md)
 with that digest before registration. Keep the two disk generations separate.
 [Readback of the retained 15 December image](../../reports/android-builder-2026-12-15.md#readback-against-the-updated-guest)
-confirmed the old agent and rejected the current one. All 100 installed Android cycles remain outstanding.
+confirmed the old agent and rejected the current one. The [26 December Amsterdam drill](../../reports/android-qualification-2026-12-26.md)
+matched the replacement initrd in a current Linux smoke receipt. The
+node was revoked and cleanup passed. All 100 installed Android cycles remain outstanding.
 
 The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026-12-16.md)
 matched two builds and both network inventories. The full inventory
@@ -100,6 +102,16 @@ had 117,053 bytes to spare. Native Linux verification of this candidate
 remains outstanding.
 
 ## Local verification on 26 December
+
+The [G0 and G4 review](../../reports/g0-g4-review-2026-12-26.md)
+at `62fe6a5cc` recommends holding both gates. Of 17 tasks reviewed,
+three retain bounded passes. The two gates have 43 actionable findings
+among 117 assignments. The current register controls their disposition.
+
+The [G1 through G3 review](../../reports/g1-g3-review-2026-12-26.md)
+and [G5 through G7 review](../../reports/g5-g7-review-2026-12-26.md)
+complete the source review of all 50 tasks and 702 finding assignments.
+Seven tasks retain bounded passes. All eight gates remain open.
 
 The [Android cycle review](../../reports/m0-10-checkpoint-identity-2026-12-14.md#left-swipe-and-interrupted-dwell-on-26-december)
 now checks the tapped button during both left swipes and retains the
@@ -114,6 +126,11 @@ covered Android fork isolation and literal text submission, pending node
 reports after a database outage and the operation IDs recorded for
 checkpoint recovery. The installed Android run needs new durable APKs.
 The browser test leaves delivery to a focused field open.
+
+The [source loss and pointer tests](execution.md#source-loss-and-pointer-timing-on-26-december)
+covered fresh restore admission after each terminal fault and a desktop
+update that began before the pointer write. The fixtures supply neither
+independent host evidence nor installed latency measurements.
 
 ## Local verification through 25 December
 
@@ -158,6 +175,39 @@ still needs independent release evidence. Linux CI passed the
 [68 journal interruption cases](execution.md#journal-writer-process-death-on-25-december).
 The [restored generation review](execution.md#restored-generation-review-on-25-december)
 awaits hosted verification.
+
+The [authenticated operator flow](execution.md#s08-authenticated-operator-integration-on-26-december)
+passed five local PostgreSQL cases. The [independent observation channel](execution.md#s08-independent-observation-channel-on-26-december)
+extended this to six with a mismatched registration. The restart
+observations are still fixtures. The [Linux observation service](execution.md#s08-linux-restart-observation-service-on-26-december)
+requires separate provisioning and an installed rehearsal. The
+[readiness exchange](execution.md#s08-observer-readiness-on-26-december)
+brought the local PostgreSQL flow to eight cases. The
+[operator command](execution.md#s08-operator-command-on-26-december)
+also completed both successful exchanges in separate processes.
+[Login pairing](execution.md#s08-login-pairing-on-26-december) uses
+one HTTPS handler throughout. The
+[private observation stream](execution.md#s08-supervisor-connection-on-26-december)
+also refused confirmation on disconnect after a rollback heartbeat.
+The [compiled control plane](execution.md#s08-compiled-control-plane-on-26-december)
+accepted a node heartbeat through mutual TLS in all three socket cases.
+The [fleet startup change](execution.md#s08-fleet-startup-on-26-december)
+moves delegated cgroup preparation under the host-wide identity lock.
+The [installer handoff](execution.md#s08-stopped-fleet-handoff-on-26-december)
+claims that lock during file replacement and restoration.
+[Running holder checks](execution.md#s08-running-fleet-holder-on-26-december)
+bind the lock to the source, candidate and restored helper processes.
+The [installer](execution.md#s08-installer-supervisor-lifetime-on-26-december)
+checks its launcher's lifetime through cleanup. A
+[local rehearsal](execution.md#s08-supervisor-launcher-on-26-december)
+exercises the compiled launcher without changing a service. The
+[rollback observer](execution.md#s08-rollback-fleet-observation-on-26-december)
+compares the restored helper with a live sample taken before shutdown.
+The [installed preflight](execution.md#s08-supervisor-image-continuity-on-26-december)
+also checks the launcher executable through cleanup.
+[Upgrade dispatch](execution.md#s08-service-job-conflicts-on-26-december)
+refuses to replace a conflicting systemd job.
+Installed service exclusion and rehearsal remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery
@@ -264,12 +314,21 @@ action or installed evidence.
    digest lock across both witnesses. [Terminal retirement](execution.md#terminal-retirement-after-rollback-on-25-december)
    replays the prior rollback and the later completion. [Lost reply
    recovery](execution.md#rollback-promotion-recovery-on-25-december)
-   needs independent confirmation of the current digest. Custody remains open.
+   needs independent confirmation of the current digest. The
+   [operator exchange](execution.md#s08-operator-exchange-26-december)
+   and [control-plane review](execution.md#s08-independent-control-plane-review-26-december)
+   passed separate fixture checks. The [modern rollback proposal](execution.md#s08-modern-rollback-proposals-26-december)
+   requires both retained observations. The [operator connections](execution.md#s08-operator-connections-on-26-december)
+   passed loopback checks with independent digest storage. Installed
+   custody remains open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
-3. **M0-10** needs an available approved qualification host and verified
-   inputs before enrollment. Qualification alone cannot close the separate
-   Android cycle campaign.
+3. **M0-10** needs an independent managed run with fresh qualification,
+   registration and the reviewed probe APK. Verify two cycles before the
+   100-cycle campaign. The [composition review](../../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+   reproduced the historical agents and found changed binaries in the
+   current source. The [Linux build rehearsal](execution.md#linux-release-rehearsal-on-26-december)
+   covers release and plan verification. Build fresh disks. The Amsterdam receipt cannot be reused.
 
 The release owner still needs to establish offline signing custody and
 independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)
@@ -493,7 +552,7 @@ replacement has been authorized for dispatch.
 |---|---|
 | New Linux windows and equipment | The dual-boot parent is shared. Confirm power, time, resource reserve, current jobs and target ownership. Preserve unrelated VMs. The previous window does not carry over. |
 | Sustained test slots | [Lab02 cannot yield an automatic soak allocation](../../reports/release-n-capacity-2026-12-13.md#soak-allocation-preflight-on-14-december) with the current ladder and reserve. Earlier estimates allow 1–2 days per cycle run and about 3.5 days for smoke, review, 72 hours of uninterrupted load and reporting. Reserve cleanup time separately. Never splice shorter tests into a full soak. |
-| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [15 December pair](../../reports/android-builder-2026-12-15.md) passed build and readback for `eb0a239a3`. The [replacement pair](../../reports/android-builder-2026-12-16.md#replacement-disk-verification) passed build and readback for `099cfea86`. Qualifying-node initrd evidence, installation and managed cycles remain open. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
+| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [15 December pair](../../reports/android-builder-2026-12-15.md) passed build and readback for `eb0a239a3`. The [replacement pair](../../reports/android-builder-2026-12-16.md#replacement-disk-verification) passed build and readback for `099cfea86`. The [Amsterdam receipt](../../reports/android-qualification-2026-12-26.md) matched the effective initrd for that installation. Registration and managed cycles remain open. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
 | Second compute host | Limit the [two-host window](../../runbooks/lw18-two-host-lab.md#0-human-gates) to 24 hours including cleanup. Confirm independent physical hosts, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |

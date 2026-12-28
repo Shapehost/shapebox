@@ -21,6 +21,8 @@ import (
 
 // App kinds in a named app set.
 const (
+	// The built-in probe uploads first and shares the guest filename namespace.
+	probeUploadLabel = "probe"
 	// AppDurable installs, launches and writes durable data through AC durable
 	// screen v1, then proves the data on the fork and after cold restart.
 	AppDurable = "durable"
@@ -71,7 +73,7 @@ func (m *M604) Validate() error {
 	if len(m.Apps) == 0 || len(m.Apps) > MaxApps {
 		return fmt.Errorf("m6_04: app set needs 1..%d apps", MaxApps)
 	}
-	names, packages, durable := map[string]bool{}, map[string]bool{}, 0
+	names, packages, durable := map[string]bool{probeUploadLabel: true}, map[string]bool{}, 0
 	for _, a := range m.Apps {
 		sum := sha256.Sum256(a.APK)
 		switch {

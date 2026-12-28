@@ -4,7 +4,8 @@
 Use Python 3.12 -I -B and the trusted checkout, protected TOOLS tree, trusted
 OpenSSL and independent build-record digest from release-n-format4.md.
 Keep TOOLS free of concurrent writers. Scratch lives beside the build and
-is removed before success. Only the pinned Mac CLI runs the release commands.
+is removed before success. Only the pinned host verifier runs the release
+commands. Darwin is the default. Select Linux amd64 explicitly with --linux-go.
 """
 import argparse
 import hashlib
@@ -62,8 +63,7 @@ def rehearse(cfg, pin, run):
     require(hashlib.sha256(raw).hexdigest() == record['hashes']['manifest'], 'changed manifest')
     require(not LEGACY.search(raw), 'legacy name in signed manifest')
     manifest = json.loads(raw)
-    cli = cfg.release / 'tools' / 'shapebox-darwin'
-    args = [cli, 'release', 'extract', '--manifest', mp, '--signature', directory / (cfg.base + '.manifest.sig'),
+    args = [cfg.verifier, 'release', 'extract', '--manifest', mp, '--signature', directory / (cfg.base + '.manifest.sig'),
             '--archive', directory / record['archive_name'], '--trusted-key', cfg.release / 'release-signing-test.pub.pem',
             '--os', 'linux', '--arch', 'amd64']
     with tempfile.TemporaryDirectory(prefix='release-extract-', dir=cfg.tools) as scratch:
@@ -86,10 +86,12 @@ def main(argv=None, runner=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('tools', 'rev', 'day', 'record-sha256'):
         parser.add_argument('--' + name, required=True)
-    parser.add_argument('--openssl', default=build.MAC_OPENSSL)
+    parser.add_argument('--openssl', help='absolute trusted OpenSSL executable for the selected host')
+    parser.add_argument('--linux-go', help='absolute trusted Go path to select the Linux amd64 verifier')
     args = parser.parse_args(argv)
     try:
-        cfg = build.Config(LAB.parents[1], args.rev, args.day, args.tools, build.KEY_MODE, openssl=args.openssl)
+        cfg = build.Config(LAB.parents[1], args.rev, args.day, args.tools, build.KEY_MODE,
+                           openssl=args.openssl, linux_go=args.linux_go)
         out = rehearse(cfg, args.record_sha256, runner or build.Runner())
     except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.TimeoutExpired):
         print(json.dumps({'refused': 'offline release extraction failed'}), file=sys.stderr)

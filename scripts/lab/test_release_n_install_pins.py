@@ -49,8 +49,8 @@ CANDIDATE_FILE_PINS = ('root.ext4', 'data.ext4', 'build-manifest.json', 'SHA256S
 # pin PR after B.3a (the Android tool refuses while either pin set is unfilled).
 ANDROID_TOOL = 'scripts/lab/release_n_android.py'
 ANDROID_FILES = (ANDROID_TOOL, 'scripts/lab/test_release_n_android.py')
-ANDROID_AWAITING = True
-ANDROID_CONSTANTS = ('ANDROID_CANDIDATE_NAME', 'ANDROID_INITRD_SHA')
+ANDROID_AWAITING = False
+ANDROID_CONSTANTS = ('ANDROID_RECORD_SHA', 'ANDROID_CANDIDATE_NAME', 'ANDROID_INITRD_SHA')
 ANDROID_FILE_PINS = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.json')
 
 

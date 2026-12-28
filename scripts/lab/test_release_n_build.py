@@ -88,6 +88,10 @@ VERIFIER_BUILD = ('\tpath\tgithub.com/shapehost/shapebox/cmd/shapebox\n'
                   '\tbuild\tGOOS=darwin\n\tbuild\tGOARCH=arm64\n\tbuild\tCGO_ENABLED=0\n\tbuild\tvcs=git\n')
 
 
+LINUX_GO = '/fake/linux/go'
+LINUX_BUILD = VERIFIER_BUILD.replace('darwin', 'linux').replace('arm64', 'amd64')
+
+
 class FakeHost(tool.Runner):
     """Simulates git, go, docker and shapebox; records every command line."""
 
@@ -99,6 +103,7 @@ class FakeHost(tool.Runner):
         self.wrong_version_ok, self.receipt_rev = wrong_version_ok, receipt_rev
         self.shapebox_info = shapebox_info
         self.argvs = []
+        self.linux_targets = []
 
     def __call__(self, *argv, stdin=None, stdout=None, cwd=None, env=None, check=True, text=True):
         argv = [str(a) for a in argv]
@@ -116,11 +121,15 @@ class FakeHost(tool.Runner):
             out = '?? x\n' if self.dirty else ''
         elif argv[0] == 'git' and 'archive' in argv:
             Path(argv[argv.index('-o') + 1]).write_bytes(b'tar')
-        elif argv[0] == str(cfg.mac_go) and argv[1] == 'build':
-            Path(argv[argv.index('-o') + 1]).write_bytes(b'mac-shapebox')
-        elif argv[0] == str(cfg.mac_go) and argv[1] == 'version':
+        elif argv[0] == str(cfg.verifier_go) and argv[1] == 'build':
+            if argv[0] == LINUX_GO:
+                self.linux_targets.append((env['GOOS'], env['GOARCH'], env['CGO_ENABLED']))
+            binary = b'linux-shapebox' if argv[0] == LINUX_GO else b'mac-shapebox'
+            Path(argv[argv.index('-o') + 1]).write_bytes(binary)
+        elif argv[0] == str(cfg.verifier_go) and argv[1] == 'version':
+            build = LINUX_BUILD if argv[0] == LINUX_GO else VERIFIER_BUILD
             out = self.shapebox_info if self.shapebox_info is not None else (
-                '%s: go1.27.3\n%s\tbuild\tvcs.revision=%s\n\tbuild\tvcs.modified=false\n' % (argv[-1], VERIFIER_BUILD, cfg.rev))
+                '%s: go1.27.3\n%s\tbuild\tvcs.revision=%s\n\tbuild\tvcs.modified=false\n' % (argv[-1], build, cfg.rev))
         elif argv[:3] == ['docker', 'volume', 'create']:
             out = 'd' * 64
         elif argv[0] == 'docker' and 'none' in argv:
@@ -131,7 +140,7 @@ class FakeHost(tool.Runner):
             out = json.dumps({'verified': True, 'executed': False, 'companion': str(companion),
                               'format': 4, 'version': cfg.version, 'sha256': tool.sha_file(companion),
                               'size': companion.stat().st_size})
-        elif argv[0].endswith('shapebox-darwin') and argv[1:3] == ['release', 'verify']:
+        elif argv[0].endswith(('shapebox-darwin', 'shapebox-linux-amd64')) and argv[1:3] == ['release', 'verify']:
             version = argv[argv.index('--version') + 1]
             if version == cfg.version or self.wrong_version_ok:
                 manifest = json.loads(Path(argv[argv.index('--manifest') + 1]).read_text())
@@ -243,6 +252,99 @@ class PlanTests(unittest.TestCase):
             self.assertIn('shapebox-v0.0.0-lab+m5.0123abcd-linux-amd64.shapebox', ' '.join(lines))
             self.assertNotIn('--privileged', ' '.join(lines))
             self.assertTrue(any('--version v0.0.0-lab+m5.00000000' in l for l in lines))
+
+
+class LinuxVerifierTests(unittest.TestCase):
+    def linux_config(self, cfg):
+        return tool.Config(cfg.checkout, REV, DAY, cfg.tools, tool.KEY_MODE,
+                           linux_go=LINUX_GO, openssl='/usr/bin/openssl')
+
+    def args(self, cfg):
+        return ['--checkout', str(cfg.checkout), '--rev', REV, '--day', DAY,
+                '--tools', str(cfg.tools), '--key-mode', tool.KEY_MODE,
+                '--linux-go', LINUX_GO, '--openssl', '/usr/bin/openssl']
+
+    def test_refuse_ambiguous_or_relative_toolchain(self):
+        with setup() as (cfg, _):
+            for options in (dict(linux_go='go'), dict(linux_go=LINUX_GO, mac_go='/fake/go')):
+                with self.subTest(options=options), self.assertRaises(tool.Refused):
+                    tool.Config(cfg.checkout, REV, DAY, cfg.tools, tool.KEY_MODE, **options)
+                self.assertFalse(cfg.release.exists())
+
+    def test_mixed_verifier_record_refused_before_execution(self):
+        with setup() as (cfg, _):
+            linux = self.linux_config(cfg)
+            record = tool.build(linux, FakeHost(linux))
+            record['mac_shapebox_sha256'] = record[linux.verifier_field]
+            data = tool.record_text(record).encode()
+            (cfg.release / 'release-n-build.json').write_bytes(data)
+            again = FakeHost(linux)
+            with self.assertRaisesRegex(tool.Refused, 'verifier profile'):
+                tool.check_release(linux, again, sha(data))
+            self.assertEqual(again.argvs, [])
+
+    def test_linux_plan_does_not_create_outputs(self):
+        with setup() as (cfg, _):
+            rc, stdout, err = main('plan', *self.args(cfg), runner=tool.Runner(dry_run=True))
+            self.assertEqual(rc, 0, err)
+            plan = json.loads(stdout)
+            self.assertEqual(plan['release_directory'], str(cfg.release))
+            self.assertEqual(sum(line.startswith(LINUX_GO + ' build ') for line in plan['plan']), 2)
+            self.assertTrue(any('shapebox-linux-amd64' in line and ' release verify ' in line
+                                for line in plan['plan']))
+            self.assertNotIn('shapebox-darwin', stdout)
+            self.assertFalse(cfg.release.exists())
+
+    def test_linux_double_build_and_offline_recheck(self):
+        with setup() as (cfg, _):
+            linux = self.linux_config(cfg)
+            host = FakeHost(linux)
+            rc, stdout, err = main('build', *self.args(cfg), runner=host)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(host.linux_targets, [('linux', 'amd64', '0')] * 2)
+            verifier = cfg.release / 'tools' / 'shapebox-linux-amd64'
+            self.assertEqual(host.ran('cmp'), [['cmp', str(verifier), str(verifier) + '-2']])
+            self.assertFalse(Path(str(verifier) + '-2').exists())
+            record = json.loads(stdout)
+            self.assertEqual(record['linux_amd64_shapebox_sha256'], sha(b'linux-shapebox'))
+            self.assertNotIn('mac_shapebox_sha256', record)
+            again = FakeHost(linux)
+            pin = sha(stdout.encode())
+            self.assertEqual(main('check', *self.args(cfg), '--record-sha256', pin, runner=again), (0, stdout, ''))
+            self.assertEqual(len(again.ran(str(verifier))), 2)
+            self.assertFalse(again.ran('docker'))
+            verifier.write_bytes(b'changed')
+            again = FakeHost(linux)
+            with self.assertRaises(tool.Refused):
+                tool.check_release(linux, again, pin)
+            self.assertEqual(again.argvs, [])
+
+    def test_linux_build_refuses_wrong_architecture_before_docker(self):
+        with setup() as (cfg, _):
+            linux = self.linux_config(cfg)
+            verifier = cfg.release / 'tools' / 'shapebox-linux-amd64'
+            info = '%s: go1.27.3\n%s\tbuild\tvcs.revision=%s\n\tbuild\tvcs.modified=false\n' % (
+                verifier, LINUX_BUILD.replace('amd64', 'arm64'), REV)
+            host = FakeHost(linux, shapebox_info=info)
+            with self.assertRaisesRegex(tool.Refused, 'GOARCH'):
+                tool.build(linux, host)
+            self.assertFalse(host.ran('docker'))
+
+    def test_other_profile_refused_before_execution_even_with_matching_binary(self):
+        for linux_first in (True, False):
+            with self.subTest(linux_first=linux_first), setup() as (mac, _):
+                linux = self.linux_config(mac)
+                source, other = (linux, mac) if linux_first else (mac, linux)
+                record = tool.build(source, FakeHost(source))
+                pin = sha(tool.record_text(record).encode())
+                tools = source.release / 'tools'
+                darwin, linux_cli = tools / 'shapebox-darwin', tools / 'shapebox-linux-amd64'
+                original, substitute = (linux_cli, darwin) if linux_first else (darwin, linux_cli)
+                substitute.write_bytes(original.read_bytes())
+                again = FakeHost(other)
+                with self.assertRaises(tool.Refused):
+                    tool.check_release(other, again, pin)
+                self.assertEqual(again.argvs, [])
 
 
 class BuildTests(unittest.TestCase):
@@ -469,7 +571,7 @@ class BuildTests(unittest.TestCase):
             info = (f'{verifier}: go1.27.3\n{VERIFIER_BUILD}'
                     f'\tbuild\tvcs.revision={REV}\n\tbuild\tvcs.modified=false\n')
             info += '\tbuild\tflags=vcs.modified=true\n'
-            self.assertEqual(tool.mac_shapebox(cfg, FakeHost(cfg, shapebox_info=info)), sha(b'mac-shapebox'))
+            self.assertEqual(tool.build_verifier(cfg, FakeHost(cfg, shapebox_info=info)), sha(b'mac-shapebox'))
 
     def test_build_requires_both_release_build_results(self):
         for name in ('build-a', 'build-b'):

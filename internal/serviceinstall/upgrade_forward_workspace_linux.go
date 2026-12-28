@@ -24,9 +24,10 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir, units, config *os
 // and freezer descriptors. A returned snapshot cannot authorize reentry.
 func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config *os.File, reviewed string, authenticated *upgradeJournalSnapshot, evidence upgradePlanEvidence, helper upgradeHelperProcess, publish func(context.Context) error, exclusive func(context.Context) error, handoff *freezeHandoff) error {
 	if handoff != nil {
-		// Stage one cannot yet measure an envelope with the node stopped.
+		// The stopped stack cannot release a running node. The modern
+		// rollback hold and independent confirmation are still required.
 		// Refuse before publishing intent or performing any service operation.
-		if publish != nil || handoff.backupRoot == nil || handoff.input.backups != nil || len(handoff.input.prior) != 0 || handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
+		if publish != nil || handoff.lease == nil || handoff.backupRoot == nil || handoff.input.backups != nil || len(handoff.input.prior) != 0 || handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
 			return ErrRecoveryRequired
 		}
 	}
@@ -123,7 +124,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	}
 	control := upgradeFreezerControl{state: state, write: pin.write, verify: verify}
 	w := control.window()
-	observed, err := bindForwardObservations(root, evidence, controls, runningHelperGeneration, helper, observe, inventory, stoppedHelperProbe, installer.Observe, time.Now, w)
+	observed, err := bindForwardObservations(root, evidence, controls, runningHelperGeneration, stoppedHelperStack, helper, observe, inventory, stoppedHelperProbe, installer.Observe, time.Now, w)
 	if err != nil {
 		return ErrRecoveryRequired
 	}
@@ -211,7 +212,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	if !in.valid(proof) {
 		return ErrRecoveryRequired
 	}
-	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, exclusive, handoff.prepare, in, &agent)
+	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, handoff.lease, exclusive, handoff.prepare, handoff.rollback, in, &agent)
 	if err != nil {
 		return ErrRecoveryRequired
 	}

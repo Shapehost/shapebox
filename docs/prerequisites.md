@@ -36,7 +36,7 @@ The source specifies no universal minimum RAM/CPU/disk size; select sizes from t
 | ID | Prerequisite | Completion evidence | Status |
 |---|---|---|---|
 | P0-09 | Second dedicated test host | Same inventory as first host, isolated access and authorized tests; CPU/runtime differences explicitly recorded, no assumed cross-host RAM compatibility | Pending |
-| P0-10 | Android qualification inputs | Android 14 x86_64 ReDroid image by digest; kernel source/config with Binder/binderfs and image-specific memory-sharing/DMA requirements; container runtime, software renderer, ADB, scrcpy and sample APK sources pinned | Partial: kernel/image/runtime/ADB/display verified; scrcpy/sample APK and full Android cycles pending |
+| P0-10 | Android qualification inputs | Android 14 x86_64 ReDroid image by digest; kernel source/config with Binder/binderfs and image-specific memory-sharing/DMA requirements; container runtime, software renderer, ADB, signed native RFB viewer and sample APK sources pinned | Partial: kernel/image/runtime/ADB/display verified; installed RFB measurements, sample APK acceptance and full Android cycles pending |
 | P0-11 | Isolated S3-compatible test storage | Non-production bucket/namespace, restricted credentials outside Git, TLS and capacity/retention policy; [same-VM local fixture](local-object-store-fixture.md) prepared and contract-tested 2026-11-13; [mixed-codec local contract](reports/m4-compressed-local-storage-2026-11-14.md) also passed 2026-11-14; independent TLS storage remains pending | PARTIAL — local fixture ready; off-host pending |
 | P0-12 | Complete reproducibility/measurement record | Two-host run instructions, exact dependency matrix, at least 100 Linux and 100 Android lifecycle cycles, failure analysis, latency/resource measurements and reviewer disposition | Pending |
 
@@ -105,7 +105,7 @@ Use the [report template](lab-qualification-report-template.md) as the run-level
 | VMM | Firecracker release/digest, matching jailer, API/snapshot format and seccomp/jail configuration | M0 |
 | Go/adapter | Go toolchain, Go SDK revision or typed-client choice, operation coverage against pinned API | M0 |
 | Linux guest | Kernel source/commit/config/digest, root/data image digests, packages and guest-agent protocol revision | M0 |
-| Android guest | ReDroid digest/version/architecture, guest kernel requirements, container runtime, graphics/ADB/scrcpy, writable mount list | M0 |
+| Android guest | ReDroid digest/version/architecture, guest kernel requirements, container runtime, graphics/ADB/signed native RFB, writable mount list | M0 |
 | Artifact backend | S3 implementation/version, SDK, TLS, checksums, multipart, publication, deletion and restore contract | M0 setup; M4 qualification |
 | Metadata/API | PostgreSQL, pgx, sqlc, protobuf/gRPC and OpenAPI tool versions | M1 |
 | Frontend | Node/package manager, React/TypeScript/Vite, xterm.js and noVNC versions/licenses | M1 foundation; M3 access |

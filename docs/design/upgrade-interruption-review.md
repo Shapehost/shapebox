@@ -1114,3 +1114,156 @@ writer returns `ErrRecoveryRequired` with the swap journal unchanged.
 The Linux suite requires both `TestRestoreStoppedSwap/units_pin` and
 `TestRestoreStoppedSwap/config_pin`. Each compares the interrupted files,
 backups and journal again and checks that no reload occurred.
+
+## Fleet exclusion before delegated setup on 26 December
+
+The installed [helper command](../../cmd/node-agent/helper.go) now
+routes a configured fleet through
+[NewDelegatedPersistentFleet](../../internal/hostruntime/fleet.go).
+Previously, the helper could create cgroup directories, move itself
+to the supervisor group and enable controllers before discovering
+that another helper held the host-wide fleet identity lock.
+
+The new path takes that lock before delegated setup. It checks the
+reboot recovery fence again under the lock and verifies the original
+open file description, named inode, owner, mode, link count and reserved
+identity range around preparation. The fleet receives the same descriptor
+without an unlock and reacquisition. A startup refusal closes it.
+Historical recovery still skips cgroup preparation.
+
+An older running fleet already holds this lock. An older binary starting
+during an upgrade can still attempt setup before it checks the lock.
+Single-manager helpers and smoke-only profiles do not use the fleet
+identity range. The installer must still exclude competing service
+starts and independent cgroup changes throughout the handoff.
+
+## Stopped fleet handoff on 26 December
+
+The [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+pins the existing fleet identity file before stopping the source helper.
+The [pin](../../internal/hostruntime/fleet_handoff_linux.go) checks the
+mount, inode, metadata and reserved identities each time the installer
+checks independent service exclusion. After a successful stop, the
+installer must acquire the original file's exclusive lock without waiting
+before it can record the stop or swap files. The same rule protects
+restoration after stopping a failed candidate.
+
+The [dispatch checks](../../internal/serviceinstall/upgrade_fleet_window.go)
+release the lock immediately before starting the candidate or restored
+source. A failed command cannot be retried. After a dispatched source
+start fails, the writer can still verify ownership to record the failure.
+Losing the pin or independent authority invalidates further checks.
+
+A competitor can win between stop and claim or between release and start.
+The former blocks the claim if the competitor still holds the lock.
+The latter requires independent service exclusion and verification of
+the running holder. The pin alone cannot identify that process.
+
+## Running fleet holder on 26 December
+
+[Installed preflight](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+now pins the existing lease before the node stop. It checks the source
+process during proposal review and again after the drain check. The same
+descriptor stays open through the writer's terminal review.
+
+[HeldBy](../../internal/hostruntime/fleet_holder_linux.go) checks the
+expected helper's descriptor table while a pidfd tracks its lifetime.
+It requires one descriptor for the canonical file, matching mount,
+device and inode on both sides of the descriptor information read, and
+a granted exclusive whole-file lock naming the expected PID. The scan
+refuses more than 16,384 descriptors or over 4 KiB of lock information.
+The scan skips a vanished descriptor and still requires one matching
+lease. Other read errors cause a conservative refusal. The final result
+also requires the original deadline, roots and independent exclusion.
+The installer also checks start ticks, executable identity and credentials
+before and after each scan.
+
+A successful claim after stop clears the old process binding. The first
+observed candidate or restored helper must hold the original lock before
+a generation probe can count, even when the probe fails. Subsequent
+authority checks retain that binding. These samples cannot close the
+interval between releasing the lock and observing the restarted service.
+Independent service exclusion remains necessary throughout.
+
+## Installer supervisor lifetime on 26 December
+
+The independent launcher creates a private Linux
+[packet socket pair](../../internal/serviceinstall/upgrade_supervisor_linux.go)
+for one reviewed plan and boot. It queues the plan digest, boot ID and
+expiry before starting the installer. Only the child endpoint goes into
+the installer. The launcher must close its copy of that endpoint after
+start, retain its own endpoint through cleanup and close it immediately
+if it loses service control. Cancellation of the launcher lifetime
+also closes its endpoint asynchronously. The launcher must close it
+synchronously before relinquishing control. The channel carries no
+administrator session.
+
+The [installer](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+consumes both inherited descriptors even on refusal. It requires the socket
+creator and packet sender to be its direct root parent, pins that process
+with a pidfd and checks both descriptors without waiting. Unexpected
+traffic, disconnect or parent exit invalidates the attempt. Checks bracket
+the independent service authority callback and verify the original DATA
+lock. They run again after releasing the fleet lock before either helper
+start. The final result also requires successful descriptor cleanup.
+
+The launcher's deadline must cover the entire forward deadline plus
+the existing 30-second freezer cleanup budget. Only the deferred owner
+and thaw checks can use a separate deadline after cancellation. They
+still require the same live supervisor and independently verified
+ownership. If a freezer call returns late, cleanup gets only the time
+remaining before supervisor expiry, capped at 30 seconds.
+No new freeze, dispatch or journal advance is permitted by
+that cleanup scope.
+
+A live parent can be stalled. The channel cannot establish that the
+launcher inhibits other systemd jobs, direct starts, namespace changes
+or freezer writes. Provisioning that control, running the independent
+launcher and proving installed recovery remain open.
+
+## Launcher rehearsal on 26 December
+
+The [Linux launcher](../../internal/serviceinstall/upgrade_launcher_linux.go)
+opens its own executable through procfs. Both processes compare the
+inherited descriptor with their running executable. The launcher checks
+the original device, inode, change time, size, mode, owner and link
+count again after the child exits. Only the executable and the child
+endpoint are added to the standard streams. The child has an empty
+environment, no supplementary groups and a fixed working directory.
+
+The [child](../../internal/serviceinstall/upgrade_launcher_child_linux.go)
+requires the direct parent to be running the same image before and
+after its bounded reply. The parent compares the reply with the
+reviewed digest, boot, deadline and PID from the launch. It refuses
+an unsuccessful exit or any diagnostic output and waits for every
+started child. The forward exchange has at most 30 seconds.
+
+The rehearsal and private installed attempt share one acceptance
+function. Each consumes an executable descriptor and the channel.
+A pidfd stays live across exec, so every subsequent channel check also
+compares both running executables with the original device, inode,
+change time and size. An image mismatch permanently invalidates the
+channel, including for thaw.
+
+The parent rejects late success. It allows up to 30 additional seconds
+for cleanup before killing a stalled child, bounded by the original
+supervisor deadline. Revoking supervision ends that interval immediately.
+The read-only rehearsal itself has no freezer authority.
+
+This [operator check](../operator/upgrade.md#check-the-local-supervisor-channel)
+cannot enter the installed writer. That path still requires a trusted
+launcher with independent control of the service manager, namespaces
+and freezer, separately reviewed inputs and installed interruption tests.
+
+## Conflicting systemd jobs on 26 December
+
+Every private installed upgrade [start or stop](../../internal/serviceinstall/upgrade_unit_job.go)
+requests `--job-mode=fail`. A conflicting pending job must survive the
+request. The installer sends the command once and propagates failure
+to the existing recovery checks. It preserves the helper readiness
+allowance, the node start limit and the caller's stop deadline.
+
+Systemd can merge compatible jobs. The flag cannot prevent a later
+request, a direct start or a separate freezer write. Independent
+service control remains required throughout the attempt. The installed
+unit restart policy and ordinary installation commands are unchanged.

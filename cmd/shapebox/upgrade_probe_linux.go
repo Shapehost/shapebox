@@ -21,15 +21,7 @@ var (
 
 // The parent supplies only the already observed helper PID. The child
 // cannot select a socket or request any operation beyond observation.
-func upgradeProbeChild(args []string, out io.Writer) error {
-	return runUpgradeProbeChild(args, out, false)
-}
-
-func upgradeGenerationChild(args []string, out io.Writer) error {
-	return runUpgradeProbeChild(args, out, true)
-}
-
-func runUpgradeProbeChild(args []string, out io.Writer, generation bool) error {
+func runUpgradeProbeChild(args []string, out io.Writer, command serviceinstall.UpgradeProbeCommand) error {
 	if len(args) != 1 {
 		return errUpgradeProbePID
 	}
@@ -46,12 +38,23 @@ func runUpgradeProbeChild(args []string, out io.Writer, generation bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	const socket = "/run/shapebox-helper/helper.sock"
-	if generation {
+	switch command {
+	case serviceinstall.UpgradeProbeStoppedStack:
+		stack, err := localhelper.StoppedStackProcess(ctx, socket, int(pid))
+		if err != nil || !stack.Valid() {
+			return errors.New("upgrade helper stopped stack unavailable")
+		}
+		return writeUpgradeObservation(ctx, out, stack)
+	case serviceinstall.UpgradeProbeGeneration:
 		g, err := localhelper.GenerationProcess(ctx, socket, int(pid))
 		if err != nil || !g.Valid() || !g.Generation.ValidQualificationGeneration() {
 			return errors.New("upgrade helper generation unavailable")
 		}
 		return writeUpgradeObservation(ctx, out, g)
+	case serviceinstall.UpgradeProbeSnapshot:
+		// Redact the snapshot below.
+	default:
+		return errors.New("unknown upgrade probe")
 	}
 	reply, err := localhelper.ProbeProcess(ctx, socket, int(pid))
 	if err != nil {

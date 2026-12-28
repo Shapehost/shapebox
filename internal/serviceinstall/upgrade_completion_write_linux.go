@@ -12,13 +12,15 @@ import (
 // and actual stage observations through helper_quiescent. Never infer
 // a missing observation from a journal file's timestamps.
 type upgradeCompletionInput struct {
-	target  upgradeJournalStamp
-	stage   *terminalStage
-	pins    upgradeHistoryPins
-	initial upgradeInitialInstall
-	backups *os.File
-	prior   []time.Time
-	forms   upgradeFormScan
+	target   upgradeJournalStamp
+	stage    *terminalStage
+	pins     upgradeHistoryPins
+	settled  upgradeReplayHistory
+	reviewed string
+	initial  upgradeInitialInstall
+	backups  *os.File
+	prior    []time.Time
+	forms    upgradeFormScan
 }
 
 func (in upgradeCompletionInput) valid(proof upgradeHistoricalProof) bool {

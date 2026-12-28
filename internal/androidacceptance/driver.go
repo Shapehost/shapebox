@@ -653,7 +653,7 @@ func (d *Driver) uploadAPK(ctx context.Context, label, machine, file string, apk
 }
 
 func (d *Driver) stepAPK(ctx context.Context) error {
-	up, ok := d.uploadAPK(ctx, "apk", d.source.ID, uploadName("probe"), d.Config.APK, d.Config.APKSHA256, "M6-02.apk_upload", "APK upload")
+	up, ok := d.uploadAPK(ctx, "apk", d.source.ID, uploadName(probeUploadLabel), d.Config.APK, d.Config.APKSHA256, "M6-02.apk_upload", "APK upload")
 	if !ok {
 		return errStop
 	}
