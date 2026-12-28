@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"os"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -13,18 +14,24 @@ import (
 // One window, one observed hierarchy. The helper must never be probed on
 // its socket while frozen. Cleanup uses the independent ownership check
 // even when a service observation fails or the caller cancels.
-func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgradeHelperProcess, observe func(context.Context) (stoppedUpgradeUnits, error), frozen func(context.Context, string) error, probe upgradeNodeProbe, host func(context.Context, installer.Config) (installer.Snapshot, error), clock func() time.Time, w upgradeFreezeWindow) (upgradeFreezeWindow, error) {
+func bindForwardObservations(root *os.File, e upgradePlanEvidence, controls *hostruntime.ResourceEnvelope, generation func(context.Context, int) (hostruntime.GenerationObservation, error), helper upgradeHelperProcess, observe func(context.Context) (stoppedUpgradeUnits, error), frozen func(context.Context, string) error, probe upgradeNodeProbe, host func(context.Context, installer.Config) (installer.Snapshot, error), clock func() time.Time, w upgradeFreezeWindow) (upgradeFreezeWindow, error) {
 	g := e.Generation
+	cfg := e.Installed.Config
+	if cfg.ResourceEnvelope != (g.ResourceEnvelope != nil) || cfg.ResourcePolicy == nil || cfg.Runtime == nil || controls == nil || !controls.Valid() ||
+		controls.NodeExecutableSHA256 != g.HelperSHA256 || controls.Policy != *cfg.ResourcePolicy || controls.Fleet != cfg.Runtime.Capacity || controls.HostTotalBytes != e.Host.MemoryTotalBytes ||
+		!reflect.DeepEqual(controls.QualificationReserve, cfg.Runtime.QualificationReserve) || g.ResourceEnvelope != nil && controls != g.ResourceEnvelope || g.ResourceEnvelope == nil && generation == nil {
+		return upgradeFreezeWindow{}, ErrRecoveryRequired
+	}
 	if root == nil || observe == nil || frozen == nil || probe == nil || host == nil || clock == nil || !helper.pinned() || helper.digest != g.HelperSHA256 ||
-		!g.ValidQualificationGeneration() || g.ResourceEnvelope == nil || !g.ResourceEnvelope.Valid() || g.CgroupDevice == 0 || g.CgroupInode == 0 ||
+		!g.ValidQualificationGeneration() || g.CgroupDevice == 0 || g.CgroupInode == 0 ||
 		w.freeze == nil || w.thaw == nil || w.owner == nil || w.check != nil || w.inventory != nil || w.revalidate != nil || w.drained != nil || w.intent != nil {
 		return upgradeFreezeWindow{}, ErrRecoveryRequired
 	}
-	groups := [7]hostruntime.ResourceCgroup(g.ResourceEnvelope.Cgroups)
+	groups := [7]hostruntime.ResourceCgroup(controls.Cgroups)
 	if limit, ok := helperMemoryLimit(e.Installed); ok && groups[2].MemoryMax != strconv.FormatUint(limit, 10) {
 		return upgradeFreezeWindow{}, ErrRecoveryRequired
 	}
-	total := g.ResourceEnvelope.HostTotalBytes
+	total := controls.HostTotalBytes
 	var first stoppedUpgradeUnits
 	var ids [7]uint64
 	var forwardingID uint64
@@ -91,6 +98,15 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 		after := clock().Round(0)
 		if err != nil || upgradeReviewExpired(ctx) || !reply.Snapshot.PreflightPassed() || !validStoppedProbe(reply, before, after, g.BootID, e.Installed.Config.Installer.DataDir) {
 			return ErrRecoveryRequired
+		}
+		if g.ResourceEnvelope == nil {
+			if !w.forwardAllowed(ctx) {
+				return ErrRecoveryRequired
+			}
+			observed, err := generation(ctx, helper.pid)
+			if err != nil || upgradeReviewExpired(ctx) || !observed.Valid() || observed.SHA256 != g.SHA256() {
+				return ErrRecoveryRequired
+			}
 		}
 		// The node-account child deliberately returns only liveness fields.
 		// Re-observe the pinned installer inputs independently as the operator.

@@ -9,9 +9,10 @@ import (
 )
 
 // The apply owner supplies authenticated history, protected original files
-// and actual stage observations through admission_reopen_intent. Never infer
+// and actual stage observations through helper_quiescent. Never infer
 // a missing observation from a journal file's timestamps.
 type upgradeCompletionInput struct {
+	target  upgradeJournalStamp
 	stage   *terminalStage
 	pins    upgradeHistoryPins
 	initial upgradeInitialInstall
@@ -21,7 +22,11 @@ type upgradeCompletionInput struct {
 }
 
 func (in upgradeCompletionInput) valid(proof upgradeHistoricalProof) bool {
-	if in.backups == nil || len(in.prior) != len(upgradegrant.CompletedStages())-3 || !in.prior[0].Equal(proof.IntentTime) || !in.pins.matches(proof.upgradePlanEvidence) {
+	return len(in.prior) == len(upgradegrant.CompletedStages())-9 && in.validObservations(proof)
+}
+
+func (in upgradeCompletionInput) validObservations(proof upgradeHistoricalProof) bool {
+	if in.backups == nil || len(in.prior) == 0 || !in.prior[0].Equal(proof.IntentTime) || !in.pins.matches(proof.upgradePlanEvidence) {
 		return false
 	}
 	for i, at := range in.prior {

@@ -125,29 +125,41 @@ func TestUpgradeFactSmokeProfileExcludesHelper(t *testing.T) {
 // source: the release path built from the helper hash, and both SameFile refusals.
 func TestUpgradeFactEnvelopeRefusesForeignNodeExecutable(t *testing.T) {
 	fset := token.NewFileSet()
-	f, e := parser.ParseFile(fset, "resource_envelope_linux.go", nil, 0)
-	if e != nil {
-		t.Fatal(e)
-	}
-	var body string
-	for _, d := range f.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "resourceNodeIdentity" {
-			continue
-		}
-		var b strings.Builder
-		if e = printer.Fprint(&b, fset, fn.Body); e != nil {
+	bodies := map[string]string{}
+	for _, file := range []string{"resource_envelope_linux.go", "upgrade_controls_linux.go"} {
+		f, e := parser.ParseFile(fset, file, nil, 0)
+		if e != nil {
 			t.Fatal(e)
 		}
-		body = b.String()
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			var b strings.Builder
+			if e = printer.Fprint(&b, fset, fn.Body); e != nil {
+				t.Fatal(e)
+			}
+			bodies[fn.Name.Name] = b.String()
+		}
 	}
-	if body == "" {
-		t.Fatal("resourceNodeIdentity not found; review §1.4.1")
+	for fn, want := range map[string]string{
+		"observeResourceEnvelope": `return observeResourceEnvelopeFor(ctx, c, helperSHA, "/proc/self/exe")`,
+		"ObserveUpgradeControls":  `return observeResourceEnvelopeFor(ctx, cfg, helperSHA, "/proc/"+strconv.Itoa(helperPID)+"/exe")`,
+	} {
+		if !strings.Contains(bodies[fn], want) {
+			t.Fatalf("%s changed helper executable source, review §1.4.1", fn)
+		}
 	}
+	if strings.Count(bodies["observeResourceEnvelopeFor"], "resourceNodeIdentity(helperSHA, helperExe)") != 2 {
+		t.Fatal("both node observations must check the same helper executable")
+	}
+	body := bodies["resourceNodeIdentity"]
 	for _, want := range []string{
-		`expected := "/opt/shapebox-services/releases/" + helperSHA + "/node-agent"`,
+		`if !digestPattern.MatchString(helperSHA) {`,
+		`expected, e := hostpath.Join("/opt/shapebox-services/releases", helperSHA, "node-agent")`,
 		`installed, e := os.Stat(expected)`,
-		`self, e := os.Stat("/proc/self/exe")`,
+		`self, e := os.Stat(helperExe)`,
 		`if e != nil || !os.SameFile(installed, self) {`,
 		`return out, errors.New("helper is not the approved installed release")`,
 		`exe, e := unix.Openat(dir, "exe", unix.O_RDONLY|unix.O_CLOEXEC, 0)`,

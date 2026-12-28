@@ -1307,3 +1307,20 @@ reconstruction or replacement. The process fixture obtains its digest
 from this publisher. The fixture derives both the initial successor and
 the simulated witness observation from the same database. Installed
 custody still requires independent provisioning and operator review.
+
+### Retained inputs across signing on 25 December
+
+The private Unix [custodian input reader](../../internal/machines/teardown_cold_inputs.go)
+holds separate descriptors for the successor digest and witness public
+key. Each file has exactly 32 bytes and one link, mode 0600 and a private
+0700 parent. The reader compares the names, identities and contents across
+signing and again before sending the response. A same-byte replacement
+or parent exchange invalidates the challenge. The caller supplies the
+signer separately.
+
+The [process fixture](../../internal/machines/teardown_cold_process_integration_test.go)
+also holds and rechecks its ephemeral signing seed. Changing that file
+after signing prevented the recovery process from releasing a response.
+The committed successor and approval count stayed unchanged. The fixture
+uses one account and a simulated independent observation. Installed key
+custody, independent provisioning and L14 review remain open.

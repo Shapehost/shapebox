@@ -22,6 +22,17 @@ type upgradeCatalogRead func([]byte, int64) (int, error)
 func (f upgradeCatalogRead) ReadAt(buf []byte, off int64) (int, error) { return f(buf, off) }
 
 func TestUpgradeReleaseCatalog(t *testing.T) {
+	testUpgradeReleaseCatalog(t, "")
+}
+
+func TestUpgradeLegacyReleaseCatalog(t *testing.T) {
+	for _, name := range []string{"initial_absent", "target_absent", "initial_digest_v1", "target_digest_v1", "corrupt_initial"} {
+		t.Run(name, func(t *testing.T) { testUpgradeReleaseCatalog(t, name) })
+	}
+}
+
+func testUpgradeReleaseCatalog(t *testing.T, variant string) {
+	t.Helper()
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -35,8 +46,36 @@ func TestUpgradeReleaseCatalog(t *testing.T) {
 	archives, publishers := filepath.Join(root, "archives"), filepath.Join(root, "publishers")
 	check(os.Mkdir(publishers, 0700))
 	old, newKey, inventory, issuer := key(), key(), key(), key()
-	f, catalog := archiveUpgradeWithKey(t, newUpgradeFixture(t), "new", newKey)
+	// Omit the entry before building and signing the archive. A present
+	// record with an unsupported preflight digest must never count as absent.
+	omitCompat := func(f *upgradeFixture) {
+		f.e.Manifest.Files = slices.DeleteFunc(f.e.Manifest.Files, func(e release.Entry) bool { return e.Path == release.CompatPath })
+	}
+	f := newUpgradeFixture(t)
+	switch variant {
+	case "target_absent":
+		omitCompat(f)
+	case "target_digest_v1":
+		f.e.Compat.Record.PreflightDigestVersion = 1
+	}
+	_, catalog := archiveUpgradeWithKey(t, f, "new", newKey)
 	initialUpgradeFixtureWithKey(t, f, catalog, old)
+	switch variant {
+	case "initial_absent", "initial_digest_v1", "corrupt_initial":
+		initial := newUpgradeFixture(t)
+		initial.e.Manifest.Version = f.initial.Version
+		initial.e.Compat.Record.Release = f.initial.Version
+		initial.b.TargetAgentSHA256 = f.e.Installed.Agent.SHA256
+		if variant == "initial_digest_v1" {
+			initial.e.Compat.Record.PreflightDigestVersion = 1
+		} else {
+			omitCompat(initial)
+		}
+		_, signed := archiveUpgradeWithKey(t, initial, "old", old)
+		delete(catalog, f.initial.ManifestSHA256)
+		f.initial.ManifestSHA256 = initial.b.ManifestSHA256
+		catalog[f.initial.ManifestSHA256] = signed[f.initial.ManifestSHA256]
+	}
 	var index upgradeReleaseIndex
 	index.Version = 1
 	// Re-sign the existing small archive fixture under the actual release
@@ -73,6 +112,27 @@ func TestUpgradeReleaseCatalog(t *testing.T) {
 	source := upgradeCurrentSource{Initial: f.initial, NodeID: f.a.NodeID, Witness: pub(inventory)}
 	receipt := hash([]byte(f.initial.Completion))
 	initial := upgradeSnapshot{1, source.NodeID, hash(installIntentBytes(f.e.Installed)), receipt, receipt}
+	if variant != "" {
+		if variant == "corrupt_initial" {
+			path := filepath.Join(archives, f.initial.ManifestSHA256, "shapebox-"+f.initial.Version+"-linux-amd64.tar.gz")
+			check(os.WriteFile(path, []byte("corrupt"), 0600))
+		}
+		raw := upgradeJSON(t, index)
+		got, err := source.withReleaseCatalog(t.Context(), bytes.NewReader(raw), hash(raw), archives, publishers, pub(issuer))
+		if variant != "initial_absent" {
+			if err != ErrRecoveryRequired || !reflect.DeepEqual(got, upgradeCurrentSource{}) {
+				t.Fatal("invalid compatibility evidence returned a source", err)
+			}
+			return
+		}
+		check(err)
+		pins, err := got.initialPins(t.Context(), initial)
+		check(err)
+		if len(got.Releases) != 2 || pins.manifestSHA256 != f.initial.ManifestSHA256 || pins.release != f.initial.Version || pins.securityFloor != 0 {
+			t.Fatal("legacy installation lost its manifest, release or epoch")
+		}
+		return
+	}
 	for _, name := range []string{"valid", "digest", "empty", "oversized", "unterminated", "canceled", "cancel during read", "version", "duplicate", "reverse", "too many", "no initial", "drifted initial", "initial version", "other key", "bad publisher", "wrong version", "misfiled signed release", "publisher substitution", "bad manifest", "bad signature", "bad archive", "symlink archive root", "symlink publisher", "writable key", "relative root", "unclean root", "issuer publisher", "journal publisher", "overlapping witnesses", "injected catalog", "extra field", "duplicate field", "trailing", "traversal"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())

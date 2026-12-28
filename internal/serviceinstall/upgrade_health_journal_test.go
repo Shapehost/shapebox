@@ -206,3 +206,58 @@ func TestUpgradeHealthJournalRepeatedStart(t *testing.T) {
 		t.Fatal("accepted a second start")
 	}
 }
+
+func TestUpgradeHealthJournalLegacy(t *testing.T) {
+	const deferred = "Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation"
+	for _, name := range []string{
+		"stable", "boundary", "short", "one", "plain", "prefix", "suffix", "manager", "pid", "invocation", "duplicate", "late_failure", "lost_anchor",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, rows := healthJournalFixture()
+			rows[2]["MESSAGE"], rows[3]["MESSAGE"] = deferred, deferred
+			switch name {
+			case "boundary":
+				rows[3]["__MONOTONIC_TIMESTAMP"] = "22000000"
+			case "short":
+				rows[3]["__MONOTONIC_TIMESTAMP"] = "21999999"
+			case "one":
+				rows = rows[:3]
+			case "plain":
+				rows[3]["MESSAGE"] = "Heartbeat accepted"
+			case "prefix":
+				rows[3]["MESSAGE"] = "Heartbeat accepted; qualification unavailable"
+			case "suffix":
+				rows[3]["MESSAGE"] += " extra"
+			case "manager":
+				rows[1]["MESSAGE"] = deferred
+				rows[2]["MESSAGE"] = "agent running"
+			case "pid":
+				rows[3]["_PID"] = "424"
+			case "invocation":
+				rows[3]["_SYSTEMD_INVOCATION_ID"] = strings.Repeat("b", 32)
+			case "duplicate":
+				rows[3]["__CURSOR"] = rows[2]["__CURSOR"]
+			case "late_failure":
+				rows[3]["__MONOTONIC_TIMESTAMP"] = "22000000"
+				_, extra := healthJournalFixture()
+				extra[3]["__CURSOR"] = healthJournalCursor(5)
+				extra[3]["MESSAGE"] = "node agent failed: stopped"
+				rows = append(rows, extra[3])
+			case "lost_anchor":
+				rows = rows[1:]
+			}
+			raw := encodeHealthJournal(t, rows)
+			err := w.verifyLegacy(raw)
+			if name == "stable" || name == "boundary" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err != ErrRecoveryRequired {
+				t.Fatal("accepted invalid legacy heartbeat evidence")
+			}
+			if name == "plain" && w.verify(raw) != nil {
+				t.Fatal("legacy heartbeat requirement affected forward review")
+			}
+		})
+	}
+}

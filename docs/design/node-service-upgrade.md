@@ -1076,8 +1076,10 @@ Evidence follows the M5 rules: one send per payload, pinned payloads, no secrets
 - U3 leaves the fresh `service-plan` and `service-apply` paths, the `Plan` type and the
   `service-install/` journal byte-identical. A test compares a fresh plan, intent and
   receipt with golden bytes taken at the base commit.
-- A REV_S3 node can be an upgrade **source**: its plan and journal are v1, and the target's
-  `compat.json` supplies the facts. Its preflight digest is already v2.
+- REV_S3 supplied the original v1 plan and journal example with a v2
+  preflight digest. The [rename decision](rename-shapebox.md) requires
+  reinstall across names. Its pre-rename archive cannot serve as a
+  Shapebox upgrade source.
 - **Frozen files are not edited.** Proposed follow-ups instead:
   1. **r5 teardown or product uninstall** that understands `service-upgrade/` and multiple
      releases. Frozen r4 refuses them, which is correct.
@@ -1999,11 +2001,26 @@ nonzero device and inode pair. Filesystem stamps must be complete when present.
 Directory records cannot carry content hashes. The Linux scanner separately
 matches both journal records to the snapshot.
 
-The signed Linux amd64 release must have a compatibility record with
-preflight digest version 2. Its agent hash and size must match the installer
-observation. The first historical proof must name that plan, release, agent
-and runtime trust. Its data and security floors must be at least the signed
-rollback floor and security epoch. Replay carries the highest applicable
+The signed Linux amd64 release must match the installer observation
+by agent hash and size. Every target requires a compatibility record with
+preflight digest version 2. A present source record must also declare v2.
+The first historical proof must name that plan, release, agent and runtime
+trust. Its data and security floors must be at least the signed rollback
+floor and security epoch.
+
+Only the independently pinned initial Shapebox format 4 archive may
+omit the record. In that case the reader uses the installed version as
+a conservative data floor and the [specified epoch](release-anti-rollback.md)
+of zero. Higher witnessed floors still apply. The
+[source policy check](../../internal/serviceinstall/upgrade_plan_source.go)
+reconstructs the expected v2 digest from the receipt-verified installed
+preflight and the host evidence. It projects the verified source agent
+onto its installed self path for that comparison only. The authorized
+generation must carry the resulting digest. The same check applies after
+rollback until a completed upgrade installs a target with its own record.
+Archive omission says nothing about the startup acknowledgement protocol.
+
+Replay carries the highest applicable
 floors across rollback. Once `swapped` is recorded, the target helper may
 have run before `helper_started` could be recorded, so its data floor applies
 even if startup failed.

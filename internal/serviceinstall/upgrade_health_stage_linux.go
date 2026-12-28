@@ -18,30 +18,38 @@ type nodeHealthAttempt struct {
 // Called with the node still stopped and the approved plan already pinned.
 // Hold DATA and exclude unit changes other than the planned start until
 // the final observation returns. A baseline is local to this attempt.
-func captureNodeHealth(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte) (nodeHealthAttempt, error) {
+func startHealthPins(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte) (upgradeStartPins, error) {
 	installed := proof.Installed
 	var cfg nodeclient.Config
 	if upgradeReviewExpired(ctx) || data == nil || data.Name() != proof.Host.DataDir || len(nodeConfig) > maxJSON || hash(nodeConfig) != installed.NodeConfig.SHA256 ||
 		decode(nodeConfig, &cfg) != nil || cfg.ExpectedNodeID != proof.NodeID ||
 		installed.Config.Installer.DataDir != data.Name() || cfg.ServerCAFile != installed.ServerCA.Path || cfg.NodeCAFile != installed.NodeCA.Path ||
 		installed.Digest != plan.Binding.FromPlanSHA256 || ValidatePlan(installed) != nil {
-		return nodeHealthAttempt{}, ErrRecoveryRequired
+		return upgradeStartPins{}, ErrRecoveryRequired
 	}
 	root, err := lockedUpgradeDataStamp(data)
 	if err != nil || root.Dev != proof.Host.DataDevice || root.Ino != proof.Host.DataInode ||
 		root.Dev != installed.Snapshot.DataDevice || root.Ino != installed.Snapshot.DataInode {
-		return nodeHealthAttempt{}, ErrRecoveryRequired
+		return upgradeStartPins{}, ErrRecoveryRequired
 	}
 	auth, err := json.Marshal(plan.Authorization)
 	if err != nil || plan.Version != 1 || hash(auth) != plan.Binding.AuthorizationSHA256 || plan.Authorization.Payload.NodeID != proof.NodeID {
-		return nodeHealthAttempt{}, ErrRecoveryRequired
+		return upgradeStartPins{}, ErrRecoveryRequired
 	}
 	raw, err := json.Marshal(plan)
 	if err != nil {
-		return nodeHealthAttempt{}, ErrRecoveryRequired
+		return upgradeStartPins{}, ErrRecoveryRequired
 	}
 	pins := upgradeStartPins{node: proof.NodeID, serverURL: cfg.ServerURL, serverCAHash: installed.ServerCA.SHA256, nodeCAHash: installed.NodeCA.SHA256, nodeCA: nodeCA, certificate: certificate, expires: proof.CertificateExpires,
 		pending: upgradegrant.Pending{Authorization: plan.Binding.AuthorizationSHA256, Plan: hash(raw)}}
+	return pins, nil
+}
+
+func captureNodeHealth(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte) (nodeHealthAttempt, error) {
+	pins, err := startHealthPins(ctx, data, proof, plan, nodeConfig, nodeCA, certificate)
+	if err != nil {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
 	return captureUpgradeStart(ctx, data, pins, func(step context.Context) (nodeHealthBaseline, error) {
 		boot, err := smallText("/proc/sys/kernel/random/boot_id")
 		if err != nil || boot != proof.Generation.BootID {
@@ -104,8 +112,14 @@ func (a nodeHealthAttempt) reviewAcknowledged(ctx context.Context, data *os.File
 }
 
 func (b nodeHealthBaseline) review(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, reader nodeHealthReader, live runningReportReview) (string, error) {
+	return b.reviewWindow(ctx, proof, plan, reader, reader.check, func(step context.Context, inspect func(runningUpgradeUnits) error) (string, error) {
+		return live.compareDuring(step, proof, plan, target, inspect)
+	})
+}
+
+func (b nodeHealthBaseline) reviewWindow(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, reader nodeHealthReader, check func(context.Context, nodeHealthBaseline, nodeJournalWindow) (uint64, error), compare func(context.Context, func(runningUpgradeUnits) error) (string, error)) (string, error) {
 	raw, err := json.Marshal(plan)
-	if err != nil || upgradeReviewExpired(ctx) || reader.clock == nil || reader.read == nil || hash(raw) != b.plan || proof.Generation.BootID != b.bootID || !validHash(b.digest) || !validNodeJournalCursor(b.cursor) {
+	if err != nil || check == nil || compare == nil || upgradeReviewExpired(ctx) || reader.clock == nil || reader.read == nil || hash(raw) != b.plan || proof.Generation.BootID != b.bootID || !validHash(b.digest) || !validNodeJournalCursor(b.cursor) {
 		return "", ErrRecoveryRequired
 	}
 	start, err := reader.clock()
@@ -116,13 +130,13 @@ func (b nodeHealthBaseline) review(ctx context.Context, proof upgradeHistoricalP
 	ctx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
 	var checked uint64
-	generation, err := live.compareDuring(ctx, proof, plan, target, func(o runningUpgradeUnits) error {
+	generation, err := compare(ctx, func(o runningUpgradeUnits) error {
 		now, err := reader.clock()
 		if err != nil || now < start || o.node.changed > start {
 			return ErrRecoveryRequired
 		}
 		window := nodeJournalWindow{bootID: o.bootID, invocation: o.node.invocation, cursor: b.cursor, pid: o.node.MainPID, from: b.from, started: o.node.started, until: now}
-		checked, err = reader.check(ctx, b, window)
+		checked, err = check(ctx, b, window)
 		return err
 	})
 	if err != nil || checked == 0 {

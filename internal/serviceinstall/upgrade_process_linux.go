@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -58,7 +59,12 @@ func readForwardUnits(ctx context.Context, installed Plan, show func(context.Con
 	return o, nil
 }
 
+var upgradeReleaseDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (stoppedUpgradeUnits, error) {
+	if !upgradeReleaseDigest.MatchString(digest) {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
 	o, err := readForwardUnits(ctx, installed, showUpgradeUnit)
 	if err != nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
@@ -90,7 +96,11 @@ func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (
 	if err != nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
 	}
-	return confirmForwardUnits(ctx, installed, o, showUpgradeUnit)
+	confirmed, err := confirmForwardUnits(ctx, installed, o, showUpgradeUnit)
+	if err != nil || pinActiveHelper(ctx, &confirmed.helper) != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return confirmed, nil
 }
 
 // Hashing the helper can take long enough for a new job or a service

@@ -128,6 +128,7 @@ func (s upgradeCurrentSource) current(ctx context.Context) (upgradeCurrentReply,
 // transitions valid. This projection covers only class (ii) binary changes.
 // Neither runtime trust rotation nor a security floor override is encoded.
 type upgradeHistoryPins struct {
+	sourceWithoutCompat bool
 	// Full receipts bind the last stage. Compact receipts and verified
 	// rollbacks establish only the intent time as a lower bound.
 	lastObservationFloor     time.Time
@@ -236,7 +237,33 @@ func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInit
 	if !ok || hash(from) != pins.installedPreflightSHA256 {
 		return Plan{}, "", false
 	}
+	if pins.sourceWithoutCompat && (!matchesSourcePolicy(e, from) || e.Compat == nil || e.Compat.Record.PreflightDigestVersion != 2) {
+		return Plan{}, "", false
+	}
 	return target, hash(to), true
+}
+
+// Reconstruct the expected v2 policy preimage from the receipt-checked
+// installed configuration and the witnessed host. The installer observes
+// the source path, while the helper observes the installed release path.
+// This projection is only for comparing the signed generation. It cannot
+// replace live executable verification or establish acknowledgement support.
+func matchesSourcePolicy(e upgradePlanEvidence, installed []byte) bool {
+	var cfg installer.Config
+	p := e.Installed
+	if installer.PreflightPolicyVersion != 2 || decode(installed, &cfg) != nil || e.Generation.HelperSHA256 != p.Agent.SHA256 ||
+		!upgradeArtifactsMatch(p.Snapshot.Artifacts, e.Host.Artifacts) || installedUpgradeAgentSize(p) == 0 {
+		return false
+	}
+	expected := e.Host
+	expected.Artifacts = slices.Clone(e.Host.Artifacts)
+	for i, a := range expected.Artifacts {
+		if a.Kind == "node-agent" {
+			expected.Artifacts[i].Path = installer.SelfNodeAgentPath(p.Agent.SHA256)
+		}
+	}
+	digest, err := installer.PreflightPolicyDigest(cfg, expected, p.Agent.SHA256)
+	return err == nil && digest == e.Generation.PreflightPolicySHA256
 }
 
 // A current proposal must continue exactly the same installation as a
@@ -302,6 +329,7 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 		next.retainedAgents = append(slices.Clip(pins.retainedAgents), target.Agent.SHA256)
 	}
 	if a.Outcome == "completed" {
+		next.sourceWithoutCompat = false
 		next.release = proof.Manifest.Version
 		next.manifestSHA256 = targetManifestSHA256
 		next.securityFloor = c.Epoch()
@@ -322,6 +350,9 @@ type upgradeScanner func(upgradeSnapshot, verifyUpgradeRecords) (upgradeConsumpt
 // immutable across both witness calls. Neither supplies a publisher key.
 // A proposal is never appended to the journal by this offline check.
 type upgradeProposal struct {
+	// Private output owned by the locked reviewer. It cannot be used
+	// until both independent issuer challenges also succeed.
+	history     *upgradeHistoryPins
 	Plan        string
 	Observation string
 	Clock       func() time.Time
@@ -405,6 +436,9 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 		// outlast the review, even when both witness reads finished in time.
 		if upgradeReviewExpired(ctx) {
 			return nil, ErrRecoveryRequired
+		}
+		if next.history != nil {
+			*next.history = pins
 		}
 	}
 	return used, nil
