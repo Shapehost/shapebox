@@ -244,15 +244,11 @@ exceptions. The harness wraps both a failed SMBIOS read and an identity
 mismatch in the expected error. The 23 formerly listed assertions passed
 on 13 December 2026. Historical evidence manifests remain unchanged.
 
-One test is retried. `Qualification.test_captures_acceptances_and_newest` in
-`scripts/lab/test_m5_lab02_observe.py` fails about once in 8 to 10 runs on a
-fast machine: its fixture truncates timestamps to whole seconds, so the
-`age_s` it prints can be 94 where the test expects 95 to 99. The file is
-digest-pinned by the M5 installed-transition runbook, so it is not edited.
-The script's `FLAKY` list names that test: when a file fails and every
-unlisted failure is a `FLAKY` test of that file, the file runs once more and
-the second run decides. The output says `RETRIED once` with the test ids, and
-the totals count the retries. Any other failure is never retried.
+The M5 qualification observer test measures the interval around the real
+observer process. It checks both the age and the remaining lifetime against
+the timestamp stored in the fixture, including its fractional second. The
+newest acceptance must report the same counts. No test currently needs a
+retry in the Python runner.
 
 Four files pass with every test skipped on a hosted runner, so the job says
 nothing about them: `test_checkpoint_transition_handoff_systemd.py`,
