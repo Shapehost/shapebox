@@ -17069,3 +17069,22 @@ The two PostgreSQL 16 mutual TLS reply-loss cases passed under the race
 detector through the helper decoder. The Linux AMD64 test binary compiled.
 The restart, process loss and duplicate marker cases still need Linux
 execution. No installed recovery or release authority is claimed.
+
+### 28 December · CKP-10 node transport
+
+The [node transport](../../../internal/nodeclient/cleanupwire/transport.go)
+uses a single configured HTTPS origin, a client identity and TLS 1.3.
+The helper prepares the request and report without receiving the node
+key. The transport race test rejected invalid origins and identities,
+oversized requests, redirects, compression, ambiguous content types
+and unexpected response statuses.
+
+All nine PostgreSQL 16 inspection cases passed under the race detector.
+The loopback fixture used the node transport for the initial grant,
+status after lost replies and exact report retry. The consecutive D5
+fixture used the same helper encoders and rejected an observation at
+expiry. A mismatched journal still returns the machine request error.
+The Linux AMD64 test binary compiled. CI requires the wire case to
+exercise the locked read and report together. No production endpoint
+or installed relay is enabled. A helper crash before acknowledgement
+still requires the retained hold and a status check.

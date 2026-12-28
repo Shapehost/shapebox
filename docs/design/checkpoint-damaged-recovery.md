@@ -1923,7 +1923,11 @@ and diagnosis. The control plane looks up the suspension and delete
 from retained records and checks them again under lock before recording
 or acknowledging a retry. The node cannot supply replacement commands.
 
-Only the loopback integration fixture registers HTTP handlers. Both
+The helper prepares a report after releasing the workspace lock. The
+node can submit those same bytes again if it loses the acknowledgement.
+The node keeps the TLS identity and restricts requests to the configured
+HTTPS origin and three inspection paths. It refuses redirects and encoded
+responses. Only the loopback integration fixture registers handlers. Both
 test nodes present verified client certificates. The store rechecks
 enrollment for every request, including replay on an existing connection.
 The fixture drops committed replies for issuance and recording separately.

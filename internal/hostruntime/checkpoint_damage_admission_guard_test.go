@@ -47,7 +47,12 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 		"receiveCleanupProgress":           {{"recoverCleanupContinuation", "PersistentFleet"}, {"ReceiveCleanupProgressFixture", ""}},
 		"ReceiveCleanupProgressFixture":    {},
 		"requestCleanupInspection":         {{"inspectGrantedCleanupDamage", "PersistentFleet"}},
-		"inspectGrantedCleanupDamage":      {},
+		"inspectGrantedCleanupDamage":      {{"prepareCleanupReport", "PersistentFleet"}},
+		"prepareCleanupReport":             {},
+		"cleanupGrantRequest":              {{"prepareCleanupReport", "PersistentFleet"}, {"CleanupGrantRequestFixture", ""}},
+		"cleanupReportMessage":             {{"prepareCleanupReport", "PersistentFleet"}, {"CleanupReportMessageFixture", ""}},
+		"CleanupGrantRequestFixture":       {},
+		"CleanupReportMessageFixture":      {},
 		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
 		"inspectDamageEvidence":            {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
 		"inspectGrantedDamageEvidence":     {},
@@ -79,7 +84,7 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	}
 	seen := map[string]map[site]int{}
 	for _, h := range hostruntimeFuncs(t) {
-		if (h.fn.Name.Name == "RequestDamageInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupProgressFixture") && h.file != fixture {
+		if (h.fn.Name.Name == "RequestDamageInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupProgressFixture" || h.fn.Name.Name == "CleanupGrantRequestFixture" || h.fn.Name.Name == "CleanupReportMessageFixture") && h.file != fixture {
 			t.Fatal("inspection fixture moved outside the guarded file")
 		}
 		ast.Inspect(h.fn.Body, func(n ast.Node) bool {

@@ -10,7 +10,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/nodeclient/cleanupwire"
 )
 
 func (id *processIdentity) enroll(t *testing.T, db *sql.DB, ctx context.Context, node string) *x509.Certificate {
@@ -33,7 +33,7 @@ func (id *processIdentity) enroll(t *testing.T, db *sql.DB, ctx context.Context,
 	return id.pair.Leaf
 }
 
-// Only this test registers the two paths. Both clients have valid TLS
+// Only this test registers the three paths. Both clients have valid TLS
 // chains and active database identities, but only one owns the suspension.
 func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *Store, owner, other processIdentity, target hostruntime.CleanupDamageTarget, loseGrant bool, checkHold func(), checkReport func(string, string)) {
 	t.Helper()
@@ -105,6 +105,11 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 		return &http.Client{Transport: tr, Timeout: 5 * time.Second}
 	}
 	assigned, foreign := client(owner), client(other)
+	wire, err := cleanupwire.New(server.URL, assigned.Transport.(*http.Transport).TLSClientConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wire.CloseIdleConnections()
 	post := func(call context.Context, c *http.Client, path string, raw []byte) (*http.Response, error) {
 		r, err := http.NewRequestWithContext(call, http.MethodPost, server.URL+path, bytes.NewReader(raw))
 		if err != nil {
@@ -148,15 +153,7 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 		wrong.FirstChallenge = strings.Repeat("ab", 16)
 		expect(assigned, "/progress", encode(wrong), http.StatusConflict)
 		latest, got, due, err := hostruntime.ReceiveCleanupProgressFixture(ctx, target, lookup.FirstChallenge, func(call context.Context, body []byte) (io.ReadCloser, error) {
-			response, err := post(call, assigned, "/progress", body)
-			if err != nil {
-				return nil, err
-			}
-			if response.StatusCode != http.StatusOK {
-				response.Body.Close()
-				return nil, fmt.Errorf("progress status %d", response.StatusCode)
-			}
-			return response.Body, nil
+			return wire.Post(call, "/progress", body)
 		})
 		if err != nil || latest != lookup.FirstChallenge || got != state || due {
 			t.Fatal("unexpected progress", got, due, err)
@@ -166,17 +163,11 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 	expect(assigned, "/grant", append([]byte(`{"challenge":"bad",`), raw[1:]...), http.StatusBadRequest)
 	expect(assigned, "/grant", bytes.Repeat([]byte(" "), cleanupRequestLimit+1), http.StatusRequestEntityTooLarge)
 	q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, target, s.signer.PublicKey(), req.Challenge, req.Challenge, "", func(call context.Context, challenge string) (io.ReadCloser, error) {
-		request := req
-		request.Challenge = challenge
-		resp, err := post(call, assigned, "/grant", encode(request))
-		if err != nil {
-			return nil, err
+		body, err := hostruntime.CleanupGrantRequestFixture(target, challenge, challenge, "")
+		if err != nil || !bytes.Equal(body, raw) {
+			t.Fatal("grant request mismatch", err)
 		}
-		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			return nil, fmt.Errorf("grant status %d", resp.StatusCode)
-		}
-		return resp.Body, nil
+		return wire.Post(call, "/grant", body)
 	})
 	if loseGrant {
 		if err == nil || !dropped.Load() || q.Challenge != "" || q.SHA256() != "" {
@@ -196,22 +187,24 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 	expect(assigned, "/grant", raw, http.StatusConflict)
 	d := damageDiagnosisKind(t, target.Suspended.Manifest, checkpoint.DamageTriggerCleanup, q.IssuedAt, "journal")
 	report := cleanupInspectionReport{req, q.SHA256(), q.IssuedAt, q.ExpiresAt, encode(d)}
-	raw = encode(report)
+	raw, err = hostruntime.CleanupReportMessageFixture(q, d)
+	if err != nil || !bytes.Equal(raw, encode(report)) {
+		t.Fatal("report encoding", err)
+	}
 	expect(foreign, "/report", raw, http.StatusForbidden)
 	wrong := report
 	wrong.InspectionSHA256 = strings.Repeat("a", 64)
 	expect(assigned, "/report", encode(wrong), http.StatusConflict)
 	expect(assigned, "/report", bytes.Replace(raw, []byte(`"diagnosis":{`), []byte(`"diagnosis":{"extra":0,`), 1), http.StatusBadRequest)
-	resp, err := post(ctx, assigned, "/report", raw)
-	if resp != nil {
-		resp.Body.Close()
-	}
+	resp, err := wire.Post(ctx, "/report", raw)
 	if resp != nil || err == nil || !dropped.Load() {
 		t.Fatal("expected a lost recording acknowledgement", err)
 	}
 	checkReport("journal_hold", d.Class)
 	checkProgress("journal_hold")
-	expect(assigned, "/report", raw, http.StatusNoContent)
+	if _, err = wire.Post(ctx, "/report", raw); err != nil {
+		t.Fatal("exact report retry", err)
+	}
 	changed := d
 	changed.ObservedAt = changed.ObservedAt.Add(time.Microsecond)
 	report.Diagnosis = encode(changed)

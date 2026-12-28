@@ -39,7 +39,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 		}
 	})
 
-	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "process_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold"} {
+	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "process_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wire", "wrong_challenge", "changed_hold"} {
 		t.Run(kind, func(t *testing.T) {
 			q, s, r, _, _ := inventoryCheckpointFixtureClaim(t, nil, false, kind == "claim")
 			root := q.FleetProfile.Workspace
@@ -61,7 +61,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 			}
 			base := filepath.Join(workspace, "checkpoint-artifacts", s.Manifest.CheckpointID)
 			switch kind {
-			case "lost_reply", "process_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold":
+			case "lost_reply", "process_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wire", "wrong_challenge", "changed_hold":
 				testCleanupInspectionHold(t, f, workspace, target, kind)
 				return
 			}
@@ -144,7 +144,7 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 	}
 	lost := errors.New("lost inspection reply")
 	calls := 0
-	if kind == "granted" || kind == "wrong_challenge" || kind == "changed_hold" {
+	if kind == "granted" || kind == "wire" || kind == "wrong_challenge" || kind == "changed_hold" {
 		changeIntegrityByte(t, filepath.Join(workspace, "checkpoint-artifacts", target.Suspended.Manifest.CheckpointID, checkpoint.MemoryFileName))
 	}
 	request := func(ctx context.Context, challenge string) (io.ReadCloser, error) {
@@ -160,7 +160,7 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 		} else if !errors.Is(err, ErrBusy) {
 			t.Fatal(err)
 		}
-		if kind == "granted" || kind == "wrong_challenge" || kind == "changed_hold" {
+		if kind == "granted" || kind == "wire" || kind == "wrong_challenge" || kind == "changed_hold" {
 			if kind == "wrong_challenge" {
 				challenge = strings.Repeat("a", 32)
 			}
@@ -190,6 +190,22 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 	}
 	if kind == "process_loss" {
 		crashAfterCleanupHold(t, f, target, signer.PublicKey(), path)
+	} else if kind == "wire" {
+		var sent cleanupRequestPins
+		raw, err := f.prepareCleanupReport(t.Context(), target, signer.PublicKey(), nil, func(call context.Context, body []byte) (io.ReadCloser, error) {
+			if json.Unmarshal(body, &sent) != nil || sent != cleanupPins(target, sent.Challenge, "") {
+				t.Fatal("unexpected grant pins")
+			}
+			return request(call, sent.Challenge)
+		}, observe)
+		var report struct {
+			cleanupRequestPins
+			Diagnosis checkpoint.DamageDiagnosis
+			Digest    string `json:"inspection_sha256"`
+		}
+		if err != nil || calls != 1 || observations != 1 || json.Unmarshal(raw, &report) != nil || report.cleanupRequestPins != sent || report.Diagnosis.Class != checkpoint.DamageD1 || !digestPattern.MatchString(report.Digest) {
+			t.Fatal("inspection report", err)
+		}
 	} else {
 		q, d, err := f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), nil, request, observe)
 		if kind == "granted" {

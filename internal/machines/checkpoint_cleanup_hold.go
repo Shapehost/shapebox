@@ -136,7 +136,7 @@ func cleanupInspectionHistory(ctx context.Context, tx *sql.Tx, target hostruntim
 		if recorded == nil || json.Unmarshal(raw, &d) != nil || recorded.Before(d.ObservedAt) || !recorded.Before(q.ExpiresAt) || recorded.After(h.now) {
 			return h, ErrConflict
 		}
-		if _, err = cleanupDiagnosisBytes(q, d); err != nil {
+		if _, err = q.DiagnosisBytes(d); err != nil {
 			return h, ErrConflict
 		}
 		*recorded = recorded.UTC()

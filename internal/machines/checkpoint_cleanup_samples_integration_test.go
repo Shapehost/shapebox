@@ -40,7 +40,7 @@ func testCleanupSamples(t *testing.T, ctx context.Context, db *sql.DB, s *Store,
 			d.Objects[1].Errno = 6
 		}
 		bindCandidateJournal(t, ctx, db, &d)
-		raw, err := cleanupDiagnosisBytes(q, d)
+		raw, err := q.DiagnosisBytes(d)
 		if err != nil {
 			t.Fatal("history", err)
 		}
@@ -102,7 +102,7 @@ func testCleanupSamples(t *testing.T, ctx context.Context, db *sql.DB, s *Store,
 		if _, err = s.cleanupInspectionReply(call, leaf, bad); !errors.Is(err, ErrConflict) {
 			t.Fatal("wrong original marker", err)
 		}
-		raw, err := json.Marshal(grantRequest)
+		raw, err := hostruntime.CleanupGrantRequestFixture(target, challenge, grantRequest.FirstChallenge, previous)
 		if err != nil {
 			return nil, err
 		}
@@ -117,13 +117,14 @@ func testCleanupSamples(t *testing.T, ctx context.Context, db *sql.DB, s *Store,
 	}
 	d := damageDiagnosisKind(t, m, checkpoint.DamageTriggerCleanup, q.IssuedAt, "d5")
 	bindCandidateJournal(t, ctx, db, &d)
-	diagnosis, err := json.Marshal(d)
+	body, err := hostruntime.CleanupReportMessageFixture(q, d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.Marshal(cleanupInspectionReport{request, q.SHA256(), q.IssuedAt, q.ExpiresAt, diagnosis})
-	if err != nil {
-		t.Fatal(err)
+	invalid := d
+	invalid.ObservedAt = q.ExpiresAt
+	if raw, err := hostruntime.CleanupReportMessageFixture(q, invalid); err == nil || raw != nil {
+		t.Fatal("encoded an expired observation")
 	}
 	for range 2 {
 		if err = s.acceptCleanupReport(ctx, leaf, body); err != nil {
@@ -185,7 +186,7 @@ func testCleanupSampleBoundaries(t *testing.T, ctx context.Context, tx *sql.Tx, 
 		q.IssuedAt = q.IssuedAt.Add(10 * time.Minute)
 		q.ExpiresAt = q.IssuedAt.Add(30 * time.Second)
 		d.ObservedAt, d.Objects[1].Errno = q.IssuedAt, 6-i%2
-		raw, err := cleanupDiagnosisBytes(q, d)
+		raw, err := q.DiagnosisBytes(d)
 		if err != nil {
 			t.Fatal("sample", i, err)
 		}
@@ -220,7 +221,7 @@ func testCleanupSampleBoundaries(t *testing.T, ctx context.Context, tx *sql.Tx, 
 	reject("replaced predecessor", "challenge=$2, inspection_sha256=$3", replacement.Challenge, replacement.SHA256())
 	journal := damageDiagnosisKind(t, target.Suspended.Manifest, checkpoint.DamageTriggerCleanup, second.IssuedAt, "journal")
 	journal.Objects[1] = d.Objects[1]
-	raw, err := cleanupDiagnosisBytes(second, journal)
+	raw, err := second.DiagnosisBytes(journal)
 	if err != nil {
 		t.Fatal(err)
 	}

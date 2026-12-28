@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
@@ -26,4 +27,12 @@ func ReceiveCleanupInspectionFixture(ctx context.Context, t CleanupDamageTarget,
 func ReceiveCleanupProgressFixture(ctx context.Context, t CleanupDamageTarget, first string, fetch func(context.Context, []byte) (io.ReadCloser, error)) (string, string, bool, error) {
 	p, err := receiveCleanupProgress(ctx, t, first, fetch)
 	return p.LatestChallenge, p.State, p.D5Due, err
+}
+
+func CleanupGrantRequestFixture(t CleanupDamageTarget, challenge, first, previous string) ([]byte, error) {
+	return cleanupGrantRequest(t, challenge, first, previous)
+}
+
+func CleanupReportMessageFixture(q CleanupInspection, d checkpoint.DamageDiagnosis) ([]byte, error) {
+	return cleanupReportMessage(q, d)
 }

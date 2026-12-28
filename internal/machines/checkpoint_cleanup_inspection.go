@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
-	"encoding/json"
+
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
@@ -83,30 +83,12 @@ func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certi
 	return q, g, nil
 }
 
-func cleanupDiagnosisBytes(q hostruntime.CleanupInspection, d checkpoint.DamageDiagnosis) ([]byte, error) {
-	m := q.Target.Suspended.Manifest
-	_, offset := d.ObservedAt.Zone()
-	if offset != 0 || q.SHA256() == "" || !d.Valid() || d.Class == checkpoint.DamageIntact || d.Trigger != checkpoint.DamageTriggerCleanup ||
-		d.CheckpointID != m.CheckpointID || d.ManifestSHA256 != m.SHA256() || d.ObservedAt.Before(q.IssuedAt) || !d.ObservedAt.Before(q.ExpiresAt) ||
-		(!checkpoint.DamageJournalHold(d) && !checkpoint.CleanupDamageSourceExitMatches(d, m, q.Target.Suspended.SourceExit)) {
-		return nil, ErrInvalid
-	}
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return nil, ErrInvalid
-	}
-	if _, err = checkpoint.DecodeDamageDiagnosis(raw); err != nil {
-		return nil, ErrInvalid
-	}
-	return raw, nil
-}
-
 // recordCleanupDiagnosis accepts at most one authenticated observation.
 // A damaged journal can only be recorded as an operator hold.
 func (s *Store) recordCleanupDiagnosis(ctx context.Context, leaf *x509.Certificate, q hostruntime.CleanupInspection, d checkpoint.DamageDiagnosis) error {
-	raw, err := cleanupDiagnosisBytes(q, d)
+	raw, err := q.DiagnosisBytes(d)
 	if err != nil {
-		return err
+		return ErrInvalid
 	}
 	digest := q.SHA256()
 	m := q.Target.Suspended.Manifest
