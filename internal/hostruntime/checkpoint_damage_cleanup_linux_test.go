@@ -4,17 +4,39 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 func TestCheckpointCleanupDiagnosis(t *testing.T) {
-	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled"} {
+	t.Run("active_exit", func(t *testing.T) {
+		m, c, g := deadResumeFixture(t)
+		if !g.active || !checkpointCleanupAuthorityMatches(c, profileHash(m.p), g) {
+			t.Fatal("expected recoverable active resume")
+		}
+		inventoryJSON(t, m.p.Workspace, "checkpoint-deletions/"+cleanupHoldName, struct{}{})
+		before := strictDamageTree(t, m.p.Workspace)
+		forbidden := func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error {
+			t.Fatal("started exit recovery under hold")
+			return nil
+		}
+		if err := m.recoverCheckpointExit(t.Context(), c, g, forbidden, forbidden); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal("held active exit", err)
+		}
+		if !slices.Equal(before, strictDamageTree(t, m.p.Workspace)) {
+			t.Fatal("mutated held active resume")
+		}
+	})
+
+	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "held_intent", "corrupt_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold"} {
 		t.Run(kind, func(t *testing.T) {
 			q, s, r, _, _ := inventoryCheckpointFixtureClaim(t, nil, false, kind == "claim")
 			root := q.FleetProfile.Workspace
@@ -35,6 +57,11 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 				t.Fatal("invalid cleanup fixture")
 			}
 			base := filepath.Join(workspace, "checkpoint-artifacts", s.Manifest.CheckpointID)
+			switch kind {
+			case "lost_reply", "held_intent", "corrupt_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold":
+				testCleanupInspectionHold(t, f, workspace, target, kind)
+				return
+			}
 			changeIntegrityByte(t, filepath.Join(base, checkpoint.MemoryFileName))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -85,5 +112,117 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 				t.Fatal("changed hold or leaked activity")
 			}
 		})
+	}
+}
+
+func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace string, target CleanupDamageTarget, kind string) {
+	t.Helper()
+	c := target.Cleanup
+	key, err := executiongrant.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := executiongrant.NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	old, err := signer.SignCheckpoint(executiongrant.CheckpointCleanupScope, c.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, now, now.Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind == "held_intent" {
+		inventoryJSON(t, workspace, "checkpoint-deletions/intent.json", c)
+	}
+	path := filepath.Join(workspace, "checkpoint-deletions", cleanupHoldName)
+	if kind == "occupied_hold" {
+		inventoryJSON(t, workspace, "checkpoint-deletions/"+cleanupHoldName, struct{}{})
+	}
+	lost := errors.New("lost inspection reply")
+	calls := 0
+	if kind == "granted" || kind == "wrong_challenge" || kind == "changed_hold" {
+		changeIntegrityByte(t, filepath.Join(workspace, "checkpoint-artifacts", target.Suspended.Manifest.CheckpointID, checkpoint.MemoryFileName))
+	}
+	request := func(ctx context.Context, challenge string) (CleanupInspection, executiongrant.Grant, error) {
+		calls++
+		raw, err := os.ReadFile(path)
+		var got cleanupHold
+		if err != nil || decode(raw, &got) != nil || got.TargetSHA256 != snapshotHash(target) || got.Challenge != challenge || !operationPattern.MatchString(challenge) {
+			t.Fatal("request before exact hold", err)
+		}
+		if lock, err := persistentLock(workspace); err == nil {
+			lock.Close()
+			t.Fatal("request outside owner lock")
+		} else if !errors.Is(err, ErrBusy) {
+			t.Fatal(err)
+		}
+		if kind == "granted" || kind == "wrong_challenge" || kind == "changed_hold" {
+			if kind == "wrong_challenge" {
+				challenge = strings.Repeat("a", 32)
+			}
+			if kind == "changed_hold" {
+				if err = os.WriteFile(path, []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			issued := time.Now().UTC()
+			q := CleanupInspection{target, challenge, issued, issued.Add(30 * time.Second)}
+			grant, err := signer.SignCheckpoint(executiongrant.CheckpointCleanupInspectionScope, q.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, issued, q.ExpiresAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return q, grant, nil
+		}
+		return CleanupInspection{}, executiongrant.Grant{}, lost
+	}
+	observations := 0
+	observe := func(context.Context, Profile) (checkpoint.Compatibility, error) {
+		observations++
+		return target.Suspended.Manifest.Compatibility, nil
+	}
+	q, d, err := f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), request, observe)
+	if kind == "granted" {
+		if err != nil || calls != 1 || observations != 1 || q.SHA256() == "" || d.Class != checkpoint.DamageD1 {
+			t.Fatal("granted read", err, d.Class)
+		}
+	} else if observations != 0 || q.SHA256() != "" || d.CheckpointID != "" {
+		t.Fatal("unverified diagnosis")
+	} else if kind == "wrong_challenge" || kind == "changed_hold" {
+		if err == nil || calls != 1 {
+			t.Fatal("accepted changed grant or hold", err)
+		}
+	} else if kind == "occupied_hold" {
+		if err == nil || calls != 0 {
+			t.Fatal("overwrote prior hold", err)
+		}
+	} else if !errors.Is(err, lost) || calls != 1 {
+		t.Fatal("inspection request", calls, err)
+	}
+	if kind == "corrupt_hold" {
+		if err = os.WriteFile(path, []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := strictDamageTree(t, workspace)
+	if _, _, err = f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), func(context.Context, string) (CleanupInspection, executiongrant.Grant, error) {
+		t.Fatal("reissued inspection")
+		return CleanupInspection{}, executiongrant.Grant{}, lost
+	}, observe); err == nil {
+		t.Fatal("accepted replay")
+	}
+	entries, err := f.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := f.borrowCheckpointSourceLocked(entries[c.StartOperationID])
+	defer m.releasePrelaunchBorrowedLock(f)
+	if err = executiongrant.VerifyCheckpointFor(signer.PublicKey(), old, executiongrant.CheckpointCleanupScope, c.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC()); err != nil {
+		t.Fatal("pre-issued cleanup grant", err)
+	}
+	if _, err = m.CleanupCheckpoint(t.Context(), c); !errors.Is(err, ErrRecoveryRequired) || m.lock == nil {
+		t.Fatal("reopened cleanup did not refuse under lock", err)
+	}
+	if !slices.Equal(before, strictDamageTree(t, workspace)) || len(f.checkpointActivities) != 0 || len(f.managers) != 0 {
+		t.Fatal("held cleanup mutated owner or leaked activity")
 	}
 }

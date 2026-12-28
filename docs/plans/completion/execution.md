@@ -16915,3 +16915,25 @@ invoked through the service lock script. Injecting an unselected
 nodeclient subtest into the preflight caused the expected refusal.
 This checks selection only. Linux still has to execute the cases and
 produce each required pass.
+
+### 28 December · CKP-10 helper cleanup hold
+
+The helper previously checked a signed cleanup grant offline. A new
+control-plane hold could not revoke an earlier signature. The private
+[inspection exchange](../../../internal/hostruntime/checkpoint_cleanup_hold_linux.go)
+now persists the challenge and target digest under the owner lock
+before requesting authority. It checks the signed target and challenge
+and requires the same hold through the end of the read. The cleanup
+manager refuses an unknown entry before recovery and checks again at
+the exit recovery boundary.
+
+The Linux AMD64 hostruntime test binary compiled. Focused source guards
+for damage admission, store locks and fleet routes passed locally, as
+did the CI compatibility check. A local inactive-lineage fixture failed
+at its initial projection on macOS, where the pinned journal requires
+Linux. The Linux job now requires active exit refusal, a lost reply,
+a pending intent, corrupt and occupied holds, a signed D1 read, a
+different signed challenge and a changed marker. The fixture verifies
+the old signature and invokes a fresh manager against the retained
+workspace. Linux execution and an installed helper restart remain
+unverified. The live route stays disabled.

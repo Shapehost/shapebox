@@ -36,9 +36,13 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
 		"readDamagePublicationIn":          {{"readCheckpointDamageProjectionIn", ""}, {"cleanupDamageCurrent", ""}},
-		"InspectCleanupDamage":             {{"inspectCleanupDamage", "PersistentFleet"}},
+		"InspectCleanupDamage":             {{"readCleanupDamageLocked", ""}},
+		"readCleanupDamageLocked":          {{"inspectCleanupDamage", "PersistentFleet"}, {"inspectGrantedCleanupDamage", "PersistentFleet"}},
 		"inspectCleanupDamage":             {},
-		"borrowCheckpointSourceLocked":     {{"checkpointPrelaunchManagerWith", "PersistentFleet"}, {"inspectCleanupDamage", "PersistentFleet"}},
+		"borrowCheckpointSourceLocked":     {{"checkpointPrelaunchManagerWith", "PersistentFleet"}, {"withCleanupDamageTarget", "PersistentFleet"}},
+		"withCleanupDamageTarget":          {{"inspectCleanupDamage", "PersistentFleet"}, {"requestCleanupInspection", "PersistentFleet"}},
+		"requestCleanupInspection":         {{"inspectGrantedCleanupDamage", "PersistentFleet"}},
+		"inspectGrantedCleanupDamage":      {},
 		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
 		"inspectDamageEvidence":            {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
 		"inspectGrantedDamageEvidence":     {},

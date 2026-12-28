@@ -1902,8 +1902,18 @@ original request again. An exact retry after an uncertain commit can
 acknowledge the retained observation. A changed reply fails. Neither
 the grant nor the observation permits deletion or quota release.
 
-No live route uses the issuer. Before enabling one, fence already
-issued cleanup grants at the helper and verify the installed flow.
+The private helper exchange holds the owner's workspace lock while
+it writes and syncs `checkpoint-deletions/inspection.json` before
+requesting the grant. This marker binds a fresh challenge to the
+locally selected suspension and delete. The helper verifies the signed
+reply and checks the retained hold before and after the diagnostic read.
+Cleanup checks the directory before exit recovery or session stop.
+Even an unreadable marker blocks an older grant. A lost request can
+leave a local hold without a matching control-plane row. Keep the owner
+held in that case. No automatic release or replacement is defined.
+
+No live route uses the issuer. The authenticated transport, installed
+restart and lost-reply proof remain outstanding.
 Replacement challenges, repeated D5 samples, multiple checkpoints,
 historical collection, transition drain and tenant recovery decisions
 remain open. Journal damage requires an operator-only hold regardless

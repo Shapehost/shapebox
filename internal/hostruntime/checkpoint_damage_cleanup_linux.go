@@ -17,84 +17,109 @@ func (f *PersistentFleet) inspectCleanupDamage(ctx context.Context, t CleanupDam
 	if ctx == nil || observe == nil || !t.Valid() {
 		return zero, ErrInvalid
 	}
+	var result checkpoint.DamageDiagnosis
+	err := f.withCleanupDamageTarget(ctx, t, func(call context.Context, p Profile, j *checkpointJournal) error {
+		var err error
+		result, err = readCleanupDamageLocked(call, p, j, t, nil, observe)
+		return err
+	})
+	return result, err
+}
+
+func readCleanupDamageLocked(call context.Context, p Profile, j *checkpointJournal, t CleanupDamageTarget, hold *cleanupHold, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (checkpoint.DamageDiagnosis, error) {
+	current, err := observe(call, p)
+	if err != nil {
+		return checkpoint.DamageDiagnosis{}, err
+	}
+	manifest := t.Suspended.Manifest
+	if !ColdCompatibilityMatches(manifest.Compatibility, current) {
+		return checkpoint.DamageDiagnosis{}, ErrRecoveryRequired
+	}
+	root, data, err := observeDamageSourcePair(call, p, manifest)
+	if err != nil {
+		return checkpoint.DamageDiagnosis{}, err
+	}
+	reader, err := checkpoint.OpenReader(filepath.Join(p.Workspace, "checkpoint-artifacts"))
+	if err != nil {
+		return checkpoint.DamageDiagnosis{}, err
+	}
+	defer reader.Close()
+	d, err := reader.InspectCleanupDamage(call, manifest, t.Suspended.SourceExit, root, data)
+	if err != nil {
+		return checkpoint.DamageDiagnosis{}, err
+	}
+	if err = cleanupDamageCurrent(call, p, j, t, hold); err != nil {
+		return checkpoint.DamageDiagnosis{}, err
+	}
+	if err = call.Err(); err != nil {
+		return checkpoint.DamageDiagnosis{}, err
+	}
+	return d, nil
+}
+
+func (f *PersistentFleet) withCleanupDamageTarget(ctx context.Context, t CleanupDamageTarget, visit func(context.Context, Profile, *checkpointJournal) error) error {
+	if ctx == nil || !t.Valid() {
+		return ErrInvalid
+	}
 	ctx = checkpoint.ReadOnlyContext(ctx)
 	c := t.Cleanup
 	f.mu.Lock()
 	entries, err := f.entries()
 	if err != nil {
 		f.mu.Unlock()
-		return zero, err
+		return err
 	}
 	source, ok := entries[c.StartOperationID]
 	if !ok || source.CommandSHA256 != c.StartCommandSHA256 || source.Owner != c.DiskOwnerOperationID {
 		f.mu.Unlock()
-		return zero, ErrProfileConflict
+		return ErrProfileConflict
 	}
 	// No pending or historical alias is entitled to use this direct-delete path.
 	for id, entry := range entries {
 		if entry.Owner == source.Owner && id != c.StartOperationID {
 			f.mu.Unlock()
-			return zero, ErrRecoveryRequired
+			return ErrRecoveryRequired
 		}
 	}
 	m := f.borrowCheckpointSourceLocked(source)
 	call, done, err := f.beginRecoveryObservationLocked(ctx, source.Owner)
 	f.mu.Unlock()
 	if err != nil {
-		return zero, err
+		return err
 	}
 	defer done()
 	defer m.releasePrelaunchBorrowedLock(f)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if profileHash(m.p) != c.ProfileSHA256 || m.session != nil && m.active.OperationID != c.StartOperationID {
-		return zero, ErrRecoveryRequired
+		return ErrRecoveryRequired
 	}
 	if err = m.checkpointAbortLock(call); err != nil {
-		return zero, err
+		return err
 	}
 	if err = execRetirementLifecycleFence(m.p.Workspace); err != nil {
-		return zero, err
+		return err
 	}
-	if err = cleanupDamageCurrent(call, m.p, t); err != nil {
-		return zero, err
-	}
-	current, err := observe(call, m.p)
-	if err != nil {
-		return zero, err
-	}
-	manifest := t.Suspended.Manifest
-	if !ColdCompatibilityMatches(manifest.Compatibility, current) {
-		return zero, ErrRecoveryRequired
-	}
-	root, data, err := observeDamageSourcePair(call, m.p, manifest)
-	if err != nil {
-		return zero, err
-	}
-	reader, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
-	if err != nil {
-		return zero, err
-	}
-	defer reader.Close()
-	d, err := reader.InspectCleanupDamage(call, manifest, t.Suspended.SourceExit, root, data)
-	if err != nil {
-		return zero, err
-	}
-	if err = cleanupDamageCurrent(call, m.p, t); err != nil {
-		return zero, err
-	}
-	if err = call.Err(); err != nil {
-		return zero, err
-	}
-	return d, nil
-}
-
-func cleanupDamageCurrent(ctx context.Context, p Profile, t CleanupDamageTarget) error {
-	j, err := openCheckpointJournal(p.Workspace)
+	j, err := openCheckpointJournal(m.p.Workspace)
 	if err != nil {
 		return err
 	}
 	defer j.Close()
+	if !m.cleanupLockMatches(j) {
+		return ErrRecoveryRequired
+	}
+	if err = cleanupDamageCurrent(call, m.p, j, t, nil); err != nil {
+		return err
+	}
+	return visit(call, m.p, j)
+}
+
+func cleanupDamageCurrent(ctx context.Context, p Profile, j *checkpointJournal, t CleanupDamageTarget, hold *cleanupHold) error {
+	root, err := j.root.Stat()
+	current, statErr := os.Lstat(p.Workspace)
+	if err != nil || statErr != nil || !os.SameFile(root, current) || j.dir == nil || sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
+		return ErrRecoveryRequired
+	}
 	if err = retiredRoutesAbsent(p.Workspace); err != nil {
 		return err
 	}
@@ -116,17 +141,42 @@ func cleanupDamageCurrent(ctx context.Context, p Profile, t CleanupDamageTarget)
 		snapshotHash(g.suspended[suspend]) != snapshotHash(s) {
 		return ErrRecoveryRequired
 	}
-	if _, found, err := checkpointCleanupCompleted(p, g); err != nil || found {
-		return ErrRecoveryRequired
-	}
-	dir := filepath.Join(p.Workspace, "checkpoint-deletions")
-	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+	dir, err := openPrivateJournalBeneath(j.root, "checkpoint-deletions")
+	if os.IsNotExist(err) && hold == nil {
 		return nil
 	}
-	raw, err := readCheckpointCleanupFile(filepath.Join(dir, "intent.json"))
-	var prior CheckpointCleanupCommand
-	if err != nil || decode(raw, &prior) != nil || prior.SHA256() != t.Cleanup.SHA256() {
+	if err != nil {
 		return ErrRecoveryRequired
 	}
-	return nil
+	defer dir.Close()
+	names, err = listJournalAt(dir, 3)
+	if err != nil || len(names) == 0 || len(names) > 2 {
+		return ErrRecoveryRequired
+	}
+	held := false
+	for _, name := range names {
+		raw, err := readCheckpointCleanupDataAt(dir, name)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		switch name {
+		case "intent.json":
+			var prior CheckpointCleanupCommand
+			if decode(raw, &prior) != nil || prior.SHA256() != t.Cleanup.SHA256() {
+				return ErrRecoveryRequired
+			}
+		case cleanupHoldName:
+			var got cleanupHold
+			if hold == nil || decode(raw, &got) != nil || got != *hold || got.TargetSHA256 != snapshotHash(t) {
+				return ErrRecoveryRequired
+			}
+			held = true
+		default:
+			return ErrRecoveryRequired
+		}
+	}
+	if held != (hold != nil) {
+		return ErrRecoveryRequired
+	}
+	return syncJournalDir(dir)
 }
