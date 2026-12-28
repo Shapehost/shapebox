@@ -13,14 +13,20 @@ import (
 	"github.com/shapehost/shapebox/internal/hostpath/hostpathtest"
 )
 
-// Supply the release-pinned firecracker and jailer as non-executable files
-// under protected ancestry. The valid profile must reach the workspace lock
-// after validation and the recovery fence after locking, before observation.
-func TestSEC82RunWithPolicyWorkspaceBusy(t *testing.T) {
-	inputs := os.Getenv("SHAPEBOX_TEST_POLICY_ARTIFACTS")
-	if inputs == "" {
-		t.Skip("set SHAPEBOX_TEST_POLICY_ARTIFACTS to protected offline release inputs")
+func sec82SyntheticArtifact(t *testing.T, name string) Artifact {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	data := []byte(name)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
 	}
+	return Artifact{Path: path, SHA256: generationDigest(data)}
+}
+
+// Supply the release-pinned firecracker and jailer as non-executable files
+// under protected ancestry. All guest artifacts are synthetic.
+func sec82PolicyProfile(t *testing.T, inputs string) Profile {
+	t.Helper()
 	requireRoot(t, "RunWithPolicy verifies protected scratch and inputs")
 	pinned := func(name, digest string) Artifact {
 		t.Helper()
@@ -37,25 +43,28 @@ func TestSEC82RunWithPolicyWorkspaceBusy(t *testing.T) {
 		}
 		return Artifact{Path: path, SHA256: digest}
 	}
-	scratch := t.TempDir()
-	synthetic := func(name string) Artifact {
-		t.Helper()
-		path := filepath.Join(scratch, name)
-		data := []byte(name)
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-		return Artifact{Path: path, SHA256: generationDigest(data)}
-	}
 	p := Profile{
 		Version: 1, Workspace: t.TempDir(), UID: 61001, GID: 61001,
 		Firecracker: pinned("firecracker", firecrackerSHA),
 		Jailer:      pinned("jailer", jailerSHA),
-		Kernel:      synthetic("kernel"), RootFS: synthetic("root"), DataDisk: synthetic("data"),
+		Kernel:      sec82SyntheticArtifact(t, "kernel"),
+		RootFS:      sec82SyntheticArtifact(t, "root"),
+		DataDisk:    sec82SyntheticArtifact(t, "data"),
 	}
 	if err := os.Chmod(p.Workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
+	return p
+}
+
+// The valid profile must reach the workspace lock after validation and the
+// recovery fence after locking, before observation.
+func TestSEC82RunWithPolicyWorkspaceBusy(t *testing.T) {
+	inputs := os.Getenv("SHAPEBOX_TEST_POLICY_ARTIFACTS")
+	if inputs == "" {
+		t.Skip("set SHAPEBOX_TEST_POLICY_ARTIFACTS to protected offline release inputs")
+	}
+	p := sec82PolicyProfile(t, inputs)
 	lock, err := os.Open(p.Workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +91,7 @@ func TestSEC82RunWithPolicyWorkspaceBusy(t *testing.T) {
 	}
 	// A lock refusal alone would also pass if validation moved after locking.
 	unpinned := p
-	unpinned.Jailer = synthetic("unqualified-jailer")
+	unpinned.Jailer = sec82SyntheticArtifact(t, "unqualified-jailer")
 	if err := check(t, unpinned); err == nil || err.Error() != "Firecracker/jailer v1.16.0 pins required" {
 		t.Fatalf("expected release pin refusal before locking, got %v", err)
 	}
