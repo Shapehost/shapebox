@@ -1551,10 +1551,21 @@ candidate start. Rollback readers receive only the restored helper's
 start time. A stale boundary, missing observer, lost supervisor or
 out-of-order request requires recovery.
 
-The exec test exercises the transport with a fixture handler. Installed
-launch, independent operator and listener access to the observed files,
-continuous service exclusion, trust provisioning and the interruption
-drill remain open. Keep the installed restrictions in place.
+The [signed transport test](../../internal/serviceinstall/upgrade_stage_bridge_linux_test.go)
+executes two Linux processes with independent observer descriptors.
+The launcher checks the signed fixture against the issuer and inventory
+before exec. The child reads a separate public copy, checks the admission
+ticket and takes the fixture DATA lock. It publishes the plan, backs up
+the original units and preflight, then records intent. Both observers
+reopen those files and check the same reserved time. The child closes
+the channel before staging a release. The parent verifies that only
+the plan and intent remain in the attempt directory before fixture
+cleanup. Neither observer releases rollback evidence.
+
+The test uses disposable files, a synthetic service owner and a simulated
+running helper. Installed launch, independent operator and listener access
+to the observed files, continuous service exclusion, trust provisioning
+and the installed interruption drill remain open.
 
 ## Parent supervision on 27 December
 
@@ -1596,7 +1607,7 @@ each review and requires owner approval before inspecting DATA. The
 later `begin` exchange still compares the live helper and fleet identity.
 Reused close-on-exec descriptors stay with their local owners.
 
-The [process tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
+The [pipe tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
 use synthetic identities and stop at admission. A refusal sends neither
 a stage request nor a receipt. The CLI exposes only the supervisor
 rehearsal. Independent service exclusion, rollback observation and
@@ -1622,6 +1633,30 @@ directory. It takes an exclusive nonblocking lock and keeps the descriptor
 out of the child across exec. The parent holds the lease through reap and
 terminal receipt checks. Independent owner cancellation and authority
 checks remain mandatory. A lost lease invalidates the outcome.
+
+Before starting an installed child, the supervisor also claims the
+[host attempt record](../../internal/serviceinstall/upgrade_owner_attempt_linux.go).
+The independent owner must provision a separate empty, single-link,
+root-owned 0600 file named `service-attempt.pending` beside the lock
+on persistent storage. The supervisor never creates or truncates that
+file. It refuses tmpfs and ramfs at dispatch. The owner must verify the
+mount and persistence across boots, including for a replacement supervisor.
+
+Under the lease, append the reviewed plan and observation digests,
+the admission commitment, node, installation, generation, DATA identity,
+units, deadlines and original directory, lock and slot identities.
+Sync the file and directory. Reopen by name and compare the entire
+record and its identity before exec and on subsequent lease checks.
+A missing slot, partial record, failed sync or changed identity requires
+recovery. Releasing the kernel lock on process death leaves a written
+record in place. A fresh supervisor must refuse it for every plan.
+
+Keep the record through reap, receipt verification and retirement.
+Neither deadline expiry nor a successful local receipt permits reuse.
+A later attempt requires independent reconciliation of the previous
+outcome against control-plane evidence, including the recorded restart
+for rollback, and explicit owner provisioning of the next slot.
+No automatic reset or reconciliation command is available.
 
 While the lifetime is active a separate goroutine checks the descriptor,
 path and exclusive lock every 100 ms. It can cancel the child and signal

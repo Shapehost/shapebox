@@ -141,13 +141,13 @@ func TestCandidateArtifactRoleBoundsAndCombinedBudget(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if e := validateDiskArtifactBudget(p); e != nil {
+	if e := validateDiskArtifactBudget(p, os.Stat); e != nil {
 		t.Fatal("bounded candidate disks rejected", e)
 	}
 	if e := os.Truncate(p.DataDisk.Path, (1<<30)+1); e != nil {
 		t.Fatal(e)
 	}
-	if e := validateDiskArtifactBudget(p); e == nil {
+	if e := validateDiskArtifactBudget(p, os.Stat); e == nil {
 		t.Fatal("combined logical budget exceeded")
 	}
 	// Cancellation bounds work even when a role authorizes a multi-GiB image.
