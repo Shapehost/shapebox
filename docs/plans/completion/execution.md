@@ -16852,3 +16852,10 @@ now covers schema 117 and the risk of losing a hold on rollback.
 The PostgreSQL machines job requires explicit passes for all five
 inspection cases. The new CI requirement and rollback procedure still
 await verification.
+
+CI then exposed an existing interruption-test regex omission. The
+nodeclient harness required `TestDamageStopReplayProofChangedDuringRequest`
+without selecting it, so PRs based on the prior revision failed after
+all package tests passed. Commit `d99a50eeb` adds that test to the
+selection. The local macOS run cannot prove the Linux openat2 cases,
+so the Linux CI result remains authoritative.
