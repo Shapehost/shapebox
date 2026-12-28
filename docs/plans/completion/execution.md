@@ -17088,3 +17088,15 @@ The Linux AMD64 test binary compiled. CI requires the wire case to
 exercise the locked read and report together. No production endpoint
 or installed relay is enabled. A helper crash before acknowledgement
 still requires the retained hold and a status check.
+
+### 28 December · CKP-10 marker consistency
+
+Restart already compared the marker bytes with the original encoding.
+The continuation and inspection rechecks decoded fields, which could
+accept a duplicate key when the last value matched. All three now use
+the same [marker decoder](../../../internal/hostruntime/checkpoint_cleanup_marker.go).
+The canonical round trip and twelve rejection cases passed locally,
+along with the signed response tests and damage admission caller guard.
+The Linux AMD64 tests compiled. CI requires separate cases for an
+ambiguous marker before issuer contact and a duplicate key introduced
+during grant delivery. Linux execution remains unverified.

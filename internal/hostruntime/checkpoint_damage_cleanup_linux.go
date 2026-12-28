@@ -174,8 +174,8 @@ func cleanupDamageCurrent(ctx context.Context, p Profile, j *checkpointJournal, 
 				return ErrRecoveryRequired
 			}
 		case cleanupHoldName:
-			var got cleanupHold
-			if hold == nil || decode(raw, &got) != nil || got != *hold || got.TargetSHA256 != snapshotHash(t) {
+			got, err := decodeCleanupHold(raw, t)
+			if hold == nil || err != nil || got != *hold {
 				return ErrRecoveryRequired
 			}
 			held = true

@@ -3,9 +3,7 @@
 package hostruntime
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 )
 
@@ -21,15 +19,12 @@ func (f *PersistentFleet) reopenCleanupHold(ctx context.Context, t CleanupDamage
 		}
 		defer dir.Close()
 		raw, err := readCheckpointCleanupDataAt(dir, cleanupHoldName)
-		var hold cleanupHold
-		if err != nil || decode(raw, &hold) != nil || hold.TargetSHA256 != snapshotHash(t) || !operationPattern.MatchString(hold.Challenge) {
+		if err != nil {
 			return ErrRecoveryRequired
 		}
-		// Exclusive journal writes use canonical JSON. Reject ambiguous
-		// duplicate keys even if the decoder's last value looks valid.
-		canonical, err := json.Marshal(hold)
-		if err != nil || !bytes.Equal(raw, canonical) {
-			return ErrRecoveryRequired
+		hold, err := decodeCleanupHold(raw, t)
+		if err != nil {
+			return err
 		}
 		if err = cleanupDamageCurrent(call, p, j, t, &hold); err != nil {
 			return err

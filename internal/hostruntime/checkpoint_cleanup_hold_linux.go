@@ -16,11 +16,6 @@ import (
 // readers refuse the directory. There is deliberately no removal path.
 const cleanupHoldName = "inspection.json"
 
-type cleanupHold struct {
-	TargetSHA256 string
-	Challenge    string
-}
-
 // Only the first challenge creates a hold. Later D5 probes must find
 // that original marker unchanged. Their fresh nonce is single-use even
 // if delivery fails. A refused early probe cannot replace the marker.
