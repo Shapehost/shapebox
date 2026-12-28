@@ -39,7 +39,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 		}
 	})
 
-	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "held_intent", "corrupt_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold"} {
+	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "process_loss", "held_intent", "corrupt_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold"} {
 		t.Run(kind, func(t *testing.T) {
 			q, s, r, _, _ := inventoryCheckpointFixtureClaim(t, nil, false, kind == "claim")
 			root := q.FleetProfile.Workspace
@@ -61,7 +61,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 			}
 			base := filepath.Join(workspace, "checkpoint-artifacts", s.Manifest.CheckpointID)
 			switch kind {
-			case "lost_reply", "held_intent", "corrupt_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold":
+			case "lost_reply", "process_loss", "held_intent", "corrupt_hold", "occupied_hold", "granted", "wrong_challenge", "changed_hold":
 				testCleanupInspectionHold(t, f, workspace, target, kind)
 				return
 			}
@@ -187,23 +187,27 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 		observations++
 		return target.Suspended.Manifest.Compatibility, nil
 	}
-	q, d, err := f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), request, observe)
-	if kind == "granted" {
-		if err != nil || calls != 1 || observations != 1 || q.SHA256() == "" || d.Class != checkpoint.DamageD1 {
-			t.Fatal("granted read", err, d.Class)
+	if kind == "process_loss" {
+		crashAfterCleanupHold(t, f, target, signer.PublicKey(), path)
+	} else {
+		q, d, err := f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), request, observe)
+		if kind == "granted" {
+			if err != nil || calls != 1 || observations != 1 || q.SHA256() == "" || d.Class != checkpoint.DamageD1 {
+				t.Fatal("granted read", err, d.Class)
+			}
+		} else if observations != 0 || q.SHA256() != "" || d.CheckpointID != "" {
+			t.Fatal("unverified diagnosis")
+		} else if kind == "wrong_challenge" || kind == "changed_hold" {
+			if err == nil || calls != 1 {
+				t.Fatal("accepted changed grant or hold", err)
+			}
+		} else if kind == "occupied_hold" {
+			if err == nil || calls != 0 {
+				t.Fatal("overwrote prior hold", err)
+			}
+		} else if !errors.Is(err, lost) || calls != 1 {
+			t.Fatal("inspection request", calls, err)
 		}
-	} else if observations != 0 || q.SHA256() != "" || d.CheckpointID != "" {
-		t.Fatal("unverified diagnosis")
-	} else if kind == "wrong_challenge" || kind == "changed_hold" {
-		if err == nil || calls != 1 {
-			t.Fatal("accepted changed grant or hold", err)
-		}
-	} else if kind == "occupied_hold" {
-		if err == nil || calls != 0 {
-			t.Fatal("overwrote prior hold", err)
-		}
-	} else if !errors.Is(err, lost) || calls != 1 {
-		t.Fatal("inspection request", calls, err)
 	}
 	if kind == "corrupt_hold" {
 		if err = os.WriteFile(path, []byte("{"), 0600); err != nil {

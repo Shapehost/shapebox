@@ -16987,3 +16987,15 @@ requires both mutual TLS cases by name. This fixture registers test-only
 handlers and uses a synthetic observation. The production node route
 remains disabled. Installed helper restart and transport loss still need
 independent evidence.
+
+### 28 December · CKP-10 process loss at issuance
+
+The Linux [crash fixture](../../../internal/hostruntime/checkpoint_cleanup_crash_linux_test.go)
+starts a separate test process against the original owner. It sends
+itself SIGKILL when the signed inspection exchange first calls the
+transport. The parent requires the signal and the exact printed
+challenge in the retained marker. A fresh manager must reject cleanup
+under the pre-existing, still-valid signature without changing the owner
+tree. CI requires the process loss case explicitly. The Linux AMD64 test
+binary compiled locally. Execution, an installed helper restart and
+power loss remain unverified.
