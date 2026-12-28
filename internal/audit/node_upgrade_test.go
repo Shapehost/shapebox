@@ -159,6 +159,9 @@ func TestUpgradeHeartbeatAuditContract(t *testing.T) {
 				"plan_sha256", strings.Repeat("b", 64), "generation_sha256", strings.Repeat("c", 64))
 			for _, direction := range []string{"forward", "rollback"} {
 				e := base.With("direction", direction)
+				if action == "node.upgrade.heartbeat.confirm" && direction == "rollback" {
+					e = e.With("confirmation_sha256", strings.Repeat("d", 64))
+				}
 				for _, filled := range []Event{e.fill(ctx), e.Authn(AuthnSession, "session").fill(t.Context())} {
 					spec, err := validate(filled)
 					if err != nil || spec.TargetKind != "node" || filled.AuthSessionID != "session" {
@@ -175,6 +178,18 @@ func TestUpgradeHeartbeatAuditContract(t *testing.T) {
 			refuse("no session", base.fill(t.Context()))
 			refuse("foreign session", base.fill(WithRequest(t.Context(), Request{UserID: "other", AuthnMethod: AuthnSession, AuthSessionID: "session"})))
 			valid := base.fill(ctx)
+			digest := strings.Repeat("d", 64)
+			refuse("forward archive", valid.With("confirmation_sha256", digest))
+			rollback := valid.With("direction", "rollback")
+			if action == "node.upgrade.heartbeat.register" {
+				refuse("registration archive", rollback.With("confirmation_sha256", digest))
+			} else {
+				refuse("missing archive", rollback)
+				for _, value := range []any{1, "", digest[1:], strings.ToUpper(digest)} {
+					refuse("invalid archive", rollback.With("confirmation_sha256", value))
+				}
+				refuse("raw invocation", rollback.With("confirmation_sha256", digest, "invocation", "private"))
+			}
 			for k := range valid.Details {
 				missing := valid
 				missing.Details = maps.Clone(valid.Details)
@@ -212,5 +227,18 @@ func TestUpgradeHeartbeatAuditContract(t *testing.T) {
 			wrong.Outcome = OutcomeRefused
 			refuse("refused", wrong.Reason("conflict"))
 		})
+	}
+}
+
+func TestHistoricalRollbackConfirmationAudit(t *testing.T) {
+	// Older rows commit only to the four original fields. Verification must
+	// preserve those bytes even though new events require the archive digest.
+	r := chain(1)[0]
+	r.Action, r.ReasonCode = "node.upgrade.heartbeat.confirm", ""
+	d := strings.Repeat("a", 64)
+	r.Details = []byte(`{"authorization_sha256":"` + d + `","direction":"rollback","generation_sha256":"` + d + `","plan_sha256":"` + d + `"}`)
+	r.RowHash = Hash(r, r.PrevHash)
+	if got := verifyRows([]Row{r}, 1, 1, r.RowHash); got.Result != ResultPassUnanchoredTail || got.Events != 1 {
+		t.Fatal("historical confirmation unreadable")
 	}
 }

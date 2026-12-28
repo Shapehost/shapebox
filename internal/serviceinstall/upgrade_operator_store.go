@@ -4,7 +4,6 @@ package serviceinstall
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"time"
@@ -23,10 +22,7 @@ type operatorConfirmationStore struct {
 
 const operatorConfirmationLimit = 16 << 10
 
-type storedOperatorConfirmation struct {
-	Version      int
-	Confirmation upgradegrant.RollbackHeartbeatConfirmation
-}
+type storedOperatorConfirmation = upgradegrant.OperatorConfirmationRecord
 
 func (s operatorConfirmationStore) valid() bool {
 	return s.dir != nil && s.syncFile != nil && upgradeID.MatchString(s.node) && len(s.plan) == 64 && validHash(s.plan)
@@ -44,8 +40,8 @@ func (s operatorConfirmationStore) store(ctx context.Context, c upgradegrant.Rol
 	if upgradeReviewExpired(ctx) || !s.valid() || !s.matches(c) || !time.Now().Before(c.Registration.Expires) {
 		return "", ErrRecoveryRequired
 	}
-	raw, err := json.Marshal(storedOperatorConfirmation{Version: 1, Confirmation: c})
-	if err != nil || len(raw) > operatorConfirmationLimit {
+	raw, ok := c.OperatorArchive()
+	if !ok {
 		return "", ErrRecoveryRequired
 	}
 	digest := hash(raw)

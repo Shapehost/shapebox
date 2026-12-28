@@ -1748,6 +1748,19 @@ cannot sign or advance the inventory, authorize a retry or release a node.
 
 ### Independent custody of rollback confirmation digests
 
+When consuming the first marker-free rollback heartbeat, the control plane
+records `confirmation_sha256` in the same [audit transaction](../../internal/machines/upgrade_heartbeat_reviewer.go)
+that clears the one-time slot. It hashes the exact [version 1 archive bytes](../../internal/upgradegrant/rollback_heartbeat.go)
+for the reviewed registration, independently matched invocation and
+accepted heartbeat time read under the node lock. All times use UTC.
+An audit failure rolls back consumption. A lost reply can leave a committed
+digest without a retained archive.
+
+Compare this digest to the independently retained operator file during
+reconciliation. An older event without the digest cannot establish a match.
+The event alone cannot establish publication, settle the upgrade, release
+the restored node or authorize another attempt.
+
 Use a separate custodian for the digest of each operator confirmation.
 The [operator client](../../internal/serviceinstall/upgrade_operator_custody.go)
 binds both archive callbacks to one reviewed node and plan. Each call
