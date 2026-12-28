@@ -15,6 +15,19 @@ import (
 // reuse on an installed system. They cannot attest the hypervisor.
 const activationVMMode = "disposable-ubuntu-24.04-kvm-v1"
 
+// systemd 255 returns a nonzero status when no unit file matches. Require
+// a known unit alongside our pattern so a failed listing never proves absence.
+const activationControlUnit = "systemd-journald.service"
+
+func activationFilesClean(out string) bool {
+	line, ok := strings.CutSuffix(out, "\n")
+	if !ok || strings.ContainsAny(line, "\n\r\x00") {
+		return false
+	}
+	fields := strings.Fields(line)
+	return len(fields) == 3 && fields[0] == activationControlUnit && fields[1] == "static" && fields[2] == "-"
+}
+
 func activationVMIdentity(uuid, boot, nonce, dmiUUID, bootID, serial string) bool {
 	v4 := func(s string) bool {
 		return bootPattern.MatchString(s) && s[14] == '4' && strings.ContainsRune("89ab", rune(s[19]))
@@ -30,6 +43,18 @@ func activationVMIdentity(uuid, boot, nonce, dmiUUID, bootID, serial string) boo
 }
 
 func TestActivationVMIdentity(t *testing.T) {
+	t.Run("unit_inventory", func(t *testing.T) {
+		const clean = "systemd-journald.service    static -\n"
+		const installed = "shapebox.service enabled enabled\n"
+		if !activationFilesClean(clean) {
+			t.Fatal("rejected the sole control unit")
+		}
+		for _, invalid := range []string{"", "\n", clean + installed, installed + clean, installed, clean + clean, clean + "error", strings.TrimSpace(clean), "systemd-journald.service masked -\n"} {
+			if activationFilesClean(invalid) {
+				t.Fatal("accepted an unverified unit inventory")
+			}
+		}
+	})
 	const uuid = "caaaaaaa-bbbb-4444-8111-111111111111"
 	const boot = "01234567-89ab-4cde-afed-cba987654321"
 	const nonce = "abcdef0123456789abcdef0123456789"
@@ -131,11 +156,11 @@ func TestUpgradeActivatingDisposableVM(t *testing.T) {
 			}
 		}
 	}
-	for _, action := range []string{"list-units", "list-unit-files"} {
-		out, err := command(ctx, "/usr/bin/systemctl", action, "--all", "--no-pager", "--no-legend", "shapebox*")
-		if err != nil || len(out) != 0 {
-			t.Fatal("existing units or unverifiable manager state")
-		}
+	if out, err := command(ctx, "/usr/bin/systemctl", "list-units", "--all", "--no-pager", "--no-legend", "shapebox*"); err != nil || len(out) != 0 {
+		t.Fatal("existing units or unverifiable manager state")
+	}
+	if out, err := command(ctx, "/usr/bin/systemctl", "list-unit-files", "--all", "--no-pager", "--no-legend", "--plain", "shapebox*", activationControlUnit); err != nil || !activationFilesClean(string(out)) {
+		t.Fatal("existing unit files or unverifiable control unit")
 	}
 	if account, err := verifyAccount(ctx); err != nil || account != requiredAccount {
 		t.Fatal("temporary service identity is not provisioned")
