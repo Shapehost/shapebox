@@ -59,9 +59,10 @@ func (r nodeHealthReader) capture(ctx context.Context, bootID, plan string) (nod
 		return zero, ErrRecoveryRequired
 	}
 	raw, err := r.read(ctx, "")
-	if err != nil || upgradeReviewExpired(ctx) {
+	if err != nil || len(raw) > nodeJournalMaxLine+1 || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
+	raw = bytes.Clone(raw)
 	from, err := r.clock()
 	if err != nil || from == 0 || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
@@ -92,9 +93,10 @@ func (r nodeHealthReader) checkWindow(ctx context.Context, b nodeHealthBaseline,
 		return 0, ErrRecoveryRequired
 	}
 	raw, err := r.read(ctx, b.cursor)
-	if err != nil || upgradeReviewExpired(ctx) {
+	if err != nil || len(raw) > nodeJournalMaxBytes || upgradeReviewExpired(ctx) {
 		return 0, ErrRecoveryRequired
 	}
+	raw = bytes.Clone(raw)
 	end, err := r.clock()
 	if err != nil || end < w.until || b.remaining(end) == 0 {
 		return 0, ErrRecoveryRequired

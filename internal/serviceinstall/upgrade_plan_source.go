@@ -51,10 +51,12 @@ func (a upgradeReleaseArchive) matches(ctx context.Context, proof upgradePlanEvi
 }
 
 type upgradeCurrentSource struct {
-	Initial  upgradeInitialInstall
-	Releases map[string]upgradeReleaseArchive
-	NodeID   string
-	Witness  ed25519.PublicKey
+	// Provisioned separately from the journal, inventory and release catalog.
+	rollbackSource legacyNodeSource
+	Initial        upgradeInitialInstall
+	Releases       map[string]upgradeReleaseArchive
+	NodeID         string
+	Witness        ed25519.PublicKey
 	// Fetch must honor the review context on both witness reads.
 	Fetch func(ctx context.Context, node string, challenge [32]byte) (upgradeCurrentReply, error)
 	// Set only on the first-delivery reader's private copy.
@@ -80,11 +82,15 @@ func (r upgradeCurrentReply) digest() string {
 }
 
 func (r upgradeCurrentReply) bounded() bool {
-	if len(r.Envelope) == 0 || len(r.Envelope) > maxJSON || r.Proofs == nil || len(r.Proofs) > 1024 {
+	return len(r.Envelope) > 0 && len(r.Envelope) <= maxJSON && boundedUpgradeProofs(r.Proofs)
+}
+
+func boundedUpgradeProofs(proofs []string) bool {
+	if proofs == nil || len(proofs) > 1024 {
 		return false
 	}
 	remaining := 16 << 20
-	for _, raw := range r.Proofs {
+	for _, raw := range proofs {
 		if len(raw) == 0 || len(raw) > 128<<10 || len(raw) > remaining {
 			return false
 		}
@@ -129,8 +135,9 @@ func (s upgradeCurrentSource) current(ctx context.Context) (upgradeCurrentReply,
 // Neither runtime trust rotation nor a security floor override is encoded.
 type upgradeHistoryPins struct {
 	sourceWithoutCompat bool
-	// Full receipts bind the last stage. Compact receipts and verified
-	// rollbacks establish only the intent time as a lower bound.
+	// A verified source restart pins the resulting generation and health
+	// time. Older compact receipts only establish an intent time floor.
+	restoredGeneration       string
 	lastObservationFloor     time.Time
 	nonPublishers            map[string]bool
 	plan, release, dataFloor string
@@ -272,7 +279,7 @@ func matchesSourcePolicy(e upgradePlanEvidence, installed []byte) bool {
 func (pins upgradeHistoryPins) matches(e upgradePlanEvidence) bool {
 	order, err := release.CompareVersions(e.DataFloor, pins.dataFloor)
 	g := e.Generation
-	return !e.Host.ObservedAt.Before(pins.lastObservationFloor) && err == nil && order >= 0 && e.SecurityFloor != nil && *e.SecurityFloor >= pins.securityFloor &&
+	return (pins.restoredGeneration == "" || g.SHA256() == pins.restoredGeneration) && !e.Host.ObservedAt.Before(pins.lastObservationFloor) && err == nil && order >= 0 && e.SecurityFloor != nil && *e.SecurityFloor >= pins.securityFloor &&
 		e.InstalledRelease == pins.release && e.Installed.Digest == pins.plan &&
 		(pins.preflight == "" || (g.Artifacts != nil && pins.preflight == g.PreflightPolicySHA256 && pins.artifacts == *g.Artifacts))
 }
@@ -481,6 +488,14 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
+	return s.replaySnapshot(ctx, snapshot, r.Proofs, scan)
+}
+
+// Replay does not authenticate a head. Use only after signature verification
+// or to validate an unsigned candidate before independent review.
+func (s upgradeCurrentSource) replaySnapshot(ctx context.Context, snapshot upgradeSnapshot, proofs []string, scan upgradeScanner) (verifiedUpgradeHistory, error) {
+	var zero verifiedUpgradeHistory
+	inv := upgradeInventory{NodeID: s.NodeID}
 	used := make(upgradeConsumption)
 	pins, err := s.initialPins(ctx, snapshot)
 	if err != nil || upgradeReviewExpired(ctx) {
@@ -498,10 +513,10 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 		}
 		failed = true
 		var proof upgradeHistoricalProof
-		if upgradeReviewExpired(ctx) || len(used) >= len(r.Proofs) {
+		if upgradeReviewExpired(ctx) || len(used) >= len(proofs) {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
-		raw := r.Proofs[len(used)]
+		raw := proofs[len(used)]
 		if decode([]byte(raw), &proof) != nil || proof.HeadReceiptSHA256 != head {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
@@ -510,7 +525,11 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
 		inv.History = map[string]upgradeHistoricalProof{proof.HeadReceiptSHA256: proof}
-		a, err := inv.verifyRecords(records)
+		receipt, rollback, ok := decodeSettledReceipt(records["receipt.json"])
+		if !ok {
+			return upgradeReplayAttempt{}, ErrRecoveryRequired
+		}
+		a, err := inv.verifyLinkedRecords(records, receipt)
 		if err != nil {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
@@ -519,7 +538,7 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 		manifest, err := release.Canonical(proof.Manifest)
 		targetManifestSHA256 := hash(manifest)
 		archive := s.Releases[targetManifestSHA256]
-		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advance(proof, a, s.Initial, targetManifestSHA256) {
+		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advanceHistory(proof, a, s.Initial, targetManifestSHA256, s.rollbackSource, rollback, records["plan.json"]) {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
 		used[a.Intent.AuthorizationSHA256] = a.AuthorizationID
@@ -528,7 +547,7 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 		return a, nil
 	}
 	got, err := scan(snapshot, verify)
-	if err != nil || failed || upgradeReviewExpired(ctx) || got == nil || head != snapshot.HeadSHA256 || len(used) != len(r.Proofs) || !maps.Equal(got, used) {
+	if err != nil || failed || upgradeReviewExpired(ctx) || got == nil || head != snapshot.HeadSHA256 || len(used) != len(proofs) || !maps.Equal(got, used) {
 		return zero, ErrRecoveryRequired
 	}
 	return verifiedUpgradeHistory{snapshot, pins, used}, nil

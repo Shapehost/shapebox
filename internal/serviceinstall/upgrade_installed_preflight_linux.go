@@ -158,18 +158,46 @@ func samePreparedJournal(before, after *upgradeJournalSnapshot, path string) boo
 	return reflect.DeepEqual(&expected, after)
 }
 
-// The initial receipt covers original files. After an upgrade, require
-// the last successful receipt to bind the current executable and forms.
+// The caller authenticates the full history. The latest full rollback
+// binds the live service files and restored generation. Its final agent
+// entry describes the retained candidate, so continue back to the last
+// completion for the installed executable. Compact rollbacks carry no pins.
 func matchesInstalledHead(before *upgradeJournalSnapshot, helper upgradeHelperProcess, forms upgradeFormScan, e upgradePlanEvidence) bool {
+	restored := false
 	for i := len(before.attempts) - 1; i >= 0; i-- {
-		var receipt upgradeJournalReceipt
-		if !canonicalUpgradeRecord(before.records[before.attempts[i]]["receipt.json"], &receipt) {
+		receipt, rollback, ok := decodeSettledReceipt(before.records[before.attempts[i]]["receipt.json"])
+		if !ok {
 			return false
 		}
 		if receipt.Outcome == "rolled_back" {
+			if rollback != nil && !restored {
+				if !matchesRestoredHead(rollback, helper, forms, e) {
+					return false
+				}
+				restored = true
+			}
 			continue
+		}
+		if restored {
+			return matchesCompletionAgent(receipt, helper.executable, e.Installed.Agent.SHA256)
 		}
 		return compareCompletionFiles(receipt, helper.executable, forms, e.Generation.SHA256(), e.Installed.Agent.SHA256) == nil
 	}
 	return true
+}
+
+func matchesRestoredHead(r *upgradegrant.RollbackReceipt, helper upgradeHelperProcess, forms upgradeFormScan, e upgradePlanEvidence) bool {
+	c := r.Evidence
+	if !helper.pinned() || helper.executable.Dev == 0 || helper.executable.Size != installedUpgradeAgentSize(e.Installed) ||
+		helper.digest != e.Installed.Agent.SHA256 || helper.digest != e.Generation.HelperSHA256 ||
+		r.RestoredCgroupInode != e.Generation.CgroupInode || c.ToGenerationSHA256 != e.Generation.SHA256() ||
+		!matchesReceiptForms(c.Files, forms) {
+		return false
+	}
+	for _, file := range c.Files {
+		if file.Device == helper.executable.Dev && file.Inode == helper.executable.Ino {
+			return false
+		}
+	}
+	return c.Files[len(c.Files)-1].SHA256 != helper.digest
 }

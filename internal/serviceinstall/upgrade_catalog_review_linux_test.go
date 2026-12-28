@@ -74,15 +74,17 @@ func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSourc
 }
 
 type lockedCatalogFixture struct {
-	j     *upgradeJournalFixture
-	f     *upgradeFixture
-	s     upgradeCurrentSource
-	pin   upgradeReleasePin
-	prior upgradeIssuerHead
-	rows  []string
-	w     upgradeIssuerWitness
-	raw   []byte
-	reads *int
+	j            *upgradeJournalFixture
+	f            *upgradeFixture
+	s            upgradeCurrentSource
+	pin          upgradeReleasePin
+	prior        upgradeIssuerHead
+	rows         []string
+	w            upgradeIssuerWitness
+	raw          []byte
+	reads        *int
+	inventoryKey ed25519.PrivateKey
+	head         *upgradeCurrentReply
 }
 
 func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
@@ -203,7 +205,7 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 	}
 	responder.sign = func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(issuerKey, b), nil }
 	w := upgradeIssuerWitness{Key: issuer, Fetch: responder.reply}
-	return lockedCatalogFixture{j, f, s, pin, prior, rows, w, raw, &reads}
+	return lockedCatalogFixture{j, f, s, pin, prior, rows, w, raw, &reads, inventoryKey, &reply}
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {

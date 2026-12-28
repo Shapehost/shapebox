@@ -213,8 +213,26 @@ action or installed evidence.
    covered real system units, absent Shapebox cgroups and a separate
    refusal without systemd. Full generation measurement requires the
    running node after startup. The [candidate recovery tests](execution.md#candidate-generation-failure-on-25-december)
-   leave the node stopped. Verify source node restart and an independent
-   heartbeat before claiming successful rollback.
+   leave the node stopped. The [signed history tests](execution.md#signed-rollback-history-on-25-december)
+   check continuity after a simulated restart. The [inventory proposal](execution.md#rollback-inventory-proposal-on-25-december)
+   passed a [signing review](execution.md#rollback-inventory-witness-on-25-december)
+   with fixture keys. The [receipt writer](execution.md#rollback-evidence-capture-on-25-december)
+   compares the original observations with a separate retained record.
+   A [second observer](execution.md#separate-restart-observation-on-25-december)
+   reads the journal and samples the live services independently.
+   [Observation storage](execution.md#rollback-observation-storage-on-25-december)
+   preserved the exact fixture record across writer exit.
+   [Conditional promotion](execution.md#conditional-rollback-promotion-on-25-december)
+   and [archive reopen](execution.md#signed-inventory-archive-on-25-december)
+   passed in disposable storage. The [reopened witness](execution.md#reopened-inventory-challenges-on-25-december)
+   requires an independently retained current digest. The [first report
+   review](execution.md#stored-issuer-review-on-25-december) holds the
+   digest lock across both witnesses. [Terminal retirement](execution.md#terminal-retirement-after-rollback-on-25-december)
+   replays the prior rollback and the later completion. [Lost reply
+   recovery](execution.md#rollback-promotion-recovery-on-25-december)
+   needs independent confirmation of the current digest. Custody remains open.
+   Verify source node restart and an independent heartbeat on an installed
+   host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
    Android cycle campaign.

@@ -11,6 +11,12 @@ import (
 
 func legacyRestoreSource(t *testing.T, f *upgradeFixture) upgradeHistoryPins {
 	t.Helper()
+	pins, _ := legacyRestoreCatalog(t, f)
+	return pins
+}
+
+func legacyRestoreCatalog(t *testing.T, f *upgradeFixture) (upgradeHistoryPins, map[string]upgradeReleaseArchive) {
+	t.Helper()
 	_, catalog := archiveUpgrade(t, f, "new")
 	initialUpgradeFixture(t, f, catalog)
 	_, key, err := ed25519.GenerateKey(nil)
@@ -34,7 +40,7 @@ func legacyRestoreSource(t *testing.T, f *upgradeFixture) upgradeHistoryPins {
 	if _, _, ok := pins.target(f.e, f.initial); !ok || !pins.sourceWithoutCompat || !pins.matches(f.e) {
 		t.Fatal("signed initial release did not establish the legacy source")
 	}
-	return pins
+	return pins, catalog
 }
 
 // Omit compat before signing the original release. Missing files in a

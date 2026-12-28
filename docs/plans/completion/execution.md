@@ -10203,3 +10203,177 @@ sample. The fixture uses signed archives and simulated process evidence.
 Local Linux integration vet, shell syntax, host paths and 25 portable
 race tests passed. Hosted reader execution, independent release and
 heartbeat evidence, inventory advancement and installed drills remain open.
+
+### Signed rollback history on 25 December
+
+S08 verified all 21 named restart cases in the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51831706932/job/160241814439)
+at `e2daf1165`. The [signed history reader](../../design/upgrade-report.md#signed-rollback-history)
+passed 21 portable cases including fresh challenges after both swap
+intent and candidate startup. Each side needed separate source approval.
+The local run passed 38 top-level race tests, Linux integration vet,
+host path checks and shell syntax checks. Hosted CI must still run the
+23 installed preflight cases. The fixtures cannot establish independent
+custody, issue a new production snapshot or prove installed recovery.
+
+### Rollback inventory proposal on 25 December
+
+S08 confirmed all 21 named receipt publication cases in the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51832368933/job/160243913499)
+at `e2f8753c6`. The [unsigned proposal](../../design/upgrade-report.md#rollback-inventory-proposal)
+now checks the externally retained predecessor and replays the proposed
+history between process samples. Local verification passed 38 portable
+race tests, Linux integration vet, shell syntax and host path checks.
+Hosted Linux CI requires 11 additional cases including both rollback
+paths, fixture signing and replay, changed proofs and late lock loss.
+These cases await execution. Independent health verification, signing
+custody, promotion and installed recovery remain open.
+
+### Rollback inventory witness on 25 December
+
+S08 confirmed 30 named rollback review cases at `05ec56816` in the
+[Linux job](https://github.com/Shapehost/shapebox/actions/runs/51833061426/job/160246153111).
+The [inventory witness](../../design/upgrade-report.md#rollback-inventory-witness)
+passed 27 signing cases within 38 top-level portable race tests. The
+successful fixture matched a separately signed snapshot byte for byte.
+Changes to the predecessor, issuer, heartbeat evidence or journal during
+signing yielded no successor. Linux integration vet, shell syntax and
+host path checks passed. The fixture supplied all keys and observations.
+Independent capture, custody, promotion and installed recovery remain open.
+
+### Rollback evidence capture on 25 December
+
+S08 added [in-memory capture](../../design/upgrade-report.md#capturing-rollback-evidence)
+of the verified restart evidence and requires a separate observation
+around receipt publication. Local Linux integration vet, shell syntax,
+host path checks and 47 portable race tests passed, including journal
+buffer reuse. Hosted Linux CI requires ten observer refusal cases and
+signed replay of both published rollback paths. Execution is pending.
+The signing fixture uses the same disposable installation and synthetic
+process evidence. Independent collection, durable promotion and installed
+recovery remain open.
+
+### Conditional rollback promotion on 25 December
+
+S08 verified 23 installed preflight cases at `ef29cdc5e` in the
+[Linux job](https://github.com/Shapehost/shapebox/actions/runs/51833994850/job/160249105133)
+and 11 proposal cases at `4e197f1ed` in the
+[following job](https://github.com/Shapehost/shapebox/actions/runs/51834636921/job/160251152641).
+
+The [conditional promotion tests](../../design/upgrade-report.md#conditional-rollback-inventory-promotion)
+passed 19 witness cases and 21 directory cases within 48 top-level
+race tests. They covered competing writers, lost replies, cold reopen
+after sync errors and changes during readback. The foreign-owner check
+skipped locally and requires an explicit pass in Linux CI alongside the
+two published receipt replays through a reopened digest store. Linux
+integration vet, host paths and shell syntax passed. Independent custody,
+durable signed observation storage and installed recovery remain open.
+
+### Signed inventory archive on 25 December
+
+S08 verified 27 signing cases on [Linux at 204f7f746](https://github.com/Shapehost/shapebox/actions/runs/51835301152/job/160253279282).
+The [source guard](https://github.com/Shapehost/shapebox/actions/runs/51836718497/job/160257856623)
+flagged the new custodian lock. Commit `4af730ff3` classified the private
+directory separately from owner workspaces and restricted the exact
+descriptor, mode and number of acquisitions. All six local owner lock
+tests passed.
+
+The [signed archive](../../design/upgrade-report.md#signed-inventory-archive)
+passed 25 local cases including cold reopen, sync errors, malformed
+lengths and changed file identity. The run passed 52 top-level race tests
+including ticket retirement, plus Linux integration vet, shell syntax and
+host paths. The two foreign-owner cases skipped locally and require Linux
+CI. Hosted verification also covers both rollback paths with the archive
+and digest directories reopened separately. Independent retention and
+installed recovery remain open.
+
+### Reopened inventory challenges on 25 December
+
+S08 verified ten observer refusals and both signed receipt replays in the
+[Linux job at b4cbbd62e](https://github.com/Shapehost/shapebox/actions/runs/51835982965/job/160255459712).
+The [stored responder](../../design/upgrade-report.md#serving-a-reopened-inventory)
+now checks the externally retained digest across both replays. Hosted CI
+requires 21 planning cases, including removal of a complete suffix, and
+six first-delivery cases. These Linux cases await execution. The local
+run passed 52 top-level race tests, owner lock and host path guards,
+shell syntax and Linux integration vet. Two ownership cases require root
+and skipped locally. Independent custody and installed recovery remain open.
+
+### Stored issuer review on 25 December
+
+S08 verified the [corrected source guard](https://github.com/Shapehost/shapebox/actions/runs/51837207588/job/160259428633)
+and [Linux tests at 4af730ff3](https://github.com/Shapehost/shapebox/actions/runs/51837207588/job/160259428744).
+All 22 digest directory cases including foreign ownership and 19
+conditional promotion cases passed.
+
+The [first report review](../../design/upgrade-report.md#serving-a-reopened-inventory)
+keeps the digest lock through both issuer calls. Nine Linux cases require
+an exact receipt on success, empty evidence on refusal, retention of the
+marker and release of the lock. Hosted execution remains pending.
+Local checks passed 52 top-level race tests, owner lock and host path
+guards, shell syntax and Linux integration vet. Both foreign-owner cases
+skipped locally. Independent custody, installed recovery and retirement
+after a prior full rollback remain open.
+
+### Terminal retirement after rollback on 25 December
+
+S08 verified both signed rollback paths in the [Linux job at 4af730ff3](https://github.com/Shapehost/shapebox/actions/runs/51837207588/job/160259428744).
+A new two-attempt fixture replays a full rollback followed by a full
+completion with a different agent. It checks consumption of both grants,
+retention of all three agents and transition from the restored generation
+to the new release.
+
+[Marker retirement](../../design/upgrade-report.md#retiring-an-acknowledged-terminal-marker)
+checks the signed history before and after confirmation. Hosted CI must
+pass 17 Linux cases covering exact settlement, refusal and changes during
+confirmation. These cases await execution. The portable run passed 53
+top-level race tests. Owner lock and host path guards, shell syntax and
+Linux integration vet passed. Two foreign-owner cases skipped locally.
+Installed delivery, independent custody and recovery remain open.
+
+### Rollback promotion recovery on 25 December
+
+S08 verified 26 archive cases including foreign ownership in the
+[Linux job at 8fdf59df3](https://github.com/Shapehost/shapebox/actions/runs/51837563565/job/160260537643).
+The [Linux job at f390386ca](https://github.com/Shapehost/shapebox/actions/runs/51838198444/job/160262589648)
+passed 21 planning cases, six first-report cases and both signed
+rollback replays against reopened stores.
+
+[Lost reply recovery](../../design/upgrade-report.md#recovering-a-lost-promotion-reply)
+passed 21 local cases within 53 top-level race tests. A fixture lost
+the response after a successful append, closed both stores and verified
+the commit without another write. The Linux replay cases now require
+the same recovery on both rollback paths and preservation of the
+original pin file. Hosted execution of those changes remains pending.
+Owner lock and host path guards, Linux integration vet and shell syntax
+passed. Two ownership cases skipped locally. Independent confirmation,
+protected custody and installed recovery remain open.
+
+### Separate restart observation on 25 December
+
+S08 verified nine stored issuer reviews, 17 signed retirement cases and
+20 existing retirement cases in the [Linux job at 0fad543da](https://github.com/Shapehost/shapebox/actions/runs/51839610002/job/160267085056).
+
+The [restart observer](../../design/upgrade-report.md#separate-restart-observation)
+checks a separately read journal, live generation and service identities.
+Both successful rollback fixtures now use the collected record through
+signed replay. Hosted CI must also pass 14 refusal cases. Linux execution
+of these changes remains pending. Local checks passed 53 top-level race
+tests, Linux integration vet, owner lock and host path guards and shell
+syntax. Two ownership cases skipped locally. The fixture shares a process
+and simulated service inputs. Independent custody and installed recovery
+remain open.
+
+### Rollback observation storage on 25 December
+
+S08 verified nine issuer reviews in the [Linux job at 004b1e3fb](https://github.com/Shapehost/shapebox/actions/runs/51838953539/job/160264994280).
+All 21 promotion recovery cases and both signed rollback replays passed
+in the [Linux job at 480b481af](https://github.com/Shapehost/shapebox/actions/runs/51840122109/job/160268738546).
+
+The [observation store](../../design/upgrade-report.md#retaining-restart-observations-across-process-exit)
+passed 28 local cases including writer exit, stale evidence, sync failures
+and changed identities. The run passed 53 top-level race tests, owner
+lock and host path guards, Linux integration vet and shell syntax. Three
+foreign-owner cases skipped locally. Hosted Linux CI requires all 29
+storage cases and both published rollback paths using fresh reads before
+and after receipt publication, during signing and during recovery. Those
+checks remain pending. The tests use synthetic journal data under one
+account. Independent custody and installed recovery remain open.

@@ -849,6 +849,15 @@ it checks both original installation records and replays every settled
 attempt to the expected receipt. The final attempt must include the
 extended completion evidence.
 
+After a full rollback, the caller must supply the signed inventory entry
+and its independently retained current digest. The installer binds the
+original plan to the locked DATA path, device and inode. It checks every
+ordered proof and publisher archive, including the approved legacy
+source, the retained failed candidate and the restored generation.
+A later completion must use a distinct target. The installer repeats
+the signed replay after confirmation and before moving the marker.
+The compact reader continues to refuse full rollback receipts.
+
 Only an authenticated [settlement acknowledgement](../../internal/upgradegrant/settlement.go)
 for the enrolled node and all four terminal fields permits cleanup. The
 shared type compares fields. It cannot authenticate the sender. The
@@ -1071,9 +1080,8 @@ permitted generation change is the helper cgroup inode. The receipt
 records that inode and the UTC health verification time separately from
 the journal stage times. It makes no Ready claim.
 
-This format requires separate verification before advancing witnessed
-history. The ordinary reader continues to refuse these bytes. The
-installed path still needs independent source evidence, a decision on
+Only the authenticated snapshot path can accept this format in history.
+The installed path still needs independent source evidence, a decision on
 modern heartbeat proof and an installed recovery drill.
 
 ## Read-only review of successful rollback
@@ -1098,3 +1106,208 @@ This observation cannot reconstruct the original accepted heartbeats,
 authorize another start or advance the signed inventory. A later manual
 restart can change process identity. Independent custody of the original
 receipt and health evidence remains necessary.
+
+## Signed rollback history
+
+The [history reader](../../internal/serviceinstall/upgrade_rollback_history.go)
+and challenge responder each need independent approval of the original
+legacy manifest and executable. Each verifies the signed snapshot against
+the full receipt bytes, then checks the authorization, stage links,
+publisher archives, original service files and staged target. A matching
+receipt alone cannot establish approval.
+
+The next observation must match the restored generation and occur at or
+after health verification. The original plan remains installed. The staged
+agent remains reserved and cannot serve as the live helper. Installed
+preflight checks the restored file identities and uses the prior executable
+identity when available. A compact rollback after a full one cannot prove
+continuity. [Terminal retirement](#retiring-an-acknowledged-terminal-marker)
+requires a subsequent full completion. Installed issuance and settlement
+still require independent custody and authenticated delivery.
+
+## Rollback inventory proposal
+
+The [proposal builder](../../internal/serviceinstall/upgrade_rollback_proposal_linux.go)
+requires a separately retained digest of the signed predecessor and its
+ordered proofs. Every inventory challenge must match that digest. The
+issuer must confirm the consumed grant. During the locked live review,
+the builder appends one historical proof, replaces the head with the
+full receipt digest and replays the entire journal. The final process
+sample follows this replay. A change to the journal, service files,
+revocation state or DATA lock during review invalidates the result.
+
+The result is unsigned. An independent custodian still needs to verify
+the original health evidence and exact proposal, sign the successor
+and condition promotion on the same retained predecessor. A proposed
+snapshot cannot make a node eligible for another upgrade.
+
+## Rollback inventory witness
+
+The private [witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
+uses its own protected copies of the previous and proposed journals.
+It accepts one new historical proof after the exact retained prefix.
+Only the receipt head may change in the snapshot. The witness checks
+the complete rollback receipt, restored generation and approved legacy
+release against its own observations. It verifies the pre-start anchor,
+dispatch time, boot, process and invocation window and two accepted
+deferred heartbeats at least twenty seconds apart. A later failure in
+that window invalidates the pair.
+
+Before and after signing, the witness replays both histories and challenges
+the issuer against the retained issuance prefix and all consumed grants.
+It verifies the signature and requires unchanged evidence before returning
+the signed snapshot and ordered proofs. Signing leaves the current head
+unchanged. The custodian must protect the returned digest and condition
+promotion on the same predecessor.
+
+## Capturing rollback evidence
+
+The [restart writer](../../internal/serviceinstall/upgrade_restore_restart_linux.go)
+keeps the original pre-start anchor, dispatch time, verified journal
+bytes and final observation window in memory. It pairs them with the
+historical proof, restored generation and exact proposed receipt only
+after successful health verification. The reader copies bounded journal
+data before sampling the clock so a reused buffer cannot change the
+observation. Raw heartbeat logs stay out of the installation journal.
+
+The [receipt writer](../../internal/serviceinstall/upgrade_rollback_receipt_linux.go)
+requires a separate observer to supply the retained record without
+receiving expected values. It compares all fields between process samples
+before and after publication. A late mismatch can leave a receipt on
+disk and requires recovery. The writer cannot retry or replace it.
+
+## Separate restart observation
+
+The [observer](../../internal/serviceinstall/upgrade_restore_observer_linux.go)
+takes its own pre-start journal anchor before the writer samples the
+same cursor. It checks the original attempt, approved legacy source,
+stopped helper, file identities and stage times before dispatch. It
+then samples the running services and generation around a second read
+of the journal. Both clocks must advance monotonically within the
+original three-minute budget.
+
+The observer starts its window no later than the writer and ends it no
+earlier. Its dispatch sample must fall between the writer's dispatch
+sample and node startup. After checking those bounds, it uses the
+writer's event times and the common UTC verification time to reproduce
+the exact report from independently supplied inputs. The process samples,
+journal bytes and reconstructed receipt must match. Additional journal
+rows or a change in JSON member order can therefore cause refusal.
+
+The retention callback runs before the last authority and deadline
+checks. A retained observation alone cannot authorize publication or
+retry. The fixtures use separate readers in one process. Independent
+provisioning, durable external custody, protected signing keys and an
+installed recovery drill remain open.
+
+## Retaining restart observations across process exit
+
+The [observation store](../../internal/serviceinstall/upgrade_rollback_storage.go)
+uses a private directory outside DATA and the signed inventory archive.
+It creates one 0600 file per plan in a 0700 directory. The bounded record
+preserves the historical proof, receipt and original journal bytes.
+Treat the file as sensitive. The byte encoding provides no encryption.
+Keep it out of operator reports and installation journals.
+
+The writer syncs the file and directory, then checks the original file
+identity and reads back the bytes before returning a digest. A failed
+write can reserve the name. Never overwrite it. A reader needs the
+expected node, plan and separately retained digest. It checks canonical
+encoding, the receipt chain link, source and restored generations, anchor
+and heartbeat window. The signed inventory review still verifies the
+complete history and release authority.
+
+The [process test](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
+sends synthetic evidence to a writer through a pipe. The writer returns
+only a digest and exits. The parent compares that digest with the original
+bytes and opens a fresh directory handle for each read. Both processes
+share an account. Independent provisioning and protection of the digest
+remain operator responsibilities.
+
+## Conditional rollback inventory promotion
+
+The [witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
+can promote a previously signed successor. Both signed versions must
+remain available by digest throughout the review. The custodian reads
+the predecessor independently, verifies the staged signature and replays
+the journals, health evidence and issuer history. It advances the digest
+only from that predecessor. It then reads back the new digest and repeats
+the review without invoking the signing key. An error after the write can
+mean the new digest is already current. Preserve both records and review
+the committed state before taking further action.
+
+The [private digest directory](../../internal/serviceinstall/upgrade_inventory_pins.go)
+holds only the previous and next digests in numbered files. A separate
+open directory handle serializes each operation. Each append requires
+the entire prefix to match, exclusively creates one file and syncs the
+file and directory. A cold read checks every link from the independent
+anchor, syncs the last file and directory and checks all identities again.
+Malformed or partial records require recovery. An empty directory cannot
+distinguish a new installation from deletion of every record. The custodian
+must protect the directory and retain an independent current digest to
+detect removal of a complete suffix.
+
+The tests use disposable storage. The custodian still needs independent
+protection against rollback.
+
+## Recovering a lost promotion reply
+
+The [recovery reader](../../internal/serviceinstall/upgrade_rollback_recovery.go)
+requires the original predecessor digest and independent confirmation
+of the current digest. The intended successor alone cannot establish
+that the write committed. If independent confirmation is unavailable,
+keep both versions and leave recovery pending.
+
+Under the digest directory lock, the reader checks that the final row
+connects those exact digests with no intervening update. It reopens
+both signed archive entries, replays both journal views, checks the
+independent health record and challenges the issuer twice. The file
+identities and complete digest prefix must remain stable through the
+last challenge. Success returns the confirmed digest. Failure returns
+no digest. Neither outcome signs a snapshot or appends a row.
+
+## Signed inventory archive
+
+The [archive](../../internal/serviceinstall/upgrade_inventory_archive.go)
+keeps each signed snapshot and its ordered proof bytes in an exclusive
+private file named by their combined digest. It rejects challenge replies.
+A version tag precedes the envelope and proofs. Each length is an unsigned
+four-byte big-endian integer. The reader limits each proof to 128 KiB,
+the total to 16 MiB and the count to 1024. It checks the signature and
+digest, syncs the file and directory and rechecks both identities. An
+uncertain write leaves its name reserved. Reopen using the independently
+known digest and retain partial files for review.
+
+The signature authenticates the snapshot. The separate current digest
+binds the ordered proofs. The responder must still replay the actual
+journal. Keep the archive independent from the current digest directory
+and installation. A successful reopen in a fixture cannot establish
+independent custody or authorize an installed upgrade.
+
+## Serving a reopened inventory
+
+The [Linux responder](../../internal/serviceinstall/upgrade_inventory_current_linux.go)
+needs the current digest from an independent custodian even after a
+restart. It refuses to derive that value from the archive or local
+digest history. An older installation journal, archive and digest prefix
+can agree with each other after the newest records disappear.
+
+The responder checks the existing installation lock and takes the digest
+directory lock for the entire challenge. It requires distinct directories
+for DATA, the archive and the digest history. It reads the archive and
+checks the digest history on each side of signing. Changed record
+identities, an unexpected head or a concurrent change during sync
+invalidate the response. First delivery also requires the exact retained
+terminal marker and binds the signature to the report capability.
+
+The operator must protect the directory names and supply the independent
+digest. The local reader cannot detect rollback of all copies together.
+
+For the first report, the issuer review holds that same digest lock
+across both issuer challenges and both journal challenges. It checks
+the stored prefix and signed archive before and after each issuer call.
+This catches an in-place rewrite during the final issuer refresh, even
+when the directory entries and the bytes still match. The final DATA
+and marker comparisons follow the last storage callback. Failure
+returns no issuer evidence. The review leaves the marker in place and
+cannot acknowledge settlement.
