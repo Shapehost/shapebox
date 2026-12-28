@@ -55,11 +55,11 @@ type retirementScan struct {
 	rows              [][]byte
 }
 
-func retirementIdentity(st unix.Stat_t, directory bool) (retirementStamp, error) {
+func privateEntryIdentity(st unix.Stat_t, directory bool, limit int64) (retirementStamp, error) {
 	mode := uint32(unix.S_IFREG | 0600)
 	if directory {
 		mode = unix.S_IFDIR | 0700
-	} else if st.Nlink != 1 || st.Size <= 0 || st.Size > maxJSON {
+	} else if st.Nlink != 1 || st.Size <= 0 || st.Size > limit {
 		return retirementStamp{}, ErrRecoveryRequired
 	}
 	if uint32(st.Mode) != mode || st.Uid != uint32(os.Geteuid()) {
@@ -69,29 +69,37 @@ func retirementIdentity(st unix.Stat_t, directory bool) (retirementStamp, error)
 }
 
 func retirementOpened(f *os.File, directory bool) (retirementStamp, error) {
+	return privateEntryOpened(f, directory, maxJSON)
+}
+
+func privateEntryOpened(f *os.File, directory bool, limit int64) (retirementStamp, error) {
 	var st unix.Stat_t
 	err := unix.Fstat(int(f.Fd()), &st)
 	runtime.KeepAlive(f)
 	if err != nil {
 		return retirementStamp{}, ErrRecoveryRequired
 	}
-	return retirementIdentity(st, directory)
+	return privateEntryIdentity(st, directory, limit)
 }
 
-func retirementNamed(parent *os.File, name string, directory bool) (retirementStamp, error) {
+func privateEntryNamed(parent *os.File, name string, directory bool, limit int64) (retirementStamp, error) {
 	var st unix.Stat_t
 	err := unix.Fstatat(int(parent.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	runtime.KeepAlive(parent)
 	if err != nil {
 		return retirementStamp{}, ErrRecoveryRequired
 	}
-	return retirementIdentity(st, directory)
+	return privateEntryIdentity(st, directory, limit)
 }
 
 // Refuse special files before opening. Recheck both the open descriptor and
 // its directory entry after reading, including identical-byte replacements.
 func readRetirementEntry(parent *os.File, device uint64, name string, directory bool, read func(*os.File, int64) error) (retirementStamp, error) {
-	listed, err := retirementNamed(parent, name, directory)
+	return readPrivateEntry(parent, device, name, directory, maxJSON, read)
+}
+
+func readPrivateEntry(parent *os.File, device uint64, name string, directory bool, limit int64, read func(*os.File, int64) error) (retirementStamp, error) {
+	listed, err := privateEntryNamed(parent, name, directory, limit)
 	if err != nil || listed.dev != device {
 		return retirementStamp{}, ErrRecoveryRequired
 	}
@@ -106,12 +114,12 @@ func readRetirementEntry(parent *os.File, device uint64, name string, directory 
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
-	opened, err := retirementOpened(f, directory)
+	opened, err := privateEntryOpened(f, directory, limit)
 	if err != nil || opened != listed || read(f, listed.size) != nil {
 		return retirementStamp{}, ErrRecoveryRequired
 	}
-	opened, err = retirementOpened(f, directory)
-	named, lookupErr := retirementNamed(parent, name, directory)
+	opened, err = privateEntryOpened(f, directory, limit)
+	named, lookupErr := privateEntryNamed(parent, name, directory, limit)
 	if err != nil || lookupErr != nil || opened != listed || named != listed {
 		return retirementStamp{}, ErrRecoveryRequired
 	}

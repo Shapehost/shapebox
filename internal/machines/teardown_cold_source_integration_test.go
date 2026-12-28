@@ -394,7 +394,7 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	}
 	out, state, err := release(request)
 	wantCalls := 1
-	releaseOK := name == "exact" || name == "recovery_custody_change" || name == "restart" || name == "process_restart" || name == "pin_drift" ||
+	releaseOK := name == "exact" || name == "recovery_custody_change" || name == "restart" || name == "process_restart" || name == "pin_drift" || name == "seed_drift" ||
 		name == "missing_at_recovery" || name == "changed_at_recovery"
 	if releaseOK || name == "replayed_custody" || name == "late_custody_change" || name == "replaced_during_sign" || name == "lost_reply" {
 		wantCalls = 2
@@ -427,7 +427,7 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	recovering = true
 	beforeRecovery := reads
 	recovered, err := s.recoverColdTeardownPairs(ctx, reader, issuer, export, handoff, *signed, retained)
-	earlyRefusal := name == "pin_drift" || name == "missing_at_recovery" || name == "changed_at_recovery"
+	earlyRefusal := name == "pin_drift" || name == "seed_drift" || name == "missing_at_recovery" || name == "changed_at_recovery"
 	if earlyRefusal {
 		if err != ErrConflict || recovered != nil || reads != beforeRecovery {
 			t.Fatal("invalid retention reached installation review or released state", err, reads)

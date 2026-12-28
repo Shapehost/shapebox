@@ -59,9 +59,10 @@ func (r nodeHealthReader) capture(ctx context.Context, bootID, plan string) (nod
 		return zero, ErrRecoveryRequired
 	}
 	raw, err := r.read(ctx, "")
-	if err != nil || upgradeReviewExpired(ctx) {
+	if err != nil || len(raw) > nodeJournalMaxLine+1 || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
+	raw = bytes.Clone(raw)
 	from, err := r.clock()
 	if err != nil || from == 0 || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
@@ -85,19 +86,23 @@ func (b nodeHealthBaseline) remaining(now uint64) time.Duration {
 }
 
 func (r nodeHealthReader) check(ctx context.Context, b nodeHealthBaseline, w nodeJournalWindow) (uint64, error) {
-	if upgradeReviewExpired(ctx) || r.read == nil || r.clock == nil || w.bootID != b.bootID || w.cursor != b.cursor || w.from != b.from || !w.valid() {
+	return r.checkWindow(ctx, b, w, nodeJournalWindow.verify)
+}
+func (r nodeHealthReader) checkWindow(ctx context.Context, b nodeHealthBaseline, w nodeJournalWindow, verify func(nodeJournalWindow, []byte) error) (uint64, error) {
+	if verify == nil || upgradeReviewExpired(ctx) || r.read == nil || r.clock == nil || w.bootID != b.bootID || w.cursor != b.cursor || w.from != b.from || !w.valid() {
 		return 0, ErrRecoveryRequired
 	}
 	raw, err := r.read(ctx, b.cursor)
-	if err != nil || upgradeReviewExpired(ctx) {
+	if err != nil || len(raw) > nodeJournalMaxBytes || upgradeReviewExpired(ctx) {
 		return 0, ErrRecoveryRequired
 	}
+	raw = bytes.Clone(raw)
 	end, err := r.clock()
 	if err != nil || end < w.until || b.remaining(end) == 0 {
 		return 0, ErrRecoveryRequired
 	}
 	w.until = end
-	if w.verify(raw) != nil || anchorDigest(raw) != b.digest || upgradeReviewExpired(ctx) {
+	if verify(w, raw) != nil || anchorDigest(raw) != b.digest || upgradeReviewExpired(ctx) {
 		return 0, ErrRecoveryRequired
 	}
 	return end, nil

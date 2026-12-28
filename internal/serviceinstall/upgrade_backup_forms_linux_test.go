@@ -373,9 +373,14 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 
 func pinnedUpgradeFormFixture(t *testing.T, backups, live map[string]upgradeBackupFile) *upgradeFormFiles {
 	t.Helper()
+	return pinnedUpgradeFormDirectories(t, backups, live, t.TempDir)
+}
+
+func pinnedUpgradeFormDirectories(t *testing.T, backups, live map[string]upgradeBackupFile, directory func() string) *upgradeFormFiles {
+	t.Helper()
 	pin := func(mode os.FileMode) *os.File {
 		t.Helper()
-		dir := t.TempDir()
+		dir := directory()
 		journalOK(t, os.Chown(dir, 0, 0))
 		journalOK(t, os.Chmod(dir, mode))
 		f, err := os.Open(dir)

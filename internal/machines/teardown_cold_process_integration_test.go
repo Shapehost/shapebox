@@ -45,7 +45,7 @@ func TestColdCustodianChild(t *testing.T) {
 		}
 		return
 	}
-	if mode != "serve" && mode != "interrupt" {
+	if mode != "serve" && mode != "interrupt" && mode != "seed_drift" {
 		t.Fatal("unknown child mode")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -54,30 +54,40 @@ func TestColdCustodianChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	load := func(name string) [32]byte {
-		f, err := openPairedPrivate(ctx, filepath.Join(dir, name), 32, 32)
-		if err != nil {
-			t.Fatal("missing fixture input")
-		}
-		defer f.close()
-		var buf [32]byte
-		if n, err := f.file.ReadAt(buf[:], 0); n != len(buf) || err != nil || !f.intact() {
-			t.Fatal("bad fixture input")
-		}
-		return buf
+	seedFile, err := openPairedPrivate(ctx, filepath.Join(dir, "seed"), 32, 32)
+	if err != nil {
+		t.Fatal("missing fixture seed")
 	}
-	seed := load("seed")
+	defer seedFile.close()
+	var seed [32]byte
+	defer clear(seed[:])
+	if readColdInput(ctx, seedFile, &seed) != nil {
+		t.Fatal("invalid fixture seed")
+	}
 	key := ed25519.NewKeyFromSeed(seed[:])
-	clear(seed[:])
 	defer clear(key)
-	source := retainedColdSuccessor{path: filepath.Join(dir, "successor"), key: [32]byte(key.Public().(ed25519.PublicKey)), pin: load("digest"), witness: load("witness"),
-		sign: func(_ context.Context, msg []byte) ([]byte, error) {
-			sig := ed25519.Sign(key, msg)
-			if mode == "interrupt" {
-				os.Exit(27)
+	sign := func(step context.Context, msg []byte) ([]byte, error) {
+		if !coldInputMatches(step, seedFile, &seed) {
+			return nil, ErrConflict
+		}
+		sig := ed25519.Sign(key, msg)
+		if mode == "interrupt" {
+			os.Exit(27)
+		}
+		if mode == "seed_drift" {
+			if err := os.WriteFile("seed", make([]byte, 32), 0600); err != nil {
+				t.Fatal("change fixture seed")
 			}
-			return sig, nil
-		}}
+		}
+		return sig, nil
+	}
+	source, release, err := openColdSuccessorInputs(ctx, filepath.Join(dir, "successor"), filepath.Join(dir, "digest"), filepath.Join(dir, "witness"), [32]byte(key.Public().(ed25519.PublicKey)), sign)
+	if err != nil {
+		t.Fatal("missing fixture inputs")
+	}
+	defer release()
+	inputs := source.inputs
+	source.inputs = func(step context.Context) bool { return inputs(step) && coldInputMatches(step, seedFile, &seed) }
 	conn := coldFixtureConn(t, os.NewFile(3, "custodian"))
 	err = source.serve(ctx, conn)
 	if err == ErrConflict {
@@ -98,7 +108,7 @@ func coldFixtureConn(t *testing.T, f *os.File) net.Conn {
 }
 
 func TestTeardownColdProcessHandoff(t *testing.T) {
-	for _, name := range []string{"process_restart", "lost_reply", "pin_drift"} {
+	for _, name := range []string{"process_restart", "lost_reply", "pin_drift", "seed_drift"} {
 		t.Run(name, func(t *testing.T) { coldProcessReview(t, name, "") })
 	}
 }
@@ -153,6 +163,9 @@ func coldProcessReview(t *testing.T, name, child string) {
 			if name == "lost_reply" && requests == 2 {
 				mode, want = "interrupt", 27
 			}
+			if name == "seed_drift" && requests == 3 {
+				mode, want = "seed_drift", 28
+			}
 			if name == "pin_drift" && requests == 3 {
 				pin[0] ^= 1
 				save("digest", pin[:])
@@ -189,7 +202,7 @@ func coldProcessReview(t *testing.T, name, child string) {
 	}
 	checkColdInstallation(t, name, child, &fixture)
 	want := 4
-	if name == "pin_drift" {
+	if name == "pin_drift" || name == "seed_drift" {
 		want = 3
 	}
 	if requests != want {

@@ -147,7 +147,7 @@ func run(args []string) error {
 	if err != nil {
 		return errors.New("invalid node configuration")
 	}
-	client, err := nodeclient.Open(cfg)
+	client, controlled, err := openNodeCommand(args[0], *path, *ensure, cfg)
 	if err != nil {
 		return err
 	}
@@ -422,12 +422,6 @@ func run(args []string) error {
 		defer nodeclient.SetRelayObserver(nil)
 		nodeclient.SetRelayTrafficObserver(observability.relayTraffic())
 		defer nodeclient.SetRelayTrafficObserver(nodeclient.RelayTrafficObserver{})
-		if cfg.HelperSocket != "" {
-			socket := cfg.HelperSocket
-			go observability.pollHelper(ctx, helperPollInterval, func(ctx context.Context) (localhelper.ProcessMetrics, error) {
-				return localhelper.ProcessMetricsOf(ctx, socket)
-			})
-		}
 	}
 	if args[0] == "runtime-delete" {
 		receipt, e := client.DeleteRuntime(ctx, *operation)
@@ -474,13 +468,29 @@ func run(args []string) error {
 	if args[0] == "rotate" {
 		return client.Rotate(ctx)
 	}
+	var read bucketProtectionReader
 	if args[0] == "run" && (cfg.PublicationBucketCheck || cfg.RequireBucketVersioning) {
 		// SEC-04: report (and optionally require) bucket versioning and object
 		// lock before any publication worker can write or delete.
-		read := bucketProtectionFromFile(cfg.PublicationBackendFile, publicationIdentity)
+		read = bucketProtectionFromFile(cfg.PublicationBackendFile, publicationIdentity)
 		if _, e := checkBucketProtection(ctx, read, cfg.RequireBucketVersioning, observability); e != nil {
 			return e
 		}
+	}
+	var first serviceHeartbeat
+	if controlled {
+		first, err = controlledHeartbeat(ctx, os.Stderr, client.StartServiceUpgrade)
+		if err != nil {
+			return err
+		}
+	}
+	if observability != nil && cfg.HelperSocket != "" {
+		socket := cfg.HelperSocket
+		go observability.pollHelper(ctx, helperPollInterval, func(ctx context.Context) (localhelper.ProcessMetrics, error) {
+			return localhelper.ProcessMetricsOf(ctx, socket)
+		})
+	}
+	if read != nil {
 		checkCtx, cancelCheck := context.WithCancel(ctx)
 		checkDone := make(chan struct{})
 		go func() {
@@ -616,26 +626,32 @@ func run(args []string) error {
 		defer func() { cancelWorker(); <-workerDone }()
 	}
 	backoff := time.Second
-	needsEnrollment := *ensure
+	needsEnrollment := *ensure && !controlled
 	for {
-		if needsEnrollment {
-			err = client.EnsureEnrolled(ctx)
-			if err == nil {
-				needsEnrollment = false
-			}
-		}
-		if args[0] == "run" && err == nil {
-			var due bool
-			due, err = client.RotationDue()
-			if err == nil && due {
-				err = client.Rotate(ctx)
-			}
-		}
 		var heartbeatStart time.Time
-		if err == nil {
-			heartbeatStart = time.Now()
-			err = client.Heartbeat(ctx)
+		if controlled {
+			heartbeatStart, err = first.started, first.result
+			controlled = false
 			observability.heartbeat(ctx, heartbeatStart, err)
+		} else {
+			if needsEnrollment {
+				err = client.EnsureEnrolled(ctx)
+				if err == nil {
+					needsEnrollment = false
+				}
+			}
+			if args[0] == "run" && err == nil {
+				var due bool
+				due, err = client.RotationDue()
+				if err == nil && due {
+					err = client.Rotate(ctx)
+				}
+			}
+			if err == nil {
+				heartbeatStart = time.Now()
+				err = client.Heartbeat(ctx)
+				observability.heartbeat(ctx, heartbeatStart, err)
+			}
 		}
 		awaitingRecovery := nodeclient.QualificationRecoveryRequired(err)
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {

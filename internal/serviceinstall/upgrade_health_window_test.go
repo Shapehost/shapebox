@@ -68,3 +68,30 @@ func TestUpgradeHealthWindow(t *testing.T) {
 		})
 	}
 }
+
+// A clock callback may reuse the storage from the preceding journal read.
+// Capture must own the anchor and the complete window before sampling time.
+func TestUpgradeHealthWindowOwnsJournal(t *testing.T) {
+	w, rows := healthJournalFixture()
+	var borrowed []byte
+	now := w.from
+	r := nodeHealthReader{
+		read: func(_ context.Context, cursor string) ([]byte, error) {
+			if cursor == "" {
+				borrowed = encodeHealthJournal(t, rows[:1])
+			} else {
+				borrowed = encodeHealthJournal(t, rows)
+			}
+			return borrowed, nil
+		},
+		clock: func() (uint64, error) { clear(borrowed); return now, nil },
+	}
+	b, err := r.capture(t.Context(), w.bootID, hash([]byte("plan")))
+	if err != nil || b.digest != anchorDigest(encodeHealthJournal(t, rows[:1])) {
+		t.Fatal("lost anchor", err)
+	}
+	now = w.until
+	if end, err := r.check(t.Context(), b, w); err != nil || end != now {
+		t.Fatal("lost journal", err)
+	}
+}
