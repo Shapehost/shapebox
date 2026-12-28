@@ -1905,8 +1905,13 @@ the grant nor the observation permits deletion or quota release.
 The private helper exchange holds the owner's workspace lock while
 it writes and syncs `checkpoint-deletions/inspection.json` before
 requesting the grant. This marker binds a fresh challenge to the
-locally selected suspension and delete. The helper verifies the signed
-reply and checks the retained hold before and after the diagnostic read.
+locally selected suspension and delete. The reply contains only the
+signed execution grant in canonical JSON, at most 4 KiB. The helper
+allows at most 30 seconds to fetch it. It reconstructs the inspection
+from the local target, its own challenge and the signed time window,
+then checks the signature and the full inspection digest. The grant's
+expiry still bounds the read. The helper checks the retained hold before
+and after the diagnostic read.
 Cleanup checks the directory before exit recovery or session stop.
 Even an unreadable marker blocks an older grant. A lost request can
 leave a local hold without a matching control-plane row. Keep the owner

@@ -3,8 +3,11 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -143,7 +146,7 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 	if kind == "granted" || kind == "wrong_challenge" || kind == "changed_hold" {
 		changeIntegrityByte(t, filepath.Join(workspace, "checkpoint-artifacts", target.Suspended.Manifest.CheckpointID, checkpoint.MemoryFileName))
 	}
-	request := func(ctx context.Context, challenge string) (CleanupInspection, executiongrant.Grant, error) {
+	request := func(ctx context.Context, challenge string) (io.ReadCloser, error) {
 		calls++
 		raw, err := os.ReadFile(path)
 		var got cleanupHold
@@ -171,9 +174,13 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 			if err != nil {
 				t.Fatal(err)
 			}
-			return q, grant, nil
+			raw, err := json.Marshal(grant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return io.NopCloser(bytes.NewReader(raw)), nil
 		}
-		return CleanupInspection{}, executiongrant.Grant{}, lost
+		return nil, lost
 	}
 	observations := 0
 	observe := func(context.Context, Profile) (checkpoint.Compatibility, error) {
@@ -204,9 +211,9 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 		}
 	}
 	before := strictDamageTree(t, workspace)
-	if _, _, err = f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), func(context.Context, string) (CleanupInspection, executiongrant.Grant, error) {
+	if _, _, err = f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), func(context.Context, string) (io.ReadCloser, error) {
 		t.Fatal("reissued inspection")
-		return CleanupInspection{}, executiongrant.Grant{}, lost
+		return nil, lost
 	}, observe); err == nil {
 		t.Fatal("accepted replay")
 	}

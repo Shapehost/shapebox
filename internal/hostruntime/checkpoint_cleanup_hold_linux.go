@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
-	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 // An additional name in checkpoint-deletions also makes older completion
@@ -65,23 +64,18 @@ func (f *PersistentFleet) requestCleanupInspection(ctx context.Context, t Cleanu
 	})
 }
 
-// The transport receives only a challenge. It cannot run the diagnostic
-// or choose a replacement for the locally selected deletion.
-type fetchCleanupInspection func(context.Context, string) (CleanupInspection, executiongrant.Grant, error)
-
-func (f *PersistentFleet) inspectGrantedCleanupDamage(ctx context.Context, t CleanupDamageTarget, public string, fetch fetchCleanupInspection, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (CleanupInspection, checkpoint.DamageDiagnosis, error) {
+func (f *PersistentFleet) inspectGrantedCleanupDamage(ctx context.Context, t CleanupDamageTarget, public string, fetch fetchDamageInspection, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (CleanupInspection, checkpoint.DamageDiagnosis, error) {
 	var inspection CleanupInspection
 	var diagnosis checkpoint.DamageDiagnosis
 	if public == "" || fetch == nil || observe == nil {
 		return inspection, diagnosis, ErrInvalid
 	}
 	err := f.requestCleanupInspection(ctx, t, func(call context.Context, p Profile, j *checkpointJournal, hold cleanupHold) error {
-		q, g, err := fetch(call, hold.Challenge)
+		q, err := receiveCleanupInspection(call, t, public, hold.Challenge, fetch)
 		if err != nil {
 			return err
 		}
-		c := t.Cleanup
-		if snapshotHash(q.Target) != hold.TargetSHA256 || q.VerifyGrant(public, c.NodeID, c.NodeGenerationSHA256, hold.Challenge, g, time.Now().UTC()) != nil {
+		if snapshotHash(q.Target) != hold.TargetSHA256 {
 			return ErrInvalid
 		}
 		read, cancel := context.WithDeadline(call, q.ExpiresAt)

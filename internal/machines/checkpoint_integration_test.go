@@ -3,11 +3,15 @@
 package machines
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -394,9 +398,22 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 			checkReport("pending", "")
 			return
 		}
-		q, g, err := s.authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge)
-		if err != nil || q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, challenge, g, time.Now()) != nil {
-			t.Fatal("inspection grant", err)
+		var issued hostruntime.CleanupInspection
+		var g executiongrant.Grant
+		q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, hostruntime.CleanupDamageTarget{Cleanup: cc, Suspended: suspended}, s.signer.PublicKey(), challenge, func(call context.Context, nonce string) (io.ReadCloser, error) {
+			var issueErr error
+			issued, g, issueErr = s.authorizeCleanupInspection(call, cert, r.ID, hash, nonce)
+			if issueErr != nil {
+				return nil, issueErr
+			}
+			raw, encodeErr := json.Marshal(g)
+			if encodeErr != nil {
+				return nil, encodeErr
+			}
+			return io.NopCloser(bytes.NewReader(raw)), nil
+		})
+		if err != nil || q.SHA256() == "" || q.SHA256() != issued.SHA256() {
+			t.Fatal("inspection grant round trip", err)
 		}
 		if q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, challenge, g, q.ExpiresAt) == nil || q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, r.ID, g, q.IssuedAt) == nil {
 			t.Fatal("expired or wrong challenge")

@@ -16937,3 +16937,25 @@ different signed challenge and a changed marker. The fixture verifies
 the old signature and invokes a fresh manager against the retained
 workspace. Linux execution and an installed helper restart remain
 unverified. The live route stays disabled.
+
+### 28 December · CKP-10 cleanup inspection response
+
+The [helper](../../../internal/hostruntime/checkpoint_cleanup_inspection.go)
+accepts a single canonical signed grant, bounded to 4 KiB, and rebuilds
+the inspection from its own suspension, delete and challenge. The fetch
+has a 30-second ceiling while the owner lock is held. A canceled or
+malformed reply leaves the durable hold intact.
+
+The race detector passed all 13 cleanup response cases, the existing
+damage inspection exchange and its caller guard. Cases include a grant
+for a different delete, replay of another challenge, a future issue
+time, unexpected fields, an oversized body and cancellation during a
+blocked read. The Linux AMD64 hostruntime test binary compiled.
+
+A disposable PostgreSQL 16 race run passed the five cleanup inspection
+cases and manifest fallback with startup, assignment drift and stop.
+For D1 and journal damage the fixture serialized only the database
+issuer's grant. The helper reconstructed the same inspection digest from
+the independently retained delete and suspension. Recording and replay
+used that reconstructed inspection. The fixture uses an in-memory body.
+Authenticated network delivery and installed recovery remain open.

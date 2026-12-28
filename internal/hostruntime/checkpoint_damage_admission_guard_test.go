@@ -47,6 +47,8 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 		"inspectDamageEvidence":            {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
 		"inspectGrantedDamageEvidence":     {},
 		"requestDamageInspection":          {{"inspectGrantedDamageEvidence", "PersistentFleet"}, {"RequestDamageInspectionFixture", ""}},
+		"receiveCleanupInspection":         {{"inspectGrantedCleanupDamage", "PersistentFleet"}, {"ReceiveCleanupInspectionFixture", ""}},
+		"ReceiveCleanupInspectionFixture":  {},
 		"RequestDamageInspectionFixture":   {},
 		"decodeDamageInspection":           {{"requestDamageInspection", "damageInspectionTarget"}},
 		"checkpointDamageProbeManager":     {{"inspectPreparedDamage", "PersistentFleet"}, {"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
@@ -72,7 +74,7 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	}
 	seen := map[string]map[site]int{}
 	for _, h := range hostruntimeFuncs(t) {
-		if h.fn.Name.Name == "RequestDamageInspectionFixture" && h.file != fixture {
+		if (h.fn.Name.Name == "RequestDamageInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupInspectionFixture") && h.file != fixture {
 			t.Fatal("inspection fixture moved outside the guarded file")
 		}
 		ast.Inspect(h.fn.Body, func(n ast.Node) bool {

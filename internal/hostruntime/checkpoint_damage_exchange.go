@@ -38,27 +38,8 @@ func (target damageInspectionTarget) requestDamageInspection(ctx context.Context
 		return zero, empty, err
 	}
 	challenge := hex.EncodeToString(nonce[:])
-	body, err := fetch(ctx, challenge)
+	raw, err := readInspectionResponse(ctx, challenge, fetch, DamageInspectionMaxBytes)
 	if err != nil {
-		if body != nil {
-			_ = body.Close()
-		}
-		return zero, empty, err
-	}
-	if body == nil {
-		return zero, empty, ErrInvalid
-	}
-	stop := context.AfterFunc(ctx, func() { _ = body.Close() })
-	raw, err := io.ReadAll(io.LimitReader(body, DamageInspectionMaxBytes+1))
-	if stop() {
-		if closeErr := body.Close(); err == nil {
-			err = closeErr
-		}
-	}
-	if err != nil {
-		return zero, empty, err
-	}
-	if err = ctx.Err(); err != nil {
 		return zero, empty, err
 	}
 	c, g, err := decodeDamageInspection(raw)
@@ -73,4 +54,37 @@ func (target damageInspectionTarget) requestDamageInspection(ctx context.Context
 		return zero, empty, executiongrant.ErrInvalid
 	}
 	return c, g, nil
+}
+
+func readInspectionResponse(ctx context.Context, challenge string, fetch fetchDamageInspection, limit int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	body, err := fetch(ctx, challenge)
+	if err != nil {
+		if body != nil {
+			_ = body.Close()
+		}
+		return nil, err
+	}
+	if body == nil {
+		return nil, ErrInvalid
+	}
+	stop := context.AfterFunc(ctx, func() { _ = body.Close() })
+	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if stop() {
+		if closeErr := body.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, ErrInvalid
+	}
+	return raw, nil
 }
