@@ -508,8 +508,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradePublicationRestoreAttemptsFrom111|UpgradeCheckpointIncidentCordonFrom112|UpgradeCheckpointDamageRecoveryFrom113|UpgradeCheckpointDamageAuthorizationFrom114|UpgradeCheckpointDamageResultFrom115|UpgradeCheckpointCleanupInspectionsFrom116)$' ./migrations 2>&1 | tee "$result"
-          for name in TestUpgradePublicationRestoreAttemptsFrom111 TestUpgradeCheckpointIncidentCordonFrom112 TestUpgradeCheckpointDamageRecoveryFrom113 TestUpgradeCheckpointDamageAuthorizationFrom114 TestUpgradeCheckpointDamageResultFrom115 TestUpgradeCheckpointCleanupInspectionsFrom116; do
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradePublicationRestoreAttemptsFrom111|UpgradeCheckpointIncidentCordonFrom112|UpgradeCheckpointDamageRecoveryFrom113|UpgradeCheckpointDamageAuthorizationFrom114|UpgradeCheckpointDamageResultFrom115|UpgradeCheckpointCleanupInspectionsFrom116|UpgradeCheckpointCleanupSamplesFrom117)$' ./migrations 2>&1 | tee "$result"
+          for name in TestUpgradePublicationRestoreAttemptsFrom111 TestUpgradeCheckpointIncidentCordonFrom112 TestUpgradeCheckpointDamageRecoveryFrom113 TestUpgradeCheckpointDamageAuthorizationFrom114 TestUpgradeCheckpointDamageResultFrom115 TestUpgradeCheckpointCleanupInspectionsFrom116 TestUpgradeCheckpointCleanupSamplesFrom117; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require checkpoint ownership refusal and recovery
@@ -519,7 +519,7 @@ jobs:
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
           go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(ManagedCheckpointCleanupInspection|CheckpointDamage(FenceRequiresSourceExitedRevisionOne|ManifestFallback|CandidateIncident|RecoveryAdmission|RecoveryPage|RecoveryHeldWriter|RetentionReasons|StartupSweep))$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestManagedCheckpointCleanupInspection{,/journal,/d1,/uncertain,/expired,/misbound,/mtls,/mtls_lost_grant}; do
+          for name in TestManagedCheckpointCleanupInspection{,/journal,/d1,/uncertain,/expired,/misbound,/mtls,/mtls_lost_grant,/d5,/d5_changed}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
           for name in TestCheckpointDamageRetentionReasons TestCheckpointDamageStartupSweep TestCheckpointDamageRecoveryPage TestCheckpointDamageRecoveryHeldWriter TestCheckpointDamageRecoveryAdmission{,/apply_startup,/apply_startup/assignment_drift,/apply_startup/stop} TestCheckpointDamageCandidateIncident TestCheckpointDamageManifestFallback{,/apply_startup,/apply_startup/assignment_drift,/apply_startup/stop} TestCheckpointDamageFenceRequiresSourceExitedRevisionOne{,/claimed,/advanced,/missing}; do

@@ -12,14 +12,15 @@ import (
 // CleanupInspection binds one read to the exact suspension and delete.
 // Its signature has no authority over the cleanup executor.
 type CleanupInspection struct {
-	Target    CleanupDamageTarget
-	Challenge string
-	IssuedAt  time.Time
-	ExpiresAt time.Time
+	Target            CleanupDamageTarget
+	Challenge         string
+	IssuedAt          time.Time
+	ExpiresAt         time.Time
+	PreviousChallenge string `json:"previous_challenge,omitempty"`
 }
 
 func (q CleanupInspection) SHA256() string {
-	if !q.Target.Valid() || !operationPattern.MatchString(q.Challenge) ||
+	if q.PreviousChallenge != "" && (!operationPattern.MatchString(q.PreviousChallenge) || q.PreviousChallenge == q.Challenge) || !q.Target.Valid() || !operationPattern.MatchString(q.Challenge) ||
 		!checkpointTime(q.IssuedAt) || !checkpointTime(q.ExpiresAt) ||
 		q.IssuedAt.Before(q.Target.Suspended.CompletedAt) || !q.ExpiresAt.After(q.IssuedAt) || q.ExpiresAt.Sub(q.IssuedAt) > 30*time.Second {
 		return ""
@@ -40,7 +41,7 @@ func (q CleanupInspection) VerifyGrant(public, node, generation, challenge strin
 // Only the signed grant crosses the wire. Rebuild the inspection from
 // the target and nonce already pinned by the helper before contacting
 // the issuer. Never take either identity from the response.
-func receiveCleanupInspection(ctx context.Context, t CleanupDamageTarget, public, challenge string, fetch fetchDamageInspection) (CleanupInspection, error) {
+func receiveCleanupInspection(ctx context.Context, t CleanupDamageTarget, public, challenge, previous string, fetch fetchDamageInspection) (CleanupInspection, error) {
 	var zero CleanupInspection
 	if ctx == nil || fetch == nil || public == "" || !t.Valid() || !operationPattern.MatchString(challenge) {
 		return zero, ErrInvalid
@@ -61,7 +62,7 @@ func receiveCleanupInspection(ctx context.Context, t CleanupDamageTarget, public
 	if err != nil || !bytes.Equal(raw, canonical) {
 		return zero, ErrInvalid
 	}
-	q := CleanupInspection{Target: t, Challenge: challenge, IssuedAt: g.Payload.IssuedAt, ExpiresAt: g.Payload.ExpiresAt}
+	q := CleanupInspection{Target: t, Challenge: challenge, PreviousChallenge: previous, IssuedAt: g.Payload.IssuedAt, ExpiresAt: g.Payload.ExpiresAt}
 	c := t.Cleanup
 	if q.VerifyGrant(public, c.NodeID, c.NodeGenerationSHA256, challenge, g, time.Now().UTC()) != nil {
 		return zero, ErrInvalid

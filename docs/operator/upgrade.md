@@ -1427,15 +1427,18 @@ The startup sweep has no production schedule.
 
 ### Holds during checkpoint deletion
 
-This control plane requires schema 117 even when inspection delivery
+This control plane requires schema 118 even when inspection delivery
 is disabled. Ordinary checkpoint delivery, cleanup authorization, first
 completion and the administrator report all read the inspection table.
-Stop older writers, verify a restorable backup and apply migration 0117
-before starting the new control plane. Rehearse the foreign key locks
-and trigger installation within the 30 second migration limit. The
-migration creates an empty table and leaves existing deletes unchanged.
+Stop older writers, verify a restorable backup and apply through migration
+0118 before starting the new control plane. Migration 0117 creates the
+inspection table. Migration 0118 preserves each existing inspection as
+sample one and replaces the identity indexes with per-sample indexes.
+Rehearse the table lock, index rebuild and trigger installation within
+the 30 second migration limit. Verify the original challenges, digests
+and observations against the backup before restarting writers.
 
-A schema 116 binary refuses the upgraded ledger. Before rollback,
+A schema 117 binary refuses the upgraded ledger. Before rollback,
 check for retained inspections with all writers stopped.
 
 ```sql

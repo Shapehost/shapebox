@@ -1896,7 +1896,7 @@ reply or expiry leaves the hold intact. Ordinary delivery skips the
 held delete. New cleanup grants and first completion are refused.
 Existing completed receipts can still replay.
 
-The same authenticated node can record one observation. The control
+The same authenticated node can record one observation per challenge. The control
 plane checks the assignment, reservations, pending operation and
 original request again. An exact retry after an uncertain commit can
 acknowledge the retained observation. A changed reply fails. Neither
@@ -1928,7 +1928,20 @@ test nodes present verified client certificates. The store rechecks
 enrollment for every request, including replay on an existing connection.
 The fixture drops committed replies for issuance and recording separately.
 Production delivery and installed restart and loss tests remain open.
-Replacement challenges, repeated D5 samples, multiple checkpoints,
-historical collection, transition drain and tenant recovery decisions
-remain open. Journal damage requires an operator-only hold regardless
+Migration 118 keeps the original hold as sample one. Only a recorded
+D5 read failure can admit a follow-up. The helper requires the original
+marker and generates a new nonce under the owner lock. The signature
+also binds the previous challenge. The control plane checks the entire
+chain for the same delete and suspension. It waits at least the configured
+spacing after the previous recording, with a ten-minute floor. A pending
+or expired grant without an observation cannot be replaced.
+
+The administrator sees the recorded sample count. D5 persistence requires
+the configured consecutive observations, at least three, with the same
+objects, error numbers and ownership state. A changed error breaks the
+run. A persistent finding, any other class or 64 samples stops issuance.
+The finding never releases reservations or permits removal.
+
+Replacement of lost challenges, multiple checkpoints, historical
+collection, transition drain and tenant recovery decisions remain open. Journal damage requires an operator-only hold regardless
 of future inspection results.

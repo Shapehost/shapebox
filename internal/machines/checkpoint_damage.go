@@ -302,7 +302,7 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	} else if e != nil {
 		return CheckpointDamageReport{}, e
 	}
-	out.CleanupHold, e = readCheckpointCleanupHold(ctx, tx, machine)
+	out.CleanupHold, e = s.readCheckpointCleanupHold(ctx, tx, machine)
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}

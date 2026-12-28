@@ -15,13 +15,13 @@ import (
 // authorizeCleanupInspection permanently holds this pending delete before
 // returning a read grant. Even an uncertain commit or lost response must
 // never fall back to ordinary cleanup. Only the private exchange uses this issuer.
-func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certificate, id, hash, challenge string) (hostruntime.CleanupInspection, executiongrant.Grant, error) {
+func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certificate, id, hash, challenge, previous string) (hostruntime.CleanupInspection, executiongrant.Grant, error) {
 	var zero hostruntime.CleanupInspection
 	var none executiongrant.Grant
 	if s.signer == nil {
 		return zero, none, ErrNoCapacity
 	}
-	if !commandID.MatchString(id) || !commandHash.MatchString(hash) || !commandID.MatchString(challenge) {
+	if !commandID.MatchString(id) || !commandHash.MatchString(hash) || !commandID.MatchString(challenge) || previous != "" && (!commandID.MatchString(previous) || previous == challenge) {
 		return zero, none, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -33,12 +33,19 @@ func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certi
 	if err != nil {
 		return zero, none, err
 	}
+	history, err := cleanupInspectionHistory(ctx, tx, target)
+	if err != nil {
+		return zero, none, err
+	}
 	var now time.Time
 	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return zero, none, err
 	}
 	now = now.UTC()
-	q := hostruntime.CleanupInspection{Target: target, Challenge: challenge, IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
+	if !history.canIssue(previous, now, s.checkpointDamagePolicy()) {
+		return zero, none, ErrConflict
+	}
+	q := hostruntime.CleanupInspection{Target: target, Challenge: challenge, PreviousChallenge: previous, IssuedAt: now, ExpiresAt: now.Add(30 * time.Second)}
 	digest := q.SHA256()
 	if digest == "" {
 		return zero, none, ErrConflict
@@ -49,8 +56,8 @@ func (s *Store) authorizeCleanupInspection(ctx context.Context, leaf *x509.Certi
 		return zero, none, err
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO checkpoint_cleanup_inspections
- (checkpoint_id,machine_id,operation_id,challenge,inspection_sha256,issued_at,expires_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, id, c.MachineID, c.OperationID, challenge, digest, now, q.ExpiresAt)
+ (checkpoint_id,machine_id,operation_id,challenge,inspection_sha256,issued_at,expires_at,sample_number,previous_challenge)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,'')) ON CONFLICT DO NOTHING`, id, c.MachineID, c.OperationID, challenge, digest, now, q.ExpiresAt, history.count+1, previous)
 	if err != nil {
 		return zero, none, err
 	}
@@ -110,6 +117,10 @@ func (s *Store) recordCleanupDiagnosis(ctx context.Context, leaf *x509.Certifica
 	if q.SHA256() != digest {
 		return ErrConflict
 	}
+	history, err := cleanupInspectionHistory(ctx, tx, target)
+	if err != nil {
+		return err
+	}
 	// A lost commit reply may be retried after expiry. Only acknowledge
 	// the identical observation for this authenticated inspection.
 	var recorded, exact bool
@@ -130,7 +141,7 @@ func (s *Store) recordCleanupDiagnosis(ctx context.Context, leaf *x509.Certifica
 	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return err
 	}
-	if now.Before(d.ObservedAt) || !now.Before(q.ExpiresAt) {
+	if history.latest.Challenge != q.Challenge || now.Before(d.ObservedAt) || !now.Before(q.ExpiresAt) {
 		return ErrConflict
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE checkpoint_cleanup_inspections SET diagnosis=$1,recorded_at=$2
@@ -144,4 +155,13 @@ func (s *Store) recordCleanupDiagnosis(ctx context.Context, leaf *x509.Certifica
 		return ErrConflict
 	}
 	return tx.Commit()
+}
+
+func (h cleanupHistory) canIssue(previous string, now time.Time, policy checkpoint.DamagePolicy) bool {
+	if h.count == 0 {
+		return previous == ""
+	}
+	return h.count < checkpointDamageDiagnosisLimit && h.recorded != nil && len(h.diagnoses) == h.count &&
+		previous == h.latest.Challenge && previous != "" && h.diagnoses[h.count-1].Class == checkpoint.DamageD5 &&
+		policy.Valid() && now.Sub(*h.recorded) >= policy.D5Spacing() && !checkpoint.DamageD5Persistent(h.diagnoses, policy)
 }

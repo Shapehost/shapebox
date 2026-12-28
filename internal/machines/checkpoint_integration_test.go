@@ -240,7 +240,7 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHoldCommitFailure(t *te
 }
 
 func TestManagedCheckpointCleanupInspection(t *testing.T) {
-	for _, kind := range []string{"journal", "d1", "uncertain", "expired", "misbound", "mtls", "mtls_lost_grant"} {
+	for _, kind := range []string{"journal", "d1", "uncertain", "expired", "misbound", "mtls", "mtls_lost_grant", "d5", "d5_changed"} {
 		t.Run(kind, func(t *testing.T) { testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, false, kind) })
 	}
 }
@@ -269,6 +269,16 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 		t.Fatal(e)
 	}
 	sc := *r.SuspendCommand
+	if kind == "d5" || kind == "d5_changed" {
+		sc.IssuedAt = sc.IssuedAt.Add(-time.Hour)
+		raw, err := json.Marshal(sc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.ExecContext(ctx, "UPDATE machine_checkpoints SET suspend_command=$1 WHERE id=$2", string(raw), r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	now := sc.IssuedAt
 	manifest := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: r.ID, Source: sc.ManifestSource(), Compatibility: compat, Resources: sc.Resources, CreatedAt: now, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: h}, Memory: checkpoint.Artifact{Bytes: sc.Resources.MemoryMiB << 20, SHA256: h}, State: checkpoint.Artifact{Bytes: 4096, SHA256: h}}}
 	suspended := hostruntime.SuspendResult{Version: 1, Command: sc, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: c.OperationID, CommandSHA256: c.SHA256(), HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: h, ExitedAt: now}, CompletedAt: now}
@@ -373,6 +383,11 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 				t.Fatal("usage changed", err)
 			}
 		}
+		if kind == "d5" || kind == "d5_changed" {
+			testCleanupSamples(t, ctx, db, s, cert, target, kind == "d5_changed")
+			checkHold()
+			return
+		}
 		if useTLS {
 			testCleanupInspectionTLS(t, ctx, db, s, owner, other, target, kind == "mtls_lost_grant", checkHold, checkReport)
 			return
@@ -403,7 +418,7 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 			return
 		}
 		if kind == "uncertain" {
-			q, g, err := unconfirmedRelease(t, ctx, s, true).authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge)
+			q, g, err := unconfirmedRelease(t, ctx, s, true).authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge, "")
 			if !errors.Is(err, errReleaseCommit) || q.SHA256() != "" || g.Payload.Scope != "" {
 				t.Fatal("unconfirmed inspection escaped", err)
 			}
@@ -413,9 +428,9 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 		}
 		var issued hostruntime.CleanupInspection
 		var g executiongrant.Grant
-		q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, hostruntime.CleanupDamageTarget{Cleanup: cc, Suspended: suspended}, s.signer.PublicKey(), challenge, func(call context.Context, nonce string) (io.ReadCloser, error) {
+		q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, hostruntime.CleanupDamageTarget{Cleanup: cc, Suspended: suspended}, s.signer.PublicKey(), challenge, "", func(call context.Context, nonce string) (io.ReadCloser, error) {
 			var issueErr error
-			issued, g, issueErr = s.authorizeCleanupInspection(call, cert, r.ID, hash, nonce)
+			issued, g, issueErr = s.authorizeCleanupInspection(call, cert, r.ID, hash, nonce, "")
 			if issueErr != nil {
 				return nil, issueErr
 			}
@@ -459,7 +474,7 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 		if err := s.recordCleanupDiagnosis(ctx, cert, q, changed); !errors.Is(err, ErrConflict) {
 			t.Fatal("changed replay", err)
 		}
-		if _, _, err := s.authorizeCleanupInspection(ctx, cert, r.ID, hash, wrong.Challenge); !errors.Is(err, ErrConflict) {
+		if _, _, err := s.authorizeCleanupInspection(ctx, cert, r.ID, hash, wrong.Challenge, ""); !errors.Is(err, ErrConflict) {
 			t.Fatal("second inspection", err)
 		}
 		var raw []byte

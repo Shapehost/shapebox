@@ -17,9 +17,10 @@ const cleanupRequestLimit = 1024
 const cleanupReportLimit = cleanupRequestLimit + checkpoint.MaxDamageDiagnosisBytes
 
 type cleanupInspectionRequest struct {
-	CheckpointID  string `json:"checkpoint_id"`
-	CommandSHA256 string `json:"command_sha256"`
-	Challenge     string `json:"challenge"`
+	CheckpointID      string `json:"checkpoint_id"`
+	CommandSHA256     string `json:"command_sha256"`
+	Challenge         string `json:"challenge"`
+	PreviousChallenge string `json:"previous_challenge,omitempty"`
 }
 
 type cleanupInspectionReport struct {
@@ -43,7 +44,7 @@ func (s *Store) cleanupInspectionReply(ctx context.Context, leaf *x509.Certifica
 	if !canonicalCleanupMessage(raw, cleanupRequestLimit, &request) {
 		return nil, ErrInvalid
 	}
-	_, grant, err := s.authorizeCleanupInspection(ctx, leaf, request.CheckpointID, request.CommandSHA256, request.Challenge)
+	_, grant, err := s.authorizeCleanupInspection(ctx, leaf, request.CheckpointID, request.CommandSHA256, request.Challenge, request.PreviousChallenge)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +67,7 @@ func (s *Store) acceptCleanupReport(ctx context.Context, leaf *x509.Certificate,
 	if err != nil {
 		return err
 	}
-	q := hostruntime.CleanupInspection{Target: target, Challenge: report.Challenge, IssuedAt: report.IssuedAt, ExpiresAt: report.ExpiresAt}
+	q := hostruntime.CleanupInspection{Target: target, Challenge: report.Challenge, PreviousChallenge: report.PreviousChallenge, IssuedAt: report.IssuedAt, ExpiresAt: report.ExpiresAt}
 	if q.SHA256() != report.InspectionSHA256 {
 		return ErrConflict
 	}

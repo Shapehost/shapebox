@@ -16999,3 +16999,28 @@ under the pre-existing, still-valid signature without changing the owner
 tree. CI requires the process loss case explicitly. The Linux AMD64 test
 binary compiled locally. Execution, an installed helper restart and
 power loss remain unverified.
+
+### 28 December · CKP-10 repeated cleanup observations
+
+Migration 118 retains each original inspection as the first sample.
+The PostgreSQL 16 upgrade fixture preserved an existing schema 117
+hold across two applications, refused a successor to its unanswered
+challenge, rejected truncation and refused downgrade. Reboot fence
+completeness and transfer writer and inventory checks passed.
+
+The private issuer reads the complete history for the same suspension
+and delete. A new challenge must name the last recorded D5 challenge.
+The helper checks the original marker under the owner lock. Each grant
+covers the new challenge, the preceding challenge and the exact target.
+The administrator report includes the sample count and persistence
+decision. A persistent finding leaves the hold and reservations intact.
+
+The PostgreSQL fixture seeded two historical observations with the
+one-write trigger temporarily disabled inside a setup transaction.
+It restored that trigger before live issuance, reporting and replay.
+The third sample used the signed response path. Three matching samples
+met the default rule. A different error number on the middle sample
+broke the run. Raising the configured threshold to four kept both
+cases below it. These are synthetic timestamps and errors. Installed
+fault injection, real elapsed spacing and Linux helper execution
+remain unverified.

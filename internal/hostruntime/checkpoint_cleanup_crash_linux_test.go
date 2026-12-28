@@ -36,7 +36,7 @@ func TestCleanupHoldCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &PersistentFleet{ctx: t.Context(), p: in.Profile, dir: filepath.Join(in.Profile.Workspace, "fleet"), limits: in.Limits, managers: map[string]*PersistentManager{}}
-	_, _, err := f.inspectGrantedCleanupDamage(t.Context(), in.Target, in.Public, func(_ context.Context, challenge string) (io.ReadCloser, error) {
+	_, _, err := f.inspectGrantedCleanupDamage(t.Context(), in.Target, in.Public, nil, func(_ context.Context, challenge string) (io.ReadCloser, error) {
 		// Simulate process loss at the first possible contact with the issuer.
 		// No deferred cleanup or in-memory activity gate can survive this point.
 		fmt.Fprintln(os.Stdout, "cleanup-hold-published", challenge)

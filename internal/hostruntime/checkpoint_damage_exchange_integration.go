@@ -17,6 +17,6 @@ func RequestDamageInspectionFixture(ctx context.Context, public, node, generatio
 
 // ReceiveCleanupInspectionFixture checks a real database issuer's response
 // without exposing any owner lock, journal or fleet to the integration test.
-func ReceiveCleanupInspectionFixture(ctx context.Context, t CleanupDamageTarget, public, challenge string, fetch func(context.Context, string) (io.ReadCloser, error)) (CleanupInspection, error) {
-	return receiveCleanupInspection(ctx, t, public, challenge, fetch)
+func ReceiveCleanupInspectionFixture(ctx context.Context, t CleanupDamageTarget, public, challenge, previous string, fetch func(context.Context, string) (io.ReadCloser, error)) (CleanupInspection, error) {
+	return receiveCleanupInspection(ctx, t, public, challenge, previous, fetch)
 }

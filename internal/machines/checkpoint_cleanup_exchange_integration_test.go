@@ -133,12 +133,12 @@ func testCleanupInspectionTLS(t *testing.T, ctx context.Context, db *sql.DB, s *
 		}
 		return raw
 	}
-	req := cleanupInspectionRequest{target.Suspended.Manifest.CheckpointID, target.Cleanup.SHA256(), strings.Repeat("cd", 16)}
+	req := cleanupInspectionRequest{target.Suspended.Manifest.CheckpointID, target.Cleanup.SHA256(), strings.Repeat("cd", 16), ""}
 	raw := encode(req)
 	expect(foreign, "/grant", raw, http.StatusForbidden)
 	expect(assigned, "/grant", append([]byte(`{"challenge":"bad",`), raw[1:]...), http.StatusBadRequest)
 	expect(assigned, "/grant", bytes.Repeat([]byte(" "), cleanupRequestLimit+1), http.StatusRequestEntityTooLarge)
-	q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, target, s.signer.PublicKey(), req.Challenge, func(call context.Context, challenge string) (io.ReadCloser, error) {
+	q, err := hostruntime.ReceiveCleanupInspectionFixture(ctx, target, s.signer.PublicKey(), req.Challenge, "", func(call context.Context, challenge string) (io.ReadCloser, error) {
 		request := req
 		request.Challenge = challenge
 		resp, err := post(call, assigned, "/grant", encode(request))

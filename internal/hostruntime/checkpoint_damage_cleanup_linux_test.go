@@ -169,7 +169,7 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 				}
 			}
 			issued := time.Now().UTC()
-			q := CleanupInspection{target, challenge, issued, issued.Add(30 * time.Second)}
+			q := CleanupInspection{target, challenge, issued, issued.Add(30 * time.Second), ""}
 			grant, err := signer.SignCheckpoint(executiongrant.CheckpointCleanupInspectionScope, q.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, issued, q.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
@@ -190,10 +190,33 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 	if kind == "process_loss" {
 		crashAfterCleanupHold(t, f, target, signer.PublicKey(), path)
 	} else {
-		q, d, err := f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), request, observe)
+		q, d, err := f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), nil, request, observe)
 		if kind == "granted" {
 			if err != nil || calls != 1 || observations != 1 || q.SHA256() == "" || d.Class != checkpoint.DamageD1 {
 				t.Fatal("granted read", err, d.Class)
+			}
+			// A continuation may only request a new nonce under the
+			// original marker. The database separately decides if D5 is due.
+			before := strictDamageTree(t, workspace)
+			retry := cleanupContinuation{q.Challenge, q.Challenge}
+			sent := false
+			_, _, retryErr := f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), &retry, func(_ context.Context, fresh string) (io.ReadCloser, error) {
+				sent = true
+				if fresh == q.Challenge {
+					t.Fatal("reused original challenge")
+				}
+				return nil, lost
+			}, observe)
+			if !sent || !errors.Is(retryErr, lost) || !slices.Equal(before, strictDamageTree(t, workspace)) {
+				t.Fatal("continuation changed hold", retryErr)
+			}
+			retry.First = strings.Repeat("c", 32)
+			_, _, retryErr = f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), &retry, func(context.Context, string) (io.ReadCloser, error) {
+				t.Fatal("wrong original marker reached issuer")
+				return nil, lost
+			}, observe)
+			if retryErr == nil {
+				t.Fatal("accepted substituted hold")
 			}
 		} else if observations != 0 || q.SHA256() != "" || d.CheckpointID != "" {
 			t.Fatal("unverified diagnosis")
@@ -215,7 +238,7 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 		}
 	}
 	before := strictDamageTree(t, workspace)
-	if _, _, err = f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), func(context.Context, string) (io.ReadCloser, error) {
+	if _, _, err = f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), nil, func(context.Context, string) (io.ReadCloser, error) {
 		t.Fatal("reissued inspection")
 		return nil, lost
 	}, observe); err == nil {

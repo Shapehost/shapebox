@@ -46,7 +46,7 @@ func TestCleanupInspectionResponse(t *testing.T) {
 			if kind == "future" {
 				issued = issued.Add(4 * time.Second)
 			}
-			q := CleanupInspection{target, nonce, issued, issued.Add(30 * time.Second)}
+			q := CleanupInspection{target, nonce, issued, issued.Add(30 * time.Second), ""}
 			if kind == "prior_nonce" {
 				q.Challenge = strings.Repeat("b", 32)
 			}
@@ -80,7 +80,7 @@ func TestCleanupInspectionResponse(t *testing.T) {
 			}
 			reader := bytes.NewReader(raw)
 			calls := 0
-			got, err := receiveCleanupInspection(ctx, target, signer.PublicKey(), nonce, func(call context.Context, challenge string) (io.ReadCloser, error) {
+			got, err := receiveCleanupInspection(ctx, target, signer.PublicKey(), nonce, "", func(call context.Context, challenge string) (io.ReadCloser, error) {
 				calls++
 				if deadline, ok := call.Deadline(); !ok || time.Until(deadline) > executiongrant.CheckpointMaxLifetime {
 					t.Fatal("unbounded inspection request")
