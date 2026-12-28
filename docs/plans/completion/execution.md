@@ -17100,3 +17100,14 @@ along with the signed response tests and damage admission caller guard.
 The Linux AMD64 tests compiled. CI requires separate cases for an
 ambiguous marker before issuer contact and a duplicate key introduced
 during grant delivery. Linux execution remains unverified.
+
+### 28 December · CKP-10 bounded reply checks
+
+The node now checks the grant and status response sizes before passing
+bytes to the helper. The transport parent and 13 cases passed under the
+race detector, including chunked replies of 4,097 and 1,025 bytes and an
+empty reply. Deliberately excluding the oversized status case let Go
+pass but made the CI script fail with a missing pass for
+`TestCleanupTransport/large_progress`. Both PostgreSQL 16 mutual TLS
+reply-loss cases passed under the race detector with the new limits.
+These checks cover the private exchange on loopback.

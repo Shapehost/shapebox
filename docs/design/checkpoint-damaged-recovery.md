@@ -1927,7 +1927,10 @@ The helper prepares a report after releasing the workspace lock. The
 node can submit those same bytes again if it loses the acknowledgement.
 The node keeps the TLS identity and restricts requests to the configured
 HTTPS origin and three inspection paths. It refuses redirects and encoded
-responses. Only the loopback integration fixture registers handlers. Both
+responses. It buffers at most one byte beyond the 4 KiB grant or 1 KiB
+status limit and rejects an empty or oversized reply before forwarding
+any bytes to the helper. Only the loopback integration fixture registers
+handlers. Both
 test nodes present verified client certificates. The store rechecks
 enrollment for every request, including replay on an existing connection.
 The fixture drops committed replies for issuance and recording separately.

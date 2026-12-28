@@ -161,6 +161,8 @@ jobs:
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
+      - name: Require bounded checkpoint inspection transport
+        run: GOFLAGS=-race bash scripts/ci/interruption-tests.sh nodeclient/cleanupwire
       - name: Require cleanup after canceled Compose volume handoff
         run: bash scripts/ci/interruption-tests.sh devcompose
       - name: Require retention size and interrupted deletion cases

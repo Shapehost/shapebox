@@ -76,7 +76,27 @@ func (t *Transport) Post(ctx context.Context, path string, raw []byte) (io.ReadC
 			return nil, resp.Body.Close()
 		}
 		if path != "/report" && resp.StatusCode == http.StatusOK && len(resp.Header.Values("Content-Type")) == 1 && resp.Header.Get("Content-Type") == "application/json" {
-			return resp.Body, nil
+			// Enforce the bound before forwarding any bytes to the helper,
+			// including when the server omits Content-Length.
+			maxReply := int64(1024)
+			if path == "/grant" {
+				maxReply = 4 << 10
+			}
+			data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+			closeErr := resp.Body.Close()
+			if readErr != nil {
+				return nil, readErr
+			}
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			if len(data) == 0 || int64(len(data)) > maxReply {
+				return nil, errInvalid
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return io.NopCloser(bytes.NewReader(data)), nil
 		}
 	}
 	resp.Body.Close()

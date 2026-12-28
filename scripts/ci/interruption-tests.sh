@@ -2,6 +2,10 @@
 # Run in the package's existing Linux job with its normal temporary directory.
 set -euo pipefail
 case "${1:-}" in
+  nodeclient/cleanupwire)
+    pattern='^TestCleanupTransport$'
+    required=(TestCleanupTransport{,/grant,/progress,/report,/large_grant,/large_progress,/empty,/redirect,/compressed,/wrong_type,/duplicate_type,/denied,/no_content,/unexpected_content})
+    ;;
   devcompose)
     pattern='^TestInitializationCanceledWithRealOwnership$'
     required=(TestInitializationCanceledWithRealOwnership{,/database,/config})

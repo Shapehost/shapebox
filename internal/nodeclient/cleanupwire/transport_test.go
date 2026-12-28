@@ -58,6 +58,17 @@ func TestCleanupTransport(t *testing.T) {
 			return
 		}
 		switch string(raw) {
+		case `"large_grant"`, `"large_progress"`, `"empty"`:
+			w.Header().Set("Content-Type", "application/json")
+			w.(http.Flusher).Flush()
+			if string(raw) != `"empty"` {
+				size := 1025
+				if r.URL.Path == "/grant" {
+					size = 4097
+				}
+				_, _ = w.Write(bytes.Repeat([]byte("x"), size))
+			}
+			return
 		case `"redirect"`:
 			w.Header().Set("Location", "/redirected")
 			w.WriteHeader(http.StatusTemporaryRedirect)
@@ -150,6 +161,7 @@ func TestCleanupTransport(t *testing.T) {
 		ok         bool
 	}{
 		{"grant", "/grant", true}, {"progress", "/progress", true}, {"report", "/report", true},
+		{"large_grant", "/grant", false}, {"large_progress", "/progress", false}, {"empty", "/grant", false},
 		{"redirect", "/grant", false}, {"compressed", "/progress", false}, {"wrong_type", "/grant", false},
 		{"duplicate_type", "/progress", false}, {"denied", "/report", false}, {"no_content", "/grant", false}, {"unexpected_content", "/report", false},
 	} {
