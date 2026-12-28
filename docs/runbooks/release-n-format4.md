@@ -458,7 +458,7 @@ its independent `service_inputs.smoke_profile_sha256` pin alongside the
 pinned services configuration. An unpinned file is refused. Omitting both
 leaves the services check limited to the profile path.
 
-The reviewer accepts the desktop template's runtime shape and Go shape
+By default the reviewer accepts the desktop template's runtime shape and Go shape
 digest, profile version 1, `restricted_network: true`, UID and GID 61001,
 the selected workspace (normally `DATA/workspace`) and the delegated cgroup root
 `/sys/fs/cgroup/system.slice/shapebox-helper.service`. The optional
@@ -468,11 +468,36 @@ reviewed fixture bytes. Include `initrd` exactly when `restore` is true.
 The combined logical size of `rootfs` and `data_disk` must fit 6144 MiB.
 Firecracker, jailer, kernel and any initrd are each limited to 512 MiB.
 
+### Optional minimal Linux comparison
+
+For an offline comparison of the [G3 minimal Linux profile](../reports/release-n-minimal-sizing-2026-12-13.md),
+include the top-level member `"linux_profile": "minimal"` in the independently
+pinned `approval.json`. This is the only accepted value. Omit the field for
+desktop or managed Android. Include the complete preflight comparison and
+pin both `services.json` and `smoke-profile.json` under `service_inputs`.
+The reviewer checks the same restricted networking, paths, artifact pins
+and restore choice as above. It records `linux_profile` in the review digest.
+
+The [fixed shape](../../scripts/lab/minimal-capacity/testdata/synthetic.json)
+uses version 1, one vCPU, 512 MiB memory, 512 MiB overhead, 3072 MiB disk,
+512 MiB snapshot space and 64 PIDs. Its Go digest is
+`0881026eb8e87a5595f6368f9b9a7d19bbda69e117e38999cdffbd4535ac44c1`.
+Each disk has an exact logical size, 2 GiB for `rootfs` and 1 GiB for
+`data_disk`. The fleet must fit at least one such guest. Reserve exactly
+one additional vCPU, 1024 MiB memory and 3584 MiB disk for qualification.
+All artifacts, a second Firecracker copy and 177 MiB of metadata must fit
+that disk reserve. Firecracker and jailer each have a 128 MiB limit.
+
+The result remains `applicable: false`. Check the proposed host policy,
+actual capacity and installation sequence separately. The
+[sizing tool](../../scripts/lab/minimal-capacity/main.go) requires its own
+fixed G3 policy. This comparison grants no approval to install or launch.
+
 ### Managed Android service inputs
 
 For an offline [managed Android](android-managed-acceptance.md) review,
 add the following top-level member to the independently pinned approval.
-Omitting it keeps the desktop rules above.
+Omitting both `android` and `linux_profile` keeps the desktop rules above.
 
 ```json
 "android": {

@@ -408,10 +408,16 @@ SERVICE_INPUTS = {'preflight.json': 'preflight_sha256', 'node.json': 'node_sha25
 OPTIONAL_SERVICE_INPUTS = {'services.json': 'services_sha256', 'smoke-profile.json': 'smoke_profile_sha256'}
 
 
-# Fixed desktop-template.json shape, in runtimeprofile.Shape's Go marshal order.
+# Fixed Linux shapes in runtimeprofile.Shape's Go marshal order. Only the
+# independently pinned approval can select the G3 minimal shape.
 DESKTOP_SHAPE = dict(version=1, vcpus=2, memory_mib=2048, overhead_mib=512,
                      disk_mib=6144, snapshot_mib=6144, pids_max=256)
-DESKTOP_SHA = digest(json.dumps(DESKTOP_SHAPE, separators=(',', ':')).encode())
+MINIMAL_SHAPE = dict(version=1, vcpus=1, memory_mib=512, overhead_mib=512,
+                     disk_mib=3072, snapshot_mib=512, pids_max=64)
+
+
+def linux_shape(plan):
+    return MINIMAL_SHAPE if plan.get('linux_profile') == 'minimal' else DESKTOP_SHAPE
 
 
 def recovery_config(plan):
@@ -427,7 +433,9 @@ def smoke_profile(plan):
                 cgroup_root='/sys/fs/cgroup/system.slice/shapebox-helper.service',
                 **plan['artifacts'])
     if 'android' not in plan:
-        return dict(base, runtime_profile=DESKTOP_SHAPE, runtime_profile_sha256=DESKTOP_SHA)
+        shape = linux_shape(plan)
+        return dict(base, runtime_profile=shape,
+                    runtime_profile_sha256=digest(json.dumps(shape, separators=(',', ':')).encode()))
     # Reuse the managed fixture's exact kernel, shape and canonical guest binding.
     return android.bind_profile(
         base, kernel_path=base['kernel']['path'], kernel_sha256=base['kernel']['sha256'],
@@ -451,6 +459,16 @@ def check_smoke_profile(profile, plan, sizes):
                 and all(size <= MAX_NON_DISK_BYTES for role, size in sizes.items() if role not in DISK_ROLES),
                 'Android artifact size outside bounds')
         return
+    if plan.get('linux_profile') == 'minimal':
+        require(sizes['rootfs'] == 2 << 30 and sizes['data_disk'] == 1 << 30,
+                'minimal disk pair differs')
+        # Match minimal-capacity and hostruntime.qualificationArtifactsFit:
+        # all artifacts, a second Firecracker copy and 160 + 17 MiB of metadata.
+        required = sum(sizes.values()) + sizes['firecracker'] + (177 << 20)
+        reserve = MINIMAL_SHAPE['disk_mib'] + MINIMAL_SHAPE['snapshot_mib']
+        require(all(sizes[name] <= 128 << 20 for name in RUNTIME_PINS)
+                and required <= reserve << 20, 'minimal qualification artifacts outside bounds')
+        return
     # hostruntime.artifactLimit and validateDiskArtifactBudget. Even at these
     # maxima, the images, extra Firecracker copy and journal fit the 12 GiB reserve.
     require(sizes['rootfs'] + sizes['data_disk'] <= DESKTOP_SHAPE['disk_mib'] << 20
@@ -458,12 +476,11 @@ def check_smoke_profile(profile, plan, sizes):
             'desktop artifact size outside bounds')
 
 
-def check_service_resources(runtime, policy, total, managed=None):
+def check_service_resources(runtime, policy, total, shape, managed):
     """Check fleet limits, reserve shape and Policy.Validate arithmetic."""
     fields(runtime, {'trust_file', 'capacity', 'qualification_reserve'}, 'service runtime')
     require(runtime['trust_file'] == INPUT + '/runtime-trust.json', 'wrong runtime trust path')
     capacity, reserve = runtime['capacity'], runtime['qualification_reserve']
-    shape = DESKTOP_SHAPE
     minimum = dict(vcpus=shape['vcpus'], memory_mib=shape['memory_mib'] + shape['overhead_mib'],
                    disk_mib=shape['disk_mib'] + shape['snapshot_mib'])
     if managed is not None:
@@ -528,7 +545,8 @@ def check_services(config, installer, plan, snapshot):
         require(installer['min_memory_bytes'] >= managed['required_available_memory_bytes']
                 and installer['min_disk_bytes'] >= managed['required_free_bytes'],
                 'Android preflight floors below managed contract')
-    check_service_resources(config['runtime'], config['resource_policy'], snapshot['memory_total_bytes'], managed)
+    check_service_resources(config['runtime'], config['resource_policy'], snapshot['memory_total_bytes'],
+                            linux_shape(plan), managed)
 
 
 def check_service_inputs(directory, approval, plan, snapshot, sizes):
@@ -655,9 +673,15 @@ def review(args, runner):
     require(isinstance(approval, dict), 'invalid approval')
     if 'data_dir' in approval:
         require(approval['data_dir'] in (DATA, LAB_DATA), 'unsupported data directory')
-    optional = {'data_dir', 'preflight', 'service_inputs', 'service_plan', 'recovery', 'android'}
+    optional = {'data_dir', 'preflight', 'service_inputs', 'service_plan', 'recovery', 'android', 'linux_profile'}
     fields(approval, {'rev', 'day', 'key_mode', 'record_sha256', 'target', 'reserved_node_id', 'restore',
                       'guest_agent_sha256', 'artifacts'} | (approval.keys() & optional), 'approval')
+    if 'linux_profile' in approval:
+        require(approval['linux_profile'] == 'minimal' and 'android' not in approval,
+                'invalid or conflicting Linux profile')
+        inputs = approval.get('service_inputs')
+        require(isinstance(inputs, dict) and {'services_sha256', 'smoke_profile_sha256'} <= inputs.keys(),
+                'minimal profile requires pinned services and smoke profile')
     require(all(isinstance(approval[key], str) for key in ('rev', 'day', 'key_mode', 'record_sha256')),
             'invalid release parameters')
     observed = document(directory / 'observed.json')
@@ -677,6 +701,8 @@ def review(args, runner):
     identity = archive_identity(archive) if archive is not None else None
     sizes = check_artifacts(directory, approval, cfg, record, archive, pin)
     plan = layout(record, approval, observed)
+    if 'linux_profile' in approval:
+        plan['linux_profile'] = approval['linux_profile']
     if archive is not None:
         plan['android_archive_sha256'] = pin
     if 'android' in approval:
