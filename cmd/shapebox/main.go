@@ -133,6 +133,15 @@ func run(args []string, out io.Writer) error {
 		if err = migrations.Verify(ctx, db); err != nil {
 			return fmt.Errorf("database schema is not current for this release or not readable by database_runtime_role; run `shapebox db migrate --config FILE` as the migration account first")
 		}
+		// Check the effective login and grants before preparing a token file
+		// for either issuance or renewal. Driver errors may contain the DSN.
+		if err = migrations.CheckRuntimeRole(ctx, db, c.DatabaseRuntimeRole); err != nil {
+			var role *migrations.RuntimeRoleError
+			if errors.As(err, &role) {
+				return role
+			}
+			return errors.New("database runtime role check failed")
+		}
 	} else {
 		// REL-05 A3: bootstrap applies migrations too, so it makes the same floor check
 		// as a control-plane start (report only).

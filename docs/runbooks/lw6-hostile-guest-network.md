@@ -133,7 +133,7 @@ shapebox user exec --project "$P1" --machine "$M1" --request "lw6-<case>" --comm
 ```
 
 The argv form, `--command-stdin` and the 30 s default come from
-`cmd/shapebox/user.go:188-206` and `internal/machines/guest_exec.go:22-28`.
+`cmd/shapebox/user.go:207-224` and `internal/machines/guest_exec.go:22-28`.
 Use exec jobs (`shapebox user exec-job-start … --wait`) for any probe longer
 than 25 s. Use a fresh `--request` name per case. Reuse a name only to replay
 exactly the same start.

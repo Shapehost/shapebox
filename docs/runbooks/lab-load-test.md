@@ -341,6 +341,16 @@ zero weights. A positive weight requires exactly one corresponding
 `report.json`. A disabled action has no such verdict. Each count must fit
 the successful action totals.
 
+For positive `session_workers`, require one `run_guest_sessions` verdict
+for the tenant. Passing requires steady guest sessions. Their count cannot
+exceed successful `session` actions. Browser streams and ordinary commands
+do not qualify. Disabled session workers produce no session actions.
+
+When `snapshot_budget` is set, require one `run_snapshot_budget` verdict.
+Count every `snapshot_create`, including refusals and uncertain outcomes.
+The count must match `snapshot_attempts` and fit the budget to pass.
+Zero attempts can pass this check. See the [reader comparison](../reports/s34-recording-accounting-2026-12-14.md#session-and-snapshot-checks-on-26-december).
+
 With `state_canary` enabled, require a `run_canary_verifications` verdict
 even when checkpoint cycles are disabled. The count must cover every
 verified checkpoint cycle. Stop/start and snapshot restore checks can
@@ -350,6 +360,13 @@ A positive `mix.publication_restore` requires `run_publication_restores`.
 The harness can omit a zero weight. Passing requires at least one attempt
 and verification of every attempt. One unverified restore fails the run
 even when the verified count is positive.
+
+For version 1, retain the process verdict for every target. Compare
+the resident memory peak with both endpoints and the final garbage
+collection pause with the recorded tolerance. Go omits the final value
+when the pause is zero. Keep the check itself. Review the running
+machine count on every successful control-plane scrape and investigate
+any extra labels before using the peak for a proposal.
 
 A failed verdict stops the ladder even if another tenant passes. Missing,
 skipped, duplicate or contradictory evidence gives exit 2. If a version 1

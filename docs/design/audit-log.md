@@ -72,7 +72,7 @@ stop application bugs, not the role that owns the table.
 | Password change (self-service) | `internal/httpapi/server.go:378`, `internal/auth/password.go:23` | `auth_password_changes` (`password.go:151`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
 | Local administrator recovery | `cmd/shapebox/auth_recovery.go:112`, `password.go:92` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
 | OIDC bind and unbind | `cmd/shapebox/auth_oidc.go:84`, `:87`; `internal/auth/oidc.go:40`, `:80` | `auth_oidc_changes` (`internal/auth/oidc.go:206`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
-| Bootstrap token issue and renew | `cmd/shapebox/main.go:155`, `:153`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
+| Bootstrap token issue and renew | `cmd/shapebox/main.go:173`, `:171`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
 | Bootstrap redeem (first admin) | `internal/httpapi/server.go:297`, `auth.go:252` | `auth_bootstrap.consumed_at` (`auth.go:288`), plus a new user, project and membership | new user | state; no separate event |
 | Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:121`, `desktop_ticket.go:83`, `preview_session.go:124` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:54`, `desktop_ticket.go:63`, `preview_session.go:106`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
@@ -85,9 +85,9 @@ stop application bugs, not the role that owns the table.
 | Admin inventory read | `internal/httpapi/provisioning.go:41`, `auth/provisioning.go:344` | none | — | **none**: reads are not recorded (the plan does not require it; §2.5) |
 | User disable | — | not implemented: `auth_users.disabled_at` is read but never written by product code | — | n/a; reserve `user.disable` |
 | Publication quota change | `internal/machines/publication.go:127` | upsert in place (`:159`) | — | **none**: no actor, previous value lost |
-| Machine quota change | `internal/machines/store.go:220` (`ConfigureQuota`) | `project_quotas` upsert in place (`:253`) | — | **none**: no actor, previous value lost |
-| Node capacity change | `internal/machines/store.go:147` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:198`); a maintenance transition with actor only when the mode changes (`:203`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
-| Template registration | `internal/machines/store.go:294` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:339`) | admin | durable, not chained |
+| Machine quota change | `internal/machines/store.go:232` (`ConfigureQuota`) | `project_quotas` upsert in place (`:253`) | — | **none**: no actor, previous value lost |
+| Node capacity change | `internal/machines/store.go:155` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:198`); a maintenance transition with actor only when the mode changes (`:203`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
+| Template registration | `internal/machines/store.go:306` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:339`) | admin | durable, not chained |
 | Publication collection reassign | `internal/machines/publication_collection_reassign.go:71` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable; now chained as `publication.collection.reassign` (§8) |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
@@ -122,7 +122,7 @@ stop application bugs, not the role that owns the table.
 | Snapshot read (get and list) | `internal/machines/snapshot.go:62`, `:81` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
 | Publication create (upload off-host) | `internal/machines/publication_admission.go:17`, `:177`, `:181` | `operations`, `snapshot_publications` | **none** | no actor |
-| Publication restore | `internal/machines/publication_restore.go:25`, `:304` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
+| Publication restore | `internal/machines/publication_restore.go:26`, `:312` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
 | Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:16`, `publication_retention.go:222`, `:318` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
 | Checkpoint suspend and resume | `internal/machines/checkpoint.go:251-254`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 
@@ -145,7 +145,7 @@ stop application bugs, not the role that owns the table.
 | Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:52` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
 | Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:207` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
 | Node revoke | `internal/enrollment/store.go:417`, `:496` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
-| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:249-261` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
+| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:238-250` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
 | Certificate rotation | `internal/enrollment/rotation.go:119`, `:227` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
 | Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:67`, `:141`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
 | Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:151`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
@@ -590,7 +590,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:528`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:517`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail
@@ -671,6 +671,21 @@ actor or client commitment, reason_code)` is written per 60-second window; later
 window increment a counter in the next event's `details.suppressed`. Throttled requests
 (`429`) are never written individually. The existing request-limit counters already cover
 them.
+
+For `node.upgrade.authorize`, the [staged recorder](../../internal/audit/upgrade_refusal.go)
+requires the verified administrator's session, a node ID and either
+`conflict` or `unauthorized`. The only detail is `suppressed`. The issuer
+must share one recorder per administrator across sessions and nodes.
+Reservation starts a 60-second window per reason. A two-second write
+budget is independent of request cancellation. If no transaction starts,
+the count carries forward. A failed recording after begin can lose the
+count because the commit outcome may be unknown. The recorder counts
+failures and never retries the same reservation.
+
+This process-local implementation loses state on restart. A production
+issuer still needs a single writer or coordination across replicas and
+must export the failure metric. Only the authenticated policy layer can
+classify a refusal. Internal storage errors and retries do not qualify.
 
 ### 4.3 Storage and retention
 

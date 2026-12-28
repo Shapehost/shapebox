@@ -82,15 +82,20 @@ class RecordedRunTests(unittest.TestCase):
         self.run = run_json("v1")
         records = {name: {"rows": 10, "sha256": "a" * 64}
                    for name in ("samples.jsonl", "events.jsonl", "streams.jsonl")}
-        records["events.jsonl"]["rows"] = 20
-        self.run.update(record_version=1, records=records, duration="20m0s",
-                        mix=dict(create=3, checkpoint_cycle=0, storage_pressure=0),
+        records["events.jsonl"]["rows"] = 30
+        self.run.update(record_version=1, records=records, duration="20m0s", targets=["control-plane"],
+                        mix=dict(create=3, checkpoint_cycle=0, storage_pressure=0, stream=1),
                         steady_start="2026-12-10T10:01:00.123456789Z",
                         drain_start="2026-12-10T10:21:00.123456900Z")
         self.rep = report("v1", routes={"project": 0.5})
         self.rep.update(started=self.run["started"], finished=self.run["finished"], steady_seconds=1200.000000111)
         self.rep.update(samples_by_phase={"baseline": 1, "steady": 8, "final": 1},
-                        streams=[{"kind": "terminal", "sessions": 10, "failures": 0}])
+                        streams=[dict(kind="terminal", sessions=10, failures=0, streams=10, steps=20, integrity_failures=0)])
+        self.rep["actions"].append(dict(action="stream_terminal", count=10, failures=0, p99_seconds=1))
+        self.rep["trends"][0].update(baseline=500, final=800)
+        self.rep["checks"].append(dict(name="process_evidence", target="control-plane", status="pass"))
+        self.rep["checks"].append(dict(name="stream_integrity", status="pass"))
+        self.rep["checks"].append(dict(name="stream_sessions", status="pass", final=10))
         for a in self.rep["actions"]:
             a.update(p50_seconds=1, p90_seconds=a["p99_seconds"], max_seconds=a["p99_seconds"])
         for check in self.rep["checks"]:
@@ -102,6 +107,66 @@ class RecordedRunTests(unittest.TestCase):
         lad = Ladder(self)
         lad.put(0, 1, rep or self.rep, run or self.run)
         return lad.build()[1]
+
+    def test_recorded_process_targets_and_rss(self):
+        for targets in ([], None, ["node"], ["control-plane"] * 2, ["control-plane", "node"]):
+            with self.subTest(targets=targets), self.assertRaises(cp.ReceiptError):
+                self.build(run=dict(self.run, targets=targets))
+        for name in ("process_evidence", "gc_pause_p99"):
+            check = next(c for c in self.rep["checks"] if c["name"] == name)
+            other = [c for c in self.rep["checks"] if c is not check]
+            for extra in ([], [check, check], [dict(check, target="node")], [dict(check, status="skipped")]):
+                with self.subTest(name=name, extra=extra), self.assertRaises(cp.ReceiptError):
+                    self.build(rep=dict(self.rep, checks=other + extra))
+        trend = self.rep["trends"][0]
+        for trends in (None, {}, [None], [], [trend, trend], [dict(trend, target="node")],
+                       [dict(trend, baseline=1001)], [dict(trend, final=1001)], [dict(trend, baseline=0)],
+                       [dict(trend, final=0)], [dict(trend, max=2000.5)], [dict(trend, max="2000")],
+                       [dict(trend, max=-1)], [dict(trend, final=True)]):
+            with self.subTest(trends=trends), self.assertRaises(cp.ReceiptError):
+                self.build(rep=dict(self.rep, trends=trends))
+
+    def test_recorded_gc_uses_zero_and_checks_tolerance(self):
+        gc = next(c for c in self.rep["checks"] if c["name"] == "gc_pause_p99")
+        del gc["final"]
+        lad = Ladder(self)
+        lad.put(0, 1, self.rep, self.run)
+        text, have = lad.build()
+        self.assertTrue(have)
+        self.assertIn("0.000 s at the final sample", rows(text)["`gc_pause_p99`, `control-plane`"])
+        for tol in (None, {}, {"gc_pause_p99_seconds": False}, {"gc_pause_p99_seconds": "0.1"}):
+            with self.subTest(tolerance=tol), self.assertRaises(cp.ReceiptError):
+                self.build(run=dict(self.run, tolerances=tol))
+        for pause in (None, True, "0.05", -1, 0.101):
+            gc["final"] = pause
+            with self.subTest(pause=pause), self.assertRaises(cp.ReceiptError):
+                self.build()
+        gc["final"] = 0.1
+        self.assertTrue(self.build())
+        gc["status"], self.rep["pass"] = "fail", False
+        with self.assertRaises(cp.ReceiptError):
+            self.build()
+        gc["final"] = 0.101
+        self.assertFalse(self.build())
+
+    def test_failed_process_and_missing_endpoints_end_ladder(self):
+        self.rep["pass"] = False
+        self.rep["checks"] = [c for c in self.rep["checks"] if c["name"] != "gc_pause_p99"]
+        self.rep["checks"].append(dict(name="leak_checks", target="control-plane", status="fail",
+                                       detail="no successful baseline or final sample"))
+        self.rep["trends"][0]["baseline"] = 0
+        self.assertFalse(self.build())
+        self.rep["checks"].pop()
+        next(c for c in self.rep["checks"] if c["name"] == "process_evidence")["status"] = "fail"
+        self.rep["trends"] = None
+        self.assertFalse(self.build())
+
+    def test_recorded_running_peak(self):
+        for peak in (None, True, -1, 0.5, "1", 2**63):
+            with self.subTest(peak=peak), self.assertRaisesRegex(cp.ReceiptError, "peak_running_machines"):
+                self.build(rep=dict(self.rep, capacity=dict(peak_running_machines=peak)))
+        for peak in (0, 4.0):
+            self.assertTrue(self.build(rep=dict(self.rep, capacity=dict(peak_running_machines=peak))))
 
     def test_workload_verdicts_belong_to_this_recording(self):
         for weight, name in (("storage_pressure", "run_storage_pressure"),
@@ -143,6 +208,100 @@ class RecordedRunTests(unittest.TestCase):
         self.run["state_canary"] = True
         with self.assertRaisesRegex(cp.ReceiptError, "run_checkpoint_cycles"):
             self.build()
+
+    def test_guest_sessions_need_own_successful_session_actions(self):
+        for workers in (True, None, -1, 257):
+            with self.subTest(workers=workers), self.assertRaisesRegex(cp.ReceiptError, "session_workers"):
+                self.build(dict(self.run, session_workers=workers))
+        run = dict(self.run, session_workers=256)
+        check = dict(name="run_guest_sessions", target="v1", status="pass", final=1)
+        with self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+            self.build(run)
+        self.rep["checks"].append(check)
+        # Neither the browser stream nor ordinary execs supply a guest session.
+        action = self.rep["actions"][1]
+        action.update(action="exec", failures=1, errors={"exec": 1})
+        with self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+            self.build(run)
+        action["action"] = "session"
+        self.assertTrue(self.build(run))
+        with self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+            self.build(dict(run, session_workers=0))
+        without_check = dict(self.rep, checks=self.rep["checks"][:-1])
+        for disabled in (self.run, dict(run, session_workers=0)):
+            with self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+                self.build(disabled, without_check)
+        for change in (dict(target="peer"), dict(final=5), dict(status="skipped")):
+            rep = dict(self.rep, checks=self.rep["checks"][:-1] + [dict(check, **change)])
+            with self.subTest(change=change), self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+                self.build(run, rep)
+        # Successful actions can all lie outside steady time.
+        del check["final"]
+        check["status"], self.rep["pass"] = "fail", False
+        self.assertFalse(self.build(run))
+
+    def test_snapshot_budget_checks_owner_and_zero_attempts(self):
+        for budget in (True, None, 0, 513):
+            with self.subTest(budget=budget), self.assertRaisesRegex(cp.ReceiptError, "snapshot_budget"):
+                self.build(dict(self.run, snapshot_budget=budget))
+        run = dict(self.run, snapshot_budget=512, snapshot_attempts=0)
+        check = dict(name="run_snapshot_budget", target="v1", status="pass")
+        for extra in ([], [check, check], [dict(check, target="peer")], [dict(check, status="skipped")],
+                      [dict(check, final=False)], [dict(check, final=1)]):
+            with self.subTest(extra=extra), self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_budget"):
+                self.build(run, dict(self.rep, checks=self.rep["checks"] + extra))
+        self.rep["checks"].append(check)
+        self.assertTrue(self.build(run))
+        with self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_budget"):
+            self.build()
+        for attempts in (False, None, -1, 2**63):
+            with self.subTest(attempts=attempts), self.assertRaisesRegex(cp.ReceiptError, "snapshot_attempts"):
+                self.build(dict(run, snapshot_attempts=attempts))
+        del run["snapshot_attempts"]
+        with self.assertRaisesRegex(cp.ReceiptError, "snapshot_attempts"):
+            self.build(run)
+
+    def test_snapshot_budget_includes_refused_captures(self):
+        self.run.update(snapshot_budget=5, snapshot_attempts=5)
+        self.run["mix"]["snapshot"] = 1
+        self.rep["actions"][1].update(action="snapshot_create", failures=1, errors={"refused": 1})
+        check = dict(name="run_snapshot_budget", target="v1", status="pass", final=5)
+        self.rep["checks"].append(check)
+        self.assertTrue(self.build())
+        # A summary cannot discard the failed capture from both counters.
+        check["final"] = 4
+        with self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_budget"):
+            self.build(dict(self.run, snapshot_attempts=4))
+        check["final"] = 5
+        for change in (dict(snapshot_budget=4), dict(snapshot_attempts=4)):
+            run = dict(self.run, **change)
+            with self.subTest(change=change), self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_budget"):
+                self.build(run)
+            failed = dict(self.rep, checks=self.rep["checks"][:-1] + [dict(check, status="fail")])
+            failed["pass"] = False
+            self.assertFalse(self.build(run, failed))
+
+    def test_snapshot_restore_requires_capture_and_own_canary(self):
+        self.run["mix"].update(snapshot_restore=1, checkpoint_cycle=1)
+        self.run["state_canary"] = True
+        self.rep["checks"].extend([
+            dict(name="run_checkpoint_cycles", target="v1", status="pass", final=3),
+            dict(name="run_canary_verifications", target="v1", status="pass", final=5)])
+        for action in ("canary_verify", "snapshot_restore"):
+            self.rep["actions"].append(dict(self.rep["actions"][1], action=action))
+            self.run["records"]["events.jsonl"]["rows"] += 5
+        with self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_restores"):
+            self.build()
+        restore = dict(name="run_snapshot_restores", target="v1", status="pass", final=3)
+        self.rep["checks"].append(restore)
+        with self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_restores"):
+            self.build()
+        self.rep["actions"].append(dict(self.rep["actions"][1], action="snapshot_create"))
+        self.run["records"]["events.jsonl"]["rows"] += 5
+        with self.assertRaisesRegex(cp.ReceiptError, "run_canary_verifications"):
+            self.build()
+        restore["final"] = 2
+        self.assertTrue(self.build())
 
     def test_canary_verdict_bounds_checkpoint_cycles(self):
         self.run["state_canary"] = True
@@ -269,6 +428,7 @@ class RecordedRunTests(unittest.TestCase):
 
     def test_legacy_recorded_check_predates_manifest(self):
         del self.run["record_version"], self.run["records"], self.run["mix"]
+        self.run.update(session_workers=1, snapshot_budget=1)
         self.assertTrue(self.build())
 
     def test_go_duration_encoding(self):
@@ -336,9 +496,125 @@ class RecordedRunTests(unittest.TestCase):
             run["records"][name]["rows"] -= 1
             with self.subTest(name=name), self.assertRaises(cp.ReceiptError):
                 self.build(run=run)
-        del self.rep["streams"]
+        del self.rep["streams"], self.run["mix"]["stream"]
+        self.rep["actions"].pop()
+        del self.rep["checks"][-3:-1]
+        self.run["records"]["events.jsonl"]["rows"] -= 10
         self.run["records"]["streams.jsonl"]["rows"] = 0
         self.assertTrue(self.build())
+
+    def test_stream_action_pairing_verdict(self):
+        pair = dict(name="stream_actions", status="pass", final=10, target="v1")
+        self.rep["checks"].append(pair)
+        self.build()
+        for change in (dict(final=9), dict(final=True), dict(target="other")):
+            self.rep["checks"][-1] = dict(pair, **change)
+            with self.assertRaisesRegex(cp.ReceiptError, "stream_actions"):
+                self.build()
+        self.rep["checks"][-1] = dict(pair, status="fail")
+        self.rep["pass"] = False
+        with self.assertRaisesRegex(cp.ReceiptError, "stream_sessions"):
+            self.build()
+
+    def test_stream_sessions_match_actions_by_kind(self):
+        # The two manifests can both balance while the per-kind counts differ.
+        terminal = self.rep["actions"][-1]
+        terminal["count"] = 7
+        self.rep["actions"].append(dict(terminal, action="stream_file", count=3))
+        self.rep["streams"][0].update(sessions=7)
+        self.rep["streams"].append(dict(kind="file", sessions=3, failures=0, streams=6, steps=6, integrity_failures=0))
+        self.assertTrue(self.build())
+        for field in ("streams", "steps"):
+            rep = copy.deepcopy(self.rep)
+            rep["streams"][0][field] = 6  # still 12 in total, but only 6 terminal sessions possible
+            with self.subTest(field=field), self.assertRaisesRegex(cp.ReceiptError, "stream_sessions"):
+                self.build(rep=rep)
+        for counts in ((6, 4), (3, 7)):
+            for row, n in zip(self.rep["streams"], counts):
+                row["sessions"] = n
+            with self.assertRaisesRegex(cp.ReceiptError, "stream actions"):
+                self.build()
+        for row, n in zip(self.rep["streams"], (7, 3)):
+            row["sessions"] = n
+        for action in ("stream", "stream_desktop", "exec"):
+            terminal["action"] = action
+            with self.assertRaisesRegex(cp.ReceiptError, "stream actions"):
+                self.build()
+
+    def test_stream_traffic_counts(self):
+        for field in ("streams", "steps", "integrity_failures"):
+            for value in (None, True, 1.5, -1, 2**63, 0 if field != "integrity_failures" else 1):
+                rep = copy.deepcopy(self.rep)
+                if value is None:
+                    del rep["streams"][0][field]
+                else:
+                    rep["streams"][0][field] = value
+                with self.subTest(field=field, value=value), self.assertRaises(cp.ReceiptError):
+                    self.build(rep=rep)
+
+    def test_stream_integrity_verdict(self):
+        check = self.rep["checks"][-3]
+        other = self.rep["checks"][:-3] + self.rep["checks"][-2:]
+        for extra in ([], [check, check], [dict(check, target="other")], [dict(check, final=True)],
+                      [dict(check, final=1)], [dict(check, status="skipped")]):
+            with self.subTest(extra=extra), self.assertRaisesRegex(cp.ReceiptError, "stream_integrity"):
+                self.build(rep=dict(self.rep, checks=other + extra))
+        row = self.rep["streams"][0]
+        self.rep["actions"][-1].update(failures=1, errors={"stream_integrity": 1})
+        row.update(failures=1, errors={"integrity": 1})
+        self.rep["checks"][-2]["final"] = 9
+        with self.assertRaisesRegex(cp.ReceiptError, "stream_integrity"):
+            self.build()
+        # Even without a counter increment, the integrity error fails the gate.
+        check["status"], self.rep["pass"] = "fail", False
+        self.assertFalse(self.build())
+        row["integrity_failures"] = 2
+        with self.assertRaisesRegex(cp.ReceiptError, "stream_integrity"):
+            self.build()
+        check["final"] = 2
+        self.assertFalse(self.build())
+        row["integrity_overflow"] = True
+        with self.assertRaisesRegex(cp.ReceiptError, "stream_integrity"):
+            self.build()
+        row["integrity_failures"] = 2**63 - 1
+        check["final"] = 2**64
+        self.assertFalse(self.build())
+
+    def test_stream_failure_categories_and_verified_count(self):
+        action = self.rep["actions"][-1]
+        stream = self.rep["streams"][0]
+        check = self.rep["checks"][-2]
+        action.update(failures=2, errors={"stream_login_failed": 1, "stream_stream_unsupported": 1})
+        stream.update(failures=2, errors={"login_failed": 1, "stream_unsupported": 1})
+        with self.assertRaisesRegex(cp.ReceiptError, "stream_sessions"):
+            self.build()
+        check["final"] = 7
+        self.assertTrue(self.build())
+        for errors in ({"login_failed": 2}, {"stream_login_failed": 1, "stream_unsupported": 1},
+                       {"login_failed": 1}):
+            stream.update(failures=sum(errors.values()), errors=errors)
+            with self.assertRaisesRegex(cp.ReceiptError, "stream actions"):
+                self.build()
+
+    def test_stream_workload_configuration(self):
+        self.assertTrue(self.build(run=dict(self.run, stream={"kinds": ["terminal"]})))
+        for kinds in (["file"], ["terminal", "terminal"], ["other"], "terminal", [{}]):
+            with self.subTest(kinds=kinds), self.assertRaises(cp.ReceiptError):
+                self.build(run=dict(self.run, stream={"kinds": kinds}))
+        for weight in (0, False, -1):
+            with self.subTest(weight=weight), self.assertRaises(cp.ReceiptError):
+                self.build(run=dict(self.run, mix=dict(self.run["mix"], stream=weight)))
+        self.rep["streams"].clear()
+        self.run["records"]["streams.jsonl"]["rows"] = 0
+        with self.assertRaisesRegex(cp.ReceiptError, "stream actions without sessions"):
+            self.build()
+        self.rep["actions"].pop()
+        self.run["records"]["events.jsonl"]["rows"] -= 10
+        with self.assertRaisesRegex(cp.ReceiptError, "stream_sessions"):
+            self.build()
+        self.rep["checks"][-2] = dict(name="stream_sessions", status="fail")
+        self.rep["pass"] = False
+        self.assertFalse(self.build())
 
     def test_steady_workload_required(self):
         for phases in ({"baseline": 10}, {"steady": True, "final": 9}, {"steady": 11, "final": -1}):
@@ -367,7 +643,7 @@ class RecordedRunTests(unittest.TestCase):
     def test_quantiles_use_successful_events(self):
         action = self.rep["actions"][0]
         action.update(count=101, failures=1, errors={"unknown": 1}, max_seconds=40)
-        self.run["records"]["events.jsonl"]["rows"] = 111
+        self.run["records"]["events.jsonl"]["rows"] = 121
         self.assertTrue(self.build())
         for change in (dict(failures=2, errors={"unknown": 2}), dict(p50_seconds=-1),
                        dict(p90_seconds=31), dict(p50_seconds=float("nan")), dict(max_seconds=True)):

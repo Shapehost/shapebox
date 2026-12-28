@@ -7,6 +7,8 @@ import hashlib
 import json
 import re
 
+from release_source_manifest import _version
+
 MODULE = 'github.com/shapehost/shapebox'
 TOOLCHAIN = 'go1.27.3'
 REPOSITORY = 'https://github.com/Shapehost/shapebox'
@@ -24,6 +26,7 @@ LICENCES = {
     VENDOR + 'xterm-LICENSE': ('@xterm/xterm', 'MIT'),
     VENDOR + 'addon-fit-LICENSE': ('@xterm/addon-fit', 'MIT'),
 }
+BROWSER_PACKAGES = frozenset(component for component, _ in LICENCES.values())
 XTERM_MANIFEST = VENDOR + 'manifest.json'
 PAKO_README = NOVNC + 'vendor/pako/README.md'
 PUBLIC_PATHS = ('LICENSE', 'NOTICE', PROVENANCE, RFB, *LICENCES, XTERM_MANIFEST, PAKO_README)
@@ -104,8 +107,7 @@ def _check_patch(public, hashes):
         hashes[NOVNC + name] = digest
     # Compare the producer's archive and patch claims against reviewed Git
     # metadata. This comparison never downloads the upstream archive.
-    return ('License file(s) recognized by heuristic text match, not legal review: MPL-2.0. '
-            f'Upstream release archive SHA-256 {archive}. Local patch to core/rfb.js: {description}')
+    return f'Upstream release archive SHA-256 {archive}. Local patch to core/rfb.js: {description}'
 
 
 def _source_versions(public, hashes):
@@ -143,7 +145,10 @@ def _check_browser_inventory(notices, versions):
     marker = rule + b'COMPONENTS\n' + rule
     if notices.count(marker) != 1:
         raise ValueError('missing or ambiguous component inventory')
-    inventory = notices.partition(marker)[2].partition(rule)[0]
+    preamble, _, body = notices.partition(marker)
+    if any(line.lstrip().startswith(b'THIRD-PARTY NOTICES') for line in preamble.splitlines()[1:]):
+        raise ValueError('ambiguous THIRD_PARTY_NOTICES release heading')
+    inventory = body.partition(rule)[0]
     expected = {
         f'{name} {versions[name]} [vendored-js] license: {licence}; used by: control-plane'.encode()
         for name, licence in LICENCES.values()
@@ -223,7 +228,7 @@ def _check_subject(doc, binary):
         if not isinstance(rows, list):
             raise ValueError('invalid SPDX element list')
         elements.extend(rows)
-    _index(elements, 'SPDXID')
+    ids = _index(elements, 'SPDXID')
     if [p['name'] for p in doc['packages'] if p['name'].startswith('bin/')] != [binary['name']]:
         raise ValueError('conflicting SPDX binary package')
     document = doc['SPDXID']
@@ -231,6 +236,12 @@ def _check_subject(doc, binary):
     edges = doc.get('relationships')
     if document != 'SPDXRef-DOCUMENT' or not isinstance(edges, list):
         raise ValueError('invalid SPDX document or relationships')
+    # Match the current producer's graph. The browser comparison below
+    # additionally checks each contained file against its exact owner.
+    browser = {p['SPDXID'] for p in doc['packages']
+               if binary['name'] == 'bin/control-plane' and p['name'] in BROWSER_PACKAGES}
+    linked = {p['SPDXID'] for p in doc['packages']} - browser - {subject}
+    files = {f['SPDXID'] for f in doc.get('files', [])}
     described = []
     for edge in edges:
         if not isinstance(edge, dict):
@@ -238,14 +249,23 @@ def _check_subject(doc, binary):
         relation = edge.get('relationshipType')
         source = edge.get('spdxElementId')
         target = edge.get('relatedSpdxElement')
-        if not all(isinstance(value, str) and value for value in (relation, source, target)):
-            raise ValueError('invalid SPDX relationship fields')
+        if not all(isinstance(value, str) and value in ids for value in (source, target)):
+            raise ValueError('unknown SPDX relationship endpoint')
         if relation == 'DESCRIBES' and source == document:
             described.append(target)
-        if relation == 'DESCRIBED_BY' and target == document and source != subject:
-            raise ValueError('conflicting inverse SPDX subject')
+        elif relation == 'DESCRIBED_BY' and source == subject and target == document:
+            continue
+        elif relation == 'STATIC_LINK' and source == subject and target in linked:
+            linked.remove(target)
+        elif relation == 'CONTAINS' and ((source == subject and target in browser)
+                                        or (source in browser and target in files)):
+            continue
+        else:
+            raise ValueError('unexpected SPDX relationship')
     if described != [subject] or doc.get('documentDescribes', described) != described:
         raise ValueError('missing or conflicting SPDX binary subject')
+    if linked:
+        raise ValueError('missing Go linkage')
 
 
 def check_binary_source(doc, binary, commit):
@@ -261,7 +281,19 @@ def check_binary_source(doc, binary, commit):
     if (doc.get('spdxVersion') != 'SPDX-2.3' or binary.get('sourceInfo') != expected
             or not isinstance(creation, dict) or creation.get('comment') != comment):
         raise ValueError('SPDX source mismatch')
+    if (doc.get('dataLicense') != 'CC0-1.0' or creation.get('created') != '1970-01-01T00:00:00Z'
+            or creation.get('creators') != ['Tool: shapebox-release-build']):
+        raise ValueError('unexpected SPDX producer metadata')
     _check_subject(doc, binary)
+    # Go modules, the standard library and vendored packages all use
+    # the same declarations, even when individual files are inventoried.
+    for package in doc['packages']:
+        if package['SPDXID'] == binary['SPDXID']:
+            continue
+        if package['name'] in BROWSER_PACKAGES | {'go'} and 'sourceInfo' in package:
+            raise ValueError('unexpected SPDX dependency source statement')
+        if package.get('filesAnalyzed') is not False or package.get('copyrightText') != 'NOASSERTION':
+            raise ValueError('unexpected SPDX dependency metadata')
 
 
 def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: bytes) -> dict:
@@ -278,8 +310,7 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     link = f'{REPOSITORY}/blob/{commit}/{RFB}'
     lines = notices.split(b'\n')
     references = [line for line in lines if RFB.encode() in line or (REPOSITORY + '/blob/').encode() in line]
-    if (not lines[0].endswith(f' (source commit {commit})'.encode())
-            or references != [link.encode()]):
+    if references != [link.encode()]:
         raise ValueError('expected one exact source commit link in THIRD_PARTY_NOTICES')
 
     hashes = {path: hashlib.sha256(public[path]).hexdigest() for path in (RFB, *LICENCES, PAKO_README)}
@@ -288,19 +319,34 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     packages = _index(doc.get('packages'), 'name')
     binary = packages.get('bin/control-plane', {})
     check_binary_source(doc, binary, commit)
+    release = binary.get('versionInfo')
+    if (not _version(release)
+            or lines[0] != f'THIRD-PARTY NOTICES for shapebox {release} (source commit {commit})'.encode()):
+        raise ValueError('unexpected THIRD_PARTY_NOTICES release heading')
     versions = _source_versions(public, hashes)
     for component, version in versions.items():
         if packages.get(component, {}).get('versionInfo') != version:
             raise ValueError('control-plane SPDX release mismatch for ' + component)
-    if packages['noVNC'].get('comment') != novnc_comment:
-        raise ValueError('unexpected noVNC SPDX comment')
+    # Compare each heuristic licence label with the same reviewed inventory
+    # used for the notice rows, including the producer's provenance notes.
+    for name, licence in LICENCES.values():
+        comment = f'License file(s) recognized by heuristic text match, not legal review: {licence}.'
+        if name == 'noVNC':
+            comment += ' ' + novnc_comment
+        elif name == 'pako':
+            comment += ' ES6-module translation bundled inside noVNC at vendor/pako.'
+        if packages[name].get('comment') != comment:
+            raise ValueError(f'unexpected {name} SPDX comment')
     _check_browser_inventory(notices, versions)
     files = _index(doc.get('files'), 'fileName')
     _check_browser_ownership(doc, packages, files, hashes, versions)
     for path, digest in hashes.items():
-        if files.get('./' + path, {}).get('checksums') != [
-                {'algorithm': 'SHA256', 'checksumValue': digest}]:
+        entry = files['./' + path]
+        if entry.get('checksums') != [{'algorithm': 'SHA256', 'checksumValue': digest}]:
             raise ValueError('control-plane SPDX digest mismatch for ' + path)
+        if ('sourceInfo' in entry or entry.get('licenseConcluded') != 'NOASSERTION'
+                or entry.get('copyrightText') != 'NOASSERTION'):
+            raise ValueError('unexpected control-plane SPDX file declaration for ' + path)
 
     # Match the attribution and the verbatim text as one block. The producer
     # appends one LF only when the original licence lacks a final LF.

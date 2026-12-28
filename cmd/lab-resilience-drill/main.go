@@ -35,6 +35,12 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		}
 		// Empty values deliberately fail validation until filled in.
 		r := resiliencedrill.Record{Version: 1, DrillID: d.ID, Observations: map[string]string{}, Deviations: []string{}}
+		if d.ID == "m7-network-partition" {
+			r.Partition = &resiliencedrill.NetworkPartition{}
+		}
+		if d.ID == "m7-object-store-outage" {
+			r.ObjectStoreOutage = &resiliencedrill.ObjectStoreOutage{}
+		}
 		for _, e := range d.RequiredEvidence() {
 			r.Observations[e.Key] = ""
 		}

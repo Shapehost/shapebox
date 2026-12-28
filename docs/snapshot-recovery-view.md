@@ -58,7 +58,34 @@ At five counted failures, the terminal class appears alongside the import
 state. Check staging and reference holds until cleanup completes.
 
 All arrays are read in one repeatable-read transaction, with a maximum of 1024
-objects per category. A larger catalog fails rather than silently hiding records.
+objects per category. The original route without a query returns a conflict
+when any category exceeds this limit. Snapshot and publication limits apply
+on every request.
+
+[Schema 111](operator/upgrade.md#publication-restore-history-0111) indexes
+both active and released references. The query selects up to 1025 references
+before joining the associated records. The extra row determines whether
+there is an older page. A missing project link or a machine whose original
+operation differs from the restore causes a conflict even on that extra row.
+
+The dashboard and CLI request `?restore_page=1` to read the latest 1024
+imports. Each page displays imports oldest first, ordered by creation time
+and then operation ID. When older imports exist, `next_restore_before`
+contains the first operation ID on the page. Select **Older** or use
+`?restore_page=1&restore_before=OPERATION_ID` for the preceding page.
+The boundary is exclusive. A missing or foreign operation in an authorized
+project returns HTTP 400. Each request checks project access again.
+
+```sh
+shapebox user snapshot-recovery --project PROJECT --restore-before OPERATION_ID
+```
+
+Use **Latest** or omit the CLI flag to return to the newest imports. Refresh
+keeps the selected window. Each page reads a fresh snapshot of the database.
+New imports can appear on the latest page while you read history. Snapshot
+and publication reference counts cover all active holds, including those
+outside the displayed window. An older page can omit active imports.
+
 Amounts represent current reservations in MiB, not measured compressed object
 sizes or bills. Local reservation uses `snapshot_reservations.released_at`;
 publication remote and staging charges independently use their release columns;

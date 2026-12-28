@@ -39,12 +39,20 @@ def review(args, runner):
     if profile.get('qualification_allow_probe_retry') is False:
         del profile['qualification_allow_probe_retry']
     snapshot = v4.document(args.fixture / 'preflight-snapshot.json', plan['preflight']['snapshot_sha256'])
+    services = v4.document(args.fixture / 'services.json', plan['service_inputs']['services_sha256'])
     target = approval['target']
     artifacts = {name: item['sha256'] for name, item in plan['artifacts'].items()}
     artifacts.update(architecture='amd64', helper=plan['node']['artifact']['sha256'])
     expected = dict(node=plan['node']['expected_node_id'], machine=target['machine_id_hash'],
                     host_kernel_release=snapshot['kernel'], boot=target['boot_id'], filesystem=target['filesystem_uuid'],
                     device=target['data_device'], artifacts=artifacts, profile=profile)
+    # generatedHelperConfig emits the resource policy only for opted-in
+    # installations. Take the approved limits from the replay, never the node.
+    if services.get('resource_envelope') is True:
+        runtime = services['runtime']
+        expected['resources'] = dict(policy=services['resource_policy'], fleet=runtime['capacity'],
+                                     qualification_reserve=runtime['qualification_reserve'],
+                                     host_total_bytes=snapshot['memory_total_bytes'])
     expected.update({'from': args.start_us, 'until': args.end_us})
     # v4.document refuses duplicate keys, including within the JSONB receipt.
     payload = json.dumps(dict(expected=expected, capture=capture), ensure_ascii=False,

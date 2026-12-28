@@ -11,8 +11,8 @@ import (
 // equal bands of height H/4. Band 0 is the app identity colour and the write
 // target, band 1 the record state colour, band 2 sixteen equal cells showing
 // generation (8 bits) then check (8 bits), most significant first, and band 3
-// the identity colour again. The screen always shows what the app read back
-// from storage, never RAM state.
+// the identity colour again. A failed write forces BAD for the lifetime
+// of the activity, even when the new record is readable.
 
 // DurableFixtures maps each known durable fixture package to its identity colour.
 var DurableFixtures = map[string][3]int{

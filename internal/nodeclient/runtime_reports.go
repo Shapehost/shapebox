@@ -200,10 +200,21 @@ func (c *Client) reportRuntime(ctx context.Context, status hostruntime.Persisten
 				return e
 			}
 		}
-		a, _ := json.Marshal(old.Report.Status)
-		b, _ := json.Marshal(status)
+		a, err := json.Marshal(old.Report.Status)
+		if err != nil {
+			return err
+		}
+		b, err := json.Marshal(status)
+		if err != nil {
+			return err
+		}
 		if bytes.Equal(a, b) && (status.State == "stopped" || (time.Since(old.Report.ObservedAt) >= 0 && time.Since(old.Report.ObservedAt) < 15*time.Second)) {
 			return nil
+		}
+		// The first applied stop is immutable at the control plane. Keep
+		// its receipt even when the preceding flush just recovered it.
+		if old.Report.Status.State == "stopped" && old.Receipt.Applied {
+			return errors.New("runtime observation would replace an applied stop")
 		}
 	} else if len(records) >= 1024 {
 		return errors.New("runtime report retention required")

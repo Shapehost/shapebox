@@ -27,9 +27,15 @@ func (h *Handler) checkpointOrdinaryRecoveryRequest(w http.ResponseWriter, r *ht
 	if e != nil {
 		machineError(w, e)
 	} else {
+		annotateOrdinaryRecovery(r, &v)
 		writeJSON(w, 202, map[string]any{"recovery": v, "replayed": replay})
 	}
 	return true
+}
+
+func annotateOrdinaryRecovery(r *http.Request, v *machines.OrdinaryResumeRecoveryOperation) {
+	source := &v.Command.Resume.Manifest.Source
+	annotateRecovery(r, "machine.checkpoint.ordinary-resume-recovery", v.Command.OperationID, source.MachineID, source.NodeID)
 }
 
 // Routed only through the existing POST/JSON and authenticated-node boundary.

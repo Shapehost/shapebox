@@ -49,7 +49,7 @@ def compare_decoder(*, pins, release, manifest, command, journal, samples):
         raise ValueError('incomplete decoder evidence') from exc
 
 
-def _compare(pins, release, manifest, command, journal, samples):
+def reviewed_import(pins, release, manifest, command):
     for key in ('command_sha256', 'export_command_sha256', 'node_generation_sha256',
                 'node_executable_sha256', 'resource_policy_sha256', 'publication_manifest_sha256'):
         require(re.fullmatch('[a-f0-9]{64}', pins[key]), 'invalid digest pin')
@@ -91,12 +91,10 @@ def _compare(pins, release, manifest, command, journal, samples):
         restore['runtime_profile'] = command['template']['runtime_profile']
     spec = dict(restore=restore, source=source)
     prepared = dict(version=1, spec=spec, command_sha256=digest, state='prepared')
-    require(canonical(journal) == canonical(dict(version=1, spec=spec, prepared=prepared)),
-            'terminal journal')
-    begin, write, seal = samples
-    require(canonical(begin['status']) == canonical(dict(prepared, state='receiving'))
-            and canonical(seal['status']) == canonical(prepared), 'helper receipts')
-    ack = write['ack']
+    return m, prepared
+
+
+def check_write(m, digest, ack):
     role, index = ack['role'], number(ack['index'])
     chunk = number(m['chunk_bytes'], 1)
     require(chunk == 8 << 20 and role in ('root', 'data'), 'write target')
@@ -109,6 +107,18 @@ def _compare(pins, release, manifest, command, journal, samples):
             and canonical(ack) == canonical(dict(command_sha256=digest, role=role,
                                                 index=index, bytes=size, sha256=extent['sha256'])),
             'gzip write acknowledgement')
+
+
+def _compare(pins, release, manifest, command, journal, samples):
+    m, prepared = reviewed_import(pins, release, manifest, command)
+    spec, digest = prepared['spec'], prepared['command_sha256']
+    require(canonical(journal) == canonical(dict(version=1, spec=spec, prepared=prepared)),
+            'terminal journal')
+    begin, write, seal = samples
+    require(canonical(begin['status']) == canonical(dict(prepared, state='receiving'))
+            and canonical(seal['status']) == canonical(prepared), 'helper receipts')
+    ack = write['ack']
+    check_write(m, digest, ack)
 
     policy_raw = pins['policy_json']
     require(isinstance(policy_raw, bytes) and

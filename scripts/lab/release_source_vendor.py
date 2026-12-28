@@ -5,7 +5,7 @@ import re
 from release_source_manifest import git
 from release_source_notices import (LICENCES, PAKO_README, PROVENANCE, PUBLIC_PATHS, RFB,
                                     VENDOR, XTERM_MANIFEST, _check_patch, _document, _index,
-                                    _source_versions)
+                                    _source_versions, check_notices)
 
 
 def _vendor_tree(commit):
@@ -59,3 +59,17 @@ def check_vendor(commit, public, spdx_bytes):
                 {'algorithm': 'SHA256', 'checksumValue': digest}]):
             raise ValueError('Git vendor digest differs from provenance or SPDX')
     return len(hashes)
+
+
+def check_local_browser(commit, files):
+    """Compare verified metadata with local Git blobs at the manifest revision."""
+    if not isinstance(commit, str) or not re.fullmatch('[a-f0-9]{40}', commit):
+        raise ValueError('expected full source commit')
+    source = {path: git('cat-file', 'blob', commit + ':' + path) for path in PUBLIC_PATHS}
+    for path in ('LICENSE', 'NOTICE'):
+        if files.get(path) != source[path]:
+            raise ValueError('project file differs from source')
+    spdx = files['sbom/control-plane.spdx.json']
+    checks = check_notices(commit, source, files['THIRD_PARTY_NOTICES'], spdx)
+    return dict(browser_licences=checks['browser_licences'],
+                vendor_payloads=check_vendor(commit, source, spdx))

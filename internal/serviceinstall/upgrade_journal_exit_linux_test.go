@@ -59,10 +59,22 @@ func killJournalWriter(t *testing.T, root string, input journalExitInput) {
 		other.Close()
 		t.Fatal("second installer acquired DATA while writer paused")
 	}
+	var other *os.File
+	if input.Reopen != nil {
+		other, err = os.Open(filepath.Join(root, "service-agent", "lock"))
+		journalOK(t, err)
+		defer other.Close()
+		if syscall.Flock(int(other.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != syscall.EWOULDBLOCK {
+			t.Fatal("writer lost exclusive agent lock")
+		}
+	}
 	journalOK(t, cmd.Process.Kill())
 	err = cmd.Wait()
 	if exit, ok := err.(*exec.ExitError); !ok || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || ctx.Err() != nil {
 		t.Fatalf("unexpected writer exit: %v, context %v", err, ctx.Err())
+	}
+	if other != nil {
+		journalOK(t, syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
 	}
 }
 
@@ -74,20 +86,44 @@ func TestUpgradeJournalProcessDeath(t *testing.T) {
 		return
 	}
 	stages := upgradeReplayFixture().Attempts[1].Stages
-	for _, stage := range append(append([]string{"plan"}, stages...), "receipt", "rollback_swap", "rollback_helper") {
-		for _, boundary := range []string{"before", "written", "file_sync", "dir_sync"} {
+	type rollbackCase struct {
+		count   int
+		outcome string
+	}
+	rollbackCases := map[string]rollbackCase{
+		"rollback_swap": {6, ""}, "rollback_swapped": {7, ""}, "rollback_helper": {8, ""}, "rollback_verified": {9, ""},
+		"swap_restored": {6, "rolled_back"}, "swap_failed": {6, "rollback_failed"},
+		"helper_restored": {8, "rolled_back"}, "helper_failed": {8, "rollback_failed"},
+	}
+	cases := append(append([]string{"plan"}, stages...), "receipt", "pending")
+	for name := range rollbackCases {
+		cases = append(cases, name)
+	}
+	for _, stage := range cases {
+		boundaries := []string{"before", "written", "file_sync", "dir_sync"}
+		if stage == "pending" {
+			boundaries = []string{"written", "file_sync", "stage_sync", "renamed", "state_sync", "final_sync"}
+		}
+		for _, boundary := range boundaries {
 			t.Run(stage+"/"+boundary, func(t *testing.T) {
-				c := newLockedCatalogFixture(t, "initial")
+				rb, rollback := rollbackCases[stage]
+				var c lockedCatalogFixture
+				if rb.outcome != "" {
+					c = newLegacyLockedCatalogFixture(t)
+				} else {
+					c = newLockedCatalogFixture(t, "initial")
+				}
 				root := c.j.data.Name()
 				full := upgradeRecords(t, c.f, upgradeReplayFixture().Attempts[1])
 				file := stage + ".json"
 				n := 0
-				switch stage {
-				case "plan":
-				case "rollback_swap":
-					n = 6
-				case "rollback_helper":
-					n = 8
+				switch {
+				case stage == "plan":
+				case stage == "pending":
+					n = 9 // Through helper_verified. The child appends the reopen intent.
+					file = "admission_reopen_intent.json"
+				case rollback:
+					n = rb.count
 				default:
 					for n < len(stages) && stages[n] != stage {
 						n++
@@ -97,12 +133,17 @@ func TestUpgradeJournalProcessDeath(t *testing.T) {
 				if stage == "plan" {
 					delete(tail.Records, file)
 				}
-				rollback := stage == "rollback_swap" || stage == "rollback_helper"
 				if rollback {
-					file = "rollback_intent.json"
 					addRollbackIntent(t, tail, stages[n-1])
-					full[file] = tail.Records[file]
-					delete(tail.Records, file)
+					journalOK(t, checkUpgradeRollbackIntent(prior, tail))
+					if rb.outcome == "" {
+						file = "rollback_intent.json"
+						full[file] = tail.Records[file]
+						delete(tail.Records, file)
+					} else {
+						file = "receipt.json"
+						full[file] = rollbackExitReceipt(t, c.f, tail, n, rb.outcome)
+					}
 				}
 				if full[file] == "" {
 					t.Fatal("missing record")
@@ -113,16 +154,25 @@ func TestUpgradeJournalProcessDeath(t *testing.T) {
 					journalOK(t, exclusive(filepath.Join(dir, name), []byte(raw), 0600))
 				}
 				pending := ""
+				pair := upgradegrant.Pending{Authorization: c.f.b.AuthorizationSHA256, Plan: tail.Reviewed}
 				if n >= 10 {
-					pending = string(upgradeJSON(t, upgradegrant.Pending{Authorization: c.f.b.AuthorizationSHA256, Plan: tail.Reviewed}))
+					pending = string(upgradeJSON(t, pair))
 					journalOK(t, exclusive(c.j.pending, []byte(pending), 0400))
 					journalOK(t, os.Chown(c.j.pending, int(UID), int(GID)))
 				}
+				input := journalExitInput{File: file, Raw: full[file], Boundary: boundary}
+				if stage == "pending" {
+					journalOK(t, os.Mkdir(filepath.Join(root, terminalStageName), 0700))
+					input = journalExitInput{Reopen: &tail.Proof, Boundary: boundary}
+				}
 				journalOK(t, c.j.data.Close())
-				killJournalWriter(t, root, journalExitInput{file, full[file], boundary})
+				killJournalWriter(t, root, input)
 				data, err := lockData(root)
 				journalOK(t, err)
 				defer data.Close()
+				if stage == "pending" {
+					pending = checkMarkerExit(t, root, boundary, upgradeJSON(t, pair))
+				}
 				before, err := scanInterruptedJournal(data)
 				journalOK(t, err)
 				if boundary != "before" {
@@ -134,7 +184,15 @@ func TestUpgradeJournalProcessDeath(t *testing.T) {
 				tail.Records = before.records[tail.Directory]
 				want := upgradeRetainUnknown
 				switch {
-				case rollback && boundary != "before":
+				case stage == "pending":
+					// Even before the rename, the durable intent excludes rollback.
+					want = upgradeRetainReopened
+				case rb.outcome != "" && boundary != "before":
+					if checkUpgradeRollbackIntent(prior, tail) != ErrRecoveryRequired {
+						t.Fatal("terminal receipt treated as unfinished intent")
+					}
+					checkRollbackExitReceipt(t, tail, rb.outcome)
+				case rollback && (rb.outcome != "" || boundary != "before"):
 					journalOK(t, checkUpgradeRollbackIntent(prior, tail))
 				case len(tail.Records) <= 1 || tail.Records["receipt.json"] != "":
 				// No intent, or a compact receipt without a new witnessed head.
@@ -156,10 +214,46 @@ func TestUpgradeJournalProcessDeath(t *testing.T) {
 				}
 				after, err := scanInterruptedJournal(data)
 				journalOK(t, err)
+				if stage == "pending" {
+					checkMarkerExit(t, root, boundary, upgradeJSON(t, pair))
+				}
 				if !reflect.DeepEqual(before, after) {
 					t.Fatal("review changed journal")
 				}
 			})
 		}
+	}
+}
+
+// The journal reader observes only the live marker. Also require the exact
+// staging inventory, including absence of a stale second link after rename.
+func checkMarkerExit(t *testing.T, root, boundary string, raw []byte) string {
+	t.Helper()
+	stage := filepath.Join(root, terminalStageName)
+	entries, err := os.ReadDir(stage)
+	journalOK(t, err)
+	switch boundary {
+	case "written", "file_sync", "stage_sync":
+		if len(entries) != 1 || entries[0].Name() != "marker" {
+			t.Fatal("missing or unexpected staged evidence")
+		}
+		dir, err := os.Open(stage)
+		journalOK(t, err)
+		defer dir.Close()
+		file, err := os.Open(filepath.Join(stage, "marker"))
+		journalOK(t, err)
+		defer file.Close()
+		if !terminalFileMatches(dir, "marker", file, raw) {
+			t.Fatal("wrong staged marker")
+		}
+		return ""
+	case "renamed", "state_sync", "final_sync":
+		if len(entries) != 0 {
+			t.Fatal("staged evidence remained after publication")
+		}
+		return string(raw)
+	default:
+		t.Fatal("unknown marker boundary")
+		return ""
 	}
 }

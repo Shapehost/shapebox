@@ -3,6 +3,7 @@ package soak
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -61,6 +62,22 @@ func (s StreamConfig) spec(project, machine string, kind streamdriver.Kind) stre
 	return streamdriver.Spec{Kind: kind, Project: project, Machine: machine, Duration: s.SessionDuration.Duration, Interval: s.Interval.Duration, StepTimeout: s.StepTimeout.Duration, PayloadBytes: s.PayloadBytes, Region: s.Region, DesktopMode: s.DesktopMode, MaxTransfers: s.MaxTransfers}
 }
 
+// Replay uses only the recorded kinds, without filling runtime defaults.
+func (s *StreamConfig) validateKinds() error {
+	if s == nil {
+		return nil
+	}
+	for i, k := range s.Kinds {
+		if !slices.Contains(streamdriver.Kinds, streamdriver.Kind(k)) {
+			return errors.New("unsupported stream kind")
+		}
+		if slices.Contains(s.Kinds[:i], k) {
+			return errors.New("stream.kinds must be unique")
+		}
+	}
+	return nil
+}
+
 // validate fills defaults and checks every configured kind's spec, and that
 // one session fits inside the action timeout.
 func (s *StreamConfig) validate(project string, actionTimeout time.Duration) error {
@@ -81,12 +98,10 @@ func (s *StreamConfig) validate(project string, actionTimeout time.Duration) err
 	if s.RowBudget < 1 || s.RowBudget > 1024 || int(s.rows(streamdriver.File)) > s.RowBudget {
 		return errors.New("stream.row_budget must be 1..1024 and hold one file session")
 	}
-	seen := map[string]bool{}
+	if err := s.validateKinds(); err != nil {
+		return err
+	}
 	for _, k := range s.Kinds {
-		if seen[k] {
-			return errors.New("stream.kinds must be unique")
-		}
-		seen[k] = true
 		sp := s.spec(project, "machine", streamdriver.Kind(k))
 		if err := sp.Validate(); err != nil {
 			return fmt.Errorf("stream: %w", err)
@@ -147,11 +162,36 @@ func (r *Recorder) Stream(s StreamRecord) error {
 func ReadStreams(dir string, manifests ...RecordManifest) ([]StreamRecord, error) {
 	var out []StreamRecord
 	err := readLines(filepath.Join(dir, StreamsFile), manifests, func(b []byte) error {
-		var s StreamRecord
-		if err := json.Unmarshal(b, &s); err != nil {
+		var row struct {
+			StreamRecord
+			IntegrityFailures *int `json:"integrity_failures"`
+			Latency           struct {
+				Counts []*int64 `json:"counts"`
+				Sum    *float64 `json:"sum"`
+				Max    *float64 `json:"max"`
+			} `json:"latency"`
+		}
+		if err := jsonv2.Unmarshal(b, &row, recordNumbers); err != nil {
 			return err
 		}
-		out = append(out, s)
+		if row.IntegrityFailures == nil || *row.IntegrityFailures < 0 {
+			return errors.New("missing or invalid stream integrity count")
+		}
+		// Recorder emits both values even for zero-duration steps. A
+		// missing maximum would cap the reported quantile at zero.
+		h := row.Latency
+		if h.Sum == nil || h.Max == nil {
+			return errors.New("missing stream latency measurement")
+		}
+		row.StreamRecord.Latency = streamdriver.Histogram{Sum: *h.Sum, Max: *h.Max}
+		for _, n := range h.Counts {
+			if n == nil {
+				return errors.New("null stream latency bucket")
+			}
+			row.StreamRecord.Latency.Counts = append(row.StreamRecord.Latency.Counts, *n)
+		}
+		row.StreamRecord.IntegrityFailures = *row.IntegrityFailures
+		out = append(out, row.StreamRecord)
 		return nil
 	})
 	if errors.Is(err, os.ErrNotExist) {
@@ -367,6 +407,7 @@ type StreamStats struct {
 	Steps             int            `json:"steps"`
 	Bytes             int64          `json:"bytes"`
 	IntegrityFailures int            `json:"integrity_failures"`
+	IntegrityOverflow bool           `json:"integrity_overflow,omitempty"`
 	SessionSeconds    float64        `json:"session_seconds"`
 	P50               float64        `json:"p50_seconds"`
 	P90               float64        `json:"p90_seconds"`
@@ -383,7 +424,58 @@ func finite(v float64) float64 {
 	return v
 }
 
-func streamStats(records []StreamRecord) []StreamStats {
+// Each completed step records exactly one latency, even if a later
+// transfer or cleanup fails. Check counts before Histogram.Merge, which
+// ignores malformed shapes and adds buckets without overflow checks.
+func (s *StreamRecord) validStepLatency() bool {
+	h := s.Latency
+	if s.Steps == 0 {
+		return len(h.Counts) == 0 && h.Sum == 0 && h.Max == 0
+	}
+	if len(h.Counts) != len(streamdriver.Bounds)+1 || h.Max < 0 || h.Sum < h.Max ||
+		math.IsNaN(h.Sum) || math.IsNaN(h.Max) || math.IsInf(h.Sum, 0) {
+		return false
+	}
+	remaining := int64(s.Steps)
+	last := -1
+	for i, n := range h.Counts {
+		if n < 0 || n > remaining {
+			return false
+		}
+		remaining -= n
+		if n > 0 {
+			last = i
+		}
+	}
+	// Observe uses inclusive upper bounds and a final overflow bucket.
+	return remaining == 0 && last >= 0 &&
+		(last == 0 || h.Max > streamdriver.Bounds[last-1]) &&
+		(last == len(streamdriver.Bounds) || h.Max <= streamdriver.Bounds[last])
+}
+
+// runFile counts one upload and at least one verified download. A failed
+// session may have opened a stream without finishing that transfer.
+func (info RunInfo) validFileTransfers(s *StreamRecord) bool {
+	if s.Kind != streamdriver.File || s.Error != "" {
+		return true
+	}
+	var payload, limit int
+	if info.Stream != nil {
+		payload, limit = info.Stream.PayloadBytes, info.Stream.MaxTransfers
+	}
+	// Match streamdriver.Spec.Validate for default and legacy settings.
+	if payload == 0 {
+		payload = 64 << 10
+	}
+	if limit == 0 {
+		limit = 32
+	}
+	return payload > 0 && payload <= streamdriver.MaxPayloadBytes && limit <= streamdriver.MaxTransfers &&
+		s.Steps >= 2 && s.Steps <= limit && s.Streams == s.Steps && s.Bytes == int64(payload)*int64(s.Steps)
+}
+
+func streamStats(records []StreamRecord) ([]StreamStats, bool) {
+	valid := true
 	by := map[string]*StreamStats{}
 	hist := map[string]*streamdriver.Histogram{}
 	for _, s := range records {
@@ -395,11 +487,21 @@ func streamStats(records []StreamRecord) []StreamStats {
 		}
 		st.Sessions++
 		st.Streams += s.Streams
-		st.Steps += s.Steps
+		// Combined reports can overflow even if each tenant fits alone.
+		if !s.validStepLatency() || s.Steps > math.MaxInt-st.Steps {
+			valid = false
+		} else {
+			st.Steps += s.Steps
+			hist[k].Merge(s.Latency)
+		}
 		st.Bytes += s.Bytes
-		st.IntegrityFailures += s.IntegrityFailures
+		if s.IntegrityFailures > math.MaxInt-st.IntegrityFailures {
+			st.IntegrityOverflow = true
+			st.IntegrityFailures = math.MaxInt
+		} else {
+			st.IntegrityFailures += s.IntegrityFailures
+		}
 		st.SessionSeconds += s.Seconds
-		hist[k].Merge(s.Latency)
 		for c, n := range s.Closes {
 			if st.Closes == nil {
 				st.Closes = map[string]int{}
@@ -421,15 +523,84 @@ func streamStats(records []StreamRecord) []StreamStats {
 		out = append(out, *st)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Kind < out[j].Kind })
-	return out
+	return out, valid
 }
 
-// Keep every attempt in streamStats and in the pooled action failure ratio.
-// Only a completed session with verified traffic proves the requested workload.
-func verifiedSessions(info RunInfo, records []StreamRecord) int {
+func (info RunInfo) streamAttempt(s *StreamRecord) bool {
+	return info.Mix.Stream > 0 && info.duringSteady(s.Phase, s.Time) && s.Worker > 0 && s.Worker <= info.Workers &&
+		validMachineLabel(s.Machine) && slices.Contains(streamdriver.Kinds, s.Kind) &&
+		(info.Stream == nil || len(info.Stream.Kinds) == 0 || slices.Contains(info.Stream.Kinds, string(s.Kind)))
+}
+
+// CheckStreamActions pairs every attempt with its workload event before
+// pooling tenants. Each worker records the stream first, then its action.
+// Other workers can finish in a different order between the two writes.
+func (info RunInfo) CheckStreamActions(events []Event, records []StreamRecord) Check {
+	c := Check{Name: "stream_actions", Target: info.RunID, Status: "fail", Limit: "one matching action per stream attempt"}
+	queues := make(map[int][]int)
+	steps := make(map[streamdriver.Kind]int)
+	for i := range records {
+		s := &records[i]
+		if !info.streamAttempt(s) {
+			c.Detail = "stream outside configured workload"
+			return c
+		}
+		if !info.validFileTransfers(s) || !s.validStepLatency() || s.Steps > math.MaxInt-steps[s.Kind] {
+			c.Detail = "inconsistent stream transfer or step latency evidence"
+			return c
+		}
+		steps[s.Kind] += s.Steps
+		queues[s.Worker] = append(queues[s.Worker], i)
+	}
+	last := make(map[int]time.Time)
+	for i := range events {
+		e := &events[i]
+		if !strings.HasPrefix(e.Action, "stream_") && e.Action != "stream" {
+			continue
+		}
+		q := queues[e.Worker]
+		if len(q) == 0 {
+			c.Detail = "stream action without an attempt"
+			return c
+		}
+		s := &records[q[0]]
+		queues[e.Worker] = q[1:]
+		outcome, category := "success", ""
+		if s.Error != "" {
+			outcome, category = "failure", errorCategory(streamFailure(s.Error))
+		}
+		if !info.duringSteady(e.Phase, e.Time) || e.Time.Before(s.Time) || s.Time.Before(last[e.Worker]) ||
+			e.Machine != s.Machine || e.Action != "stream_"+string(s.Kind) || e.Outcome != outcome || e.Error != category ||
+			e.Step != "" || e.Operation != "" || e.ClientWindow != nil {
+			c.Detail = "stream and action disagree"
+			return c
+		}
+		last[e.Worker] = e.Time
+		c.Final++
+	}
+	if int(c.Final) != len(records) {
+		c.Detail = "stream attempt without an action"
+		return c
+	}
+	c.Status = "pass"
+	return c
+}
+
+func (s *StreamRecord) verifiedTraffic() bool {
+	return s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0
+}
+
+func (rep *Report) verifiedSessions(info RunInfo, events []Event, records []StreamRecord) int {
+	c := info.CheckStreamActions(events, records)
+	if c.Status == "fail" || len(records) > 0 || info.Mix.Stream > 0 {
+		rep.Checks = append(rep.Checks, c)
+	}
+	if c.Status == "fail" {
+		return 0
+	}
 	n := 0
 	for _, s := range records {
-		if info.duringSteady(s.Phase, s.Time) && slices.Contains(streamdriver.Kinds, s.Kind) && s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0 {
+		if s.verifiedTraffic() {
 			n++
 		}
 	}
@@ -440,23 +611,33 @@ func verifiedSessions(info RunInfo, records []StreamRecord) int {
 // Stream failures already count in action_failure_ratio through their
 // events; stream_integrity fails on any verification failure, and
 // stream_sessions requires verified traffic when the mix asked for streams.
-func addStreams(rep *Report, info RunInfo, records []StreamRecord) {
-	addStreamChecks(rep, info, records, verifiedSessions(info, records))
+func addStreams(rep *Report, info RunInfo, events []Event, records []StreamRecord) {
+	addStreamChecks(rep, info, records, rep.verifiedSessions(info, events, records))
 }
 
 // In a combined report each run supplies its own steady interval.
 func addStreamChecks(rep *Report, info RunInfo, records []StreamRecord, verified int) {
-	rep.Streams = streamStats(records)
+	var valid bool
+	rep.Streams, valid = streamStats(records)
+	if !valid {
+		rep.Checks = append(rep.Checks, Check{Name: "stream_latency", Status: "fail", Detail: "invalid or overflowing step histogram"})
+	}
 	if len(records) == 0 && info.Mix.Stream == 0 {
 		return
 	}
-	integrity := 0
-	for _, s := range rep.Streams {
-		integrity += s.IntegrityFailures
+	// Judge each session before summing. Neither overflow nor a missing
+	// increment on a reported integrity error may hide a mismatch.
+	integrity := 0.0
+	intact := true
+	for _, s := range records {
+		integrity += float64(s.IntegrityFailures)
+		if s.IntegrityFailures != 0 || s.Error == "integrity" {
+			intact = false
+		}
 	}
 	rep.Checks = append(rep.Checks,
 		Check{Name: "stream_sessions", Status: statusOf(info.Mix.Stream == 0 || verified > 0), Final: float64(verified), Limit: "> 0 verified sessions when mix.stream > 0"},
-		Check{Name: "stream_integrity", Status: statusOf(integrity == 0), Final: float64(integrity), Limit: "0 echo, framebuffer or content mismatches"})
+		Check{Name: "stream_integrity", Status: statusOf(intact), Final: integrity, Limit: "0 echo, framebuffer or content mismatches"})
 	rep.Pass = passOf(rep.Checks)
 }
 
@@ -466,6 +647,10 @@ func streamMarkdown(b *strings.Builder, r Report) {
 	}
 	b.WriteString("\n## Browser streams (client-observed, per step)\n\n| Kind | Sessions | Failures | Streams | Steps | Bytes | Integrity failures | p50 s | p90 s | p99 s | max s | Closes | Errors |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, s := range r.Streams {
-		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d | %d | %s | %s | %s | %s | %v | %v |\n", s.Kind, s.Sessions, s.Failures, s.Streams, s.Steps, s.Bytes, s.IntegrityFailures, f3(s.P50), f3(s.P90), f3(s.P99), f3(s.Max), s.Closes, s.Errors)
+		count := fmt.Sprint(s.IntegrityFailures)
+		if s.IntegrityOverflow {
+			count = "overflow"
+		}
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d | %s | %s | %s | %s | %s | %v | %v |\n", s.Kind, s.Sessions, s.Failures, s.Streams, s.Steps, s.Bytes, count, f3(s.P50), f3(s.P90), f3(s.P99), f3(s.Max), s.Closes, s.Errors)
 	}
 }

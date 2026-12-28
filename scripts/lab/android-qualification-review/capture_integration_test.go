@@ -49,8 +49,8 @@ func TestCaptureThroughPostgres(t *testing.T) {
 	run("GRANT SELECT ON nodes,node_inventory,node_qualifications TO capture_reader")
 	// Build a coherent qualification for a different staged initrd.
 	// The independent approval must still reject this current generation.
-	approved := fixture(t).Expected
-	in := initrdFixture(t, false, strings.Repeat("c", 64))
+	approved := resourceFixture(t).Expected
+	in := withResources(t, initrdFixture(t, false, strings.Repeat("c", 64)))
 	c := in.Capture
 	run(`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_heartbeat_at,reported_generation,qualification_epoch)
  VALUES($1,'lab-android','1',decode(repeat('ab',32),'hex'),now()-interval '1 hour',now()+interval '1 day',now(),$2,1)`, c.Node, c.Generation)
@@ -135,11 +135,17 @@ func TestCaptureThroughPostgres(t *testing.T) {
 			ok := verify(bytes.NewReader(sorted), &out)
 			return ok, out.String()
 		}
-		// Check both bindings independently on the very same captured bytes.
+		// Check the bindings independently on the very same captured bytes.
 		profileOnly, artifactsOnly := in.Expected, in.Expected
 		profileOnly.Profile = approved.Profile
 		artifactsOnly.Artifacts = approved.Artifacts
+		disabled, drift := in.Expected, in.Expected
+		disabled.Resources = nil
+		other := *in.Expected.Resources
+		other.Fleet.DiskMiB++
+		drift.Resources = &other
 		for mismatch, pins := range map[string]expected{
+			"disabled envelope": disabled, "fleet disk": drift,
 			"both": approved, "profile": profileOnly, "artifacts": artifactsOnly,
 		} {
 			if ok, output := review(pins); ok || output != "" {

@@ -330,6 +330,50 @@ class CycleCountTests(unittest.TestCase):
             with self.subTest(flaw=flaw), self.assertRaises(ValueError):
                 validate_acceptance(**values, expected_cycles=100)
 
+    def test_joint_host_runtime_continuity(self):
+        for count in (2, 100):
+            values = fixture(count)
+            raw = values['report_raw']
+            for fault in ('stopped', 'missing', 'initial', 'previous', 'first_resume', 'boot', 'ticks', 'owner', 'source_digest'):
+                report = json.loads(raw)
+                cycles = report['linux_product_candidate']['managed_checkpoint']['cycles']
+                final = cycles[-1]
+                runtime = final['resume_runtime']
+                if fault == 'stopped':
+                    final['machine']['observed_state'] = 'stopped'
+                elif fault == 'missing':
+                    del final['machine']['observed_state']
+                elif fault == 'boot':
+                    runtime['host_boot_id'] = '22222222-2222-4222-8222-222222222222'
+                elif fault == 'owner':
+                    final['machine']['operation_id'] = runtime['operation_id']
+                elif fault == 'source_digest':
+                    final['source_exit']['receipt_sha256'] = 'broken'
+                    collection = final['previous_collection']
+                    collection['command']['successor']['source_exit'] = final['source_exit']
+                    collection['collection']['ownership']['resume_exit'] = final['source_exit']
+                elif fault == 'ticks':
+                    runtime['start_ticks'] = True
+                else:
+                    prior = {'initial': cycles[0]['source_exit']['runtime'],
+                             'previous': cycles[-2]['resume_runtime'],
+                             'first_resume': cycles[0]['resume_runtime']}[fault]
+                    runtime.update(pid=prior['pid'], start_ticks=prior['start_ticks'])
+                values['report_raw'] = json.dumps(report).encode()
+                with self.subTest(count=count, fault=fault):
+                    with self.assertRaisesRegex(ValueError, 'joint runtime'):
+                        validate_cycle_count(report, count)
+                    with self.assertRaisesRegex(ValueError, 'joint runtime'):
+                        validate_acceptance(**values, expected_cycles=count)
+
+    def test_joint_runtime_pid_reuse_with_new_start(self):
+        values = fixture()
+        report = json.loads(values['report_raw'])
+        cycles = report['linux_product_candidate']['managed_checkpoint']['cycles']
+        cycles[-1]['resume_runtime']['pid'] = cycles[0]['resume_runtime']['pid']
+        values['report_raw'] = json.dumps(report).encode()
+        validate_acceptance(**values)
+
     def test_joint_process_startup(self):
         values = fixture()
         raw = values['report_raw']

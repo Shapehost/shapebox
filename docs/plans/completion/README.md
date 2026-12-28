@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**25 December 2026 · Execution continues.** The installed disk test
+**26 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -98,6 +98,22 @@ The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026
 matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate
 remains outstanding.
+
+## Local verification on 26 December
+
+The [Android cycle review](../../reports/m0-10-checkpoint-identity-2026-12-14.md#left-swipe-and-interrupted-dwell-on-26-december)
+now checks the tapped button during both left swipes and retains the
+cycle number on an interrupted dwell. The [network witness reader](../../reports/s29-network-cycle-evidence-2026-12-14.md#witness-profile-on-26-december)
+checks the configured exchange size and the time and ledger evidence.
+The [two-host summary](../../reports/g0-decision-inputs-2026-12-16.md#selected-attempts-on-26-december)
+distinguishes an earlier completed campaign from the latest attempt.
+Installed runs and the four M0-12 decisions remain outstanding.
+
+The [combined checks at `0e3667a78`](execution.md#combined-local-checks-on-26-december)
+covered Android fork isolation and literal text submission, pending node
+reports after a database outage and the operation IDs recorded for
+checkpoint recovery. The installed Android run needs new durable APKs.
+The browser test leaves delivery to a focused field open.
 
 ## Local verification through 25 December
 
@@ -201,8 +217,26 @@ action or installed evidence.
    key and selector digest. The [local journal check](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
    reconstructs the owner list under the original installation lock.
    [Cold successor recovery](../../design/teardown-freshness.md#cold-successor-custody-across-process-exit)
-   survived a signer exit after commit. Independent retention and direct
-   review on an installed host remain open.
+   survived a signer exit after commit. The publisher fixture checks
+   [detached assignment history](../../design/teardown-freshness.md#detached-assignment-history-on-25-december)
+   across witness signing. A [fresh witness process](../../design/teardown-freshness.md#witness-process-restart-on-25-december)
+   answers issuer and publisher challenges across the export. A separate
+   digest rejects a [restored witness directory](../../design/teardown-freshness.md#restoring-a-witness-directory-on-25-december)
+   before signing. The [retained digests](../../design/teardown-freshness.md#retaining-witness-digests-after-writer-exit)
+   survive writer exit. The witness [reserves each challenge](../../design/teardown-freshness.md#reserving-witness-challenges-across-restarts)
+   before signing across both phases. The [private stream](../../design/teardown-freshness.md#private-assignment-witness-stream)
+   separates the request from digest delivery. [Hosted checks](execution.md#assignment-custody-and-issuer-purposes-on-25-december)
+   passed with [separate Linux accounts](../../design/teardown-freshness.md#separate-linux-witness-accounts).
+   [Restarted issuers](../../design/teardown-freshness.md#ordinary-issuer-restart-for-both-purposes)
+   rejected signatures for the opposite purpose in local PostgreSQL tests.
+   Both SQL issuer fixtures use [private witness streams](../../design/teardown-freshness.md#private-streams-across-sql-issuer-restart).
+   A [separate process](../../design/teardown-freshness.md#detached-witness-signing-across-sql-issuer-restart)
+   now signs each challenge in the standalone restart tests. The
+   [ordinary and mixed comparisons](../../design/teardown-freshness.md#detached-signing-for-ordinary-and-mixed-inventory-comparisons)
+   use the same process boundary on Unix. The
+   [paired comparisons](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
+   separate service enrollment observations from issuer challenges. Independent
+   retention and direct review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)

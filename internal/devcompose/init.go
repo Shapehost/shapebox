@@ -225,16 +225,20 @@ func initialize(ctx context.Context, configPath, databasePath string, port int, 
 			return e
 		}
 	}
-	if e = chown(dv.fd, 0, 0); e != nil {
-		return e
+	// Ownership transfer and directory sync can outlast the initialization
+	// deadline. Keep failure cleanup armed through the last sync.
+	if ctx.Err() != nil || chown(dv.fd, 0, 0) != nil {
+		return ErrInitialization
 	}
-	if e = chown(cv.fd, UID, UID); e != nil {
-		return e
+	if ctx.Err() != nil || chown(cv.fd, UID, UID) != nil {
+		return ErrInitialization
 	}
-	if e = unix.Fsync(dv.fd); e != nil {
-		return e
+	for _, v := range []*volume{dv, cv} {
+		if ctx.Err() != nil || unix.Fsync(v.fd) != nil {
+			return ErrInitialization
+		}
 	}
-	if e = unix.Fsync(cv.fd); e != nil {
+	if e = ctx.Err(); e != nil {
 		return e
 	}
 	success = true

@@ -111,7 +111,7 @@ the independent-host proof.
 | The suspend result carries the source exit proof the CP accepts | `internal/hostruntime/persistent_checkpoint.go:104-110` | The CP already holds proof that the **suspending** runtime exited. Only later authority on the source is open |
 | CP resume admission takes the node from `machines.node_id` and applies the CKP-22 guard first | `internal/machines/checkpoint_resume.go:17-27`, `:146` | Cross-host needs its own admission. Incarnations already record a node per incarnation (`internal/machines/checkpoint_resume.go:275`) |
 | CKP-22 guard: the node compares the observed host stack with a sanctioned baseline on every heartbeat; the CP refuses resumes while it is changed or unverified | `internal/hoststack/hoststack.go:1-10`, `:80-88`; `internal/machines/host_stack.go:58-69` | Reused on the target unchanged |
-| `machines.node_id` is written once, when the machine row is inserted, and never updated (`internal/machines/admission.go:274`, `internal/machines/publication_restore.go:283`, `internal/machines/snapshot_restore.go:152`). `machine_reservations` has primary key `machine_id` and a **non-deferrable** FK `(machine_id,node_id,project_id) → machines(id,node_id,project_id)` (`migrations/0009_machine_admission.sql:13-14`). `machines` has a deferred FK to its current incarnation (`migrations/0014_machine_incarnations.sql:11`). 31 admission sites read `node_id` before they lock the machine (§5.1) | as cited | A machine cannot move to another node in place. The cross-host restore creates a successor machine instead (§5.1) |
+| `machines.node_id` is written once, when the machine row is inserted, and never updated (`internal/machines/admission.go:274`, `internal/machines/publication_restore.go:284`, `internal/machines/snapshot_restore.go:152`). `machine_reservations` has primary key `machine_id` and a **non-deferrable** FK `(machine_id,node_id,project_id) → machines(id,node_id,project_id)` (`migrations/0009_machine_admission.sql:13-14`). `machines` has a deferred FK to its current incarnation (`migrations/0014_machine_incarnations.sql:11`). 31 admission sites read `node_id` before they lock the machine (§5.1) | as cited | A machine cannot move to another node in place. The cross-host restore creates a successor machine instead (§5.1) |
 
 ### 1.2 What the M4 path already gives
 
@@ -1038,7 +1038,7 @@ node:
    contradicted), Part A and the absence of a live attempt;
 3. check the target rules of §3.2, including the return rule;
 4. check quota. M′ replaces M, so the project's machine count is unchanged (`usage` counts
-   unreleased reservations, `internal/machines/store.go:114`, minus M's). Compute and disk are
+   unreleased reservations, `internal/machines/store.go:122`, minus M's). Compute and disk are
    M′'s, plus import staging. M's disk stays charged until its source cleanup, because those
    bytes still exist on S;
 5. insert the operation (`machine.restore.checkpoint_transfer`). Then insert M′ into `machines`:
@@ -1047,7 +1047,7 @@ node:
    - `generation = K.Source.Generation + 1`, and epoch 1;
    - desired `running`, observed `pending`.
 
-   The insert is as `internal/machines/publication_restore.go:283` does, but **without** an
+   The insert is as `internal/machines/publication_restore.go:284` does, but **without** an
    `operation.requested` outbox event: M′ is never a create. T's ordinary create selector picks
    any machine of T that is desired `running` and observed `pending`, excluding only cold
    recoveries (`internal/machines/delivery.go:182`). Left alone, it would pick M′, then fail
@@ -1057,7 +1057,7 @@ node:
    selector, beside the cold-recovery exclusion. The claim moves M′ to observed `resuming`;
 6. insert M′'s `machine_reservations` row on T. Its FK finds M′ at statement end. Then insert
    M′'s import-staging reservation (`checkpoint_import_reservations`, which joins `usageWhere`,
-   `internal/machines/store.go:112`);
+   `internal/machines/store.go:120`);
 7. insert M′'s first `machine_incarnations` row (operation, M′, T, assignment, generation). The
    deferred FK from `machines` to its current incarnation is checked at commit;
 8. insert the `machine_transfer_attempts` row (`admitted`) with the immutable command. The

@@ -93,6 +93,34 @@ func (c cancelAfterArtifactCreate) Err() error {
 	return c.Context.Err()
 }
 
+func TestLaunchArtifactCancelAfterChown(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+	}{{"executable", 0555}, {"disk", 0600}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "staged")
+			out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0400)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			base, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			// Cancel on the first budget check after the ownership change.
+			ctx := cancelAfterArtifactCreate{base, path, cancel}
+			err = setArtifactOwnerAndMode(ctx, out, uint32(os.Geteuid()), uint32(os.Getegid()), tc.mode)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal("missed cancellation after chown", err)
+			}
+			info, err := out.Stat()
+			if err != nil || info.Mode().Perm() != 0400 {
+				t.Fatal("changed mode after cancellation", info, err)
+			}
+		})
+	}
+}
+
 func TestLaunchArtifactCancelPartialCopy(t *testing.T) {
 	const chunk = 1 << 20 // copyPinned's buffer size
 	data := append(bytes.Repeat([]byte{0x5a}, chunk), 0x7f)

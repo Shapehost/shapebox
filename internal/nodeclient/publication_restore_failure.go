@@ -49,11 +49,9 @@ func (k PublicationRestoreFailureClass) valid() bool {
 // RetryAfter is the earliest import retry for this operation; zero means the
 // next pass. Abort handling is never deferred.
 //
-// Counted and Terminal are the control plane's answer to the failure report
-// of an import (SNP-56 (a)): the consecutive terminal-class failures it has
-// counted, and whether this report made the restore terminal, so that the
-// control plane has requested the abort that releases it. Both stay zero when
-// the report is not acknowledged yet.
+// Counted is the control plane's running total of counted failures.
+// Terminal reports a matching terminal class and count, not which request
+// triggered the abort. Both stay zero until acknowledgement.
 type PublicationRestoreFailure struct {
 	OperationID string
 	Class       PublicationRestoreFailureClass
@@ -111,7 +109,7 @@ type publicationRestoreFailureRecord struct {
 
 type publicationRestoreReport struct {
 	attemptID string
-	class     PublicationRestoreFailureClass
+	failure   PublicationRestoreFailure
 }
 
 var errPublicationRestorePin = errors.New("publication restore manifest pin differs")
@@ -182,7 +180,7 @@ func (c *Client) publicationRestoreTime() time.Time {
 
 // publicationRestoreFailed records a failure under publicationRestoreMu. An
 // import failure defers only that operation's next import.
-func (c *Client) publicationRestoreFailed(id string, err error, fallback PublicationRestoreFailureClass, imported bool) error {
+func (c *Client) publicationRestoreFailed(id string, err error, fallback PublicationRestoreFailureClass, imported bool) *publicationRestoreFailureError {
 	class := classifyPublicationRestore(err, fallback)
 	if c.publicationRestoreFailures == nil {
 		c.publicationRestoreFailures = map[string]*publicationRestoreFailureRecord{}
@@ -196,19 +194,20 @@ func (c *Client) publicationRestoreFailed(id string, err error, fallback Publica
 		r.class, r.attempt = class, 0
 	}
 	r.attempt++
-	var retry time.Duration
+	failure := PublicationRestoreFailure{OperationID: id, Class: class, Attempt: r.attempt}
 	if imported {
 		r.imports++
-		retry = publicationRestoreBackoff(r.imports)
-		r.notBefore = c.publicationRestoreTime().Add(retry)
+		failure.RetryAfter = publicationRestoreBackoff(r.imports)
+		r.notBefore = c.publicationRestoreTime().Add(failure.RetryAfter)
+		r.report = nil
 		if id != "" {
 			var b [16]byte
 			if _, e := rand.Read(b[:]); e == nil {
-				r.report = &publicationRestoreReport{attemptID: hex.EncodeToString(b[:]), class: class}
+				r.report = &publicationRestoreReport{attemptID: hex.EncodeToString(b[:]), failure: failure}
 			}
 		}
 	}
-	return &publicationRestoreFailureError{failure: PublicationRestoreFailure{OperationID: id, Class: class, Attempt: r.attempt, RetryAfter: retry}, err: err}
+	return &publicationRestoreFailureError{failure: failure, err: err}
 }
 
 func (c *Client) publicationRestoreDeferred(id string, now time.Time) bool {
@@ -241,17 +240,17 @@ func publicationRestoreFailuresOf(err error) []PublicationRestoreFailure {
 }
 
 // flushPublicationRestoreReport sends the operation's pending failure report
-// (SNP-56 (a)) and returns the control plane's answer, or nil when nothing was
-// acknowledged. A refusal (4xx: a control plane without the route, or a
+// (SNP-56 (a)) and returns the original failure with its acknowledged count,
+// or nil when nothing was acknowledged. A refusal (4xx: a control plane without the route, or a
 // restore that is no longer unstarted) drops the report; a transport error or
 // a 5xx keeps it for the next pass. Caller holds publicationRestoreMu.
-func (c *Client) flushPublicationRestoreReport(ctx context.Context, command machines.Command) *machines.PublicationRestoreFailureState {
+func (c *Client) flushPublicationRestoreReport(ctx context.Context, command machines.Command) *PublicationRestoreFailure {
 	r := c.publicationRestoreFailures[command.OperationID]
 	if r == nil || r.report == nil {
 		return nil
 	}
 	var reply machines.PublicationRestoreFailureState
-	err := c.publicationRestoreAbortPost(ctx, "failure", machines.PublicationRestoreFailureReport{Version: 1, OperationID: command.OperationID, CommandSHA256: command.SHA256(), AttemptID: r.report.attemptID, Class: string(r.report.class)}, &reply)
+	err := c.publicationRestoreAbortPost(ctx, "failure", machines.PublicationRestoreFailureReport{Version: 1, OperationID: command.OperationID, CommandSHA256: command.SHA256(), AttemptID: r.report.attemptID, Class: string(r.report.failure.Class)}, &reply)
 	if err != nil {
 		var refused *RequestError
 		if errors.As(err, &refused) && !refused.Retryable {
@@ -259,15 +258,16 @@ func (c *Client) flushPublicationRestoreReport(ctx context.Context, command mach
 		}
 		return nil
 	}
+	f := r.report.failure
 	r.report = nil
-	return &reply
+	return f.withAcknowledgement(reply)
 }
 
-// withReport sets the control plane's answer on a typed failure.
-func withReport(err error, reply *machines.PublicationRestoreFailureState) error {
-	var typed *publicationRestoreFailureError
-	if reply != nil && errors.As(err, &typed) {
-		typed.failure.Counted, typed.failure.Terminal = reply.TerminalFailures, reply.Terminal
-	}
-	return err
+func (f PublicationRestoreFailure) withAcknowledgement(reply machines.PublicationRestoreFailureState) *PublicationRestoreFailure {
+	f.Counted = reply.TerminalFailures
+	// A later, unrelated report can receive the frozen terminal state too.
+	f.Terminal = reply.Terminal && f.Counted == machines.PublicationRestoreTerminalAttempts &&
+		(f.Class == PublicationRestoreIntegrityMismatch || f.Class == PublicationRestoreStoreMissing) &&
+		reply.LastClass == string(f.Class) && reply.TerminalClass == string(f.Class)
+	return &f
 }

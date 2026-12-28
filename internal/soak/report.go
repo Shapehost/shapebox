@@ -130,10 +130,10 @@ func BuildReport(dir string) (Report, error) {
 	}
 	rep := Evaluate(info, samples, events)
 	rep.Checks = append(rep.Checks, rep.recordedRunCheck(info, samples, events))
-	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples, events: events}})
+	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples, events: events, streams: streams}})
 	addKernel(&rep, inv)
 	addStorage(&rep, []recordedRun{{dir: dir, info: info}})
-	addStreams(&rep, info, streams)
+	addStreams(&rep, info, events, streams)
 	rep.Pass = passOf(rep.Checks)
 	return rep, nil
 }
@@ -396,6 +396,12 @@ func checkIncidentCounter(target string, t *targetSamples, name, metric string, 
 	add(c)
 }
 
+const runningGauge = `shapebox_machines{state="running"}`
+
+func validMachineCount(n float64) bool {
+	return n >= 0 && n < 1<<63 && math.Trunc(n) == n
+}
+
 // Unlike operation counts, the control plane emits all resource gauges
 // even when idle. A missing value cannot establish a zero reservation.
 func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
@@ -409,7 +415,10 @@ func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
 		holdKeys[`shapebox_storage_holds_disk_mib{kind="`+kind+`"}`] = "holds_disk_mib_" + kind
 	}
 	holdsValid := true
-	var scrapes, snapshots int
+	// countStates emits a running gauge even at zero. Older recordings
+	// can omit the entire family, but partial coverage loses the peak.
+	var statesObserved bool
+	var scrapes, snapshots, running int
 	valid := true
 	for _, s := range t.all {
 		if !s.OK {
@@ -451,6 +460,18 @@ func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
 					}
 					continue
 				}
+				if k == "shapebox_machines" || strings.HasPrefix(k, "shapebox_machines{") {
+					statesObserved = true
+					state := parseKey(k).labels["state"]
+					if k != `shapebox_machines{state="`+state+`"}` ||
+						(state != "other" && !slices.Contains(machines.MachineStates, state)) || !validMachineCount(value) {
+						observed, valid = true, false
+					}
+					if k == runningGauge {
+						running++
+					}
+					continue
+				}
 				// Reject extra label variants that sum or byLabel would pool.
 				if strings.HasPrefix(k, "shapebox_capacity_") || strings.HasPrefix(k, timestamp) || strings.HasPrefix(k, "shapebox_storage_holds") {
 					switch parseKey(k).name {
@@ -468,6 +489,9 @@ func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
 		}
 		valid = valid && count == 7
 		holdsValid = holdsValid && holds == len(holdKeys)
+	}
+	if statesObserved && running != scrapes {
+		observed, valid = true, false
 	}
 	if observed {
 		valid = valid && (snapshots == 0 || snapshots == scrapes)
@@ -546,6 +570,9 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 // Workload evidence belongs to the individual runner even when control
 // plane metrics are pooled across tenants.
 func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
+	if info.SessionWorkers != 0 {
+		rep.Checks = append(rep.Checks, runGuestSessions(info, events))
+	}
 	if info.SnapshotBudget != 0 {
 		// Count refusals and uncertain outcomes too. Only a stop that
 		// failed before the capture request returns its reserved slot.
@@ -562,6 +589,9 @@ func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
 	if info.Mix.Snapshot > 0 || info.Mix.SnapshotRestore > 0 {
 		rep.SnapshotWaits = append(rep.SnapshotWaits, snapshotWaits(info, events))
 	}
+	if info.Mix.SnapshotRestore > 0 {
+		rep.Checks = append(rep.Checks, runSnapshotRestoreCheck(info, events))
+	}
 	if info.Mix.PublicationRestore > 0 {
 		rep.Checks = append(rep.Checks, runPublicationCheck(info, events))
 	}
@@ -574,6 +604,20 @@ func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
 	if info.Mix.CheckpointCycle > 0 {
 		rep.Checks = append(rep.Checks, runCheckpointCheck(info, events))
 	}
+}
+
+// Session workers have negative IDs. An ordinary exec or a successful
+// browser stream cannot establish that the guest session loop made progress.
+func runGuestSessions(info RunInfo, events []Event) Check {
+	n := 0
+	for _, e := range events {
+		if e.Action == "session" && e.Outcome == "success" && e.Error == "" &&
+			info.duringSteady(e.Phase, e.Time) && info.SessionWorkers > 0 && e.Worker < 0 && e.Worker >= -info.SessionWorkers &&
+			validMachineLabel(e.Machine) && e.Step == "" && e.Operation == "" && e.ClientWindow == nil && e.Seconds >= 0 {
+			n++
+		}
+	}
+	return Check{Name: "run_guest_sessions", Target: info.RunID, Status: statusOf(n > 0), Final: float64(n), Limit: "> 0 successful steady guest sessions when session_workers > 0"}
 }
 
 // Runner.exec records a successful guest command only on exit zero. The
@@ -628,6 +672,52 @@ func runCanaryCheck(info RunInfo, events []Event) Check {
 	}
 	return Check{Name: "run_canary_verifications", Target: info.RunID, Status: statusOf(n > 0),
 		Final: float64(n), Limit: "> 0 successful steady lifecycle verifications when state_canary configured"}
+}
+
+// A missing sparse gauge counts as zero. Equal-time endpoint samples
+// must agree on every live series, regardless of tenant ordering.
+func liveEndpointCounts(s *Sample) (map[string]float64, bool) {
+	counts := make(map[string]float64)
+	for k, v := range s.Values {
+		name, _, _ := strings.Cut(k, "{")
+		switch name {
+		case "shapebox_operations":
+			status := parseKey(k).labels["status"]
+			if status != "running" && status != "pending" {
+				continue
+			}
+		case "shapebox_sessions_active", "shapebox_http_streams_active", "shapebox_node_helper_cgroup_pids":
+		default:
+			continue
+		}
+		if v < 0 || math.Trunc(v) != v || math.IsInf(v, 0) {
+			return nil, false
+		}
+		if v != 0 {
+			counts[k] = v
+		}
+	}
+	return counts, true
+}
+
+func consistentLiveEndpoints(t *targetSamples) bool {
+	for _, end := range []*Sample{t.lastBaseline, t.lastFinal} {
+		counts, ok := liveEndpointCounts(end)
+		if !ok {
+			return false
+		}
+		for i := range t.all {
+			other := &t.all[i]
+			if other == end || !other.OK || other.Phase != end.Phase || !other.Time.Equal(end.Time) {
+				continue
+			}
+			got, ok := liveEndpointCounts(other)
+			if !ok || !maps.Equal(got, counts) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // evaluate judges grouped samples. Leak checks compare each target's
@@ -701,6 +791,9 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 			// Without both samples no leak can be ruled out for this target.
 			add(Check{Name: "leak_checks", Target: n, Status: "fail", Detail: "no successful baseline or final sample"})
 			continue
+		}
+		if !consistentLiveEndpoints(t) {
+			add(Check{Name: "leak_checks", Target: n, Status: "fail", Detail: "invalid or conflicting active counts at a leak endpoint"})
 		}
 		base, final := t.lastBaseline.Values, t.lastFinal.Values
 		notAbove := func(name, metric string, match func(map[string]string) bool, slack float64) {
@@ -992,7 +1085,7 @@ func capacity(names []string, targets map[string]*targetSamples) Capacity {
 				c.PeakReserved = byLabel(v, "shapebox_capacity_reserved", "resource")
 				c.AllocatableAtPeak = byLabel(v, "shapebox_capacity_allocatable", "resource")
 			}
-			if m, ok := sum(v, "shapebox_machines", func(l map[string]string) bool { return l["state"] == "running" }); ok {
+			if m, ok := v[runningGauge]; ok && validMachineCount(m) {
 				c.PeakRunningMachines = math.Max(c.PeakRunningMachines, m)
 			}
 			for k, x := range byLabel(v, "shapebox_storage_holds", "kind") {
@@ -1063,6 +1156,7 @@ func Markdown(r Report) string {
 			fmt.Fprintf(&b, "72-hour coverage requested with a maximum gap of %s.\n", o.MaxGap)
 		}
 		fmt.Fprintf(&b, "\nLongest shared-window gap across all runs and targets is %s.\n", o.Longest)
+		browserCoverageMarkdown(&b, o.Browser)
 	}
 	if len(r.SnapshotWaits) > 0 {
 		b.WriteString("\n## Client snapshot waits after admission\n\nOverlap counts time with at least two waits. These intervals cannot establish concurrent disk copies.\n\n| Scope | Run | Successful waits | Peak waits | Peak during pressure command | Overlap | Overlap during pressure | Max local clock difference | Evidence |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")

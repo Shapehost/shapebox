@@ -11,6 +11,7 @@ import (
 func TestAccountingScrapeEvidence(t *testing.T) {
 	valid := withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 1, "shapebox_observability_snapshot_timestamp_seconds": 100})
 	addResourceGauges(valid)
+	valid[`shapebox_machines{state="running"}`] = 0
 	// A duplicate reporting an incident before the ordinary zero must
 	// survive the round trip as invalid evidence, never as a clean zero.
 	valid["shapebox_node_host_oom_kills_total"] = 0
@@ -32,6 +33,8 @@ func TestAccountingScrapeEvidence(t *testing.T) {
 		{"zero overwrites disk", `shapebox_storage_holds_disk_mib{kind="snapshot"} 25`, invalidHolds, "hold_evidence"},
 		{"unexpected nonfinite kind", `shapebox_storage_holds{kind="other"} NaN`, invalidHolds, "hold_evidence"},
 		{"nonfinite disk", `shapebox_storage_holds_disk_mib{kind="checkpoint"} +Inf`, invalidHolds, "hold_evidence"},
+		{"duplicate running", `shapebox_machines{state="running"} 500`, invalidCapacity, "capacity_evidence"},
+		{"nonfinite state", `shapebox_machines{state="pending"} NaN`, invalidCapacity, "capacity_evidence"},
 		{"duplicate machine count", "shapebox_capacity_reserved_machines 1", invalidCapacity, "capacity_evidence"},
 		{"duplicate resource", `shapebox_capacity_reserved{resource="vcpu"} 1`, invalidCapacity, "capacity_evidence"},
 		{"nonfinite resource", `shapebox_capacity_allocatable{resource="vcpu"} -Inf`, invalidCapacity, "capacity_evidence"},

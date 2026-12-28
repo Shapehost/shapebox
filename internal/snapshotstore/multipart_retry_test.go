@@ -168,3 +168,68 @@ func TestMultipartConflictingAgeAcrossPages(t *testing.T) {
 		})
 	}
 }
+
+// S3 orders uploads at one key by initiation time. The continuation ID
+// can decrease lexically while the provider advances to the next upload.
+func TestMultipartOpaqueUploadMarkers(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
+			const prefix = "lab/snapshots/"
+			chunk := prefix + key([]byte("retained"))
+			now := time.Now().UTC().Truncate(time.Second)
+			ids := []string{"z-first", "m-second", "a-third"}
+			var pages, aborts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if r.Method == http.MethodDelete {
+					if pages.Load() != 3 || r.URL.Path != "/snapshot-test/"+chunk || q.Get("uploadId") != ids[0] {
+						t.Error("unexpected or premature abort")
+					}
+					aborts.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				if r.Method != http.MethodGet || !q.Has("uploads") {
+					t.Error("unexpected multipart request")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/xml")
+				fmt.Fprint(w, "<ListMultipartUploadsResult>")
+				defer fmt.Fprint(w, "</ListMultipartUploadsResult>")
+				if fallback && q.Get("prefix") == prefix {
+					fmt.Fprint(w, "<IsTruncated>false</IsTruncated>")
+					return
+				}
+				i := int(pages.Add(1)) - 1
+				if i >= len(ids) {
+					t.Error("unexpected extra page")
+					return
+				}
+				if i > 0 && (q.Get("key-marker") != chunk || q.Get("upload-id-marker") != ids[i-1]) {
+					t.Error("opaque marker not preserved")
+				}
+				more := i+1 < len(ids)
+				fmt.Fprintf(w, "<IsTruncated>%t</IsTruncated>", more)
+				if more {
+					fmt.Fprintf(w, "<NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%s</NextUploadIdMarker>", chunk, ids[i])
+				}
+				stamp := now.Add(-MinMultipartAge).Add(time.Duration(i-1) * time.Second)
+				fmt.Fprintf(w, "<Upload><Key>%s</Key><UploadId>%s</UploadId><Initiated>%s</Initiated></Upload>", chunk, ids[i], stamp.Format(time.RFC3339))
+			}))
+			defer server.Close()
+			s, err := New(config(server.URL), credentials())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			s.now = func() time.Time { return now }
+			var cursor MultipartCursor
+			report, err := s.SweepMultipart(t.Context(), MinMultipartAge, &cursor)
+			want := MultipartCleanup{Listed: 3, Aborted: 1, SkippedRecent: 2, Unprefixed: fallback}
+			if err != nil || report != want || pages.Load() != 3 || aborts.Load() != 1 || cursor != (MultipartCursor{}) {
+				t.Fatal(report, err, pages.Load(), aborts.Load())
+			}
+		})
+	}
+}

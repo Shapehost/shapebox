@@ -16,6 +16,18 @@ final class DurableModel {
         return new DurableModel(BAD, 0, 0);
     }
 
+    // A rename can make a record readable even when directory fsync fails.
+    // Keep that failure visible across subsequent reads in this activity.
+    static final class WriteStatus {
+        private boolean failed;
+
+        void record(int result) { if (result != 0) failed = true; }
+
+        DurableModel read(int packed) {
+            return failed ? new DurableModel(BAD, 0, 0) : decode(packed);
+        }
+    }
+
     int bits() { return (generation << 8) | check; }
 
     int next() { return state == BAD || generation >= MAX_GENERATION ? -1 : generation + 1; }

@@ -18,6 +18,11 @@ import (
 
 func publicationRestoreFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Snapshot, SnapshotPublication, PublicationBackend) {
 	t.Helper()
+	return publicationRestoreSourceFixture(t, true)
+}
+
+func publicationRestoreSourceFixture(t *testing.T, release bool) (*Store, *sql.DB, context.Context, *x509.Certificate, Snapshot, SnapshotPublication, PublicationBackend) {
+	t.Helper()
 	s, db, ctx, cert, c := snapshotFixture(t, true, true)
 	snap := snapshotReady(t, s, ctx, cert, c, "publication-restore-source")
 	if e := s.ConfigurePublicationQuota(ctx, "admin", "project", PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); e != nil {
@@ -35,6 +40,9 @@ func publicationRestoreFixture(t *testing.T) (*Store, *sql.DB, context.Context, 
 	completion, _, e := s.CompletePublication(ctx, cert, PublicationResult{Command: *export, ManifestSHA256: strings.Repeat("e", 64)})
 	if e != nil {
 		t.Fatal(e)
+	}
+	if !release {
+		return s, db, ctx, cert, snap, p, backend
 	}
 	receipt := hostruntime.ExportStatus{Version: 1, Command: *export, CommandSHA256: export.SHA256(), State: "released", Decision: &completion.Decision}
 	if _, _, e = s.CompletePublicationRelease(ctx, cert, receipt); e != nil {

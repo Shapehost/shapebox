@@ -99,15 +99,73 @@ func TestDBMigrateCommand(t *testing.T) {
 	if err := migrations.CheckRuntimeRole(ctx, f.Runtime, f.RuntimeRole); err != nil {
 		t.Fatal(err)
 	}
-	out.Reset()
-	if err := run([]string{"bootstrap", "--config", cfg, "--token-file", token}, &out); err != nil {
+	bootstrap := func(path string, renew bool) error {
+		out.Reset()
+		args := []string{"bootstrap", "--config", path, "--token-file", token}
+		if renew {
+			args = append(args, "--renew-expired")
+		}
+		return run(args, &out)
+	}
+	refuse := func(path string, renew bool) {
+		t.Helper()
+		err := bootstrap(path, renew)
+		if !errors.Is(err, migrations.ErrRuntimeRole) || out.Len() != 0 {
+			t.Fatal("expected runtime role refusal without output")
+		}
+		if !renew {
+			if _, err := os.Lstat(token); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("refusal created a token file")
+			}
+			var rows int
+			if err := f.Runtime.QueryRowContext(ctx, "SELECT count(*) FROM auth_bootstrap").Scan(&rows); err != nil || rows != 0 {
+				t.Fatal("refusal changed bootstrap state", err)
+			}
+		}
+	}
+	wrong := f
+	wrong.RuntimeRole = "other_runtime"
+	refuse(splitConfig(t, wrong, true, 0o600), false)
+	change := func(stmt string) {
+		t.Helper()
+		if _, err := f.Owner.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant := "GRANT CREATE ON SCHEMA " + f.Schema + " TO " + f.RuntimeRole
+	revoke := "REVOKE CREATE ON SCHEMA " + f.Schema + " FROM " + f.RuntimeRole
+	change(grant)
+	refuse(cfg, false)
+	change(revoke)
+	if err := bootstrap(cfg, false); err != nil {
 		t.Fatal("bootstrap as the runtime role", err)
+	}
+	before, err := os.ReadFile(token)
+	if err != nil || len(before) == 0 {
+		t.Fatal("missing issued token", err)
+	}
+	change("UPDATE auth_bootstrap SET expires_at=clock_timestamp()-interval '1 second'")
+	change(grant)
+	refuse(cfg, true)
+	if after, err := os.ReadFile(token); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("refused renewal changed token file")
+	}
+	var expired bool
+	if err := f.Runtime.QueryRowContext(ctx, "SELECT expires_at < clock_timestamp() FROM auth_bootstrap").Scan(&expired); err != nil || !expired {
+		t.Fatal("refused renewal changed expiry", err)
+	}
+	change(revoke)
+	if err := bootstrap(cfg, true); err != nil {
+		t.Fatal("renewal after role correction", err)
+	}
+	if after, err := os.ReadFile(token); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("renewal changed token file")
 	}
 	// An unsafe runtime role is refused by name, before anything is applied.
 	if _, err := f.Admin.ExecContext(ctx, "GRANT "+f.OwnerRole+" TO "+f.RuntimeRole); err != nil {
 		t.Fatal(err)
 	}
-	err := run([]string{"db", "migrate", "--config", cfg}, &out)
+	err = run([]string{"db", "migrate", "--config", cfg}, &out)
 	if !errors.Is(err, migrations.ErrRuntimeRole) || !strings.Contains(err.Error(), "is a member of the owner") {
 		t.Fatal("member of the owner", err)
 	}

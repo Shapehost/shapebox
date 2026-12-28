@@ -2,6 +2,10 @@
 # Run in the package's existing Linux job with its normal temporary directory.
 set -euo pipefail
 case "${1:-}" in
+  devcompose)
+    pattern='^TestInitializationCanceledWithRealOwnership$'
+    required=(TestInitializationCanceledWithRealOwnership{,/database,/config})
+    ;;
   cprecovery)
     pattern='^Test(RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
     newest=TestRetentionNeverDeletesNewestVerified
@@ -16,6 +20,10 @@ case "${1:-}" in
       TestPruneRefusesReplacementDuringDeletion{,/payload_after_record,/directory_before_rmdir}
       TestPruneIncompleteEntryWithMultipleFiles
     )
+    ;;
+  localhelper)
+    pattern='^TestPublicationImportUnixWriterMatchesFramedServer$'
+    required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   upgradegrant)
     pattern='^Test(Publication|StartChannel)$'
@@ -32,11 +40,16 @@ case "${1:-}" in
     required=(TestRecoveryProcessInterruptedPut{,/before_publish,/before_receipt,/receipt_renamed} TestRecoveryProcessRefusedPut{,/before_refusal,/before_unlink,/before_release})
     ;;
   nodeclient)
-    pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|PublicationCollectionStopsFetchingAtFirstGap|PublicationImportExportContention|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
+    pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     pattern+='|^Test(UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
+    pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
+    pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
+      TestDecoderRuntime{,/success,/wrong_reply,/wrong_seal,/short_write,/missing_ack,/helper_error,/reconciliation_error}
+      TestDecoderSessionPinsAndOrdering{,/raw,/range,/negative,/changed,/early,/repeat,/wrong_status,/wrong_digest,/wrong_length,/complete,/caller_mutation}
+      TestPublicationDecoderEvidenceContract{,/portable,/portable_lost_seal,/worker,/worker_unix,/worker_unix_missing_index,/worker_unix_bad_reply,/worker_unix_bad_seal,/lost_seal}
       TestReviewUpgradeIdentity{,/single,/trust_set,/zero,/last_usable,/progress}
       TestReviewUpgradeIdentity/{negative,exhausted,overflow,pending,bad_progress,recovery_only,wrong_ca}
       TestReviewUpgradeIdentity/{ca_hash,node_id,leaf_node,server_url,server_ca,wrong_key,wrong_csr}
@@ -60,9 +73,34 @@ case "${1:-}" in
       TestFirstUpgradeHeartbeat/{exchange_before_send,send_error,sync_error_at_file_sync,sync_error_at_directory_sync,missing_sender}
       TestFirstUpgradeHeartbeat/{identity_before_post,identity_after_post}
       TestFirstUpgradeHeartbeat/{identity_changed,identity_missing,identity_replaced}_at_{file,directory}_sync
+      TestRuntimeReportStopBinding
+      TestRuntimeReportStopBinding/{stop,drain,lookup}/{foreign_stop,different_timestamp,missing_shutdown}
+      TestRuntimeReportStopBinding/{drain,lookup}/intent_only
+      TestRuntimeReportStopBindingCompatible{,/running,/historical,/exact,/no_intent}
+      TestRuntimeReportAppliedStopAfterRestart{,/stop,/lookup,/flush,/running_lookup,/exact,/prior_running,/unapplied}
       TestAuthorizedStopRequiresAssignmentBeforeSavingProof{,/network,/explicit_profile}
       TestCheckpointRuntimeObservationBinding{,/ordinary,/transition}
+      TestPublicationCollectionAcknowledgement{,/exact,/publication,/operation,/project,/collector,/revoked}
+      TestPublicationCollectionAcknowledgement/{revocation_operation,uncollected,zero_timestamp,missing_result,plan,different_accounting}
+      TestPublicationCollectionWorkerReplaysLostAcknowledgement{,/before_commit,/after_commit}
+      TestPublicationCollectionWorkerRejectsForeignBinding{,/node,/backend,/digest}
+      TestPublicationCollectionWorkerSweepsCanceledUploadDebtAndReportsIdentity{,/lister,/no-lister}
+      TestPublicationCollectionWorkBudget{,/work_deadline,/host_resumed_after_expiry}
+      TestPublicationCollectionRemoverStopsAtWallClockDeadline
+      TestPublicationCollectionPagedPlanExceedingOneResponseCompletes
+      TestPublicationCollectionRefusesDiscontinuousPages{,/offset_gap,/target_changed,/attempt_changed,/protector_replaced,/protector_dropped,/progress_on_page,/page_reordered}
+      TestPublicationCollectionResumesAcrossRunsFromRecordedProgress
+      TestPublicationCollectionStopsWhenProgressRefused
+      TestPublicationCollectionRunsWhenJournalIsFull
+      TestPublicationCollectionRunsWhenFullJournalRefusesCancellation
+      TestPublicationFullJournalRefusalKeepsCollectionError
       TestPublicationCollectionStopsFetchingAtFirstGap
+      TestPublicationObjectStoreOutageNeverMarksDurableAndResumes{,/before_first_put,/mid_upload,/at_manifest}
+      TestPublicationRestoreTerminalAfterRelease TestPublicationRestoreTerminalAcknowledgement
+      TestPublicationRestoreDelayedTerminal{,/before_abort,/after_abort_error}
+      TestPublicationRestoreLostSealReportAndLookup{,/v1,/v2}
+      TestPublicationRestorePinnedImportRecoveryAndStartGate
+      TestPublicationRestorePinnedImportRecoveryAndStartGate/{success,seal_reply,seal_foreign,begin_reply,wrong_manifest,backend_mismatch,bad_grant}{,_v2}
       TestPublicationImportExportContention{,/backoff,/cancellation}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements{,/damaged_gzip_v2}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements/{manifest,complete,lost_journal,release_reply,released}{,_v2}
@@ -82,10 +120,13 @@ case "${1:-}" in
               TestStoreCancellationAtArtifactSync{,/root.ext4,/state.bin})
     ;;
   hostruntime)
-    pattern='^Test(AuthorizedStopLifecyclePublicationFailure|AuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown|PersistentTerminalPublication|TeardownInventoryInstallerLock|LaunchArtifactCancelPartialCopy|LaunchArtifactCancelClone|LaunchStageArtifactLongestInterval|GenerationHelperDigest|GenerationHelperReadFailure)$'
-    required=(TestLaunchStageArtifactLongestInterval{,/earlier_slow_copy,/exact_tie_keeps_first,/compare_before_rounding}
+    pattern='^Test(AuthorizedStopLifecyclePublicationFailure|AuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown|PersistentTerminalPublication|TeardownInventoryInstallerLock|LaunchArtifactCancelAfterChown|LaunchArtifactCancelPartialCopy|LaunchArtifactCancelClone|LaunchStageArtifactLongestInterval|GenerationHelperDigest|GenerationHelperReadFailure)$'
+    pattern+='|^TestCheckpointClockSampleOrder$'
+    required=(TestCheckpointClockSampleOrder{,/same_time,/same_ack_observation,/observation_before_ack,/exact_budget,/over_budget}
+              TestLaunchStageArtifactLongestInterval{,/earlier_slow_copy,/exact_tie_keeps_first,/compare_before_rounding}
+              TestLaunchArtifactCancelAfterChown{,/executable,/disk}
               TestLaunchArtifactCancelClone{,/root_verify,/data_verify})
-    required+=(TestAuthorizedStopLifecyclePublicationFailure{,/cleanup_failure,/occupied_intent,/occupied_terminal,/visible_intent,/visible_terminal}
+    required+=(TestAuthorizedStopLifecyclePublicationFailure{,/cleanup_failure,/occupied_intent,/occupied_terminal,/visible_intent,/visible_terminal,/displaced_intent,/displaced_terminal}
               TestAuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown
               TestPersistentTerminalPublication{,/failed-start,/stop,/failed-inspect})
     required+=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})

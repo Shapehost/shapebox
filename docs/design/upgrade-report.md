@@ -302,9 +302,10 @@ start time in the same systemd query as the PID and unit state. It requires
 zero automatic restarts, a nonzero invocation ID and a positive start time
 no later than the state transition. The invocation and start time must
 stay unchanged across local health checks and the generation probe.
-Both running services require a successful systemd result. A separate
-helper sample binds its invocation and start time to the same PID, unit
-state and cgroup while the node is stopped and again while it runs.
+Both running services require a successful systemd result. Whether the
+node is stopped or running, the helper's invocation ID and start time
+must match before and after hashing its executable. A final helper query
+must still agree on those fields, PID, unit state and cgroup.
 Forwarding and inactive unit queries keep their existing fields.
 
 Manual starts can reset the restart count. Matching samples cover the
@@ -344,7 +345,7 @@ cannot recreate the pre-start baseline or restart the 180-second clock.
 
 While the node is stopped, the private [installer comparison](../../internal/serviceinstall/upgrade_start_sequence_linux.go)
 reads the persisted sequence from `DATA/service-agent/identity.json`.
-It takes the [existing agent lock](../../internal/serviceinstall/upgrade_agent_lock_linux.go)
+It retains the [existing agent lock](../../internal/serviceinstall/upgrade_agent_lock_linux.go)
 exclusively across the journal baseline. It opens no client and writes
 no state. The [identity check](../../internal/nodeclient/enrollment_review.go)
 requires canonical state, the expected node, server and trust material,
@@ -538,10 +539,31 @@ stop. It checks the monotonic transition time and requires the original
 helper and forwarding state through the durable `admission_closed` append.
 The command and checks share a 30-second deadline.
 
-The stopped identity is checked under the agent lock. Its directory and
-the entire journal must then match the inventory used for freezing.
-An uncertain stop or append requires recovery. The installer cannot
-repeat a stop from journal contents alone.
+The installer takes the existing agent state lock once after stop and
+retains that open file description while checking the saved identity,
+writing the record, capturing the freeze inventory and taking the final
+stopped sample. It verifies exclusive ownership before and after each
+sync. Loss of the lock during the record sync prevents the directory
+sync. A lost or downgraded lock cannot be reacquired to finish the
+attempt. The directory and entire journal must match the captured
+inventory. The installer carries the same lock through the freeze,
+helper replacement or rollback, and any helper restart. On the forward
+path it keeps the lock through pending marker publication and sequence
+capture and releases it immediately before requesting node startup.
+
+Only the successful no-replace pending marker rename may advance the
+saved directory stamp. The installer checks the directory identity,
+published bytes and staged file descriptor, then verifies the original
+lock before, between and after the two directory syncs. Failure leaves
+the visible prefix for recovery. This lock excludes cooperating agent
+clients. Exclusive control of service operations still needs separate
+evidence.
+
+An uncertain stop or append requires recovery. Preserve any record
+already written. The installer cannot repeat a stop from journal
+contents alone. This lock excludes cooperating node clients during
+the append. The caller must still exclude external service operations
+throughout the upgrade.
 
 ### From thaw to helper shutdown
 
@@ -1266,6 +1288,25 @@ identities and complete digest prefix must remain stable through the
 last challenge. Success returns the confirmed digest. Failure returns
 no digest. Neither outcome signs a snapshot or appends a row.
 
+The [digest writer fixture](../../internal/serviceinstall/upgrade_pin_exit_test.go)
+exits after writing the successor row, after syncing that file or after
+syncing the directory. It sends no confirmation. The reader reopens
+the stores and checks that the exact original row survives recovery.
+It must sync the row and directory before the first health or issuer
+check. The test supplies the expected current digest separately. This
+covers process exit while the kernel remains running. Power loss and
+independent custody need separate evidence.
+
+The [Linux replay fixture](../../internal/serviceinstall/upgrade_rollback_reopen_linux_test.go)
+releases the original DATA lock after a lost append reply. A new process
+locks DATA and reopens the signed archive, digest directory and restart
+observation. The parent checks both locks at each challenge and retains
+the issuer and snapshot signing keys. The reader must refuse a stale
+observation or successor before asking the issuer. Replacing the predecessor
+with identical bytes during the second challenge must also withhold the
+digest. Both processes run under the same test account with simulated
+service inputs. Installed recovery and separate custody still need proof.
+
 ## Signed inventory archive
 
 The [archive](../../internal/serviceinstall/upgrade_inventory_archive.go)
@@ -1311,3 +1352,21 @@ when the directory entries and the bytes still match. The final DATA
 and marker comparisons follow the last storage callback. Failure
 returns no issuer evidence. The review leaves the marker in place and
 cannot acknowledge settlement.
+
+### Running service cgroups on 26 December
+
+The [running service observation](../../internal/serviceinstall/upgrade_running_linux.go)
+checks each main process in both directions. Its proc entry must name
+the expected group and the group must contain only that PID. The node
+and helper supervisor must have no child groups. The helper unit must
+have no direct members and exactly the supervisor, smoke and persistent
+branches. Workload drain checks remain separate.
+
+These checks apply even without a memory envelope. The system slice,
+helper unit and both process groups must be populated, thawed domains
+with no pending freeze. Each directory is opened relative to its parent
+and reopened by name before returning. Both observations around the
+process checks must agree on the device and on the helper unit, node
+and supervisor inodes. The helper unit inode remains the generation
+binding. A pair of observations cannot exclude a change between samples
+or establish continuous service ownership.

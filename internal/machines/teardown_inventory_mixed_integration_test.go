@@ -337,6 +337,14 @@ func checkMixedSnapshotOwnersOnNode(t *testing.T, history string, inspect mixedR
 	refuseMutation("original stop after restart acknowledgment", lateStop, fork.OperationID, 1)
 	refuseMutation("intermediate stop after restart acknowledgment", lateStop, fork.OperationID, 2)
 	refuseMutation("final stop after deletion", lateStop, fork.OperationID, 3)
+	refuseMutation("shutdown before stop request", `UPDATE machine_stops s SET requested_at=v.received_at+interval '1 microsecond'
+ FROM machine_runtime_observations v WHERE s.create_operation_id=$1 AND v.operation_id=s.create_operation_id
+ AND v.applied_revision=(SELECT max(applied_revision) FROM machine_runtime_observations WHERE operation_id=$1)
+ AND v.received_at+interval '1 microsecond'<=s.completed_at`, head.OperationID)
+	refuseMutation("fork head compute release", `UPDATE machine_reservations SET compute_released_at=compute_released_at-interval '1 microsecond'
+ WHERE machine_id=$1`, fork.MachineID)
+	refuseMutation("fork head stop revision", `UPDATE operations SET revision=revision+1
+ WHERE id=(SELECT operation_id FROM machine_stops WHERE create_operation_id=$1)`, head.OperationID)
 	refuseMutation("fork head stop request digest", `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex')
  WHERE id=(SELECT operation_id FROM machine_stops WHERE create_operation_id=$1)`, head.OperationID)
 	refuseMutation("fork head stop extra field", `UPDATE operations SET desired_state=desired_state || '{"extra":true}'::jsonb

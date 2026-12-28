@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,5 +105,65 @@ else: raise AssertionError('uppercase terminal receipt accepted')
 	cmd.Stdin = bytes.NewReader(raw)
 	if output, e := cmd.CombinedOutput(); e != nil {
 		t.Fatalf("Go/Python receipt contract failed: %v\n%s", e, output)
+	}
+}
+
+// Exercise the ledger writer on loopback. The Python reader must accept the
+// actual deltas, including a change in sequence width and a skipped sample.
+func TestPythonWitnessLedgerGrowth(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 required for ledger interoperability")
+	}
+	c := clientTestConfig(t)
+	c.MaxRequests = 11
+	c.PayloadBytes = 32768
+	server := httptest.NewServer(clientTestWitness(t, c))
+	defer server.Close()
+	c.Endpoint = server.URL
+	progress, err := RunClient(t.Context(), c)
+	if err != nil || !progress.Completed || progress.Sequence != c.MaxRequests {
+		t.Fatal("incomplete ledger", err)
+	}
+	root, err := os.ReadFile(c.RootLedger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(c.DataLedger)
+	if err != nil || !bytes.Equal(root, data) || uint64(len(root)) != progress.AcknowledgedBytesPerLedger {
+		t.Fatal("ledger mismatch", err)
+	}
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("test source unavailable")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-B", "-c", `
+import json, sys
+from checkpoint_network_cycle_evidence import check_ledger_growth
+from checkpoint_network_fixture import WITNESS_PAYLOAD_BYTES, canonical_utc
+if not canonical_utc(sys.argv[1]):
+    raise ValueError('invalid process start')
+rows = sys.stdin.buffer.readlines()
+if len(rows) != 11:
+    raise ValueError('wrong ledger length')
+for previous, raw in enumerate(rows):
+    receipt = json.loads(raw)
+    if receipt['payload_bytes'] != WITNESS_PAYLOAD_BYTES or not canonical_utc(receipt['committed_at']):
+        raise ValueError('witness ledger differs from checkpoint profile')
+    check_ledger_growth(receipt, previous, len(raw))
+    for delta in (-1, 1):
+        try:
+            check_ledger_growth(receipt, previous, len(raw) + delta)
+        except ValueError:
+            continue
+        raise ValueError('accepted wrong row length')
+check_ledger_growth(json.loads(rows[-1]), 8, sum(map(len, rows[8:])))
+`, progress.ProcessStartedAt.Format(time.RFC3339Nano))
+	cmd.Dir = filepath.Join(filepath.Dir(source), "..", "..", "scripts", "lab")
+	cmd.Stdin = bytes.NewReader(root)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ledger interoperability: %v\n%s", err, output)
 	}
 }

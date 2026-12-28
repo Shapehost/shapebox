@@ -332,11 +332,11 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 }
 
 func (s *Store) heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64, capabilities json.RawMessage, want *upgradeHeartbeatExpectation) (Node, error) {
-	if leaf == nil || len(leaf.Raw) == 0 || seq <= 0 || len(capabilities) > 16384 || !json.Valid(capabilities) {
+	if leaf == nil || len(leaf.Raw) == 0 || seq <= 0 || len(capabilities) > 16384 {
 		return Node{}, ErrInvalid
 	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(capabilities, &object) != nil || object == nil {
+	object, ok := heartbeatCapabilities(capabilities)
+	if !ok {
 		return Node{}, ErrInvalid
 	}
 	var generation *string

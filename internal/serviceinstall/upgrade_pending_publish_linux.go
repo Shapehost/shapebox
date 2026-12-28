@@ -11,12 +11,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type pendingPublication struct {
+	pair upgradegrant.Pending
+	lock *upgradeAgentLock
+}
+
 // Only the writer of the durable admission_reopen_intent can publish.
 // It retains DATA, service exclusion and the journal pins through check.
 // Any uncertainty leaves the created names for recovery. On success the
 // caller owns the returned marker and must retain it through handoff.
-func (s *terminalStage) publishPending(ctx context.Context, pending upgradegrant.Pending, check func(context.Context) error, syncFile func(*os.File) error) (result *upgradeReportMarker, err error) {
-	if upgradeReviewExpired(ctx) || !pending.Valid() || check == nil || syncFile == nil || !s.intact() {
+func (s *terminalStage) publishPending(ctx context.Context, pending pendingPublication, check func(context.Context) error, syncFile func(*os.File) error) (result *upgradeReportMarker, err error) {
+	if upgradeReviewExpired(ctx) || pending.lock == nil || !pending.pair.Valid() || check == nil || syncFile == nil || !s.intact() {
 		return nil, ErrRecoveryRequired
 	}
 	defer runtime.KeepAlive(s)
@@ -39,7 +44,7 @@ func (s *terminalStage) publishPending(ctx context.Context, pending upgradegrant
 		return want.Dev == original.Dev && want.Ino == original.Ino &&
 			pins.stamps[current.Name()] == want && !upgradeReviewExpired(ctx)
 	}
-	raw, err := json.Marshal(pending)
+	raw, err := json.Marshal(pending.pair)
 	if err != nil || !valid(original) || !upgradeAgentRecordAbsent(state, upgradeReportMarkerName) {
 		return nil, ErrRecoveryRequired
 	}
@@ -67,13 +72,22 @@ func (s *terminalStage) publishPending(ctx context.Context, pending upgradegrant
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
+	// Only this successful no-replace rename may advance the directory
+	// stamp. Keep the same mount, inode, lock file and open description.
+	lock := pending.lock
+	if lock.parent != original || original.Dev != m.stateStamp.Dev || original.Ino != m.stateStamp.Ino ||
+		!bytes.Equal(m.raw, raw) || !terminalFileMatches(state, upgradeReportMarkerName, file, raw) {
+		m.close()
+		return nil, ErrRecoveryRequired
+	}
+	lock.parent = m.stateStamp
 	published := func() bool {
 		var st unix.Stat_t
 		return valid(m.stateStamp) && bytes.Equal(m.raw, raw) &&
 			terminalFileMatches(state, upgradeReportMarkerName, file, raw) &&
 			unix.Fstat(int(file.Fd()), &st) == nil && interruptedStamp(st) == m.fileStamp && !upgradeReviewExpired(ctx)
 	}
-	if !published() || syncFile(state) != nil || syncFile(s.dir) != nil || !published() {
+	if !published() || syncFile(state) != nil || !lock.matches(state) || syncFile(s.dir) != nil || !published() {
 		m.close()
 		return nil, ErrRecoveryRequired
 	}

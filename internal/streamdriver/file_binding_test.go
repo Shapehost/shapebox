@@ -116,7 +116,7 @@ func TestFileLocalPinFailureIsNotCorruption(t *testing.T) {
 // A local replacement fails after the POST. Cleanup requires an exact,
 // validated new admission, never an ID from a mismatched reply or replay.
 func TestFileAdmissionPersistenceCleanup(t *testing.T) {
-	for _, name := range []string{"new", "replay", "unspecified", "changed-input"} {
+	for _, name := range []string{"new", "replay", "unspecified", "changed-input", "duplicate-replay"} {
 		t.Run(name, func(t *testing.T) {
 			dir, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -158,6 +158,17 @@ func TestFileAdmissionPersistenceCleanup(t *testing.T) {
 					record = userclient.FileTransfer{ID: id, Input: req.FileTransferInput, Phase: "pending_discovery"}
 					if name == "changed-input" {
 						record.Input.Name = "other"
+					}
+					if name == "duplicate-replay" {
+						raw, err := json.Marshal(record)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusAccepted)
+						w.Write([]byte(`{"replayed":true,"transfer":` + string(raw) + `,"Replayed":false}`))
+						return
 					}
 					reply := map[string]any{"transfer": record}
 					if name != "unspecified" {

@@ -11,7 +11,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
@@ -31,6 +33,12 @@ func reportRestoreFailure(t *testing.T, s *Store, cert *x509.Certificate, c *Com
 // delivered, acknowledged command.
 func restoreFailureCommand(t *testing.T) (*Store, *sql.DB, *x509.Certificate, Machine, *Command) {
 	t.Helper()
+	s, db, cert, m, c, _ := restoreFailureCommandWithBackend(t)
+	return s, db, cert, m, c
+}
+
+func restoreFailureCommandWithBackend(t *testing.T) (*Store, *sql.DB, *x509.Certificate, Machine, *Command, PublicationBackend) {
+	t.Helper()
 	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
 	m, _, e := s.RestorePublication(ctx, "operator", "project", p.ID, "restore", backend)
 	if e != nil {
@@ -43,7 +51,7 @@ func restoreFailureCommand(t *testing.T) (*Store, *sql.DB, *x509.Certificate, Ma
 	if _, e = s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); e != nil {
 		t.Fatal(e)
 	}
-	return s, db, cert, m, c
+	return s, db, cert, m, c, backend
 }
 
 func restoreHoldsHeld(t *testing.T, db *sql.DB, machine string) bool {
@@ -219,6 +227,87 @@ func stateCount(counts []StateCount, state string) int64 {
 		}
 	}
 	return -1
+}
+
+// The worker reports a lost Seal reply and then a conflicting lookup as
+// separate helper failures. Exercise the store side of that recovery, losing
+// the database acknowledgements for the first report and eventual start.
+func TestPublicationRestoreHelperFailureLostCommitThenRunning(t *testing.T) {
+	s, db, cert, m, c, backend := restoreFailureCommandWithBackend(t)
+	ctx := t.Context()
+	// Mirror the worker fixture one counted failure below automatic abort.
+	const prior = PublicationRestoreTerminalAttempts - 1
+	for i := 1; i <= prior; i++ {
+		if got := reportRestoreFailure(t, s, cert, c, i, "store_missing"); got.Terminal || got.TerminalFailures != i {
+			t.Fatal("prior failure", i, got)
+		}
+	}
+	for _, scope := range []string{executiongrant.PublicationRestoreBeginScope, executiongrant.PublicationRestoreWriteScope, executiongrant.PublicationRestoreSealScope} {
+		if _, err := s.AuthorizePublicationRestore(ctx, cert, c.OperationID, c.SHA256(), scope, backend); err != nil {
+			t.Fatal(scope, err)
+		}
+	}
+	check := func(attempts int, running bool) time.Time {
+		t.Helper()
+		var reports int
+		var nonterminal, charged bool
+		var released sql.NullTime
+		var status string
+		err := db.QueryRowContext(ctx, `SELECT f.reports,
+			f.last_class='helper' AND f.last_attempt_id=$3 AND f.terminal_failures=$5
+				AND f.terminal_at IS NULL AND f.abort_operation_id IS NULL,
+			r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL
+				AND r.disk_mib=$6 AND ref.staging_mib=$7 AND p.remote_released_at IS NULL AND p.remote_mib>0,
+			ref.released_at, o.status
+			FROM publication_restore_failures f
+			JOIN operations o ON o.id=f.operation_id
+			JOIN publication_restore_references ref ON ref.operation_id=f.operation_id AND ref.machine_id=f.machine_id
+			JOIN machine_reservations r ON r.machine_id=f.machine_id
+			JOIN snapshot_publication_reservations p ON p.publication_id=ref.publication_id
+			WHERE f.operation_id=$1 AND f.machine_id=$2 AND ref.publication_id=$4`,
+			c.OperationID, m.ID, restoreFailureAttempt(prior+attempts), c.PublicationRestore.PublicationID, prior, c.ReservedDiskMiB, PublicationStagingMiB).
+			Scan(&reports, &nonterminal, &charged, &released, &status)
+		if err != nil || reports != prior+attempts || !nonterminal || !charged || released.Valid != running || restoreAbortCount(t, db, c.OperationID) != 0 {
+			t.Fatal("restore accounting", reports, nonterminal, charged, released.Valid, err)
+		}
+		if (running && status != "succeeded") || (!running && status != "pending" && status != "running") {
+			t.Fatal("restore operation", status)
+		}
+		return released.Time
+	}
+	report := PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(prior + 1), Class: "helper"}
+	if got, err := unconfirmedRelease(t, ctx, s, true).ReportPublicationRestoreFailure(ctx, cert, report); !errors.Is(err, errReleaseCommit) || got != (PublicationRestoreFailureState{}) {
+		t.Fatal("unconfirmed helper report", got, err)
+	}
+	check(1, false)
+	for _, n := range []int{1, 2} {
+		if got := reportRestoreFailure(t, s, cert, c, prior+n, "helper"); got != (PublicationRestoreFailureState{LastClass: "helper", TerminalFailures: prior}) {
+			t.Fatal("helper report", n, got)
+		}
+		check(n, false)
+	}
+
+	// Once the worker recovers the matching prepared pair it needs a fresh
+	// start grant. An applied observation proving startup releases the import hold.
+	if _, err := s.AuthorizeStart(ctx, cert, c.OperationID, c.SHA256()); err != nil {
+		t.Fatal("start after helper recovery", err)
+	}
+	check(2, false)
+	running := runtimeReport(*c, "running", true)
+	if got, replay, err := unconfirmedRelease(t, ctx, s, true).ObserveRuntime(ctx, cert, running); !errors.Is(err, errReleaseCommit) || replay || got != (ObservationReceipt{}) {
+		t.Fatal("unconfirmed start", got, replay, err)
+	}
+	released := check(2, true)
+	if got, replay, err := s.ObserveRuntime(ctx, cert, running); err != nil || !replay || !got.Applied {
+		t.Fatal("start replay", got, replay, err)
+	}
+	report.AttemptID = restoreFailureAttempt(prior + 3)
+	if _, err := s.ReportPublicationRestoreFailure(ctx, cert, report); !errors.Is(err, ErrConflict) {
+		t.Fatal("fresh failure after start", err)
+	}
+	if !check(2, true).Equal(released) {
+		t.Fatal("replay changed import release time")
+	}
 }
 
 // Only integrity_mismatch and store_missing count. Every other class is

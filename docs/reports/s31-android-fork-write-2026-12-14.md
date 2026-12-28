@@ -103,3 +103,26 @@ uses a local fixture that prints fixed JSON.
 The local Go test and vet commands above used Go 1.27.3 on macOS ARM64.
 These checks used synthetic data. They establish the driver's evidence
 requirements. The managed-node scan and Android lifecycle remain L15 work.
+
+## Fork uninstall and failed writes on 26 December
+
+At `cab98bfb4`, the simulated run passed with zero uninstall requests.
+The driver now verifies the copied probe, removes it on the disposable
+fork and confirms absence with a new list. Cold restart still requires
+the original package and a successful launch. Tests cover refusal,
+unknown outcome, wrong package or binding, failed list, retained package,
+shared deletion and cleanup.
+
+Both simulated durable apps also passed after two error frames followed
+by a readable record. The driver now stops on the confirmed error.
+The JNI fixture checks the native return code after rename and directory
+sync. The Kotlin fixture checks synchronous preference commit and handles
+write exceptions. The failure survives resume of that activity. Activity
+recreation can clear it before the driver observes it.
+
+The Android driver, command and operation suites, focused races, vet,
+14 builder tests and the two-process host JNI store check passed.
+Both activity sources compiled against Android 34 and the JVM model tests
+passed with JDK 21 and Kotlin 2.2.10. This local compiler differs from the
+builder pin of 2.4.21. No APK was built or installed. Fresh builds and
+hashes are needed before the [managed run](../runbooks/android-managed-acceptance.md).

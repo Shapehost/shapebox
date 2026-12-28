@@ -26,7 +26,13 @@ func (h *Handler) checkpointOrdinaryCleanupRepairRequest(w http.ResponseWriter, 
 	if e != nil {
 		machineError(w, e)
 	} else {
+		annotateOrdinaryCleanupRepair(r, &v)
 		writeJSON(w, 202, map[string]any{"repair": v, "replayed": replay})
 	}
 	return true
+}
+
+func annotateOrdinaryCleanupRepair(r *http.Request, v *machines.OrdinaryCleanupRepairOperation) {
+	source := &v.Command.Disposal.Command.Recovery.Command.Resume.Manifest.Source
+	annotateRecovery(r, "machine.checkpoint.ordinary-cleanup-repair", v.Repair.OperationID, source.MachineID, source.NodeID)
 }

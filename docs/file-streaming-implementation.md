@@ -253,6 +253,13 @@ Inspect the original transfer by ID before attempting further work.
 Do not delete the record or choose a new request name to bypass a
 mismatch.
 
+The CLI rejects duplicate response fields, including differently cased
+names and fields inside receipts. Retry with the same request if the
+response was ambiguous. If saving the transfer ID fails, the stream
+driver can request cleanup only for a validated new admission with
+an explicit `replayed: false` on a fresh request. A missing replay flag
+does not authorize cleanup.
+
 Existing stream records keep their request key. They can only establish
 bindings from the first validated response after upgrade. Older CLI
 versions that reject unknown private state fields cannot reuse an

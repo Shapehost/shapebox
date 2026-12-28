@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"mime"
 	"net/http"
@@ -345,7 +346,11 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		Sequence     int64           `json:"sequence"`
 		Capabilities json.RawMessage `json:"capabilities"`
 	}
-	if !decode(w, r, &input) {
+	// Preserve a single sequence and capability object through admission.
+	r.Body = http.MaxBytesReader(w, r.Body, 16384)
+	defer r.Body.Close()
+	if err := jsonv2.UnmarshalRead(r.Body, &input, jsonv2.RejectUnknownMembers(true)); err != nil {
+		failure(w, 400, "invalid_request")
 		return
 	}
 	node, err := h.enrollment.Heartbeat(r.Context(), r.TLS.PeerCertificates[0], input.Sequence, input.Capabilities)

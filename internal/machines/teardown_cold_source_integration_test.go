@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
@@ -38,6 +39,7 @@ func TestTeardownJointColdPairedHandoff(t *testing.T) {
 // Retain the approved observation once at commit. Only challenges may
 // cross to the reader thereafter, including on issuer recovery.
 type coldPublicationFixture struct {
+	fault         func(string)
 	owner, reader *Store
 	authority     teardownAssignmentAuthority
 	pins          teardownExportPins
@@ -46,9 +48,12 @@ type coldPublicationFixture struct {
 }
 
 type coldRetentionFixture struct {
-	publish func(context.Context, coldPublicationFixture) coldRetentionReply
-	public  [32]byte
-	retain  func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
+	assignment teardownAssignmentAuthority
+	provision  func(context.Context, *Store, teardownReviewScope, teardownAssignmentAnchor, teardownAssignmentAnchor, *approvedTeardownExport)
+	fault      func(string)
+	publish    func(context.Context, coldPublicationFixture) coldRetentionReply
+	public     [32]byte
+	retain     func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
 }
 type coldRetentionReply func(context.Context, [32]byte) (teardownAssignmentAnchor, []byte, error)
 
@@ -91,6 +96,16 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 			t.Fatal(err)
 		}
 		seen := map[[32]byte]bool{}
+		setAdmin := func(t *testing.T, actor string, enabled bool) {
+			t.Helper()
+			res, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$1 WHERE id=$2 AND platform_admin<>$1", enabled, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count, err := res.RowsAffected(); err != nil || count != 1 {
+				t.Fatal("expected one administrator change", count, err)
+			}
+		}
 		check := func(name string, retained teardownAssignmentAnchor, approved *approvedTeardownExport, accept bool) {
 			t.Helper()
 			t.Run(name, func(t *testing.T) {
@@ -109,6 +124,25 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 				locked := func(step context.Context) (teardownproof.Installation, error) {
 					idle(step)
 					locks++
+					if locks == 2 {
+						switch name {
+						case "late_append":
+							tx, err := f.Owner.BeginTx(step, nil)
+							if err != nil {
+								t.Fatal(err)
+							}
+							event := audit.Admin(scope.Actor, "node.revoke", audit.OutcomeSucceeded).Target("", "other").With("previous_state", "Validating")
+							if err = audit.RecordAndCommit(step, tx, event); err != nil {
+								t.Fatal(err)
+							}
+						case "late_actor_demoted":
+							setAdmin(t, scope.Actor, false)
+							t.Cleanup(func() { setAdmin(t, scope.Actor, true) })
+						case "late_admin_demoted":
+							setAdmin(t, export.SecondAdmin, false)
+							t.Cleanup(func() { setAdmin(t, export.SecondAdmin, true) })
+						}
+					}
 					got := local
 					if name == "changed_local" && locks == 2 {
 						got.DataIdentity[0] ^= 1
@@ -160,7 +194,7 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 					t.Fatal("failed review returned a scope or wrong error", err)
 				}
 				switch name {
-				case "changed_local":
+				case "changed_local", "late_append", "late_actor_demoted", "late_admin_demoted":
 					if locks != 2 || fetches != 2 {
 						t.Fatal("missing final local observation", locks, fetches)
 					}
@@ -176,6 +210,17 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 			})
 		}
 		check("predecessor", tip, nil, true)
+		var approved *approvedTeardownExport
+		var observe teardownReviewSource
+		var challenges map[[32]byte]bool
+		if processInventoryBridge {
+			var authority teardownAssignmentAuthority
+			authority, challenges = restartSnapshotWitness(t, f.Owner, pool, ctx, scope, tip, &approved)
+			observe = jointEnrolledSource(authority, node, pool, &scope, local, tip, &approved)
+			if got, err := observe(ctx); err != nil || got != scope || len(challenges) != 2 {
+				t.Fatal("detached predecessor", err)
+			}
+		}
 		revision := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		signed, err := s.reviewTeardownJournal(ctx, revision, func(_ context.Context, b []byte) ([]byte, error) {
 			return ed25519.Sign(key, b), nil
@@ -187,31 +232,46 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 		if err != nil || out == nil || state == nil || state.expected.Successor.Seq != tip.Seq+1 {
 			t.Fatal("expected one approved append", err)
 		}
-		approved, err := export.verify(state.candidate, state.approvals)
+		approved, err = export.verify(state.candidate, state.approvals)
 		if err != nil {
 			t.Fatal(err)
 		}
 		head := state.expected.Successor
 		check("successor", head, approved, true)
+		if observe != nil {
+			if got, err := observe(ctx); err != nil || got != scope || len(challenges) != 4 {
+				t.Fatal("detached successor", err)
+			}
+			saved := approved
+			approved = nil
+			if got, err := observe(ctx); err != ErrConflict || got != (teardownReviewScope{}) || len(challenges) != 5 {
+				t.Fatal("missing approval returned enrollment evidence", err)
+			}
+			approved = saved
+			if got, err := observe(ctx); err != nil || got != scope || len(challenges) != 7 {
+				t.Fatal("detached approval recovery", err)
+			}
+			t.Log("detached enrollment observer verified both phases and withheld evidence without approval")
+		}
 		check("stale_predecessor", tip, nil, false)
 		check("missing_approval", head, nil, false)
 		for _, name := range []string{"rollback", "wrong_successor", "changed_local", "authority_refusal"} {
 			check(name, head, approved, false)
 		}
-		setAdmin := func(enabled bool) {
-			t.Helper()
-			res, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$1 WHERE id=$2 AND platform_admin<>$1", enabled, export.SecondAdmin)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if count, err := res.RowsAffected(); err != nil || count != 1 {
-				t.Fatal("expected one administrator change", count, err)
+		for _, tc := range []struct{ actor, demoted, restored, late string }{
+			{export.SecondAdmin, "admin_demoted", "restored", "late_admin_demoted"},
+			{scope.Actor, "actor_demoted", "actor_restored", "late_actor_demoted"},
+		} {
+			setAdmin(t, tc.actor, false)
+			check(tc.demoted, head, approved, false)
+			setAdmin(t, tc.actor, true)
+			check(tc.restored, head, approved, true)
+			check(tc.late, head, approved, false)
+			if _, got := testAssignmentHeads(t, f.Owner, ctx, scope); got != head {
+				t.Fatal("role checks changed audit history")
 			}
 		}
-		setAdmin(false)
-		check("admin_demoted", head, approved, false)
-		setAdmin(true)
-		check("restored", head, approved, true)
+		check("late_append", head, approved, false)
 	}
 	checkMixedSnapshotOwnersOnNode(t, "authorized", inspect, node.store, t.Context(), node.template, node.receipt, node.cert)
 	if node.directory != nil {
@@ -221,7 +281,25 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 
 func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation, fixture *coldRetentionFixture) {
 	t.Helper()
-	issuer, tip, allNonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	var issuer teardownAssignmentAuthority
+	var tip teardownAssignmentAnchor
+	var allNonces map[[32]byte]bool
+	processHandoff := fixture != nil && fixture.publish != nil
+	if processHandoff {
+		_, tip = testAssignmentHeads(t, s.db, ctx, scope)
+		fixture.provision(ctx, reader, scope, tip, tip, nil)
+		issuer = fixture.assignment
+		allNonces = map[[32]byte]bool{}
+		issuer.Fetch = func(step context.Context, id string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+			if id != scope.NodeID || nonce == [32]byte{} || allNonces[nonce] || reader.db.Stats().InUse != 0 || s.db.Stats().InUse != 0 {
+				t.Fatal("unexpected process witness challenge")
+			}
+			allNonces[nonce] = true
+			return fixture.assignment.Fetch(step, id, nonce)
+		}
+	} else {
+		issuer, tip, allNonces = testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	}
 	// Count issuer challenges separately from the publisher's. Both use the
 	// same witness, which independently rejects reuse across both callers.
 	publisher := issuer
@@ -232,15 +310,35 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 		return fetch(step, id, nonce)
 	}
 	issuer.Retained = tip
-	export, approve := testExportApprovals(t, s.db, scope, tip)
 	idle := func(step context.Context) {
 		t.Helper()
 		if step.Err() != nil || reader.db.Stats().InUse != 0 || s.db.Stats().InUse != 0 {
 			t.Fatal("external observation expired or holding a SQL connection")
 		}
 	}
+	var enrollmentApproval *approvedTeardownExport
+	var enrollmentChallenges map[[32]byte]bool
+	var enrollmentKey [32]byte
+	var observeEnrollment teardownReviewSource
+	if processHandoff {
+		var witness teardownAssignmentAuthority
+		witness, enrollmentChallenges = restartSnapshotWitness(t, s.db, reader.db, ctx, scope, tip, &enrollmentApproval)
+		enrollmentKey = [32]byte(witness.Witness)
+		if enrollmentKey == [32]byte(issuer.Witness) || enrollmentKey == scope.Key || enrollmentKey == fixture.public {
+			t.Fatal("shared enrollment witness key")
+		}
+		observeEnrollment = jointEnrolledSource(witness, node, reader.db, &scope, local, tip, &enrollmentApproval)
+	}
 	revision := func(step context.Context) (teardownReviewScope, error) {
 		idle(step)
+		if processHandoff {
+			before := len(enrollmentChallenges)
+			got, err := observeEnrollment(step)
+			if err != nil || got != scope || len(enrollmentChallenges) != before+2 {
+				t.Fatal("incomplete cold enrollment revision", before, len(enrollmentChallenges), err)
+			}
+			return got, nil
+		}
 		return scope, nil
 	}
 	signed, err := s.reviewTeardownJournal(ctx, revision, func(_ context.Context, b []byte) ([]byte, error) {
@@ -248,6 +346,20 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	}, time.Now)
 	if err != nil || signed == nil {
 		t.Fatal("paired review", err)
+	}
+	var export teardownExportPins
+	var approve teardownExportApprover
+	if processHandoff {
+		var freeze func()
+		export, freeze, approve = detachedExportApprovals(t, s.db, reader.db, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
+			return teardownAssignmentReview{inventory: *signed}
+		}, -1)
+		if enrollmentKey == export.Keys[0] || enrollmentKey == export.Keys[1] {
+			t.Fatal("enrollment witness also approves disclosure")
+		}
+		freeze()
+	} else {
+		export, approve = testExportApprovals(t, s.db, scope, tip)
 	}
 
 	// Simulate custody observing the committed export separately from
@@ -346,11 +458,20 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 				t.Fatal(err)
 			}
 			head := committed()
-			if fixture != nil && fixture.publish != nil {
+			if processHandoff {
+				// Signing reads the scope twice. Each of three predecessor
+				// installation checks reads it before and after observation.
+				if len(enrollmentChallenges) != 2*(2+3*2) {
+					t.Fatal("incomplete predecessor enrollment checks", len(enrollmentChallenges))
+				}
+				enrollmentApproval = checked
+				t.Logf("cold handoff verified detached approvals scenario=%s joint=%t", name, node.directory != nil)
 				// Simulate a separately retained commit observation. Never adopt the
 				// response to a publisher challenge as the retained successor.
 				publisher.Retained = head
-				reply = fixture.publish(step, coldPublicationFixture{owner: s, reader: reader, authority: publisher, pins: export, inventory: *signed, approvals: retained})
+				fixture.provision(step, reader, scope, tip, head, checked)
+				reply = fixture.publish(step, coldPublicationFixture{fault: fixture.fault,
+					owner: s, reader: reader, authority: publisher, pins: export, inventory: *signed, approvals: retained})
 				if reply == nil || len(allNonces) < len(nonces)+2 {
 					t.Fatal("missing publication checks")
 				}
@@ -445,6 +566,27 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	}
 	if calls != wantCalls || committed() != head || approvals != 1 {
 		t.Fatal("incomplete recovery or repeated disclosure", calls, approvals)
+	}
+	if processHandoff {
+		// Two revisions bracket the successor. Retrying the consumed
+		// predecessor stops after one revision. Invalid custody stops
+		// recovery before either of its two revisions.
+		want := 16 + 2*(2+1)
+		if !earlyRefusal {
+			want += 2 * 2
+		}
+		if len(enrollmentChallenges) != want {
+			t.Fatal("unexpected successor enrollment checks", len(enrollmentChallenges), want)
+		}
+		enrollmentApproval = nil
+		if got, err := observeEnrollment(ctx); err != ErrConflict || got != (teardownReviewScope{}) || len(enrollmentChallenges) != want+1 {
+			t.Fatal("successor enrollment exposed without approval", err)
+		}
+		enrollmentApproval = checked
+		if got, err := revision(ctx); err != nil || got != scope || len(enrollmentChallenges) != want+3 {
+			t.Fatal("failed to restore approved enrollment", err)
+		}
+		t.Logf("cold enrollment revisions verified and missing approval refused scenario=%s joint=%t challenges=%d", name, node.directory != nil, len(enrollmentChallenges))
 	}
 	auditChainVerifies(t, ctx, s.db)
 }

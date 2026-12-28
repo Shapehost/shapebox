@@ -30,6 +30,25 @@ def git(*args):
                           env=dict(os.environ, GIT_NO_LAZY_FETCH='1')).stdout
 
 
+def regular_blob(commit, source, limit, *, expected_size=None):
+    """Read one bounded, regular source file at the authenticated revision."""
+    if not isinstance(commit, str) or not re.fullmatch('[a-f0-9]{40}', commit):
+        raise ValueError('expected full source commit')
+    # A symlink also has Git type blob. Check mode and size before cat-file.
+    row = git('ls-tree', '--full-tree', '-l', '-z', commit, '--', source)
+    meta, _, path = row.partition(b'\t')
+    match = re.fullmatch(rb'100(?:644|755) blob ([a-f0-9]{40}) +([0-9]{1,8})', meta)
+    if not match or path != source.encode('ascii') + b'\0':
+        raise ValueError('missing or invalid source file')
+    size = int(match[2])
+    if not 1 <= size <= limit or (expected_size is not None and size != expected_size):
+        raise ValueError('invalid source file size')
+    raw = git('cat-file', 'blob', match[1].decode('ascii'))
+    if len(raw) != size:
+        raise ValueError('source blob size mismatch')
+    return raw
+
+
 def read_manifest(path):
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, 'rb') as f:

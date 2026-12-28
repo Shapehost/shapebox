@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,6 +118,15 @@ func TestPersistentBootEntersEveryLaunchStage(t *testing.T) {
 	}
 	if !bytes.HasSuffix(beforeCopy, []byte("launch.artifact(artifactCopy, item.role)\n\t\tif e = ")) {
 		t.Fatal("each executable copy must start its own timed interval")
+	}
+	if !strings.Contains(src, `if e = os.MkdirAll(s.jail, 0700); e != nil {
+		return nil, e
+	}
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
+	for _, item := range bootArtifacts(p) {`) {
+		t.Fatal("cancellation during jail creation must stay in the workspace interval")
 	}
 	if !bytes.Contains(b, []byte("launch.artifact(artifactCopy, role)\n\t\t\te = copyPinned(ctx, item.a, dest,")) {
 		t.Fatal("each kernel or initrd copy must start its own timed interval")

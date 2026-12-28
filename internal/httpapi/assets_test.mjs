@@ -15,7 +15,7 @@ function app(withEvents=false,pathname='/login',initialResponses=[]){
  const elements=new Map(),calls=[],responses=[...initialResponses],streams=[],timers=[];let now=0;class ClockDate extends Date{static now(){return now;}}
  class FakeEventSource{constructor(url){this.url=url;this.handlers={};this.readyState=1;this.closed=false;streams.push(this);}addEventListener(name,fn){this.handlers[name]=fn;}close(){this.closed=true;this.readyState=2;}}
  const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
- const context=vm.createContext({AbortController,Date:ClockDate,btoa:value=>Buffer.from(value).toString('base64'),...(withEvents?{EventSource:FakeEventSource}:{}),document:{getElementById:get,createElement:()=>new Element()},location:{pathname,assign(){}},history:{replaceState(){}},window:{addEventListener(){},confirm:()=>true},setTimeout:(fn,ms)=>{timers.push({fn,ms,due:now+ms,active:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].active=false;},crypto:{randomUUID:()=> 'stable-key'},fetch:async(path,options)=>{if(path.endsWith('/snapshot-recovery'))return {status:200,ok:true,json:async()=>({project_id:path.split('/')[3],snapshots:[],publications:[],restores:[]})};calls.push({path,options});return responses.shift()||{status:401,ok:false,json:async()=>({error:'unauthorized'})};}});
+ const context=vm.createContext({AbortController,Date:ClockDate,btoa:value=>Buffer.from(value).toString('base64'),...(withEvents?{EventSource:FakeEventSource}:{}),document:{getElementById:get,createElement:()=>new Element()},location:{pathname,assign(){}},history:{replaceState(){}},window:{addEventListener(){},confirm:()=>true},setTimeout:(fn,ms)=>{timers.push({fn,ms,due:now+ms,active:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].active=false;},crypto:{randomUUID:()=> 'stable-key'},fetch:async(path,options)=>{if(path.endsWith('/snapshot-recovery?restore_page=1'))return {status:200,ok:true,json:async()=>({project_id:path.split('/')[3],snapshots:[],publications:[],restores:[]})};calls.push({path,options});return responses.shift()||{status:401,ok:false,json:async()=>({error:'unauthorized'})};}});
  vm.runInContext(source,context);
  return {get,calls,responses,streams,timers,setClock:value=>{now=value;},run:code=>vm.runInContext(code,context)};
 }
@@ -1015,4 +1015,53 @@ test('canonical int64 cursor examples cannot be rounded into dashboard revisions
   assert.equal(a.run('operationDone'),false);
   assert.match(a.get('machine-message').textContent,/history could not be verified/);
  }
+});
+
+test('checkpoint replies select only the operation for the requested action',async()=>{
+ const a=await machineApp();
+ const source={project_id:'p1',machine_id:'m1',start_operation_id:'start',suspend_operation_id:'suspend'};
+ const resume={identity:{operation_id:'resume'},manifest:{checkpoint_id:'cp1',source}};
+ const cp={project_id:'p1',machine_id:'m1',id:'cp1',discovery:{checkpoint_id:'cp1',source},
+  cleanup_command:{machine_id:'m1',operation_id:'cleanup',checkpoints:[{checkpoint_id:'other'},{checkpoint_id:'cp1'}]},
+  abort_command:{operation_id:'abort',resume},resume_command:{operation_id:'resume',action:'machine.resume',machine_id:'m1',checkpoint_resume:resume}};
+ const read=(action,reply)=>a.run(`checkpointAdmissionOperation({action:'${action}',target:'m1'},${JSON.stringify(reply)})`);
+ for(const [action,op,field] of [['suspend','suspend','discovery'],['resume','resume','resume_command'],['checkpoint-abort','abort','abort_command'],['checkpoint-delete','cleanup','cleanup_command'],['checkpoint-suspend-abort','cancel','suspend_abort']]){
+  const checkpoint=action==='checkpoint-suspend-abort'?{...cp,suspend_abort:{operation_id:'cancel'}}:cp;
+  assert.equal(read(action,{checkpoint,replayed:true}),op);
+  for(const reply of [{checkpoint},{checkpoint,replayed:1},{checkpoint,replayed:false,other:true},
+    ...[{id:'bad/id'},{machine_id:'other'},{project_id:'other'},{[field]:null},
+        {discovery:{...cp.discovery,checkpoint_id:'foreign'}},{discovery:{...cp.discovery,source:{...source,machine_id:'other'}}}]
+     .map(change=>({checkpoint:{...checkpoint,...change},replayed:true}))]){
+   assert.equal(read(action,reply),null,action);
+  }
+ }
+ assert.equal(read('checkpoint-delete',{checkpoint:{...cp,cleanup_command:{...cp.cleanup_command,checkpoints:[{checkpoint_id:'other'}]}},replayed:true}),null);
+ assert.equal(read('checkpoint-delete',{checkpoint:{...cp,state:'damage_fenced',cleanup_command:undefined},replayed:false}),'');
+ assert.equal(read('checkpoint-abort',{checkpoint:{...cp,abort_command:{operation_id:'resume',resume}},replayed:true}),null);
+ assert.equal(read('suspend',{checkpoint:cp,replayed:false}),null);
+ const foreign={...resume,manifest:{checkpoint_id:'cp1',source:{...source,machine_id:'other'}}};
+ assert.equal(read('resume',{checkpoint:{...cp,resume_command:{...cp.resume_command,checkpoint_resume:foreign}},replayed:true}),null);
+ const fence={operation_id:'fence',machine_id:'m1',checkpoint_id:'cp1'};
+ assert.equal(read('checkpoint-damage-fence',{fence,replayed:false}),'fence');
+ assert.equal(read('checkpoint-damage-fence',{fence:{...fence,machine_id:'other'},replayed:true}),null);
+ assert.equal(read('checkpoint-damage-fence',{checkpoint:cp,replayed:true}),null);
+});
+
+test('refused resume cancellation keeps its key and follows abort on a later cleanup replay',async()=>{
+ const a=await machineApp();
+ a.run("machines=[{id:'m1',desired_state:'running',observed_state:'resume_refused'}];renderMachines();window.confirm=()=>true");
+ const checkpoint={id:'cp1',project_id:'p1',machine_id:'m1',discovery:{checkpoint_id:'cp1',source:{project_id:'p1',machine_id:'m1',start_operation_id:'start',suspend_operation_id:'suspend'}},
+  cleanup_command:{machine_id:'m1',operation_id:'cleanup',checkpoints:[{checkpoint_id:'cp1'}]}};
+ a.responses.push(ok({checkpoint,replayed:true}));
+ await a.run("beginMachine('checkpoint-abort','m1')");
+ const first=a.calls.at(-1);
+ assert.equal(first.path,'/v1/projects/p1/machines/m1/checkpoint-abort');
+ assert.match(a.get('machine-message').textContent,/Retry the same request/);
+ assert.equal(a.run('operationID'),'');
+ const abort_command={operation_id:'abort',resume:{identity:{operation_id:'resume'},manifest:{checkpoint_id:'cp1',source:checkpoint.discovery.source}}};
+ a.responses.push(ok({checkpoint:{...checkpoint,abort_command},replayed:true}),ok({templates:[template],can_manage:true}),ok({machines:[]}),ok({ProjectID:'p1',ID:'abort',Status:'succeeded'}));
+ await a.get('retry-machine').listeners.click();
+ assert.equal(a.calls.at(-4).options.body,first.options.body);
+ assert.equal(a.calls.at(-1).path,'/v1/projects/p1/operations/abort');
+ assert.equal(a.run('machineRequest'),null);
 });

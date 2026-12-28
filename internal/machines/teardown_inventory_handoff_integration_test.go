@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -16,11 +17,16 @@ func fixtureInstallationPins() teardownInstallationPins {
 	return teardownInstallationPins{PlanFile: [32]byte{1}, Intent: [32]byte{2}, Complete: [32]byte{3}, DataIdentity: [32]byte{4}, Enrollment: [32]byte{5}}
 }
 
-func testExportApprovals(t *testing.T, db *sql.DB, scope teardownReviewScope, tip teardownAssignmentAnchor) (teardownExportPins, teardownExportApprover) {
+func registerSecondAdmin(t *testing.T, db *sql.DB) {
 	t.Helper()
 	if _, err := db.ExecContext(t.Context(), "INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('second','second@example.test','unused',true)"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func testExportApprovals(t *testing.T, db *sql.DB, scope teardownReviewScope, tip teardownAssignmentAnchor) (teardownExportPins, teardownExportApprover) {
+	t.Helper()
+	registerSecondAdmin(t, db)
 	p := teardownExportPins{Scope: scope, Tip: tip, SecondAdmin: "second"}
 	var keys [2]ed25519.PrivateKey
 	for i := range keys {
@@ -175,6 +181,108 @@ func TestTeardownAssignmentHandoffRefusal(t *testing.T) {
 					t.Fatal("accepted consumed approval head")
 				}
 				events(1)
+			})
+		})
+	}
+}
+
+func TestDetachedTeardownApprovalRefusal(t *testing.T) {
+	if !processInventoryBridge {
+		t.Skip("detached approval processes require Unix")
+	}
+	for _, tc := range []struct {
+		name       string
+		refuseSlot int
+		want       error
+	}{
+		{"swapped_signatures", -1, ErrUnauthorized},
+		{"wrong_actor", -1, ErrConflict},
+		{"wrong_inventory", -1, ErrConflict},
+		{"changed_history", -1, ErrConflict},
+		{"first_refusal", 0, ErrConflict},
+		{"second_refusal", 1, ErrConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _, pool := assignmentReaderFixture(t)
+			prior := machinesDatabase
+			machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
+			defer func() { machinesDatabase = prior }()
+			checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, ordinary Command) {
+				set, _ := fixtureAssignment(scope, ordinary)
+				authority, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
+				var body, sig []byte
+				history := set.SHA256()
+				review := func(anchor teardownAssignmentAnchor) teardownAssignmentReview {
+					return teardownAssignmentReview{
+						inventory: teardownSignedReview{Body: body, Signature: sig},
+						head:      verifiedAssignmentHead{Anchor: anchor, AssignmentsSHA256: history},
+					}
+				}
+				pins, freeze, approve := detachedExportApprovals(t, f.Owner, pool, scope, tip, review, tc.refuseSlot)
+				source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+				sign := func(_ context.Context, b []byte) ([]byte, error) {
+					body = bytes.Clone(b)
+					sig = ed25519.Sign(key, b)
+					freeze()
+					return sig, nil
+				}
+				calls := 0
+				attempt := func(ctx context.Context, statement []byte) ([2][]byte, error) {
+					calls++
+					expected, err := pins.statement(review(tip))
+					if err != nil || len(body) == 0 || !bytes.Equal(expected, statement) {
+						t.Fatal("unexpected approval statement", err)
+					}
+					if tc.name == "wrong_actor" {
+						changed := pins
+						changed.Scope.Actor = "other"
+						statement, err = changed.statement(review(tip))
+						if err != nil || bytes.Equal(statement, expected) {
+							t.Fatal("failed to change requester", err)
+						}
+					}
+					if tc.name == "wrong_inventory" {
+						changed := review(tip)
+						changed.inventory.Body = append(bytes.Clone(body), ' ')
+						statement, err = pins.statement(changed)
+						if err != nil || bytes.Equal(statement, expected) {
+							t.Fatal("failed to change inventory digest", err)
+						}
+					}
+					if tc.name == "changed_history" {
+						// Replace both the retained source and the offered statement
+						// after signing. Recomputing the pin now would approve both.
+						history = strings.Repeat("a", 64)
+						statement, err = pins.statement(review(tip))
+						if err != nil || bytes.Equal(statement, expected) {
+							t.Fatal("failed to change assignment history", err)
+						}
+					}
+					pair, err := approve(ctx, statement)
+					if again, replayErr := approve(ctx, expected); replayErr != ErrConflict || len(again[0])+len(again[1]) != 0 {
+						t.Fatal("approval pair reused")
+					}
+					if tc.name == "swapped_signatures" {
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := pins.verify(review(tip), pair); err != nil {
+							t.Fatal("invalid approvals before swap", err)
+						}
+						pair[0], pair[1] = pair[1], pair[0]
+					} else if err == nil || len(pair[0]) != 0 || len(pair[1]) != 0 {
+						t.Fatal("expected approval refusal without partial signatures", err)
+					}
+					return pair, err
+				}
+				got, err := s.reviewAndReleaseTeardownAssignments(ctx, NewStore(pool), authority, pins, source, sign, attempt)
+				if got != nil || !errors.Is(err, tc.want) || calls != 1 {
+					t.Fatal("expected refusal after one approval attempt", calls, err)
+				}
+				var count int
+				if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 0 {
+					t.Fatal("unexpected export event count", count, err)
+				}
 			})
 		})
 	}

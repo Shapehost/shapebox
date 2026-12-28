@@ -549,6 +549,28 @@ class InventoryTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'topology'):
                 self.verify(raw)
 
+    def test_memory_requires_one_complete_total(self):
+        doc, pins, directory = self.pair()
+        first = inv.receipt(self.raw), self.pins, self.directory
+        valid = self.raw['memory']
+        for memory in ('MemFree: 1 kB', valid + '\n' + valid, valid + '\nMemTotal: 0 kB',
+                       'MemTotal:\n1024000 kB', 'MemTotal: 1\u0662 kB', 'MemTotal: 0 kB',
+                       'MemTotal: 1024000 MB', 'MemTotal: 1024000 kB extra'):
+            with self.subTest(memory=memory):
+                with self.assertRaisesRegex(ValueError, 'memory inventory'):
+                    self.verify(dict(self.raw, memory=memory))
+                peer = inv.receipt(dict(doc['raw'], memory=memory)), pins, directory
+                with self.assertRaisesRegex(ValueError, 'memory inventory'):
+                    inv.compare(first, peer)
+
+    def test_pair_compares_only_total_memory(self):
+        doc, pins, directory = self.pair()
+        first = inv.receipt(self.raw), self.pins, self.directory
+        for total, differences in [(1024000, []), (2048000, ['memory_kib'])]:
+            memory = f'MemTotal:       {total} kB\nMemFree: 123 kB\n'
+            peer = inv.receipt(dict(doc['raw'], memory=memory)), pins, directory
+            self.assertEqual(inv.compare(first, peer)['differences'], differences)
+
     def test_pair_observed_topology(self):
         first = inv.receipt(self.raw), self.pins, self.directory
         doc, pins, directory = self.pair()

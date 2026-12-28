@@ -23,6 +23,7 @@ class DashboardFixtures(unittest.TestCase):
 
     def test_driver_failure_requests_cleanup_before_escalating(self):
         for fault in ("exit", "timeout", "missing", "hung"):
+            case = runner.CASES[-1] if fault == "exit" else runner.CASES[0]
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 directory = Path(tmp)
                 proc = Mock()
@@ -31,7 +32,7 @@ class DashboardFixtures(unittest.TestCase):
                     proc.wait.side_effect = [subprocess.TimeoutExpired("fixture", 30), -9]
                 def launch(*args, **kwargs):
                     self.assertEqual(kwargs["env"]["SHAPEBOX_BROWSER_RUNNER"], "1")
-                    (directory / "Idle" / "handoff.json").touch()
+                    (directory / case[0] / "handoff.json").touch()
                     return proc
                 with patch.object(runner.subprocess, "Popen", launch), patch.object(runner.subprocess, "run") as run:
                     if fault == "timeout":
@@ -41,7 +42,10 @@ class DashboardFixtures(unittest.TestCase):
                     else:
                         run.return_value.returncode = 1
                     with self.assertRaises((RuntimeError, subprocess.TimeoutExpired, FileNotFoundError)):
-                        runner.exercise(directory, runner.CASES[0], None, "unused")
+                        runner.exercise(directory, case, None, "unused")
+                    if fault == "exit":
+                        self.assertEqual(Path(run.call_args.args[0][1]),
+                                         runner.ROOT / "scripts/ci/snapshot_recovery_browser.mjs")
                 proc.terminate.assert_called_once_with()
                 self.assertEqual(proc.wait.call_args_list[0].kwargs, {"timeout": 30})
                 if fault == "hung":

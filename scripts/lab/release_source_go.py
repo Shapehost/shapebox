@@ -2,9 +2,8 @@
 import re
 
 from release_source_manifest import BINARIES, _version
-from release_source_notices import LICENCES, TOOLCHAIN, _document, _index, check_binary_source, check_purl
+from release_source_notices import BROWSER_PACKAGES, TOOLCHAIN, _document, _index, check_binary_source, check_purl
 
-_BROWSER = {component for component, _ in LICENCES.values()}
 _RULE = b'=' * 78 + b'\n'
 _STDLIB = ('go', TOOLCHAIN)
 
@@ -48,12 +47,11 @@ def _linked(doc, binary, commit, sums):
             or doc.get('name') != f'shapebox-{version}-linux-amd64-{binary}'
             or doc.get('documentNamespace') != f'https://spdx.invalid/shapebox/{version}/{binary}/{digest}'):
         raise ValueError('inconsistent SPDX document identity')
-    edges = doc.get('relationships')
-    if not isinstance(edges, list) or 'go' not in packages:
+    if 'go' not in packages:
         raise ValueError('unexpected binary source or missing Go package')
     linked = {}
     for name, row in packages.items():
-        if binary == 'control-plane' and name in _BROWSER:
+        if binary == 'control-plane' and name in BROWSER_PACKAGES:
             continue  # Checked separately against the browser provenance.
         version = row.get('versionInfo')
         if not isinstance(version, str):
@@ -72,19 +70,6 @@ def _linked(doc, binary, commit, sums):
         if row.get('licenseDeclared') != 'NOASSERTION' or row.get('licenseConcluded') != 'NOASSERTION':
             raise ValueError('unexpected Go licence assertion')
         linked[row['SPDXID']] = (key, row.get('comment'))
-    remaining = set(linked)
-    for edge in edges:
-        if not isinstance(edge, dict):
-            raise ValueError('invalid SPDX relationship')
-        if edge.get('relationshipType') != 'STATIC_LINK':
-            continue
-        target = edge.get('relatedSpdxElement')
-        if (edge.get('spdxElementId') != root['SPDXID'] or not isinstance(target, str)
-                or target not in remaining):
-            raise ValueError('unexpected Go linkage')
-        remaining.remove(target)
-    if remaining:
-        raise ValueError('missing Go linkage')
     return linked.values()
 
 
@@ -123,7 +108,7 @@ def check_go_notices(commit, files, go_sum, *, embedded=None):
             if not match:
                 raise ValueError('invalid notice attribution')
             name, version, _ = match.groups()
-            if name in _BROWSER:
+            if name in BROWSER_PACKAGES:
                 continue
             if (name, version) not in labels or row in attributed:
                 raise ValueError('unlisted or repeated Go notice attribution')

@@ -250,7 +250,7 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 			case "shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
 				out.Error = invalidHolds
 				return out
-			case "shapebox_capacity_reserved", "shapebox_capacity_allocatable",
+			case "shapebox_machines", "shapebox_capacity_reserved", "shapebox_capacity_allocatable",
 				"shapebox_capacity_reserved_machines", "shapebox_observability_snapshot_timestamp_seconds":
 				out.Error = invalidCapacity
 				return out
@@ -403,6 +403,9 @@ func readRunInfo(dir string) (RunInfo, error) {
 	}
 	if jsonv2.Unmarshal(raw, &doc) != nil || !doc.validManifest() {
 		return RunInfo{}, errors.New("invalid run.json")
+	}
+	if err := doc.Stream.validateKinds(); err != nil {
+		return RunInfo{}, err
 	}
 	if doc.DrainRemaining == nil || *doc.DrainRemaining < 0 {
 		return RunInfo{}, errors.New("invalid run.json drain_remaining")

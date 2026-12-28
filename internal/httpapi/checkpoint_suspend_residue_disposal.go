@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 // checkpointSuspendResidueDisposalRequest serves
@@ -36,12 +37,17 @@ func (h *Handler) checkpointSuspendResidueDisposalRequest(w http.ResponseWriter,
 		if e != nil {
 			machineError(w, e)
 		} else {
-			writeJSON(w, 202, map[string]any{"disposal": v, "replayed": replay})
+			writeSuspendResidueDisposalAdmission(w, r, &v, replay)
 		}
 	default:
 		failure(w, 405, "method_not_allowed")
 	}
 	return true
+}
+
+func writeSuspendResidueDisposalAdmission(w http.ResponseWriter, r *http.Request, v *machines.SuspendResidueDisposalOperation, replay bool) {
+	annotateRecovery(r, "machine.checkpoint.suspend-residue-dispose", v.OperationID, v.MachineID, v.NodeID)
+	writeJSON(w, http.StatusAccepted, map[string]any{"disposal": v, "replayed": replay})
 }
 
 // nodeCheckpointSuspendResidueDisposalRequest serves the node's delivery of
