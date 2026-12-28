@@ -192,17 +192,31 @@ func newStageClient(ctx context.Context, stage *os.File, s *upgradeSupervisor, r
 		return nil, ErrRecoveryRequired
 	}
 	limit, valid := supervisorDeadline(ctx, reviewed, boot)
-	fd, ok := stageSocketFD(ctx, socket)
-	if valid && ok && s.check(ctx) == nil && s.image != (upgradeJournalStamp{}) {
-		peer, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
-		if err == nil && int(peer.Pid) == s.parent && peer.Uid == 0 && peer.Gid == 0 {
-			var id [16]byte
-			rand.Read(id[:])
-			return &stageClient{socket: socket, supervisor: s, reviewed: reviewed, boot: boot, attempt: hex.EncodeToString(id[:]), limit: limit}, nil
-		}
+	c := &stageClient{socket: socket, supervisor: s, reviewed: reviewed, boot: boot, limit: limit}
+	if !valid || !c.initialPeer(ctx) {
+		socket.Close()
+		return nil, ErrRecoveryRequired
 	}
-	socket.Close()
-	return nil, ErrRecoveryRequired
+	var id [16]byte
+	rand.Read(id[:])
+	c.attempt = hex.EncodeToString(id[:])
+	return c, nil
+}
+
+// Only the installer sends first. Check again across local callbacks
+// before admitting DATA access. SO_PEERCRED alone survives disconnect.
+func (c *stageClient) initialPeer(ctx context.Context) bool {
+	s := c.supervisor
+	fd, ok := stageSocketFD(ctx, c.socket)
+	if !ok || c.seq != 0 || s == nil || s.image == (upgradeJournalStamp{}) || s.check(ctx) != nil {
+		return false
+	}
+	peer, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
+	if err != nil || int(peer.Pid) != s.parent || peer.Uid != 0 || peer.Gid != 0 {
+		return false
+	}
+	n, err := supervisorPoll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN | unix.POLLPRI | unix.POLLRDHUP}}, unix.Poll)
+	return err == nil && n == 0 && !upgradeReviewExpired(ctx)
 }
 
 func (c *stageClient) close() error {

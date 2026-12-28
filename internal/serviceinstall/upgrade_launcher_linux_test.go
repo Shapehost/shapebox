@@ -77,6 +77,9 @@ func TestUpgradeLauncher(t *testing.T) {
 	t.Run("malformed_order", func(t *testing.T) {
 		run(t, nil, false, "node", command, reviewed, flag)
 	})
+	t.Run("installed_child_refused", func(t *testing.T) {
+		run(t, nil, false, installedUpgradeChildCommand)
+	})
 	for _, name := range []string{"direct_child", "lost_channel", "wrong_parent", "missing_stage", "aliased_stage", "stage_file"} {
 		t.Run(name, func(t *testing.T) {
 			var files []*os.File

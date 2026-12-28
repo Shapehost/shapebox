@@ -181,7 +181,7 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 	// exchange begins, require a verified terminal before releasing the pin.
 	attempted = true
 	var witnessed forwardWitness
-	raw, err := l.exchangeChild(binary, []string{"installed-upgrade-child"}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
+	raw, err := l.exchangeChild(binary, []string{installedUpgradeChildCommand}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
 		peer.forward = &witnessed
 		return serveInstalledObservations(ctx, peer, reviewed, plan, observation, parent.input, protect, parent.listener, ready)
 	})

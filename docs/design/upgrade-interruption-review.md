@@ -1553,6 +1553,21 @@ an independent owner that can prevent competing starts and notify the
 launcher immediately if its authority is lost. No installed command
 or external enforcement mechanism is enabled by these changes.
 
+The [private Linux child](../../internal/serviceinstall/upgrade_installed_child_linux.go)
+requires independent provisioning. Its stdin ticket can only corroborate
+the reviewed scope. The child checks the executable on descriptor 3,
+the direct launcher on descriptor 4 and a separate, idle stage socket
+on descriptor 5 before consulting a TLS signer or the service owner.
+It rechecks the stage connection after each review and requires owner
+approval before inspecting DATA. Reused close-on-exec descriptors stay
+with their local owners.
+
+The [process tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
+use synthetic identities and stop at admission. A refusal sends neither
+a stage request nor a receipt. The CLI exposes only the supervisor
+rehearsal. Independent service exclusion, rollback observation and
+control-plane settlement still require installed verification.
+
 For forward completion the parent retains the journal observed through
 `helper_verified` and the eight times it issued through `helper_started`.
 After child exit it compares the installation, prior attempts, directory

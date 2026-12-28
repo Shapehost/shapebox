@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"slices"
 	"sync/atomic"
 
 	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
 )
+
+const installedUpgradeChildCommand = "installed-upgrade-child"
 
 // Provisioned in the child independently of the launch ticket. The owner
 // retains all path pins and service guards until run returns.
@@ -24,6 +26,20 @@ type installedChild struct {
 	next     upgradeProposal
 	approval upgradeProjectionApproval
 	used     atomic.Bool
+}
+
+// runInherited consumes the private exec transition only for a child
+// provisioned independently of argv and stdin. No CLI route installs it.
+func (c *installedChild) runInherited(ctx context.Context, args []string) error {
+	if len(args) != 1 || args[0] != installedUpgradeChildCommand || os.Stdin.Fd() != 0 || os.Stdout.Fd() != 1 ||
+		!inheritedUpgradeFile(0, unix.S_IFIFO) || !inheritedUpgradeFile(1, unix.S_IFIFO) {
+		return ErrRecoveryRequired
+	}
+	image, control, stage, err := takeUpgradeChildFiles(ctx)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	return c.runStdio(ctx, os.Stdin, os.Stdout, image, control, stage)
 }
 
 // The ticket can only corroborate independently supplied inputs. In
@@ -87,28 +103,15 @@ func (c *installedChild) runExchange(ctx context.Context, ticket []byte, pipes *
 		len(a.observation.input.ca) > nodepki.MaxPEMBytes || upgradeReviewExpired(step) {
 		return zero, ErrRecoveryRequired
 	}
-	// No callback may redirect the admitted attempt through the provisioning object.
-	scope, path, next, prior, approval := c.scope, c.path, c.next, c.prior, c.approval
-	witness, source, rows := c.witness, c.source.clonePins(), slices.Clone(c.rows)
-	witness.Key = slices.Clone(witness.Key)
-	observation := *a.observation
-	observation.input = observation.input.cloneTrust()
-	channels, _, err := observation.channels.freeze(step)
-	if err != nil || channels.enrolled != observation.input.enrolled {
-		return zero, ErrRecoveryRequired
-	}
-	observation.channels = channels
-	a.observation = &observation
-	if upgradeReviewExpired(step) || a.exclusive(step) != nil || upgradeReviewExpired(step) {
-		return zero, ErrRecoveryRequired
-	}
+	// Retain the approved reply binding across all callbacks in the attempt.
+	scope, plan := c.scope, c.next.Plan
 	a.launcherImage, a.supervision, a.stageSocket = image, control, stage
 	image, control, stage = nil, nil, nil
-	terminal, err := a.run(step, path, witness, source, prior, rows, next, scope.reviewed, approval)
-	if err != nil || !scope.confirms(next.Plan, terminal) || upgradeReviewExpired(step) {
+	terminal, err := a.run(step, c.path, c.witness, c.source, c.prior, c.rows, c.next, scope.reviewed, c.approval)
+	if err != nil || !scope.confirms(plan, terminal) || upgradeReviewExpired(step) {
 		return zero, ErrRecoveryRequired
 	}
-	if pipes != nil && writeInstalledResponse(step, pipes.output, scope, next.Plan, terminal) != nil {
+	if pipes != nil && writeInstalledResponse(step, pipes.output, scope, plan, terminal) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	return terminal, nil

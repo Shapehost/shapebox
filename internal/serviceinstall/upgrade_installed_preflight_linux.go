@@ -86,7 +86,11 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	}
 	var plan upgradeJournalPlan
 	var e upgradePlanEvidence
-	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil || !a.validOperatorMode() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
+	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil ||
+		a.source == nil || a.freezeDir == nil || len(next.Observation) > 128<<10 ||
+		!canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed ||
+		decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope ||
+		e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	if !s.boundedPins() || len(rows) > 1024 || len(w.Key) != ed25519.PublicKeySize {
@@ -98,13 +102,18 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		return zero, ErrRecoveryRequired
 	}
 	ctx = context.WithValue(ctx, upgradeThawLimit{}, supervisor.until)
-	// Check again after the install and fleet descriptors have closed.
+	// Recheck admitted ownership after the install and fleet descriptors
+	// have closed. A transport refusal must never invoke the owner.
+	admitted := false
 	defer func() {
-		final := a.checkOwner(ctx, supervisor)
-		if supervisor.Close() != nil || final != nil {
+		lost := admitted && a.checkOwner(ctx, supervisor) != nil
+		if supervisor.Close() != nil || lost {
 			terminal, resultErr = zero, ErrRecoveryRequired
 		}
 	}()
+	if !a.validOperatorMode() {
+		return zero, ErrRecoveryRequired
+	}
 	var client *stageClient
 	if a.stageSocket != nil {
 		client, err = newStageClient(ctx, a.stageSocket, supervisor, reviewed, e.Generation.BootID)
@@ -118,9 +127,28 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			}
 		}()
 	}
+	// Only the authenticated launcher may reach the local TLS identities
+	// and service owner. Detach all public trust before calling the owner.
 	w.Key = slices.Clone(w.Key)
 	s = s.clonePins()
 	rows = slices.Clone(rows)
+	if client != nil {
+		observation := *a.observation
+		observation.input = observation.input.cloneTrust()
+		channels, _, err := observation.channels.freeze(ctx)
+		if err != nil || channels.enrolled != observation.input.enrolled || !client.initialPeer(ctx) {
+			return zero, ErrRecoveryRequired
+		}
+		observation.channels = channels
+		a.observation = &observation
+	}
+	if a.checkOwner(ctx, supervisor) != nil || (client != nil && !client.initialPeer(ctx)) {
+		return zero, ErrRecoveryRequired
+	}
+	admitted = true
+	if rootPath(path, true) != nil {
+		return zero, ErrRecoveryRequired
+	}
 	data, err := lockData(path)
 	if err != nil {
 		return zero, ErrRecoveryRequired
