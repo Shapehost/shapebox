@@ -18,10 +18,11 @@ import (
 // Supplied by an independent owner of the installed paths and service
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
-	support     envelopeSupport
-	operator    *installedOperator // legacy forward-only input
-	observation *installerObservation
-	stageSocket *os.File
+	support        envelopeSupport
+	operator       *installedOperator // legacy forward-only input
+	observation    *installerObservation
+	admissionTrust string
+	stageSocket    *os.File
 	// Consumed by run. A live launcher cannot substitute for exclusive.
 	launcherImage, supervision            *os.File
 	opt, units, config, freezeDir, source *os.File
@@ -62,9 +63,9 @@ func (a installedUpgradeAttempt) checkOwner(ctx context.Context, s *upgradeSuper
 // prebuilt operator if its independent input is missing or invalid.
 func (a installedUpgradeAttempt) validOperatorMode() bool {
 	if a.stageSocket != nil {
-		return a.operator == nil && a.observation != nil
+		return a.operator == nil && a.observation != nil && validHash(a.admissionTrust)
 	}
-	return a.observation == nil && a.operator.available() && a.operator.localStages == nil
+	return a.admissionTrust == "" && a.observation == nil && a.operator.available() && a.operator.localStages == nil
 }
 
 func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (terminal upgradegrant.Terminal, resultErr error) {
@@ -134,7 +135,14 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	rows = slices.Clone(rows)
 	if client != nil {
 		observation := *a.observation
+		if !observation.matchesLaunch(reviewed, s.NodeID) || !observation.input.matchesInstaller(w, s, prior, rows) ||
+			observation.input.trustDigest(e.Installed.NodeCA.SHA256) != a.admissionTrust {
+			return zero, ErrRecoveryRequired
+		}
 		observation.input = observation.input.cloneTrust()
+		if !client.initialPeer(ctx) {
+			return zero, ErrRecoveryRequired
+		}
 		channels, _, err := observation.channels.freeze(ctx)
 		if err != nil || channels.enrolled != observation.input.enrolled || !client.initialPeer(ctx) {
 			return zero, ErrRecoveryRequired
@@ -185,7 +193,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	}
 	if client != nil {
 		a.operator, err = a.observation.bind(ctx, supervisor, intact, reviewed, next, w, s, prior, rows)
-		if err != nil {
+		if err != nil || a.operator == nil || a.operator.trust != a.admissionTrust {
 			return zero, ErrRecoveryRequired
 		}
 	}

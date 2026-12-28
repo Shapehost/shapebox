@@ -29,11 +29,10 @@ func (s *admissionProbe) Public() crypto.PublicKey {
 	return s.Signer.Public()
 }
 
-// The owner always refuses. Even the authenticated exec fixture must
-// stop before attempting to open DATA, fetch history or dispatch a stage.
-func installedAdmissionFixture(t *testing.T, name string, scope upgradeLaunchScope, plan, observation string) (*installedChild, *admissionProbe) {
+// Each side builds the public fixture independently. Neither process
+// receives a credential, enrollment or issuer key over the pipes.
+func admissionInputFixture(t *testing.T, scope upgradeLaunchScope, plan string) installedObservationInput {
 	t.Helper()
-	reviewed := scope.reviewed
 	var proposal upgradeJournalPlan
 	journalOK(t, decode([]byte(plan), &proposal))
 	row := upgradeJSON(t, proposal.Authorization)
@@ -42,17 +41,7 @@ func installedAdmissionFixture(t *testing.T, name string, scope upgradeLaunchSco
 	}
 	key := func(v byte) ed25519.PublicKey { return bytes.Repeat([]byte{v}, ed25519.PublicKeySize) }
 	manifest := proposal.Binding.ManifestSHA256
-	_, listener := witnessExchangeFixture(t)
-	confirm, _ := witnessExchangeFixture(t)
-	custody, _ := witnessExchangeFixture(t)
-	channels := witnessChannels{
-		listener: listener, confirmation: confirm, custody: custody, enrolled: [32]byte{1},
-		operatorCustody: [2][32]byte{{2}, {3}}, confirmationCustody: [2][32]byte{{4}, {5}},
-		invocationObserver: [2][32]byte{{6}, {7}}, node: scope.node, plan: reviewed,
-	}
-	probe := &admissionProbe{Signer: listener.Identity.PrivateKey.(crypto.Signer)}
-	channels.listener.Identity.PrivateKey = probe
-	in := installedObservationInput{enrolled: channels.enrolled,
+	return installedObservationInput{enrolled: [32]byte{1}, ca: []byte(admissionFixtureCA),
 		witness: upgradeIssuerWitness{Key: key(1), Fetch: func(context.Context, string, string, [32]byte) (upgradeIssuerHead, []byte, error) {
 			t.Fatal("issuer fetch before admission")
 			return upgradeIssuerHead{}, nil, ErrRecoveryRequired
@@ -68,6 +57,23 @@ func installedAdmissionFixture(t *testing.T, name string, scope upgradeLaunchSco
 		rows: []string{string(row)}, prior: upgradeIssuerHead{Count: 1, SHA256: hash(row)},
 		protected: func(context.Context) error { t.Fatal("observer before admission"); return ErrRecoveryRequired },
 	}
+}
+
+// The owner always refuses. Even the authenticated exec fixture must
+// stop before attempting to open DATA, fetch history or dispatch a stage.
+func installedAdmissionFixture(t *testing.T, name string, scope upgradeLaunchScope, plan, observation string) (*installedChild, *admissionProbe) {
+	t.Helper()
+	in := admissionInputFixture(t, scope, plan)
+	_, listener := witnessExchangeFixture(t)
+	confirm, _ := witnessExchangeFixture(t)
+	custody, _ := witnessExchangeFixture(t)
+	channels := witnessChannels{
+		listener: listener, confirmation: confirm, custody: custody, enrolled: in.enrolled,
+		operatorCustody: [2][32]byte{{2}, {3}}, confirmationCustody: [2][32]byte{{4}, {5}},
+		invocationObserver: [2][32]byte{{6}, {7}}, node: scope.node, plan: scope.reviewed,
+	}
+	probe := &admissionProbe{Signer: listener.Identity.PrivateKey.(crypto.Signer)}
+	channels.listener.Identity.PrivateKey = probe
 	observer := &installerObservation{
 		channels: channels, input: in.cloneTrust(),
 		protect: func(context.Context, bool) error { t.Fatal("stage before admission"); return ErrRecoveryRequired },
@@ -99,10 +105,26 @@ func installedAdmissionFixture(t *testing.T, name string, scope upgradeLaunchSco
 	switch name {
 	case "history_drift":
 		observer.input.rows[0] += " "
+	case "writer_drift":
+		c.witness.Key[0]++
+	case "other_issuer":
+		// The child's reader and writer agree with one another, but
+		// the parent provisioned a different issuer.
+		c.witness.Key[0]++
+		observer.input.witness.Key[0]++
+	case "other_enrollment":
+		observer.channels.enrolled = [32]byte{8}
+		observer.input.enrolled = observer.channels.enrolled
+	case "missing_ca":
+		observer.input.ca = nil
+	case "ca_drift":
+		observer.input.ca[0]++
+	case "preloaded_trust":
+		c.attempt.admissionTrust = hash(nil)
 	case "shared_peer":
 		observer.channels.confirmation.Peer = observer.channels.custody.Peer
 	case "unrelated_enrollment":
-		observer.input.enrolled = [32]byte{8}
+		observer.channels.enrolled = [32]byte{8}
 	case "channel_drift":
 		observer.channels.plan = hash(nil)
 	case "missing_pin":
@@ -135,7 +157,8 @@ func TestInstalledChildAdmission(t *testing.T) {
 				journalOK(t, err)
 				defer control.Close()
 				defer stage.Close()
-				got, err := c.run(ctx, scope.ticket(), image, control, stage)
+				trust := admissionInputFixture(t, scope, plan).trustDigest(hash([]byte(admissionFixtureCA)))
+				got, err := c.run(ctx, scope.admissionTicket(trust), image, control, stage)
 				if err != ErrRecoveryRequired || got != (upgradegrant.Terminal{}) || probe.checks != 0 || probe.reads != 0 || !c.used.Load() || ctx.Err() != nil {
 					t.Fatal("unexpected admission outcome", err, probe.checks, probe.reads)
 				}

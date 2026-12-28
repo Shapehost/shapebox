@@ -6,7 +6,6 @@ import (
 	"os"
 	"sync/atomic"
 
-	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
@@ -44,7 +43,7 @@ func (c *installedChild) runInherited(ctx context.Context, args []string) error 
 
 // The ticket can only corroborate independently supplied inputs. In
 // particular it cannot select a DATA directory or extend the deadline.
-func (c *installedChild) matches(ctx context.Context, ticket []byte) bool {
+func (c *installedChild) matches(ctx context.Context, ticket []byte, trust string) bool {
 	if c == nil || upgradeReviewExpired(ctx) || len(ticket) == 0 || len(ticket) > 128<<10 || len(c.next.Plan) > maxJSON {
 		return false
 	}
@@ -53,7 +52,7 @@ func (c *installedChild) matches(ctx context.Context, ticket []byte) bool {
 		return false
 	}
 	scope, err := installedLaunchScope(c.scope.reviewed, c.next.Plan, c.next.Observation, deadline)
-	return err == nil && scope == c.scope && bytes.Equal(ticket, scope.ticket()) && !upgradeReviewExpired(ctx)
+	return err == nil && scope == c.scope && bytes.Equal(ticket, scope.admissionTicket(trust)) && !upgradeReviewExpired(ctx)
 }
 
 // The inherited files must be owned separately from all retained pins.
@@ -82,25 +81,34 @@ func (c *installedChild) runExchange(ctx context.Context, ticket []byte, pipes *
 	}
 	step, cancel := context.WithDeadline(ctx, c.scope.forward)
 	defer cancel()
+	a := c.attempt
+	if (pipes != nil && !pipes.separate(image, control, stage)) || a.admissionTrust != "" ||
+		a.launcherImage != nil || a.supervision != nil || a.stageSocket != nil ||
+		a.operator != nil || a.exclusive == nil || a.support != (envelopeSupport{}) ||
+		a.opt == nil || a.units == nil || a.config == nil || a.freezeDir == nil || a.source == nil ||
+		c.next.history != nil || c.next.Review == "" || len(c.next.Review) > maxUpgradeReview ||
+		!validHash(c.approval.DocumentSHA256) || !a.observation.matchesLaunch(c.scope.reviewed, c.scope.node) ||
+		len(c.next.Observation) > 128<<10 || upgradeReviewExpired(step) {
+		return zero, ErrRecoveryRequired
+	}
+	// No identity, path or key is selected by the pipe. Recheck this
+	// digest after the blocking exchange before borrowing a local signer.
+	var evidence upgradePlanEvidence
+	if decode([]byte(c.next.Observation), &evidence) != nil {
+		return zero, ErrRecoveryRequired
+	}
+	a.admissionTrust = a.observation.input.trustDigest(evidence.Installed.NodeCA.SHA256)
+	if a.admissionTrust == "" || upgradeReviewExpired(step) {
+		return zero, ErrRecoveryRequired
+	}
 	if pipes != nil {
-		if !pipes.separate(image, control, stage) {
-			return zero, ErrRecoveryRequired
-		}
 		var err error
-		ticket, err = readInstalledTicket(step, pipes.input, c.scope)
+		ticket, err = readInstalledTicket(step, pipes.input, c.scope, a.admissionTrust)
 		if err != nil {
 			return zero, ErrRecoveryRequired
 		}
 	}
-	a := c.attempt
-	if !c.matches(step, ticket) || a.launcherImage != nil || a.supervision != nil || a.stageSocket != nil ||
-		a.operator != nil || a.observation == nil || a.exclusive == nil || a.support != (envelopeSupport{}) ||
-		a.opt == nil || a.units == nil || a.config == nil || a.freezeDir == nil || a.source == nil ||
-		c.next.history != nil || c.next.Review == "" || len(c.next.Review) > maxUpgradeReview ||
-		!validHash(c.approval.DocumentSHA256) || a.observation.protect == nil || a.observation.input.protected == nil ||
-		a.observation.channels.plan != c.scope.reviewed || a.observation.channels.node != c.scope.node ||
-		!a.observation.input.matchesInstaller(c.witness, c.source, c.prior, c.rows) ||
-		len(a.observation.input.ca) > nodepki.MaxPEMBytes || upgradeReviewExpired(step) {
+	if !c.matches(step, ticket, a.admissionTrust) {
 		return zero, ErrRecoveryRequired
 	}
 	// Retain the approved reply binding across all callbacks in the attempt.

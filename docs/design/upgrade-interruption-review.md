@@ -1565,13 +1565,22 @@ launcher immediately if its authority is lost. No installed command
 or external enforcement mechanism is enabled by these changes.
 
 The [private Linux child](../../internal/serviceinstall/upgrade_installed_child_linux.go)
-requires independent provisioning. Its stdin ticket can only corroborate
-the reviewed scope. The child checks the executable on descriptor 3,
+requires independent provisioning. The parent and child each derive a
+fixed-size [admission ticket](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+from the reviewed scope and their own [observer trust](../../internal/serviceinstall/upgrade_installer_observation_linux.go).
+It covers the node CA, enrollment, catalog and issuer history. Stdin
+carries only the version and comparison digest. A bare scope, extra
+byte or missing EOF fails admission. The ticket cannot supply keys,
+select a path, grant service authority or extend a deadline.
+
+The child checks the executable on descriptor 3,
 the direct launcher on descriptor 4 and a separate, idle stage socket
-on descriptor 5 before consulting a TLS signer or the service owner.
-It rechecks the stage connection after each review and requires owner
-approval before inspecting DATA. Reused close-on-exec descriptors stay
-with their local owners.
+on descriptor 5. It checks the trust digest again after the blocking
+exchange and compares its own reader and writer before consulting a
+TLS signer or the service owner. It rechecks the stage connection after
+each review and requires owner approval before inspecting DATA. The
+later `begin` exchange still compares the live helper and fleet identity.
+Reused close-on-exec descriptors stay with their local owners.
 
 The [process tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
 use synthetic identities and stop at admission. A refusal sends neither

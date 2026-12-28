@@ -33,9 +33,10 @@ func runInstalledAdmissionProbe(t *testing.T, ctx context.Context, name string, 
 	switch name {
 	case "owner_refused":
 		wantReads, wantChecks = 1, 1
-	case "shared_peer", "unrelated_enrollment":
+	case "shared_peer":
 		wantReads = 1
-	case "ticket_suffix", "history_drift", "channel_drift", "missing_pin":
+	case "ticket_suffix", "bare_scope", "other_trust", "other_issuer", "other_enrollment", "ca_drift", "missing_ca",
+		"unrelated_enrollment", "history_drift", "writer_drift", "channel_drift", "missing_pin", "preloaded_trust":
 		// The parent or the synthetic provisioning fixture supplied a mismatch.
 	case "bad_control":
 		journalOK(t, unix.SetsockoptInt(4, unix.SOL_SOCKET, unix.SO_PASSCRED, 0))
@@ -117,7 +118,8 @@ func runInstalledPipeProbe(t *testing.T, args []string) {
 	if !separateStageFiles(image, control, stage) || !pipes.separate(image, control, stage) {
 		t.Fatal("invalid probe descriptors")
 	}
-	_, err = readInstalledTicket(ctx, pipes.input, scope)
+	trust := admissionInputFixture(t, scope, plan).trustDigest(hash([]byte(admissionFixtureCA)))
+	_, err = readInstalledTicket(ctx, pipes.input, scope, trust)
 	journalOK(t, err)
 	supervisor, err := acceptUpgradeLauncher(ctx, image, control, scope.reviewed, scope.boot)
 	journalOK(t, err)
@@ -157,7 +159,8 @@ func TestInstalledPipeProbe(t *testing.T) {
 	stamp, err := upgradeLauncherStamp(binary)
 	journalOK(t, err)
 	for _, name := range []string{"success", "wrong_reply", "owner_refused", "shared_peer", "unrelated_enrollment",
-		"ticket_suffix", "history_drift", "channel_drift", "missing_pin", "bad_control", "wrong_stage_peer",
+		"ticket_suffix", "bare_scope", "other_trust", "other_issuer", "other_enrollment", "ca_drift", "missing_ca",
+		"history_drift", "writer_drift", "channel_drift", "missing_pin", "preloaded_trust", "bad_control", "wrong_stage_peer",
 		"closed_stage", "stage_lost_during_signer", "stage_lost_during_owner", "reused_slot", "reused_input",
 		"extra_argument", "environment"} {
 		t.Run(name, func(t *testing.T) {
@@ -170,8 +173,10 @@ func TestInstalledPipeProbe(t *testing.T) {
 			grant := newUpgradeLaunchGrant(scope, make(chan struct{}), func(ctx context.Context) error {
 				return ctx.Err()
 			})
-			life, err := newInstalledLifetime(owner, scope, grant)
+			_, listener := witnessExchangeFixture(t)
+			parent, err := newInstalledParent(owner, scope, grant, observation, admissionInputFixture(t, scope, plan), listener)
 			journalOK(t, err)
+			life := parent.life
 			defer func() { journalOK(t, life.Close()) }()
 			served := false
 			refusal := name != "success" && name != "wrong_reply"
@@ -194,8 +199,13 @@ func TestInstalledPipeProbe(t *testing.T) {
 				return err
 			}
 			args := []string{"-test.run=^TestInstalledPipeProbe$", "--", "pipe-child", name, forward.Format(time.RFC3339Nano), plan, observation}
-			ticket := scope.ticket()
-			if name == "ticket_suffix" {
+			ticket := scope.admissionTicket(parent.trust)
+			switch name {
+			case "bare_scope":
+				ticket = scope.ticket()
+			case "other_trust":
+				ticket = scope.admissionTicket(hash(nil))
+			case "ticket_suffix":
 				ticket = append(ticket, '\n')
 			}
 			raw, err := life.exchangeChild(binary, args, ticket, serve)
