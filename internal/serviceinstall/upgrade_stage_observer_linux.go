@@ -41,6 +41,7 @@ type stageObserver struct {
 	state           restoredObserverState
 	reviewed        string
 	evidence        upgradePlanEvidence
+	initial         upgradeInitialInstall
 	protected       func(context.Context, bool) error
 	now             func() time.Time
 	clock           func() (uint64, error)
@@ -145,12 +146,15 @@ func (o *stageObserver) fail() {
 
 // Bind the supervisor's own directory descriptors before any writer action.
 // The caller retains them and excludes namespace changes for the attempt.
-func newInstalledStageObserver(state restoredObserverState, reviewed, observation string, protected func(context.Context, bool) error, roots observationRoots) (*stageObserver, error) {
+func newInstalledStageObserver(state restoredObserverState, reviewed, observation string, protected func(context.Context, bool) error, roots observationRoots, initial upgradeInitialInstall) (*stageObserver, error) {
 	o, err := newStageObserver(state, reviewed, observation, protected)
 	if err != nil || !roots.intact() {
 		return nil, ErrRecoveryRequired
 	}
 	o.roots = &roots
+	// Each observer uses its own original catalog, bound at begin. These
+	// two immutable inputs reproduce both installed helper preflights.
+	o.initial = upgradeInitialInstall{Plan: initial.Plan, HelperPreflight: initial.HelperPreflight}
 	return o, nil
 }
 
@@ -177,6 +181,18 @@ func (o *stageObserver) scanFiles(ctx context.Context, stage string, current *up
 		release, err = o.roots.scanRelease(ctx, installed.Agent.SHA256, o.reviewed, current, stage == "staged")
 		if err != nil {
 			return false
+		}
+		if stage == "swapped" || stage == "helper_started" || stage == "helper_verified" || (stage == "rollback_intent" && o.files.swapped) {
+			// scanRelease checked the reviewed tail. Require a completed
+			// swap before accepting replacement identities at any path.
+			records := current.records[current.attempts[len(current.attempts)-1]]
+			if records["swap_intent.json"] == "" || records["swapped.json"] == "" {
+				return false
+			}
+			proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
+			if _, err := compareUpgradeFileRecords(proof, records, o.initial, forms.files[0], forms.files[1], false); err != nil {
+				return false
+			}
 		}
 	}
 	return o.files.accept(stage, forms, release) && !upgradeReviewExpired(ctx)
@@ -503,8 +519,7 @@ func (o *stageObserver) verifyForwardAppend(ctx context.Context) bool {
 		return false
 	}
 	o.journal = current
-	// Helper verification retains the same post-swap file constraints.
-	return o.stoppedIntact(ctx) && o.observeFiles(ctx, "helper_started", current) && o.stoppedIntact(ctx)
+	return o.stoppedIntact(ctx) && o.observeFiles(ctx, "helper_verified", current) && o.stoppedIntact(ctx)
 }
 
 // One packet stream owns the observer. The caller retains the socket.

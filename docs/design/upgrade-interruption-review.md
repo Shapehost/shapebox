@@ -1526,6 +1526,17 @@ observer releases only its own readers. Once the parent publishes,
 loss of the reply or a failed local check requires recovery. Neither
 side can retract evidence seen by the other.
 
+At `swapped` both [observers](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+use the original plan and helper preflight from their own catalog to
+check every backup and replacement against the reviewed release. They
+retain the [file and directory identities](../../internal/serviceinstall/upgrade_form_files_linux.go)
+through `helper_started` and either `helper_verified` or the rollback
+intent. Replacing a unit or preflight with identical bytes during that
+window requires recovery. A failed swap before the `swapped` record
+can still leave a mixture of original and replacement files. The
+restored helper requires the complete original inventory at its start
+boundary. These observations still require continuous service exclusion.
+
 The exec test exercises the transport with a fixture handler. Installed
 launch, independent operator and listener access to the observed files,
 continuous service exclusion, trust provisioning and the interruption

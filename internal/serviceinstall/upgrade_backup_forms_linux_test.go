@@ -524,19 +524,47 @@ func TestObservedRollbackFiles(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root-owned fixture directories")
 	}
-	for _, name := range []string{"restored", "target", "backup", "restored_unit", "original_unit", "wrong_digest"} {
+	for _, name := range []string{
+		"restored", "target", "backup", "restored_unit", "original_unit", "wrong_digest",
+		"forward", "mixed_swap", "missing_swapped", "missing_original", "wrong_preflight",
+		"partial_swap", "wrong_candidate", "candidate_unit", "candidate_preflight", "late_candidate",
+		"forwarding", "forwarding_unit", "unit_directory", "config_directory",
+	} {
 		t.Run(name, func(t *testing.T) {
-			c := newLockedCatalogFixture(t, "initial")
-			tail := writeInterruptedPrefix(t, c, "swap_intent")
+			c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+				if name == "forwarding" || name == "forwarding_unit" {
+					p := &f.e.Installed
+					p.Config.ManagedIPv4Forwarding = true
+					p.Forwarding = &ForwardingPlan{Before: forwardingFixture(), Unit: networkUnit(*p)}
+					p.Forwarding.Before.BootID = f.e.Host.BootID
+				}
+			})
+			last := "helper_started"
+			switch name {
+			case "mixed_swap", "missing_swapped":
+				last = "swap_intent"
+			case "forward", "late_candidate", "forwarding", "forwarding_unit":
+				last = "helper_verified"
+			}
+			tail := writeInterruptedPrefix(t, c, last)
 			journal, err := scanUpgradeRecords(c.j.data)
 			journalOK(t, err)
+			p := c.f.e.Installed
+			const preflight = configRoot + "/preflight.json"
+			raw, err := DeriveTeardownFile(p, preflight, []byte(c.s.Initial.HelperPreflight))
+			journalOK(t, err)
 			body := map[string]upgradeBackupFile{
-				unitPath(nodeUnitName):         {body: "node", mode: 0644},
-				unitPath(helperUnitName):       {body: "helper", mode: 0644},
-				configRoot + "/preflight.json": {body: "{}", mode: 0600},
+				unitPath(nodeUnitName):   {body: p.NodeUnit, mode: 0644},
+				unitPath(helperUnitName): {body: p.HelperUnit, mode: 0644},
+				preflight:                {body: string(raw), mode: 0600},
 			}
-			if c.f.e.Installed.Forwarding != nil {
-				body[unitPath(networkUnitName)] = upgradeBackupFile{body: "forward", mode: 0644}
+			if p.Forwarding != nil {
+				body[unitPath(networkUnitName)] = upgradeBackupFile{body: p.Forwarding.Unit, mode: 0644}
+			}
+			candidate := maps.Clone(body)
+			for path, file := range candidate {
+				file.body = strings.ReplaceAll(file.body, p.Agent.SHA256, c.f.b.TargetAgentSHA256)
+				candidate[path] = file
 			}
 			files := pinnedUpgradeFormFixture(t, nil, body)
 			roots := observationRoots{upgradeFixtureOpt(t), files.units, files.config}
@@ -552,13 +580,29 @@ func TestObservedRollbackFiles(t *testing.T) {
 				journalOK(t, exclusive(path+".new", []byte(text), mode))
 				journalOK(t, os.Rename(path+".new", path))
 			}
-			o := stageObserver{roots: &roots, state: restoredObserverState{data: c.j.data}, reviewed: tail.Reviewed, evidence: c.f.e}
-			for _, stage := range []string{"plan", "intent", "staged", "admission_closed", "helper_quiescent", "helper_stopped", "swap_intent", "swapped", "helper_started", "rollback_intent", "boundary", "release", "capture"} {
+			replace := func(path string, file upgradeBackupFile) {
+				dir := files.units.Name()
+				if path == preflight {
+					dir = files.config.Name()
+				}
+				rewrite(filepath.Join(dir, filepath.Base(path)), file.body, os.FileMode(file.mode))
+			}
+			o := stageObserver{roots: &roots, state: restoredObserverState{data: c.j.data}, reviewed: tail.Reviewed, evidence: c.f.e, initial: c.s.Initial}
+			stages := []string{"plan", "intent", "staged", "admission_closed", "helper_quiescent", "helper_stopped", "swap_intent"}
+			if name != "mixed_swap" {
+				stages = append(stages, "swapped", "helper_started")
+			}
+			if last == "helper_verified" {
+				stages = append(stages, "helper_verified")
+			} else {
+				stages = append(stages, "rollback_intent", "boundary", "release", "capture")
+			}
+			for _, stage := range stages {
 				refuse := false
 				switch stage {
 				case "intent":
 					if name == "original_unit" {
-						rewrite(unit, "helper", 0644)
+						rewrite(unit, p.HelperUnit, 0644)
 						refuse = true
 					}
 				case "staged":
@@ -570,14 +614,62 @@ func TestObservedRollbackFiles(t *testing.T) {
 					}
 					journalOK(t, exclusive(target, []byte(value), 0555))
 				case "swapped":
-					rewrite(unit, "replacement", 0644)
+					for path, file := range candidate {
+						if name == "partial_swap" && path == preflight {
+							refuse = true
+							continue
+						}
+						replace(path, file)
+					}
+					switch name {
+					case "missing_swapped":
+						refuse = true
+					case "missing_original":
+						o.initial.Plan = ""
+						refuse = true
+					case "wrong_preflight":
+						o.initial.HelperPreflight += " "
+						refuse = true
+					case "wrong_candidate":
+						rewrite(unit, "replacement", 0644)
+						refuse = true
+					}
+				case "helper_started":
+					switch name {
+					case "candidate_unit":
+						replace(unitPath(helperUnitName), candidate[unitPath(helperUnitName)])
+						refuse = true
+					case "forwarding_unit":
+						replace(unitPath(networkUnitName), candidate[unitPath(networkUnitName)])
+						refuse = true
+					case "unit_directory", "config_directory":
+						dir := files.units.Name()
+						if name == "config_directory" {
+							dir = files.config.Name()
+						}
+						journalOK(t, exclusive(filepath.Join(dir, "unrelated"), []byte("changed"), 0600))
+						refuse = true
+					}
+				case "helper_verified":
+					if name == "late_candidate" {
+						replace(unitPath(nodeUnitName), candidate[unitPath(nodeUnitName)])
+						refuse = true
+					}
 				case "rollback_intent":
-					if name == "backup" {
-						rewrite(filepath.Join(backup, helperUnitName), "helper", 0644)
+					switch name {
+					case "mixed_swap":
+						replace(unitPath(helperUnitName), candidate[unitPath(helperUnitName)])
+					case "backup":
+						rewrite(filepath.Join(backup, helperUnitName), p.HelperUnit, 0644)
+						refuse = true
+					case "candidate_preflight":
+						replace(preflight, candidate[preflight])
 						refuse = true
 					}
 				case "boundary":
-					rewrite(unit, "helper", 0644)
+					for path, file := range body {
+						replace(path, file)
+					}
 				case "release":
 					if name == "target" {
 						rewrite(target, "new", 0555)
@@ -585,7 +677,7 @@ func TestObservedRollbackFiles(t *testing.T) {
 					}
 				case "capture":
 					if name == "restored_unit" {
-						rewrite(unit, "helper", 0644)
+						rewrite(unit, p.HelperUnit, 0644)
 						refuse = true
 					}
 				}

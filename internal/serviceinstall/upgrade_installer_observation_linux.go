@@ -95,7 +95,7 @@ func (setup installerObservation) bind(ctx context.Context, supervisor *upgradeS
 		return nil
 	}
 	var err error
-	in.stages, err = newInstalledStageObserver(in.state, reviewed, next.Observation, setup.protect, in.roots)
+	in.stages, err = newInstalledStageObserver(in.state, reviewed, next.Observation, setup.protect, in.roots, in.catalog.Initial)
 	if err != nil || !in.stages.acceptsProposal(next.Plan, s.NodeID, time.Now()) {
 		return nil, ErrRecoveryRequired
 	}
