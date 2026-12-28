@@ -381,7 +381,8 @@ func (s *Store) heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 		return Node{}, ErrUnauthorized
 	}
 	var previous int64
-	if err = tx.QueryRowContext(ctx, "SELECT last_sequence FROM nodes WHERE id=$1", id).Scan(&previous); err != nil {
+	var slot []byte
+	if err = tx.QueryRowContext(ctx, "SELECT last_sequence,upgrade_heartbeat FROM nodes WHERE id=$1", id).Scan(&previous, &slot); err != nil {
 		return Node{}, err
 	}
 	if seq <= previous {
@@ -409,6 +410,12 @@ func (s *Store) heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	}
 	n.Capabilities = caps
 	n.LastHeartbeat = &heartbeat
+	if slot != nil {
+		next := confirmPost(slot, previous, status, fingerprint, leaf, n, capabilities, generation, object["service_upgrade"])
+		if _, err = tx.ExecContext(ctx, "UPDATE nodes SET upgrade_heartbeat=$2 WHERE id=$1", id, next); err != nil {
+			return Node{}, err
+		}
+	}
 	// Issuance checks the current generation under this same node lock.
 	// An unchanged heartbeat cannot invalidate a grant. Avoid scanning
 	// history or acquiring the audit head on ordinary liveness updates.

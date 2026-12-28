@@ -16,6 +16,11 @@ import (
 // callbacks model service control, the baseline and live host observations.
 func TestUpgradeStartWindow(t *testing.T) {
 	for _, name := range []string{
+		"verify_restart", "verify_late_restart", "verify_generation", "verify_probe_error", "verify_probe_deadline", "verify_probe_exchange",
+		"prepare_restart", "prepare_late_restart", "prepare_generation", "prepare_probe_error", "prepare_probe_deadline", "prepare_probe_exchange",
+		"certificate_missing", "prepare_missing", "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority",
+		"cp_error", "cp_certificate", "cp_expiry", "cp_late", "cp_generation", "cp_plan", "cp_authorization", "cp_node",
+		"release_missing", "release_error", "release_deadline", "release_cancel", "release_authority", "release_ack_exchange", "release_marker_exchange", "release_progress",
 		"accept_error", "accept_pid", "grant_error", "grant_deadline", "grant_identity", "grant_state", "grant_drift", "grant_generation", "grant_missing", "cp_mismatch", "post_grant_restart",
 		"publication_missing", "publication_error", "publication_pid", "publication_ack", "publication_exchange", "publication_ctime", "publication_deadline",
 		"verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
@@ -136,8 +141,9 @@ func TestUpgradeStartWindow(t *testing.T) {
 			defer cancel()
 			now := window.from
 			stops, captures, starts, records, waits, observations := 0, 0, 0, 0, 0, 0
-			verifications, received := 0, 0
-			accepted, grants, samples := 0, 0, 0
+			verifications, received, releases := 0, 0, 0
+			accepted, prepares, grants, samples := 0, 0, 0, 0
+			cert := [32]byte{1}
 			var publication upgradegrant.Publication
 			reader := nodeHealthReader{
 				clock: func() (uint64, error) { return now, nil },
@@ -152,7 +158,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				},
 			}
 			w := upgradeStartWindow{
-				verified: verified, reader: reader,
+				verified: verified, reader: reader, certificate: cert,
 				accept: func(step context.Context) (int, error) {
 					accepted++
 					if _, ok := step.Deadline(); !ok || records != 1 || accepted != 1 {
@@ -172,7 +178,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				},
 				grant: func(step context.Context, pid int, ack upgradegrant.HeartbeatAck) error {
 					grants++
-					if _, ok := step.Deadline(); !ok || grants != 1 || samples != 2 || pid != window.pid || ack != (upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: 17, Generation: g.SHA256(), Pending: pending}) {
+					if _, ok := step.Deadline(); !ok || prepares != 1 || grants != 1 || samples != 4 || pid != window.pid || ack != (upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: 17, Generation: g.SHA256(), Pending: pending}) {
 						t.Fatal("wrong grant")
 					}
 					switch name {
@@ -186,7 +192,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return nil
 				},
 				exclusive: func(context.Context) error {
-					if name == "verify_authority" && verifications != 0 || name == "authority" || name == "late_authority" && observations == 2 {
+					if name == "prepare_authority" && prepares != 0 || name == "release_authority" && releases != 0 || name == "verify_authority" && verifications != 0 || name == "authority" || name == "late_authority" && observations == 2 {
 						return ErrRecoveryRequired
 					}
 					return nil
@@ -280,6 +286,27 @@ func TestUpgradeStartWindow(t *testing.T) {
 					}
 					return nil
 				},
+				release: func(step context.Context, pid int, p upgradegrant.Publication) error {
+					releases++
+					if _, ok := step.Deadline(); !ok || step.Err() != nil || releases != 1 || observations != 4 || verifications != 1 || pid != window.pid || p != publication {
+						t.Fatal("unbound release")
+					}
+					switch name {
+					case "release_error":
+						return ErrRecoveryRequired
+					case "release_deadline":
+						now = window.from + nodeHealthLimit
+					case "release_cancel":
+						cancel()
+					case "release_ack_exchange":
+						exchange(state+nodeHealthAckName, upgradeJSON(t, p.Ack), 0400)
+					case "release_marker_exchange":
+						exchange(j.pending, marker, 0400)
+					case "release_progress":
+						write(state+"qualification-progress", []byte("progress"), 0600)
+					}
+					return nil
+				},
 				publication: func(step context.Context) (upgradegrant.Publication, int, error) {
 					received++
 					if _, ok := step.Deadline(); !ok || received != 1 || waits != 1 || observations != 0 {
@@ -302,52 +329,127 @@ func TestUpgradeStartWindow(t *testing.T) {
 					}
 					return publication, pid, nil
 				},
-				await: func(step context.Context, expected upgradegrant.HeartbeatAck) (upgradegrant.HeartbeatAck, error) {
-					pair, seq := expected.Pending, expected.Sequence
-					if grants != 1 {
-						t.Fatal("waited before grant")
+				prepare: func(step context.Context, registration upgradegrant.HeartbeatRegistration) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
+					prepares++
+					expected := registration.HeartbeatAttempt
+					if !registration.Valid() || !registration.Intent.Equal(f.now) ||
+						registration.SourceGeneration != proof.Generation.SHA256() || registration.SourceGeneration == g.SHA256() ||
+						registration.TargetManifest != auth.Payload.ManifestSHA256 || registration.TargetHelper != g.HelperSHA256 {
+						t.Fatal("wrong upgrade registration authority")
 					}
-					waits++
-					if _, ok := step.Deadline(); !ok || records != 1 || waits != 1 || pair != pending || seq != 17 {
-						t.Fatal("unbound acknowledgement wait")
-					}
-					now = window.until
-					ack := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: seq, Generation: g.SHA256(), Pending: pair}
-					if name != "missing_ack" {
-						write(state+nodeHealthAckName, upgradeJSON(t, ack), 0400)
-						var st unix.Stat_t
-						journalOK(t, unix.Lstat(state+nodeHealthAckName, &st))
-						publication = upgradegrant.Publication{Ack: ack, Device: uint64(st.Dev), Inode: st.Ino, ChangedSec: int64(st.Ctim.Sec), ChangedNsec: int64(st.Ctim.Nsec), Size: st.Size}
-					} else {
-						// Model a completed publication whose named file has disappeared.
-						publication = upgradegrant.Publication{Ack: ack, Device: 1, Inode: 1, ChangedSec: 1, Size: int64(len(upgradeJSON(t, ack)))}
+					want := upgradegrant.HeartbeatAttempt{Node: proof.NodeID, Certificate: cert, Expires: proof.CertificateExpires, Sequence: 17, Generation: g.SHA256(), Pending: pending}
+					if _, ok := step.Deadline(); !ok || step.Err() != nil || prepares != 1 || accepted != 1 || records != 1 || samples != 2 || grants != 0 || expected != want {
+						t.Fatal("unbound control-plane registration")
 					}
 					switch name {
-					case "cp_mismatch":
-						ack.Sequence++
-					case "late_exchange":
-						exchange(j.pending, marker, 0400)
-					case "late_deadline":
+					case "prepare_error":
+						return nil, ErrRecoveryRequired
+					case "prepare_nil":
+						return nil, nil
+					case "prepare_cancel":
+						cancel()
+					case "prepare_deadline":
 						now = window.from + nodeHealthLimit
+					case "prepare_identity":
+						exchange(identity, []byte("identity"), 0600)
+					case "prepare_state":
+						write(state+"unexpected", nil, 0600)
 					}
-					return ack, nil
+					return func(step context.Context) (upgradegrant.HeartbeatConfirmation, error) {
+						pair, seq := expected.Pending, expected.Sequence
+						if grants != 1 {
+							t.Fatal("waited before grant")
+						}
+						waits++
+						if _, ok := step.Deadline(); !ok || records != 1 || waits != 1 || pair != pending || seq != 17 {
+							t.Fatal("unbound acknowledgement wait")
+						}
+						now = window.until
+						ack := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: seq, Generation: g.SHA256(), Pending: pair}
+						if name != "missing_ack" {
+							write(state+nodeHealthAckName, upgradeJSON(t, ack), 0400)
+							var st unix.Stat_t
+							journalOK(t, unix.Lstat(state+nodeHealthAckName, &st))
+							publication = upgradegrant.Publication{Ack: ack, Device: uint64(st.Dev), Inode: st.Ino, ChangedSec: int64(st.Ctim.Sec), ChangedNsec: int64(st.Ctim.Nsec), Size: st.Size}
+						} else {
+							// Model a completed publication whose named file has disappeared.
+							publication = upgradegrant.Publication{Ack: ack, Device: 1, Inode: 1, ChangedSec: 1, Size: int64(len(upgradeJSON(t, ack)))}
+						}
+						result := upgradegrant.HeartbeatConfirmation{Attempt: expected, AcceptedAt: f.now}
+						switch name {
+						case "cp_error":
+							return result, ErrRecoveryRequired
+						case "cp_mismatch":
+							result.Attempt.Sequence++
+						case "cp_certificate":
+							result.Attempt.Certificate[0]++
+						case "cp_expiry":
+							result.Attempt.Expires = expected.Expires.AddDate(0, 0, 1)
+						case "cp_late":
+							result.AcceptedAt = expected.Expires
+						case "cp_generation":
+							result.Attempt.Generation = strings.Repeat("a", 64)
+						case "cp_plan":
+							result.Attempt.Pending.Plan = strings.Repeat("b", 64)
+						case "cp_authorization":
+							result.Attempt.Pending.Authorization = strings.Repeat("c", 64)
+						case "cp_node":
+							result.Attempt.Node = strings.Repeat("d", 32)
+						case "late_exchange":
+							exchange(j.pending, marker, 0400)
+						case "late_deadline":
+							now = window.from + nodeHealthLimit
+						}
+						return result, nil
+					}, nil
 				},
 				live: runningReportReview{
 					observe: func(context.Context, Plan, string) (runningUpgradeUnits, error) {
 						if grants == 0 {
 							samples++
-							if samples == 2 && name == "grant_drift" {
+							if samples == 2 && name == "grant_drift" || samples == 3 && name == "prepare_restart" || samples == 4 && name == "prepare_late_restart" {
 								after.nodeProcess.start++
 							}
 							return after, nil
 						}
 						observations++
+						if observations == 3 && name == "verify_restart" || observations == 4 && name == "verify_late_restart" {
+							after.nodeProcess.start++
+						}
 						if name == "lost_data" && observations == 2 {
 							journalOK(t, unix.Flock(int(j.data.Fd()), unix.LOCK_UN))
 						}
 						return after, nil
 					},
 					generation: func(_ context.Context, pid int) (hostruntime.GenerationObservation, error) {
+						phase := ""
+						if prepares == 1 && grants == 0 {
+							phase = "prepare"
+						}
+						if verifications == 1 {
+							phase = "verify"
+						}
+						if phase != "" {
+							switch name {
+							case phase + "_generation":
+								changed := g
+								changed.Kernel += "-changed"
+								return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: changed, SHA256: changed.SHA256()}, nil
+							case phase + "_probe_error":
+								return hostruntime.GenerationObservation{}, ErrRecoveryRequired
+							case phase + "_probe_deadline":
+								now = window.from + nodeHealthLimit
+							case phase + "_probe_exchange":
+								if phase == "prepare" {
+									exchange(identity, []byte("identity"), 0600)
+								} else {
+									path := state + nodeHealthAckName
+									raw, e := os.ReadFile(path)
+									journalOK(t, e)
+									exchange(path, raw, 0400)
+								}
+							}
+						}
 						if name == "grant_generation" {
 							return hostruntime.GenerationObservation{}, ErrRecoveryRequired
 						}
@@ -375,6 +477,15 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return writer.recordVerified(step, (*os.File).Sync)
 				}
 			}
+			if name == "release_missing" {
+				w.release = nil
+			}
+			if name == "certificate_missing" {
+				w.certificate = [32]byte{}
+			}
+			if name == "prepare_missing" {
+				w.prepare = nil
+			}
 			if name == "grant_missing" {
 				w.grant = nil
 			}
@@ -385,7 +496,11 @@ func TestUpgradeStartWindow(t *testing.T) {
 				w.recordVerified = nil
 			}
 			got, err := w.run(ctx, roots, proof, plan, target)
-			if name == "stable" || strings.HasPrefix(name, "verify_") && name != "verify_missing" {
+			wantRelease := name == "stable" || strings.HasPrefix(name, "release_") && name != "release_missing"
+			if releases > 1 || (releases == 1) != wantRelease {
+				t.Fatal("incorrect release count", releases)
+			}
+			if wantRelease || strings.HasPrefix(name, "verify_") && name != "verify_missing" {
 				if verifications != 1 {
 					t.Fatal("missing verification")
 				}
@@ -400,8 +515,14 @@ func TestUpgradeStartWindow(t *testing.T) {
 						t.Fatal("unexpected journal bytes", file)
 					}
 				}
-				if err != nil || got != g.SHA256() || observations != 2 || waits != 1 || !roots.intact() {
+				if err != nil || got != g.SHA256() || observations != 4 || waits != 1 || !roots.intact() {
 					t.Fatal("incomplete start window", err, stops, captures, starts, records, waits, observations)
+				}
+				return
+			}
+			if name == "release_progress" {
+				if err != nil || got != g.SHA256() {
+					t.Fatal("rejected qualification progress", err)
 				}
 				return
 			}
@@ -409,7 +530,8 @@ func TestUpgradeStartWindow(t *testing.T) {
 				t.Fatal("released incomplete start evidence", err)
 			}
 			switch name {
-			case "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority":
+			case "release_error", "release_deadline", "release_cancel", "release_authority", "release_ack_exchange", "release_marker_exchange":
+			case "verify_restart", "verify_late_restart", "verify_generation", "verify_probe_error", "verify_probe_deadline", "verify_probe_exchange", "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority":
 			case "publication_error", "publication_ack", "publication_ctime", "publication_exchange", "publication_deadline":
 				if received != 1 || observations != 0 {
 					t.Fatal("continued after uncertain publication")
@@ -438,7 +560,11 @@ func TestUpgradeStartWindow(t *testing.T) {
 				if grants != 1 || waits != 0 {
 					t.Fatal("continued after uncertain grant")
 				}
-			case "cp_mismatch":
+			case "prepare_restart", "prepare_late_restart", "prepare_generation", "prepare_probe_error", "prepare_probe_deadline", "prepare_probe_exchange", "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority":
+				if prepares != 1 || grants != 0 || waits != 0 {
+					t.Fatal("granted after uncertain registration")
+				}
+			case "cp_mismatch", "cp_error", "cp_certificate", "cp_expiry", "cp_late", "cp_generation", "cp_plan", "cp_authorization", "cp_node":
 				if waits != 1 || received != 0 {
 					t.Fatal("accepted wrong CP result")
 				}

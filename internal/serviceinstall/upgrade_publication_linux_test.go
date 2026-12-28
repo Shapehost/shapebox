@@ -33,6 +33,14 @@ func TestUpgradePublicationPeer(t *testing.T) {
 			t.Fatal("installer identity")
 		}
 		journalOK(t, want.Send(ctx, conn))
+		checked := false
+		journalOK(t, upgradegrant.AwaitRelease(ctx, conn, want, func() bool {
+			checked = true
+			return true
+		}))
+		if !checked {
+			t.Fatal("agent never checked the released files")
+		}
 		return
 	}
 	if os.Geteuid() != 0 || os.Getegid() != 0 {
@@ -59,10 +67,11 @@ func TestUpgradePublicationPeer(t *testing.T) {
 	if peer != cmd.Process.Pid {
 		t.Fatal("wrong node peer")
 	}
-	journalOK(t, upgradegrant.SendStart(ctx, conn, peer, ack))
+	journalOK(t, listener.SendStart(ctx, conn, peer, ack))
 	got, pid, err := upgradegrant.ReceivePublication(ctx, conn)
 	journalOK(t, err)
 	if got != want || pid != cmd.Process.Pid {
 		t.Fatal("wrong publication or sender")
 	}
+	journalOK(t, upgradegrant.SendRelease(ctx, conn, pid, got))
 }

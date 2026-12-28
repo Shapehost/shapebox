@@ -30,14 +30,34 @@ func (f *upgradeSettlementCase) settle() error {
 	return settleCompletedUpgrade(f.ctx, f.db, f.leaf, f.review)
 }
 
+func settlementCapabilities(t *testing.T, generation string, report upgradeReportRetry) []byte {
+	t.Helper()
+	caps, err := json.Marshal(map[string]any{
+		"host_generation_sha256": generation,
+		"service_upgrade":        upgradegrant.Terminal(report),
+		"other":                  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return caps
+}
+
 func (f *upgradeSettlementCase) heartbeat(t *testing.T, generation string) {
 	t.Helper()
-	caps := []byte(`{"host_generation_sha256":"` + generation + `"}`)
+	f.review.Generation = generation
+	f.postHeartbeat(t, settlementCapabilities(t, generation, f.review.Report))
+}
+
+func (f *upgradeSettlementCase) postHeartbeat(t *testing.T, caps []byte) {
+	t.Helper()
 	n, err := enrollment.NewStore(f.db, nil).Heartbeat(f.ctx, f.leaf, f.review.LastSequence+1, caps)
-	if err != nil || n.ID != f.node {
+	if err != nil || n.ID != f.node || n.LastHeartbeat == nil {
 		t.Fatal("heartbeat", err)
 	}
-	f.review.LastSequence, f.review.Generation = n.Sequence, generation
+	f.review.LastSequence, f.review.HeartbeatAt = n.Sequence, *n.LastHeartbeat
+	// Keep the request bytes. The returned jsonb inventory loses duplicate names.
+	f.review.Capabilities = caps
 }
 
 func upgradeSettlementFixture(t *testing.T) *upgradeSettlementCase {
@@ -159,11 +179,11 @@ func TestUpgradeReportSettlement(t *testing.T) {
 			t.Fatal("retry accepted early report", err)
 		}
 	})
-	for _, name := range []string{"duplicate", "conflicting_receipts"} {
+	for _, name := range []string{"duplicate", "conflicting_receipts", "conflicting_review"} {
 		t.Run(name, func(t *testing.T) {
 			f := upgradeSettlementFixture(t)
 			other := f.review
-			if name == "conflicting_receipts" {
+			if name != "duplicate" {
 				var receipt upgradegrant.JournalReceipt
 				if err := json.Unmarshal(other.Receipt, &receipt); err != nil {
 					t.Fatal(err)
@@ -174,6 +194,11 @@ func TestUpgradeReportSettlement(t *testing.T) {
 					t.Fatal(err)
 				}
 				other.Receipt, other.Report.Receipt = raw, upgradeHistoryHash(raw)
+				// A different reviewed receipt must fail both with matching
+				// request bytes but stale inventory and with the original request.
+				if name == "conflicting_receipts" {
+					other.Capabilities = settlementCapabilities(t, other.Generation, other.Report)
+				}
 			}
 			start := make(chan struct{})
 			run := func(r upgradeCompletionReview) <-chan error {
@@ -191,12 +216,8 @@ func TestUpgradeReportSettlement(t *testing.T) {
 				if first != nil || second != nil {
 					t.Fatal("duplicate completion", first, second)
 				}
-			} else if first == nil && errors.Is(second, ErrConflict) {
-				// The first receipt won.
-			} else if second == nil && errors.Is(first, ErrConflict) {
-				f.review = other
-			} else {
-				t.Fatal("expected exactly one winner", first, second)
+			} else if first != nil || !errors.Is(second, ErrConflict) {
+				t.Fatal("only the receipt matching inventory may win", first, second)
 			}
 			f.check(t, "voided")
 		})

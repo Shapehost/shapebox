@@ -243,10 +243,31 @@ locks the outcome and commits the receipt with one node audit event.
 Earlier expiry and void observations survive. A failed audit write rolls
 back the receipt. An identical retry can use the retained outcome.
 
-Only tests supply these inputs. The Linux inspector does not call the
-storage operation. An installed receipt writer, independent service health
-evidence, authenticated delivery and an approved handoff remain open.
-Neither path clears a marker, acknowledges delivery or grants Ready.
+### Comparing the live terminal heartbeat
+
+The [private comparison](../../internal/machines/upgrade_report_live.go)
+accepts a transport-verified peer leaf and original capabilities. It
+commits ordinary liveness first. A failed comparison preserves that
+heartbeat and withholds the settlement acknowledgement. The
+[parser](../../internal/upgradegrant/terminal_capabilities.go) rejects
+duplicate names and aliases for the report and generation. It supplies
+the exact report bytes to the independent reviewer. Reading the stored
+JSONB document cannot recover these bytes.
+
+Before first settlement the reviewer must bind the node, certificate,
+sequence, generation, installation, issuer and all four terminal fields.
+It must keep the installation evidence valid through commit. Under the
+node lock, storage checks the sequence, heartbeat time, generation and
+full JSONB inventory against the accepted request. A newer heartbeat
+invalidates that comparison.
+
+Only a committed result yields the private acknowledgement containing
+the node and terminal fields. Without a reviewer, a fresh authenticated
+heartbeat can only confirm a matching retained outcome. This path
+rechecks inventory and issuer history without emitting a second event.
+No public handler uses this comparison. The independent evidence
+transport, installed review through commit, delivery to the agent and
+marker retirement remain open. No result grants Ready.
 
 ### Completion receipt checks
 
@@ -357,8 +378,8 @@ The [installer](../../internal/serviceinstall/upgrade_health_ack_linux.go)
 holds both files open across the journal and process review. It checks
 the DATA lock, file identity, contents and original 180-second deadline
 again before returning the generation. This agent-owned record alone
-cannot establish independent control-plane acceptance. No installed
-command selects this path, clears the marker or writes a terminal receipt.
+cannot establish independent control-plane acceptance. The installer still lacks an apply command that
+starts the exchange, clears the marker and writes a terminal receipt.
 
 The agent rechecks the original identity before rename and after directory
 sync. A change during sync stops qualification and can leave a temporary
@@ -402,7 +423,7 @@ After durable `node_started` the installer compares the connecting PID
 with two observations of the service around the helper generation check.
 It checks both executables, the boot, invocation, dispatch interval and
 stopped identity. It sends the process ID and exact expected heartbeat
-once and closes the write direction. Both later health samples must
+once and keeps the connection open for release. Both later health samples must
 still match the original processes. The installer separately requires
 the control plane to corroborate that heartbeat.
 
@@ -410,9 +431,36 @@ The [agent](../../internal/nodeclient/upgrade_start_linux.go) checks the
 root peer and its own PID, invocation, node, saved identity, lock, pending
 pair and next sequence before the heartbeat. It uses the same connection
 for publication confirmation. Failure requires recovery. Neither a marker
-nor an environment variable grants authority. The installed command has
-yet to select this path before rotation and worker startup. Qualification
-must also preserve the observed state until verification finishes.
+nor an environment variable grants authority. The [installed run command](../../cmd/node-agent/upgrade.go)
+uses the systemd credential path and checks the installed helper, trust,
+ticket and state paths. [Service opening](../../internal/nodeclient/upgrade_open_linux.go)
+requires an existing enrolled identity and lock for a pending attempt.
+It refuses to repair missing state or rebind trust. It also refuses
+malformed records and existing acknowledgement or temporary files.
+A completed four-field marker without those files selects ordinary startup.
+Terminal report delivery remains separate.
+
+### Releasing the agent after verification
+
+The initial bucket protection check precedes the controlled heartbeat.
+The agent emits a fixed startup journal line and consumes its one grant.
+Version 3 of the socket protocol keeps qualification waiting after the agent
+confirms publication. Only after durable `node_verified` and the final
+identity checks does the installer send the [release](../../internal/upgradegrant/release_linux.go)
+with a fresh 32-byte nonce, the exact publication and peer PID. It then
+closes its write direction. After validating the packet and end of stream,
+the agent checks the original files, lock and identity one last time.
+It echoes the nonce, publication and PID in a confirmation on the same
+connection and closes its write direction. The installer requires the
+exact confirmation and end of stream before replacing the pending file.
+A disconnect alone cannot release the node. If confirmation is lost,
+the agent may have proceeded. Recovery must account for both possibilities.
+
+Reconciliation workers start after the controlled call succeeds or returns
+an accepted heartbeat with deferred qualification. The first loop iteration
+uses that result and its original start time. Enrollment, rotation and a
+duplicate post are skipped for that iteration. A failed exchange never falls
+through to ordinary startup.
 
 ### Controlled node start
 
@@ -448,7 +496,7 @@ the record in place for recovery. The agent checks its saved identity
 against the incremented state before posting and through both acknowledgement
 syncs. Even a byte-identical replacement after preflight fails the check.
 
-No installed command invokes this adapter yet. Its caller must authenticate
+No installer apply command invokes this adapter yet. Its caller must authenticate
 the journal prefix, provide continuous service ownership and corroborate
 the accepted heartbeat independently. A visible acknowledgement alone
 cannot prove the agent finished publication. Returning a generation
@@ -476,3 +524,149 @@ and that no revocation record exists through acknowledgement publication.
 A pending marker alone cannot select this flow. The installed caller and
 authenticated delivery of the independent attempt and confirmation remain
 open. The local invocation ID stays with the installer.
+
+### Registering the first heartbeat before the startup grant
+
+The [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+registers the node, active certificate fingerprint and expiry, next local
+sequence, observed generation and pending pair before granting the agent
+permission to post. Registration may block. The installer rechecks the
+saved identity, directory, ownership and original deadline before sending
+the grant. The local invocation remains part of the publication check.
+
+The [control plane](../../internal/enrollment/upgrade_confirmation.go)
+stores one [temporary observation](../../migrations/0110_upgrade_heartbeat.sql)
+under the node lock. Its digest binds the phase, deadline, prior database
+sequence and installer pins. A second registration cannot replace an
+unexpired one. The first accepted heartbeat can reach another replica.
+It compares the authenticated active peer and original capability bytes
+against the registration in the inventory transaction. A mismatch clears
+the observation while preserving ordinary heartbeat behavior. A rollback
+leaves the prior registration intact. Any later accepted heartbeat clears
+an unconsumed confirmation.
+
+The reader locks the node before checking time, certificate, revocation,
+sequence and current capabilities. Only a committed removal returns the
+acceptance time. The registration expires after at most 180 seconds and
+cannot extend the installer's remaining time. An expired value takes no
+additional history and can be replaced. The private registration and
+reader still need an authenticated installer transport. No agent route
+can create a registration. This observation neither establishes readiness
+nor acknowledges a terminal receipt.
+
+### Checking the grant used at intent
+
+The [registration reviewer](../../internal/machines/upgrade_registration.go)
+requires a separate authenticated observation of the installation, issuer
+head, journal intent, plan and target generation. A fresh review has at
+most 30 seconds to register. The waiter retains the original startup
+budget. The control plane checks the schema and locks the node before
+checking the pinned issuer head, signed history, exact envelope digest
+and unreported outcome in the registration transaction.
+
+The grant binds the source generation, target manifest and helper. Its
+validity window applies at the original intent. A void at or before that
+intent refuses registration. A later void can accompany a legitimate
+change of generation. Confirmation cannot authorize another apply or
+mark the upgrade complete.
+
+The [offline apply design](node-service-upgrade.md#42-two-step-where-destructive)
+still needs an owner decision on how the independent installer review
+reaches this private operation. A node certificate authenticates the
+heartbeat sender only. The grant cannot independently attest to a plan
+created after issuance. No new credential or network route is enabled.
+
+### Repeating the completed report
+
+The installed Linux service selects a [completed marker](../../internal/upgradegrant/terminal.go)
+at open or follows its pending pair after the installer releases the
+first heartbeat. A deferred qualification preserves that release. A
+failed startup does not enable reporting. Clients opened outside the
+installed service ignore the marker.
+
+On each ordinary heartbeat the [agent](../../internal/nodeclient/upgrade_terminal_linux.go)
+checks the state directory, exclusive lock, ownership and marker identity.
+The transition from pending requires a replacement file with the same
+plan and authorization. A retained startup acknowledgement must match
+the released invocation. The first completed file fixes the receipt
+and file identity for retries. A missing, malformed or replaced file
+or an oversized request omits the optional comparison and leaves the
+ordinary heartbeat available.
+
+The agent preserves the file across inventory replies. Reporting the
+four fields only requests comparison. The control plane
+must explicitly acknowledge committed settlement before marker removal.
+
+### Writing the local completion receipt
+
+Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+checks the protected backups and live replacements and reserves journal
+space for the remaining stages and the maximum 16 KiB receipt. The apply
+owner supplies the authenticated history and ten observed UTC stage
+times through admission reopening. The installer records the next two
+times after the startup and verification records are durable. It samples
+the completion time after installer release. File timestamps cannot
+replace missing stage observations.
+
+The [builder](../../internal/serviceinstall/upgrade_completion_linux.go)
+constructs the linked completion record and receipt together. It checks
+the proposed bytes against the replay verifier, prior installation,
+manifest and preflight history, observed generation, protected file
+inventory and executable identity. The receipt explicitly leaves
+readiness unclaimed.
+
+The [writer](../../internal/serviceinstall/upgrade_completion_write_linux.go)
+retains the original attempt, pending marker and startup acknowledgement.
+It creates `completed.json` exclusively and syncs the file and directory
+before creating and syncing `receipt.json` the same way. It compares
+the services, generation, files, acknowledgement and journal before,
+between and after these writes. A failure leaves every created record
+for recovery. There is no automatic retry or rollback.
+
+### Publishing the completed marker
+
+The apply owner must create and sync the empty root-owned 0700 directory
+`DATA/service-upgrade-stage` and sync DATA before pinning its metadata.
+The [staging check](../../internal/serviceinstall/upgrade_terminal_stage_linux.go)
+requires the same mount and the original locked DATA directory. The
+installer must retain exclusive control of staging throughout the operation.
+
+Only the writer that synced the receipt can [publish the marker](../../internal/serviceinstall/upgrade_terminal_publish_linux.go).
+It binds the receipt to the confirmed startup publication, writes the
+agent-owned 0400 terminal file exclusively and syncs it and staging.
+It exchanges the file with the pending marker using `RENAME_EXCHANGE`.
+After verifying both objects and syncing both directories, it moves the
+startup acknowledgement into staging with `RENAME_NOREPLACE` and syncs
+both directories again. Only the matching displaced objects are removed
+from staging. The installer syncs staging and rechecks the published file.
+
+An uncertain operation requires recovery. Ordinary journal review rejects
+nonempty staging. Neither the receipt alone nor a restart authorizes a
+retry. The terminal marker stays in place pending explicit control-plane
+acknowledgement of committed settlement.
+
+### Retiring an acknowledged terminal marker
+
+The [private installer operation](../../internal/serviceinstall/upgrade_terminal_retire_linux.go)
+borrows the original DATA lock and protected staging directory. Its
+caller supplies independently established installation digests, historical
+evidence and the expected terminal report. Before requesting confirmation
+it checks both original installation records and replays every settled
+attempt to the expected receipt. The final attempt must include the
+extended completion evidence.
+
+Only an authenticated [settlement acknowledgement](../../internal/upgradegrant/settlement.go)
+for the enrolled node and all four terminal fields permits cleanup. The
+shared type compares fields. It cannot authenticate the sender. The
+installer retains the original marker descriptor and checks the journal,
+locks, staging and marker again after confirmation. A revoked agent or
+a leftover startup acknowledgement blocks cleanup.
+
+The installer moves the marker into staging without replacing any entry.
+It verifies the displaced file, syncs both directories and verifies again
+before unlinking only the staged object. It syncs staging and checks the
+journal and marker absence once more. A failure requires recovery. After a
+rename the marker may already be in staging, and after the final unlink
+only the journal may remain. No automatic replay follows either failure.
+The operation has no installed caller pending approved delivery of the
+authenticated result. No agent heartbeat directly deletes the marker.

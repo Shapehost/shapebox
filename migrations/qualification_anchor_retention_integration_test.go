@@ -90,7 +90,7 @@ func TestQualificationAnchorUpgradeFrom70(t *testing.T) {
 	}
 	snapshot := func() string {
 		var out string
-		if e := db.QueryRowContext(ctx, `SELECT (SELECT jsonb_agg(to_jsonb(q) ORDER BY q.id)::text FROM node_qualifications q)||(SELECT jsonb_agg(to_jsonb(t) - 'retirement_key' ORDER BY t.id)::text FROM node_qualification_tombstones t)||(SELECT to_jsonb(n)::text FROM nodes n WHERE id='existing')`).Scan(&out); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT (SELECT jsonb_agg(to_jsonb(q) ORDER BY q.id)::text FROM node_qualifications q)||(SELECT jsonb_agg(to_jsonb(t) - 'retirement_key' ORDER BY t.id)::text FROM node_qualification_tombstones t)||(SELECT (jsonb_build_object('upgrade_heartbeat',NULL) || to_jsonb(n))::text FROM nodes n WHERE id='existing')`).Scan(&out); e != nil {
 			t.Fatal(e)
 		}
 		return out
