@@ -94,7 +94,7 @@ case "${1:-}" in
     pattern+='|^TestPublication(WorkerStorageFullRedactionAndRetry|StorageFullHeartbeatBudget)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
-    pattern+='|^TestDamage(RecoveryDispatch|StartupRoom|StartupJournal|StartupDiscovery|StartupSubmission|StartupReceipt|StopJournal|StopReplay|StopDelivery|StopDispatch|StopBinding)$'
+    pattern+='|^TestDamage(RecoveryDispatch|StartupRoom|StartupJournal|StartupDiscovery|StartupSubmission|StartupReceipt|StopJournal|StopReplay|StopReplayProofChangedDuringRequest|StopDelivery|StopDispatch|StopBinding)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
