@@ -168,7 +168,7 @@ func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, 
 		*checks++
 		return nil
 	}
-	o, err := newInstalledStageObserver(state, reviewed, string(raw), guard, roots)
+	o, err := newInstalledStageObserver(state, reviewed, string(raw), guard, roots, upgradeInitialInstall{})
 	journalOK(t, err)
 	source := testStageSource()
 	source.installation, source.reviewed = e.Installed.Digest, reviewed

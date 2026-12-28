@@ -34,16 +34,18 @@ func TestInstalledChildStdio(t *testing.T) {
 	}
 	ctx, cancel := context.WithDeadline(t.Context(), forward)
 	defer cancel()
-	ticket := scope.ticket()
+	trust := hash([]byte("observer"))
+	ticket := scope.admissionTicket(trust)
 	t.Run("ticket", func(t *testing.T) {
 		other := scope
 		other.observation = hash(nil)
-		for _, raw := range [][]byte{ticket, nil, ticket[:len(ticket)-1], append(scope.ticket(), 0), other.ticket()} {
+		for _, raw := range [][]byte{ticket, nil, ticket[:len(ticket)-1], append(scope.admissionTicket(trust), 0),
+			other.admissionTicket(trust), scope.ticket(), scope.admissionTicket(hash(nil))} {
 			r, w := pipe(t)
 			_, err := w.Write(raw)
 			journalOK(t, err)
 			journalOK(t, w.Close())
-			got, err := readInstalledTicket(ctx, r, scope)
+			got, err := readInstalledTicket(ctx, r, scope, trust)
 			if bytes.Equal(raw, ticket) {
 				if err != nil || !bytes.Equal(got, ticket) {
 					t.Fatal("canonical ticket refused", err)
@@ -93,7 +95,7 @@ func TestInstalledChildStdio(t *testing.T) {
 		_, err := w.Write(ticket)
 		journalOK(t, err)
 		journalOK(t, w.Close())
-		got, err := readInstalledTicket(context.WithoutCancel(ctx), r, scope)
+		got, err := readInstalledTicket(context.WithoutCancel(ctx), r, scope, trust)
 		if err != ErrRecoveryRequired || len(got) != 0 {
 			t.Fatal("accepted unbounded input", err)
 		}
@@ -107,7 +109,7 @@ func TestInstalledChildStdio(t *testing.T) {
 		defer watchdog.Stop()
 		step, stop := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer stop()
-		got, err := readInstalledTicket(step, r, scope)
+		got, err := readInstalledTicket(step, r, scope, trust)
 		if !watchdog.Stop() || err != ErrRecoveryRequired || len(got) != 0 {
 			t.Fatal("unbounded or incomplete ticket read", err)
 		}
@@ -188,7 +190,7 @@ func TestInstalledChildStdio(t *testing.T) {
 				scope: scope, path: scope.dataDir, source: upgradeCurrentSource{NodeID: scope.node},
 				next: upgradeProposal{Plan: plan, Observation: observation, Review: "{}"},
 			}
-			raw := scope.ticket()
+			raw := scope.admissionTicket(trust)
 			if name == "nil_child" {
 				child = nil
 			} else if name == "suffix" {
