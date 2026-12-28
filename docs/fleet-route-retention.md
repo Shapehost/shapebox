@@ -73,21 +73,39 @@ Readers were found by grepping `f.entries()`, `entries[`,
 
 W1, W2 and W7 create the route with `f.writeRouteAt` (`fleet_journal.go:196-198`) below the fleet directory descriptor the operation pinned (SEC-90 slice 5f); W3–W6 use `f.writeRoute` (`fleet_journal.go:184-191`), which pins its own. Both call `writeExclusiveAt` below the fleet directory descriptor (at `f611573e`,
 `writeExclusive`: `internal/hostruntime/journal.go:190` at `f611573e`). That call creates the final name before writing. W8 links a complete record with
-`f.writeImportRoute` (`publication_import.go:177`; `publicationAdmissionWriteAt` below the fleet directory opened beneath the pinned network workspace, SEC-90 slice 5e) and accepts an equal existing one. For every writer the route's absence from `f.entries()` is the only thing that prevents a second write.
+`f.writeImportRoute` (`publication_import.go:175`; `publicationAdmissionWriteAt` below the fleet directory opened beneath the pinned network workspace, SEC-90 slice 5e) and accepts an equal existing one. Before writing a new route, every writer checks the operation ID against live routes, retired routes and unresolved damage claims.
 
 | # | Writer | Absence check | Owner of the new route |
 | --- | --- | --- | --- |
-| W1 | `StartProfile` (`fleet.go:604`) | `entries[id]` (`:553`) | itself, new UID (`:560-571`) |
-| W2 | `RestartProfile` (`fleet.go:702`) | `entries[s.OperationID]` (`:654`) | the previous route's owner |
-| W3 | Warm resume alias, `resume` (`fleet_checkpoint.go:248`) | `entries[want.OperationID]` (`:206`) | the source's owner |
-| W4 | Cold recovery (`checkpoint_cold_manager.go:313`) | `entries[id]` (`:214`) | itself, new UID (`:279-288`) |
-| W5 | Transition resume, `ExecuteTransitionResume` (`checkpoint_transition_launch_linux.go:308`) | `entries[want.OperationID]` refuses if present (`:272`) | the source's owner |
-| W6 | Transition repair route, `publishTransitionTerminalClaim` (`checkpoint_transition_repair_linux.go:109`) | `entries[target.OperationID]` (`:101`) | the source's owner |
-| W7 | Snapshot restore (`persistent_snapshot_restore.go:329`) | `entries[s.OperationID]` (`:204`) | itself, new UID (`:312-328`) |
-| W8 | Publication import (`publication_import.go:177`, `f.writeImportRoute`) | `entries[s.Restore.OperationID]` (`:148`); also refuses `ErrBusy` once `fleet/` holds 1,024 live routes (`:150`) | itself, new UID (`:160-176`) |
+| W1 | `StartProfile` (`fleet.go:611`) | `entries[id]` (`:554`) | itself, new UID (`:564-574`) |
+| W2 | `RestartProfile` (`fleet.go:716`) | `entries[s.OperationID]` (`:664`) | the previous route's owner |
+| W3 | Warm resume alias, `resume` (`fleet_checkpoint.go:252`) | `entries[want.OperationID]` (`:210`) | the source's owner |
+| W4 | Cold recovery (`checkpoint_cold_manager.go:311`) | `entries[id]` (`:214`) | itself, new UID (`:279-287`) |
+| W5 | Transition resume, `ExecuteTransitionResume` (`checkpoint_transition_launch_linux.go:311`) | `entries[want.OperationID]` refuses if present (`:275`) | the source's owner |
+| W6 | Transition repair route, `publishTransitionTerminalClaim` (`checkpoint_transition_repair_linux.go:112`) | `entries[target.OperationID]` (`:104`) | the source's owner |
+| W7 | Snapshot restore (`persistent_snapshot_restore.go:339`) | `entries[s.OperationID]` (`:209`) | itself, new UID (`:317-331`) |
+| W8 | Publication import (`publication_import.go:175`, `f.writeImportRoute`) | `entries[s.Restore.OperationID]` (`:148`); also refuses `ErrBusy` once `fleet/` holds 1,024 live routes (`:150`) | itself, new UID (`:160-174`) |
 
 W1, W4, W7 and W8 create owner routes, which are never retired. W2, W3, W5
 and W6 create non-owner routes, the only possible victims.
+
+All eight writers check unresolved damage claims under the fleet lock
+before publishing a new route. A claim reserves its operation ID and
+UID/GID pair without adding a live route. Ordinary starts cannot adopt
+that reservation. The [claim reader](../internal/hostruntime/fleet_damage_reservations.go)
+checks each source journal and matching fence even when a missing
+manifest prevents full checkpoint accounting. A malformed claim or
+a collision with a live route prevents allocation.
+
+If a workspace lacks a route, the fleet reader checks reservations
+under the pinned fleet directory. A held workspace can be empty or
+contain the private `checkpoint-damage-recovery` directory and optional
+`persistent-disks`. It never enters the route map. Ordinary lookups
+with no unmatched directories skip this scan. New managers refuse
+workspaces containing the recovery directory. When a lookup needs a new
+manager for an empty or missing workspace alongside another owner,
+check reservations using the same route snapshot. Writers still check
+reservations even when all directories have routes.
 
 ### 1.2 Product readers
 
@@ -100,7 +118,7 @@ and W6 create non-owner routes, the only possible victims.
 | R5 | `checkpointPrelaunchManagerWith` alias check (shared by `checkpointPrelaunchManager` and the damage probe's `checkpointDamageProbeManager`) (`checkpoint_abort_manager.go:297-305`) | If the alias route exists, it must equal the expected one. If absent, the check is skipped. | Treat it as class A: compare against the retired copy when the live route is absent. |
 | R6 | **Class D, counting an owner's routes**: `retainedPeer` (`retained_peer_linux.go:29-33`) refuses an owner that has any route other than its owner route | Every route of `O`. | **No. It widens.** An owner whose restart routes are all retired would pass a guard that refuses it today. **It must also refuse when `fleet/O/retired-routes/` is non-empty** (§8 item 1). |
 | R7 | Pending-alias loops: `checkpointPrelaunchManagerWith` (`checkpoint_abort_manager.go:325-329`), `CleanupCheckpoint` (`checkpoint_cleanup_manager.go:465-472`) | Live routes for which `checkpointRoutePending` holds (`fleet_checkpoint.go:281`). | Yes. A victim is never pending, because it has terminal evidence (D2). |
-| R8 | UID allocation (`fleet.go:560-571`, `checkpoint_cold_manager.go:279-288`, `persistent_snapshot_restore.go:312-320`, `publication_import.go:160-168`) | The highest UID among live routes. | Yes, because owner routes are never retired and every route of `O` carries `O`'s UID (`fleet_journal.go:171`). **Mutation: retiring an owner route must be killed.** It would lower the high-water mark and reuse a UID. |
+| R8 | UID allocation (`fleet_damage_reservations.go`, `routeIdentityAt`) | The highest UID across live routes and unresolved damage claims. | Yes, because owner routes are never retired and every route of `O` carries `O`'s UID (`fleet_journal.go:171`). **Mutation: retiring an owner route must be killed.** It would lower the high-water mark and reuse a UID. |
 | R9 | **Accounting**, `resourceUsage` (`fleet.go:230-414`) and `admission` (`:455-469`) | Per route: the cold receipts by owner (`:264-293`), the checkpoint graph by owner (`:294-362`), the **delete receipt `persistent-deletions/<v.OperationID>.receipt.json`** (`:363-371`), or `Inspect(v.OperationID)` (`:375-388`). | Partly. A retired stopped route adds nothing today. **The route that a delete receipt is keyed by must not be retired.** Without it the owner is no longer marked deleted, and its disk is reserved again (§8 item 2). |
 | R10 | `NewPersistentFleet`, `releaseIdle`, `qualification_lane.go:214`, export admission (`persistent_snapshot_export.go:330`), `qualification_provenance_retention.go:357`, `retained_recovery_fleet.go:116`, `checkFleetBinding`, `VerifyFleetWorkspace` | Live routes for accounting, owner workspaces, startup compatibility at installation, or an empty fleet at bind time. | Yes. |
 

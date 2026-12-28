@@ -114,7 +114,7 @@ func TestInstalledParentTrust(t *testing.T) {
 			}
 			journalOK(t, err)
 			defer parent.life.Close()
-			if checks != 1 || lost != nil || check != nil || parent.input.trustDigest(ca) != want || parent.listener.Listener != socket ||
+			if checks != 1 || lost != nil || check != nil || parent.trust != want || parent.input.trustDigest(ca) != want || parent.listener.Listener != socket ||
 				!parent.listener.Roots.Equal(roots) || sha256.Sum256(parent.listener.Identity.Certificate[0]) != identity {
 				t.Fatal("owner check redirected parent trust")
 			}

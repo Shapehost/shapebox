@@ -1526,6 +1526,31 @@ observer releases only its own readers. Once the parent publishes,
 loss of the reply or a failed local check requires recovery. Neither
 side can retract evidence seen by the other.
 
+At `swapped` both [observers](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+use the original plan and helper preflight from their own catalog to
+check every backup and replacement against the reviewed release. They
+retain the [file and directory identities](../../internal/serviceinstall/upgrade_form_files_linux.go)
+through `helper_started` and either `helper_verified` or the rollback
+intent. Replacing a unit or preflight with identical bytes during that
+window requires recovery. A failed swap before the `swapped` record
+can still leave a mixture of original and replacement files. The
+restored helper requires the complete original inventory at its start
+boundary. These observations still require continuous service exclusion.
+
+After `swapped`, the supervisor records a separate monotonic start time
+for the candidate. The installer checks that time against its own clock
+and rechecks the owner, files, journal and stopped units before dispatch.
+The [fleet gate](../../internal/serviceinstall/upgrade_fleet_window.go)
+requires live supervision before and after releasing its lock and again
+when dispatch returns. Both observers charge the start, health checks
+and final `helper_verified` acknowledgement to the same 60 seconds.
+
+The private channel finishes in 12 exchanges on forward completion,
+11 on rollback before a completed swap and 14 on rollback after a
+candidate start. Rollback readers receive only the restored helper's
+start time. A stale boundary, missing observer, lost supervisor or
+out-of-order request requires recovery.
+
 The exec test exercises the transport with a fixture handler. Installed
 launch, independent operator and listener access to the observed files,
 continuous service exclusion, trust provisioning and the interruption
@@ -1552,6 +1577,30 @@ The Linux tests use synthetic grants. Actual exclusion must come from
 an independent owner that can prevent competing starts and notify the
 launcher immediately if its authority is lost. No installed command
 or external enforcement mechanism is enabled by these changes.
+
+The [private Linux child](../../internal/serviceinstall/upgrade_installed_child_linux.go)
+requires independent provisioning. The parent and child each derive a
+fixed-size [admission ticket](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+from the reviewed scope and their own [observer trust](../../internal/serviceinstall/upgrade_installer_observation_linux.go).
+It covers the node CA, enrollment, catalog and issuer history. Stdin
+carries only the version and comparison digest. A bare scope, extra
+byte or missing EOF fails admission. The ticket cannot supply keys,
+select a path, grant service authority or extend a deadline.
+
+The child checks the executable on descriptor 3,
+the direct launcher on descriptor 4 and a separate, idle stage socket
+on descriptor 5. It checks the trust digest again after the blocking
+exchange and compares its own reader and writer before consulting a
+TLS signer or the service owner. It rechecks the stage connection after
+each review and requires owner approval before inspecting DATA. The
+later `begin` exchange still compares the live helper and fleet identity.
+Reused close-on-exec descriptors stay with their local owners.
+
+The [process tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
+use synthetic identities and stop at admission. A refusal sends neither
+a stage request nor a receipt. The CLI exposes only the supervisor
+rehearsal. Independent service exclusion, rollback observation and
+control-plane settlement still require installed verification.
 
 For forward completion the parent retains the journal observed through
 `helper_verified` and the eight times it issued through `helper_started`.
@@ -1594,7 +1643,9 @@ group and delegation policy. The helper uses notify, main, root, group
 61002 and delegation. The node uses simple, no notification access,
 UID and GID 61002 and no delegation. Missing or conflicting fields
 invalidate the observation. Both units must report `Restart=on-failure`,
-`RestartUSec=10s` and `KillMode=control-group`. A zero restart count
+`RestartUSec=10s` and `KillMode=control-group`. Require the effective
+five starts per five minutes on both units (`StartLimitBurst=5` and
+`StartLimitIntervalUSec=5min`). A zero restart count
 only describes the period already observed. The restart delay and stop
 scope govern subsequent behavior. The node must also report exit code 77 alone in
 `SuccessExitStatus` and `RestartPreventExitStatus`. The helper reports
@@ -1617,8 +1668,10 @@ unit with no final kill or an unlimited stop timeout. A stop request
 still needs independent confirmation.
 
 The hosted probe loads a temporary inactive node unit to check systemd
-defaults without starting a process under the node UID. A separate
-helper probe uses a sleeper awaiting readiness. It checks a populated,
+the five-start policy without starting a process under the node UID. A separate
+helper probe uses a sleeper awaiting readiness. It keeps a one-start cap,
+checks that production policy refuses it, then substitutes five only in
+the parser sample. The live helper probe checks a populated,
 thawed cgroup before stopping the unit. After stop it checks for
 inactive and dead state, no main or control PID, no pending job and
 zero restarts. The cgroup must be unpopulated and thawed or absent

@@ -47,7 +47,7 @@ func TestCheckpointDamageFenceMigration(t *testing.T) {
 	}
 	checkpoints, machines := columns("machine_checkpoints"), columns("machines")
 	oldStates, oldObserved, oldEvents := constraint("machine_checkpoints", "machine_checkpoints_state_check"), constraint("machines", "machines_observed_state_check"), constraint("outbox_events", "outbox_events_event_type_check")
-	if e := apply(ctx, db, plan); e != nil {
+	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
 	if columns("machine_checkpoints") != checkpoints || columns("machines") != machines {

@@ -58,10 +58,11 @@ type checkpointProjection struct {
 	// probe admission could not read (CKP-117); only
 	// readCheckpointDamageProjection sets it.
 	damaged string
-	// damageFenced holds the CKP-10 S2 damage fence receipts, keyed by the
-	// fenced resume operation. Any fence closes the owner to every legacy
-	// mutation (readCheckpointProjectionBound) and to resume claims.
-	damageFenced map[string]CheckpointDamageFenceResult
+	// CKP-10 S2 fences are keyed by resume operation. Each fence closes
+	// the owner to legacy mutation (readCheckpointProjectionBound) and resume claims.
+	damageFenced       map[string]CheckpointDamageFenceResult
+	damageClaim        *damageRecoveryClaim
+	damageSourceActive bool // compute held independently of the claimed successor
 
 	// suspendAborts and suspendAborted are the CKP-105 S3 abort records of
 	// a suspend that failed after its intent, keyed by the suspend
@@ -168,7 +169,11 @@ func readCheckpointDamageProjection(ctx context.Context, p Profile, c ResumeComm
 // read-only as before (the store under checkpoint.ReadOnlyContext; the
 // journal's own read barriers only).
 func readCheckpointDamageProjectionIn(ctx context.Context, j *checkpointJournal, p Profile, c ResumeCommand) (checkpointProjection, error) {
-	tol := &checkpointDamageTolerance{suspendID: c.Manifest.Source.SuspendOperationID, checkpointID: c.Manifest.CheckpointID, pin: c.ManifestSHA256}
+	return readDamagePublicationIn(ctx, j, p, c.Manifest, c.ManifestSHA256)
+}
+
+func readDamagePublicationIn(ctx context.Context, j *checkpointJournal, p Profile, m checkpoint.Manifest, pin string) (checkpointProjection, error) {
+	tol := &checkpointDamageTolerance{suspendID: m.Source.SuspendOperationID, checkpointID: m.CheckpointID, pin: pin}
 	g, err := readCheckpointAccountingProjectionIn(checkpoint.ReadOnlyContext(ctx), j, p.Workspace, profileHash(p), p.RuntimeShape(), tol)
 	if err != nil {
 		return g, err
@@ -396,6 +401,12 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 			g.coldCompleted[r.Command.Abort.Command.Resume.Identity.OperationID] = r
 		// CKP-10 S2. A REV_S3 or S1 projection knows no such name and
 		// refuses the journal (fail closed on downgrade).
+		case strings.HasSuffix(name, damageClaimSuffix):
+			var claim damageRecoveryClaim
+			if g.damageClaim != nil || decode(raw, &claim) != nil || !claim.valid() || name != claim.Command.Candidate.Fence.Command.Resume().Identity.OperationID+damageClaimSuffix {
+				return g, ErrRecoveryRequired
+			}
+			g.damageClaim = &claim
 		case strings.HasSuffix(name, checkpointDamageFenceSuffix):
 			var r CheckpointDamageFenceResult
 			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Resume().Identity.OperationID+checkpointDamageFenceSuffix || r.Command.Resume().ProfileSHA256 != profile {
@@ -632,6 +643,14 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 			if other.Manifest.Source.SuspendOperationID == c.Manifest.Source.SuspendOperationID {
 				return g, ErrRecoveryRequired
 			}
+		}
+	}
+	if claim := g.damageClaim; claim != nil {
+		candidate := claim.Command.Candidate
+		resume := candidate.Fence.Command.Resume()
+		fence, ok := g.damageFenced[resume.Identity.OperationID]
+		if !ok || len(g.damageFenced) != 1 || fence.SHA256() != candidate.FenceSHA256 {
+			return g, ErrRecoveryRequired
 		}
 	}
 	g.present = len(names) != g.settledNames
@@ -1092,6 +1111,11 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 		return g, ErrRecoveryRequired
 	}
 	g.diskMiB -= released + typedReleased
+	// An unresolved damage target cannot offset an earlier over-release.
+	if claim := g.damageClaim; claim != nil {
+		g.damageSourceActive, g.active = g.active, true
+		g.diskMiB += claim.Command.Candidate.Fence.Command.Resume().Manifest.Resources.DiskBudgetMiB()
+	}
 	for _, owner := range g.transitionOwners {
 		disposed, done := g.transitionDisposed[owner.Resume.OperationID]
 		terminalCopyGone := done && owner.UnlaunchedRetirement != nil && disposed.Command.Retirement.StoreRetirement() == *owner.UnlaunchedRetirement

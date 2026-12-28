@@ -952,7 +952,7 @@ that might return from idempotency lookup before reaching the placement read.
 - `internal/machines/checkpoint_cold_contained_recovery.go` in `RecoverCheckpointColdContained`
 - `internal/machines/checkpoint_cold_disposal.go` in `DisposeCheckpointCold`
 - `internal/machines/checkpoint_cold_launch_recovery.go` in `RecoverCheckpointColdLaunch`
-- `internal/machines/checkpoint_damage_candidate.go` in `checkpointDamageCandidate`
+- `internal/machines/checkpoint_damage_candidate.go` in `validateDamageCandidate`
 - `internal/machines/checkpoint_damage_fence.go` in `FenceCheckpointDamage`
 - `internal/machines/checkpoint_ordinary_cleanup_repair.go` in `RepairOrdinaryResumeCleanup`
 - `internal/machines/checkpoint_ordinary_disposal_repair.go` in `RepairOrdinaryResumeDisposal`
@@ -1003,7 +1003,7 @@ any S-side path reads ever names T or M′.
 **R1 Fence intent and evidence.** The administrator's command is `shapebox admin checkpoint-fence
 --machine M --case planned|failover [--evidence FILE]`, with session step-up. It is one
 transaction, with the existing lock order: S's `nodes` row `FOR UPDATE` (only in C2, which
-revokes, as revocation does at `internal/enrollment/store.go:468`), then M `FOR UPDATE`, then K
+revokes, as revocation does at `internal/enrollment/store.go:508`), then M `FOR UPDATE`, then K
 `FOR UPDATE`. It:
 
 - checks K and the case (§4.4);

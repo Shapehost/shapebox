@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/cprecovery"
 	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/metrics"
 	"github.com/shapehost/shapebox/internal/nodepki"
@@ -35,7 +36,8 @@ var authorityKinds = []string{"node_ca", "execution_signing"}
 // authorityState is the authority material the control plane loaded. Only
 // public values are kept: no key bytes.
 type authorityState struct {
-	nodeCA *nodepki.Issuer
+	nodeCA      *nodepki.Issuer
+	rotationDue bool
 	// nodeCAHash is the hex SHA-256 of the CA PEM file, the value nodes pin
 	// as node_ca_sha256 in identity.json.
 	nodeCAHash string
@@ -44,8 +46,11 @@ type authorityState struct {
 	executionKeyID string
 }
 
-func newAuthorityState(issuer *nodepki.Issuer, caPEM []byte, executionKeyID string) authorityState {
+func newAuthorityState(issuer *nodepki.Issuer, caPEM []byte, executionKeyID string, restored *cprecovery.Receipt) authorityState {
 	s := authorityState{nodeCA: issuer, executionKeyID: executionKeyID}
+	// restoredAuthority has already verified the loaded keys. Do not retain
+	// the receipt or infer completion from an individual rotation phase.
+	s.rotationDue = restored != nil && restored.Mode == cprecovery.ModeTakeover && (issuer != nil || executionKeyID != "")
 	if issuer != nil {
 		sum := sha256.Sum256(caPEM)
 		s.nodeCAHash = hex.EncodeToString(sum[:])
@@ -101,6 +106,18 @@ func registerAuthorityMetrics(r *metrics.Registry, now func() time.Time) (*autho
 	})); err != nil {
 		return nil, err
 	}
+	if err := r.NewGaugeFunc("shapebox_authority_rotation_due", "1 when a takeover retained a node CA or execution signing key, 0 otherwise. NaN before startup validation.", func() float64 {
+		state := a.state.Load()
+		if state == nil {
+			return math.NaN()
+		}
+		if state.rotationDue {
+			return 1
+		}
+		return 0
+	}); err != nil {
+		return nil, err
+	}
 	var err error
 	if a.info, err = r.NewGauge(metrics.Opts{Name: "shapebox_authority_key_info", Help: "1 for each loaded authority (node_ca, execution_signing), labeled with the first 12 hex characters of its public SHA-256 (node CA PEM file hash as nodes pin it; execution key_id). The execution signing key has no expiry.", Labels: []string{"authority", "sha256_prefix"}, MaxSeries: len(authorityKinds)}); err != nil {
 		return nil, err
@@ -141,16 +158,17 @@ func (a *authorityMetrics) set(s authorityState) {
 	a.info.Replace(info)
 }
 
-// authorityWarnings returns the startup warnings for the loaded material:
-// one when the node CA has under 60 days left, and a sharper one once it can
-// no longer cover a node certificate. Lines carry no key material.
+// Report takeover and expiry independently, without key material.
 func authorityWarnings(s authorityState, now time.Time) []string {
+	var out []string
+	if s.rotationDue {
+		out = append(out, "Warning: takeover retained authority keys. Keep the source fenced and plan rotation. See docs/runbooks/alerts.md#shapeboxauthorityrotationdue")
+	}
 	if s.nodeCA == nil {
-		return nil
+		return out
 	}
 	notAfter := s.nodeCA.NotAfter().UTC().Format(time.RFC3339)
 	remaining := s.nodeCA.NotAfter().Sub(now)
-	var out []string
 	if !s.nodeCA.CanCover(now) {
 		out = append(out, fmt.Sprintf("Warning: node CA %s cannot cover a node certificate (valid %s to %s): enrollment, certificate rotation and recovery fail and nodes drop off as their certificates expire; see docs/runbooks/alerts.md#shapeboxnodecacannotissue", idPrefix(s.nodeCAHash), s.nodeCA.NotBefore().UTC().Format(time.RFC3339), notAfter))
 	} else if remaining < nodeCAWarnRemaining {

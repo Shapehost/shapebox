@@ -126,14 +126,18 @@ func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input 
 type installedParent struct {
 	life     *installedLifetime
 	input    installedObservationInput
+	trust    string
 	listener UpgradeListener
 }
 
 func newInstalledParent(owner context.Context, scope upgradeLaunchScope, grant *upgradeLaunchGrant, observation string, input installedObservationInput, listener UpgradeListener) (*installedParent, error) {
 	var evidence upgradePlanEvidence
 	if upgradeReviewExpired(owner) || input.stages != nil || input.protected == nil || input.catalog.NodeID != scope.node ||
-		len(observation) > 128<<10 || hash([]byte(observation)) != scope.observation || decode([]byte(observation), &evidence) != nil ||
-		input.trustDigest(evidence.Installed.NodeCA.SHA256) == "" {
+		len(observation) > 128<<10 || hash([]byte(observation)) != scope.observation || decode([]byte(observation), &evidence) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	trust := input.trustDigest(evidence.Installed.NodeCA.SHA256)
+	if trust == "" {
 		return nil, ErrRecoveryRequired
 	}
 	input = input.cloneTrust()
@@ -145,7 +149,7 @@ func newInstalledParent(owner context.Context, scope upgradeLaunchScope, grant *
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	return &installedParent{life: life, input: input, listener: pinned}, nil
+	return &installedParent{life: life, input: input, trust: trust, listener: pinned}, nil
 }
 
 // The independent owner retains the pinned root, listener and image through
@@ -181,7 +185,7 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 	// exchange begins, require a verified terminal before releasing the pin.
 	attempted = true
 	var witnessed forwardWitness
-	raw, err := l.exchangeChild(binary, []string{"installed-upgrade-child"}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
+	raw, err := l.exchangeChild(binary, []string{installedUpgradeChildCommand}, scope.admissionTicket(parent.trust), func(ctx context.Context, peer installedStagePeer) error {
 		peer.forward = &witnessed
 		return serveInstalledObservations(ctx, peer, reviewed, plan, observation, parent.input, protect, parent.listener, ready)
 	})

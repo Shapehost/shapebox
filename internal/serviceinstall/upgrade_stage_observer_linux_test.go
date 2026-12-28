@@ -28,6 +28,53 @@ func (c stageWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
+func TestCandidateRemainingBudget(t *testing.T) {
+	const from = 100
+	for _, name := range []string{"last_microsecond", "expired", "regressed", "wrong_boundary", "before_append", "rollback", "overlap", "canceled", "failed", "retired", "no_observer"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			now := uint64(from + helperBudgetUsec - 1)
+			o := &stageObserver{candidateFrom: from, lastTick: from + 1, clock: func() (uint64, error) { return now, nil }}
+			o.admissionClosed.Store(true)
+			o.times = make([]time.Time, 8)
+			o.journal = &upgradeJournalSnapshot{}
+			switch name {
+			case "last_microsecond":
+				if got := o.remainingCandidate(ctx, from); got != time.Microsecond {
+					t.Fatalf("remaining budget = %v", got)
+				}
+				now++
+			case "expired":
+				now++
+			case "regressed":
+				now = from
+			case "wrong_boundary":
+				o.candidateFrom++
+			case "before_append":
+				o.times = o.times[:7]
+			case "rollback":
+				o.complete = true
+			case "overlap":
+				o.mu.Lock()
+				defer o.mu.Unlock()
+			case "canceled":
+				cancel()
+			case "failed":
+				o.failed.Store(true)
+			case "retired":
+				o.retired.Store(true)
+			case "no_observer":
+				o = nil
+			}
+			c := &stageClient{local: o}
+			if o.remainingCandidate(ctx, from) != 0 || c.finishCandidate(ctx, from) != ErrRecoveryRequired || !c.failed.Load() || c.seq != 0 {
+				t.Fatal("sent a completion request without a live candidate budget")
+			}
+		})
+	}
+}
+
 func TestStageRetirement(t *testing.T) {
 	for _, name := range []string{"forward", "not_waiting", "failed", "canceled", "lost_reply"} {
 		t.Run(name, func(t *testing.T) {
@@ -103,8 +150,73 @@ func TestStageSourceReady(t *testing.T) {
 	}
 }
 
+func checkRejectedCandidate(t *testing.T, ctx context.Context, o *stageObserver, name string, replace func()) {
+	t.Helper()
+	const start uint64 = helperBudgetUsec + 100
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	live := true
+	ctx = context.WithValue(ctx, stagePeerKey{}, func() bool { return live })
+	var remote uint64
+	switch name {
+	case "candidate_remote_future":
+		remote = start + 1
+	case "candidate_remote_stale":
+		remote = start - helperBudgetUsec
+	}
+	ticks := 0
+	o.clock = func() (uint64, error) {
+		ticks++
+		if ticks == 1 {
+			switch name {
+			case "candidate_zero":
+				return 0, nil
+			case "candidate_error":
+				return start, ErrRecoveryRequired
+			case "candidate_reentrant":
+				if got, err := o.boundaryAt(ctx, "candidate", 0); got != 0 || err != ErrRecoveryRequired {
+					t.Fatal("overlapping candidate observation")
+				}
+			case "candidate_guard":
+				o.protected = func(context.Context, bool) error { return ErrRecoveryRequired }
+			case "candidate_journal":
+				replace()
+			}
+		} else {
+			switch name {
+			case "candidate_clock_regression":
+				return start - 1, nil
+			case "candidate_elapsed":
+				return start + helperBudgetUsec, nil
+			case "candidate_peer_lost":
+				live = false
+			case "candidate_canceled":
+				cancel()
+			}
+		}
+		return start, nil
+	}
+	from, err := o.boundaryAt(ctx, "candidate", remote)
+	if name == "candidate_replay" {
+		journalOK(t, err)
+		from, err = o.boundaryAt(ctx, "candidate", remote)
+	}
+	if err != ErrRecoveryRequired || from != 0 || !o.failed.Load() || o.helperFrom != 0 || o.released || o.complete ||
+		(name != "candidate_replay" && o.candidateFrom != 0) {
+		t.Fatal("unsafe candidate dispatch", from, err)
+	}
+	if from, err := o.boundaryAt(t.Context(), "candidate", 0); from != 0 || err != ErrRecoveryRequired {
+		t.Fatal("retried a refused candidate")
+	}
+}
+
 func TestUpgradeStageObserver(t *testing.T) {
 	for _, name := range []string{
+		"candidate_early", "candidate_missing", "candidate_replay", "candidate_zero", "candidate_error",
+		"candidate_reentrant", "candidate_guard", "candidate_journal", "candidate_clock_regression",
+		"candidate_elapsed", "candidate_peer_lost", "candidate_canceled", "candidate_remote_future",
+		"candidate_remote_stale", "candidate_started_timeout", "forward_timeout", "forward_regression",
+		"boundary_final_timeout", "boundary_final_regression", "boundary_before_candidate",
 		"mirror_valid", "mirror_future", "mirror_intent", "mirror_boundary", "mirror_lost_peer",
 		"forward_valid", "forward_missing", "forward_unlinked", "forward_replaced",
 		"forward_extra", "forward_identity", "forward_guard", "forward_late_replacement",
@@ -202,6 +314,8 @@ func TestUpgradeStageObserver(t *testing.T) {
 			journalOK(t, err)
 			now := tail.Proof.IntentTime
 			o.now = func() time.Time { return now }
+			const candidateStart uint64 = 1_000_000
+			o.clock = func() (uint64, error) { return candidateStart, nil }
 			refuse := func(stage string) {
 				t.Helper()
 				if at, err := o.sample(ctx, stage); err != ErrRecoveryRequired || !at.IsZero() {
@@ -225,6 +339,33 @@ func TestUpgradeStageObserver(t *testing.T) {
 					t.Fatal("released incomplete timeline")
 				}
 				now = tail.Proof.IntentTime.Add(time.Duration(i) * time.Second)
+				if stage == "swapped" && name == "candidate_early" {
+					if from, err := o.boundaryAt(ctx, "candidate", 0); err != ErrRecoveryRequired || from != 0 || !o.failed.Load() {
+						t.Fatal("candidate start before swap")
+					}
+					return
+				}
+				if stage == "helper_started" && name != "candidate_missing" {
+					if strings.HasPrefix(name, "candidate_") && name != "candidate_started_timeout" {
+						checkRejectedCandidate(t, ctx, o, name, func() { replace(filepath.Join(dir, "swapped.json")) })
+						return
+					}
+					if strings.HasPrefix(name, "mirror_") {
+						if !o.confirmPacket(ctx, "candidate", 0, "1000000") {
+							t.Fatal("candidate mirror refused")
+						}
+					} else if from, err := o.boundaryAt(ctx, "candidate", 0); err != nil || from != candidateStart {
+						t.Fatal("candidate dispatch refused", from, err)
+					}
+					if checks != 4 || o.candidateFrom != candidateStart || o.helperFrom != 0 || o.complete ||
+						o.released || !slices.Equal(o.times, times) {
+						t.Fatal("candidate boundary changed the timeline or missed a stopped check")
+					}
+					checks = 0
+					if name == "candidate_started_timeout" {
+						o.clock = func() (uint64, error) { return candidateStart + helperBudgetUsec, nil }
+					}
+				}
 				file := stage + ".json"
 				body := tail.Records[file]
 				if stage == "rollback_intent" && name == "unlinked" {
@@ -236,6 +377,10 @@ func TestUpgradeStageObserver(t *testing.T) {
 					body = string(upgradeJSON(t, rec))
 				}
 				journalOK(t, exclusive(filepath.Join(dir, file), []byte(body), 0600))
+				if stage == "helper_started" && (name == "candidate_missing" || name == "candidate_started_timeout") {
+					refuse(stage)
+					return
+				}
 				if stage == "plan" && (name == "wrong_review" || name == "omitted_consumption") ||
 					stage == "rollback_intent" && (name == "adjacent" || name == "unlinked") {
 					refuse(stage)
@@ -341,6 +486,10 @@ func TestUpgradeStageObserver(t *testing.T) {
 					journalOK(t, exclusive(filepath.Join(dir, file), []byte(body), 0600))
 				}
 				switch name {
+				case "forward_timeout":
+					o.clock = func() (uint64, error) { return candidateStart + helperBudgetUsec, nil }
+				case "forward_regression":
+					o.clock = func() (uint64, error) { return candidateStart - 1, nil }
 				case "forward_replaced":
 					replace(filepath.Join(dir, "helper_started.json"))
 				case "forward_extra":
@@ -477,6 +626,17 @@ func TestUpgradeStageObserver(t *testing.T) {
 				if checks != 2*ticks {
 					t.Fatal("clock read outside protected scans", phase, ticks, checks)
 				}
+				if phase == "boundary" && name == "boundary_before_candidate" {
+					return candidateStart - 1, nil
+				}
+				if phase == "boundary" && ticks == 2 {
+					switch name {
+					case "boundary_final_timeout":
+						return start + helperBudgetUsec, nil
+					case "boundary_final_regression":
+						return start - 1, nil
+					}
+				}
 				if phase == "release" && ticks == 2 {
 					switch name {
 					case "release_final_error":
@@ -539,7 +699,7 @@ func TestUpgradeStageObserver(t *testing.T) {
 				latched()
 				return
 			}
-			if err != nil || from != start || checks != 4 || ticks != 1 {
+			if err != nil || from != start || checks != 4 || ticks != 2 {
 				t.Fatal("unprotected dispatch", from, err, checks)
 			}
 			held()

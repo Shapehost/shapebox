@@ -101,21 +101,7 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 			f.Close()
 			return out, e
 		}
-		e = checkpointColdDiskClone(fd, int(src.file.Fd()))
-		if e == nil {
-			e = f.Chown(int(p.UID), int(p.GID))
-		}
-		if e == nil {
-			e = f.Chmod(0600)
-		}
-		if e == nil {
-			e = f.Sync()
-		}
-		// Keep the created inode alive until the verified descriptor owns
-		// the same inode, even if its directory entry is concurrently replaced.
-		if e == nil {
-			targets[i], e = pinColdDisk(ctx, dest, item.name, item.artifact, p.UID, &p.GID, allocation.Object)
-		}
+		targets[i], e = clonePinnedColdDisk(ctx, p, dir, src, dest, f, allocation)
 		f.Close()
 		if e != nil {
 			return out, e
@@ -248,4 +234,47 @@ func (pin coldDiskPin) current(dir int) bool {
 	var st unix.Stat_t
 	return seal.Device == pin.seal.Device && seal.Inode == pin.seal.Inode && seal.Bytes == pin.seal.Bytes &&
 		unix.Fstat(int(pin.file.Fd()), &st) == nil && st.Size == pin.stat.Size && st.Mtim == pin.stat.Mtim && st.Ctim == pin.stat.Ctim && st.Nlink == 1 && st.Mode == pin.stat.Mode && st.Uid == pin.stat.Uid && st.Gid == pin.stat.Gid
+}
+
+// The creation receipt is durable before this call. Recheck both names
+// after that sync, and hold the original writable descriptor until the
+// verified read descriptor pins the same allocation.
+func clonePinnedColdDisk(ctx context.Context, p Profile, dir int, src coldDiskPin, dest int, f *os.File, a checkpointColdFileAllocation) (coldDiskPin, error) {
+	var zero coldDiskPin
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	if src.file.Name() != a.Name || src.seal.SHA256 != a.Artifact.SHA256 || src.seal.Bytes != a.Artifact.Bytes || !src.current(dir) {
+		return zero, ErrRecoveryRequired
+	}
+	named, err := unix.Openat2(dest, a.Name, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_XDEV | unix.RESOLVE_NO_SYMLINKS})
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	defer unix.Close(named)
+	live, _, err := ownershipObjectFD(named)
+	if err != nil || live != a.Object {
+		return zero, ErrRecoveryRequired
+	}
+	fd := int(f.Fd())
+	held, st, err := ownershipObjectFD(fd)
+	if err != nil || held != live || st.Size != 0 || st.Mode != unix.S_IFREG|0600 || st.Nlink != 1 || st.Uid != a.UID || st.Gid != a.GID {
+		return zero, ErrRecoveryRequired
+	}
+	if err = ctx.Err(); err != nil {
+		return zero, err
+	}
+	if err = checkpointColdDiskClone(fd, int(src.file.Fd())); err != nil {
+		return zero, err
+	}
+	if err = f.Chown(int(p.UID), int(p.GID)); err != nil {
+		return zero, err
+	}
+	if err = f.Chmod(0600); err != nil {
+		return zero, err
+	}
+	if err = f.Sync(); err != nil {
+		return zero, err
+	}
+	return pinColdDisk(ctx, dest, a.Name, a.Artifact, p.UID, &p.GID, a.Object)
 }

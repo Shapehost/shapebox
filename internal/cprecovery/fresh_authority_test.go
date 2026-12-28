@@ -162,14 +162,13 @@ func TestFencedTargetRetiredKeysFollowDisposition(t *testing.T) {
 			t.Fatal(name, err)
 		}
 	}
-	// Takeover keeps today's behaviour: the configured list is not checked
-	// against the source key, which stays the current signing key.
+	// A takeover may not add retired keys absent from the source manifest.
 	path := targetConfigFile(t, func(cfg *config.Config) {
 		cfg.ExternalOrigin = "https://original.example"
 		cfg.ExecutionRetiredPublicKeys = otherPublicKeys(t, 4)
 	})
-	if _, err = (RestoreOptions{Mode: ModeTakeover, KeyBundle: "/k", WrappingKey: "/w", TargetConfigPath: path}).targetConfig(v); err != nil {
-		t.Fatal("takeover target refused", err)
+	if _, err = (RestoreOptions{Mode: ModeTakeover, KeyBundle: "/k", WrappingKey: "/w", TargetConfigPath: path}).targetConfig(v); err == nil {
+		t.Fatal("takeover added unrecorded execution keys")
 	}
 }
 

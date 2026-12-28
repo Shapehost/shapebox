@@ -177,6 +177,10 @@ func observeForwardFixture(t *testing.T, data *os.File, reviewed string, proof u
 		if stage != "helper_verified" {
 			_, err := o.sample(ctx, stage)
 			journalOK(t, err)
+			if stage == "swapped" {
+				_, err = o.boundaryAt(ctx, "candidate", 0)
+				journalOK(t, err)
+			}
 			index++
 			return
 		}

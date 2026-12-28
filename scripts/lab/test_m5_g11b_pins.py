@@ -115,7 +115,8 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', 'staged step-03 vmctl `vmctl
 # TOOL_SHA), so the set is empty again.
 # CKP-01 updates only the G5 source parity test for the deny table labels.
 # The G5 observation test uses the recorded time interval. No payload changed.
-AWAITING_PINS = frozenset()
+# CKP-10 updates only the G5 accounting parity test. The payload remains frozen.
+AWAITING_PINS = frozenset({'scripts/lab/test_m5_lab02_observe.py'})
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 

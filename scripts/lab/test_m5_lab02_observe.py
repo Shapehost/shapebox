@@ -454,7 +454,9 @@ class SQLShape(Relocated):
                           'NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)',
                           'FROM machine_checkpoint_reservations WHERE ', 'AND released_at IS NULL',
                           'FILTER (WHERE compute_released_at IS NULL)', 'FILTER (WHERE disk_released_at IS NULL)',
-                          'FROM machine_checkpoint_cold_recoveries WHERE ', 'AND source_disk_released_at IS NULL'):
+                          'FROM machine_checkpoint_cold_recoveries WHERE source_disk_released_at IS NULL '
+                          'UNION ALL SELECT project_id,node_id,recovery_source_disk_mib FROM checkpoint_damage_fences '
+                          'WHERE recovery_operation_id IS NOT NULL'):
             self.assertIn(predicate, store)
         holds = [l for l in sql.splitlines() if l.startswith('SELECT (SELECT count(*) FROM machine_reservations r')][0]
         for predicate in ('NOT EXISTS (SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id = a.operation_id AND d.result IS NOT NULL)',
@@ -466,6 +468,12 @@ class SQLShape(Relocated):
         self.assertIn("jsonb_typeof(t.retry_ownership->'retired_attempts') WHEN 'array'", sql)
         # Every attempt-copy hold in both summaries carries all three release predicates.
         node = [l for l in sql.splitlines() if l.startswith('SELECT n.node_id AS node')][0]
+        for line, scope in ((holds, "machine_id = :'machine'"), (node, 'node_id = n.node_id')):
+            self.assertIn('FROM machine_checkpoint_cold_recoveries k WHERE k.' + scope +
+                          ' AND k.source_disk_released_at IS NULL) AS cold_source_mib', line)
+            # The frozen observer predates damage recovery. Its cold total
+            # alone cannot prove that the additional source charge is zero.
+            self.assertNotIn('checkpoint_damage_fences', line)
         for line, copies in ((holds, 2), (node, 1)):
             self.assertEqual(line.count('FROM checkpoint_resume_attempts a WHERE'), copies)
             for start in ('FROM checkpoint_resume_disposals d WHERE d.resume_operation_id = a.operation_id',

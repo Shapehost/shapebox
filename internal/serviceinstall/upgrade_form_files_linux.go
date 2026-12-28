@@ -144,6 +144,7 @@ type observedFilePins struct {
 	backups, live [5]upgradeJournalStamp
 	config        upgradeJournalStamp
 	releases      interruptedReleaseStamps
+	swapped       bool
 	restored      bool
 }
 
@@ -194,9 +195,21 @@ func (p *observedFilePins) accept(stage string, forms upgradeFormScan, release i
 	}
 	switch stage {
 	case "admission_closed", "helper_quiescent", "helper_stopped", "swap_intent":
-		return !p.restored && same && original
-	case "swapped", "helper_started", "rollback_intent":
-		return !p.restored
+		return !p.swapped && !p.restored && same && original
+	case "swapped":
+		// The observer has checked the complete replacement inventory.
+		// A later rewrite of the same bytes must still break continuity.
+		if p.swapped || p.restored || original {
+			return false
+		}
+		p.live, p.config, p.swapped = pins[1], forms.dirs[2], true
+		return true
+	case "candidate", "helper_started", "helper_verified":
+		return p.swapped && !p.restored && same
+	case "rollback_intent":
+		// A failed swap can leave mixed forms before the swapped append.
+		// After helper start the candidate must still be intact at intent.
+		return !p.restored && (!p.swapped || same)
 	case "boundary":
 		if !original || p.restored {
 			return false

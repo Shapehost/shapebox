@@ -23,6 +23,9 @@ package cprecovery
 // record that CA as retired by this installation; until then the receipt's
 // CA has to stay listed as verify-only, which is harmless once it expires.
 func (r Receipt) CheckKeySet(activeCACertPEM []byte, verifyOnlyCACertPEMs [][]byte, executionSigningPublicKey string) error {
+	if err := r.checkOverlap(activeCACertPEM, verifyOnlyCACertPEMs); err != nil {
+		return err
+	}
 	if len(verifyOnlyCACertPEMs) == 0 {
 		return r.CheckKeys(activeCACertPEM, executionSigningPublicKey)
 	}
@@ -34,6 +37,9 @@ func (r Receipt) CheckKeySet(activeCACertPEM []byte, verifyOnlyCACertPEMs [][]by
 	for _, p := range append([][]byte{activeCACertPEM}, verifyOnlyCACertPEMs...) {
 		id, err := loadedCA(p)
 		if err != nil {
+			return errStartup
+		}
+		if list, err := r.excludedSigners(); err != nil || !id.acceptsExclusions(list) {
 			return errStartup
 		}
 		if r.SourceKeys != nil && id.sharesKey(*r.SourceKeys) {
