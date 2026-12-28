@@ -1786,6 +1786,27 @@ checks cannot detect restoration of an entire older directory. The
 loopback tests establish protocol behavior. Live deployment still needs
 separate hosts, provisioned identities and supervised endpoints.
 
+### Offline review before signing modern rollback history
+
+After a signed checkpoint covers confirmation, the off-node reviewer
+independently selects the installation, initial audit key, complete
+checkpoint set, administrator, non-bearer session ID and registration
+and confirmation event IDs. Use an audit reader without write privileges.
+The [comparison](../../internal/audit/upgrade_rollback.go) checks the
+unpruned chain in one read-only database snapshot. It requires both
+events in order under signed coverage, the expected attempt and restored
+generation, and the accepted heartbeat time between those events. A later
+unsigned tail must also verify through the database head. The reviewer
+must establish checkpoint freshness separately.
+
+Prepare the [inventory witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
+with this comparison before the signing window. The witness checks the
+retained operator file again and compares the same confirmation on both
+sides of signing and promotion. Missing evidence leaves the review pending.
+Keep database access and administrator credentials off the installed node.
+The live restart never waits for a checkpoint. Forward and legacy handling
+are unchanged.
+
 ### Prepare operator retention before registration
 
 Before opening the installer stream, call [PrepareRetention](../../internal/serviceinstall/upgrade_operator_prepare.go)
