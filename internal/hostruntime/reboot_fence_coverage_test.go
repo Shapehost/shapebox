@@ -18,6 +18,7 @@ import (
 // A new lock primitive anywhere in the module fails the guard until it either
 // applies the fence or is classified here.
 var nonOwnerLockSites = map[string]string{
+	"internal/serviceinstall/upgrade_agent_lock_linux.go:pinUpgradeAgentLock":                      "existing service-agent/lock for stopped identity review under installation DATA",
 	"internal/hostruntime/persistent_linux.go:persistentLock":                                      "primitive; callers are checked: fleet-directory locks or persistentProfileLock",
 	"internal/hostruntime/persistent_linux.go:persistentLockAt":                                    "primitive below a pinned workspace (SEC-90 slice 5f); only persistentProfileLockAt calls it",
 	"internal/hostruntime/lookup.go:lookup":                                                        "read-only smoke receipt lookup; writes nothing under the lock",
@@ -77,6 +78,7 @@ var nonOwnerLockSites = map[string]string{
 // These sites are classified for exactly one acquisition on the reviewed
 // descriptor. Additional acquisitions or different modes need fresh review.
 var singleLockCalls = map[string]string{
+	"internal/serviceinstall/upgrade_agent_lock_linux.go:pinUpgradeAgentLock":        "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                 "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/machines/preview_customer_operator_config_linux.go:openCustomerReview": "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)",
 	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                     "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
@@ -357,6 +359,7 @@ func TestOwnerLockGuardRejectsInventoryAcquisition(t *testing.T) {
 
 func TestOwnerLockGuardPinsClassifiedCalls(t *testing.T) {
 	for _, site := range []struct{ path, fn, call string }{
+		{"internal/serviceinstall/upgrade_agent_lock_linux.go", "pinUpgradeAgentLock", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/nodeteardown/apply_linux.go", "(*applier) lockConfiguration", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/machines/preview_customer_operator_config_linux.go", "openCustomerReview", "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)"},
 		{"internal/nodeclient/trust_stage.go", "lockTrustStageDirectory", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},

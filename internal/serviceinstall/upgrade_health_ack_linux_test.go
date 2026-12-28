@@ -12,6 +12,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func fixtureStartOrigin(t *testing.T, data *os.File, node string) upgradeStartOrigin {
+	t.Helper()
+	root, err := lockedUpgradeDataStamp(data)
+	journalOK(t, err)
+	marker, err := openUpgradeReportMarker(data)
+	journalOK(t, err)
+	defer marker.close()
+	return startOrigin(node, root, marker)
+}
+
 func TestUpgradeNodeHealthAck(t *testing.T) {
 	for _, name := range []string{
 		"stable", "missing", "torn", "whitespace", "duplicate", "node", "invocation", "generation",
@@ -27,7 +37,7 @@ func TestUpgradeNodeHealthAck(t *testing.T) {
 	}
 	for _, name := range []string{
 		"replaced ack", "replaced pending", "replaced state", "late temporary", "changed bytes",
-		"mode drift", "lock lost", "inspection error", "canceled",
+		"mode drift", "lock lost", "inspection error", "canceled", "sync error", "sync exchange",
 	} {
 		t.Run(name, func(t *testing.T) { checkNodeHealthAck(t, name, 1) })
 	}
@@ -86,6 +96,10 @@ func checkNodeHealthAck(t *testing.T, name string, wantCalls int) {
 	if name != "missing pending" {
 		write(j.pending, pending)
 	}
+	var origin upgradeStartOrigin
+	if name != "missing pending" {
+		origin = fixtureStartOrigin(t, j.data, expected.Node)
+	}
 	switch name {
 	case "missing":
 	case "fifo":
@@ -119,7 +133,22 @@ func checkNodeHealthAck(t *testing.T, name string, wantCalls int) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	calls := 0
-	err := verifyNodeHealthAck(ctx, j.data, expected, func(step context.Context) error {
+	synced := false
+	syncState := func(dir *os.File) error {
+		if calls != 1 || synced {
+			t.Fatal("directory sync outside final review")
+		}
+		synced = true
+		if name == "sync error" {
+			return unix.EIO
+		}
+		if name == "sync exchange" {
+			write(path+".new", ack)
+			journalOK(t, os.Rename(path+".new", path))
+		}
+		return dir.Sync()
+	}
+	err := verifyNodeHealthAck(ctx, j.data, expected, origin, syncState, func(step context.Context) error {
 		calls++
 		journalOK(t, step.Err())
 		switch name {
@@ -151,6 +180,9 @@ func checkNodeHealthAck(t *testing.T, name string, wantCalls int) {
 		}
 		return nil
 	})
+	if (name == "stable" || name == "sync error" || name == "sync exchange") && !synced {
+		t.Fatal("missed directory sync")
+	}
 	if calls != wantCalls {
 		t.Fatalf("inspection calls %d, want %d", calls, wantCalls)
 	}
@@ -170,4 +202,31 @@ func checkNodeHealthAck(t *testing.T, name string, wantCalls int) {
 	_, err = lockedUpgradeDataStamp(j.data)
 	journalOK(t, err)
 	j.refuse(t)
+}
+
+func TestUpgradeOrphanAcknowledgement(t *testing.T) {
+	for _, name := range []string{"final", "temporary", "dangling"} {
+		t.Run(name, func(t *testing.T) {
+			j := newUpgradeJournal(t, 1)
+			if _, err := scanInterruptedJournal(j.data); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := scanUpgradeJournal(j.data, nil); err != nil {
+				t.Fatal(err)
+			}
+			path := j.data.Name() + "/service-agent/" + nodeHealthAckName
+			if name == "temporary" {
+				path += ".tmp"
+			}
+			if name == "dangling" {
+				journalOK(t, os.Symlink("missing", path))
+			} else {
+				journalOK(t, exclusive(path, nil, 0400))
+			}
+			if s, err := scanInterruptedJournal(j.data); s != nil || err != ErrRecoveryRequired {
+				t.Fatal("orphan allowed recovery")
+			}
+			j.refuse(t)
+		})
+	}
 }

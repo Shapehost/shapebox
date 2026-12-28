@@ -101,7 +101,9 @@ func TestPublishUpgradeAck(t *testing.T) {
 				return nil
 			}
 			defer func() { journalSyncHook = nil }()
-			err = d.run(ctx, nil, ack, func(ctx context.Context, u *upgradeHeartbeat) error { return u.publish(ctx, ack) })
+			err = d.run(ctx, nil, ack, func(ctx context.Context, u *upgradeHeartbeat) error {
+				return u.publish(ctx, ack, func() error { return nil })
+			})
 			if name == "publish" {
 				must(err)
 				if len(barriers) != 2 || barriers[0] != tmp || barriers[1] != dir {
@@ -148,7 +150,10 @@ func TestPublishUpgradeAck(t *testing.T) {
 }
 
 func TestFirstUpgradeHeartbeat(t *testing.T) {
-	for _, name := range []string{"accepted", "marker_exchange", "wrong_invocation", "wrong_state", "existing"} {
+	for _, name := range []string{
+		"accepted", "marker_exchange", "wrong_invocation", "wrong_state", "existing",
+		"revoked_at_file_sync", "rotated_at_file_sync", "revoked_at_directory_sync", "rotated_at_directory_sync",
+	} {
 		t.Run(name, func(t *testing.T) {
 			ack := upgradeAckFixture()
 			raw, err := json.Marshal(ack.Pending)
@@ -159,6 +164,9 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 			markers := make(chan string, 1)
 			open, dir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/nodes/qualification/challenge" {
+					if name != "accepted" {
+						t.Error("qualification started despite failed publication")
+					}
 					http.Error(w, "deferred", http.StatusServiceUnavailable)
 					return
 				}
@@ -205,7 +213,44 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 				t.Fatal(err)
 			}
 			markers <- marker
+			atFile := strings.HasSuffix(name, "_file_sync")
+			atDirectory := strings.HasSuffix(name, "_directory_sync")
+			injected := false
+			if atFile || atDirectory {
+				journalSyncHook = func(f *os.File) error {
+					if injected || !(atFile && f.Name() == filepath.Join(dir, upgradeAckTemp) || atDirectory && f == d.state) {
+						return nil
+					}
+					if !c.mu.TryLock() {
+						t.Fatal("publication sync held the client mutex")
+					}
+					defer c.mu.Unlock()
+					injected = true
+					if strings.HasPrefix(name, "revoked_") {
+						c.revoked = true
+					} else {
+						c.state.CertificatePEM = []byte("changed certificate")
+					}
+					return nil
+				}
+				defer func() { journalSyncHook = nil }()
+			}
 			err = d.run(t.Context(), c, ack, c.heartbeat)
+			if atFile || atDirectory {
+				want := errUpgradeHeartbeat
+				if strings.HasPrefix(name, "revoked_") {
+					want = ErrNodeRevoked
+				}
+				if !injected || !errors.Is(err, want) || posts.Load() != 1 || HeartbeatAccepted(err) {
+					t.Fatalf("identity changed during publication, got %v", err)
+				}
+				// Retain the uncertain record at the name reached before
+				// the identity change. Never advance to qualification.
+				if d.absent(upgradeAckTemp) != atDirectory || d.absent(upgradeAckName) != atFile {
+					t.Fatal("wrong publication boundary after identity change")
+				}
+				return
+			}
 			if name == "accepted" {
 				b, readErr := os.ReadFile(filepath.Join(dir, upgradeAckName))
 				got, ok := upgradegrant.ParseHeartbeatAck(b)

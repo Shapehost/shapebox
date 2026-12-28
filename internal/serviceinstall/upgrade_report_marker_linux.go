@@ -75,6 +75,9 @@ type upgradeReportMarker struct {
 
 func (m *upgradeReportMarker) close() {
 	if m.file != nil {
+		if m.file.Name() == upgradeIdentityName {
+			clear(m.raw)
+		}
 		m.file.Close()
 	}
 	m.state.Close()
@@ -85,7 +88,12 @@ func openUpgradeReportMarker(data *os.File) (*upgradeReportMarker, error) {
 }
 
 func openUpgradeAgentRecord(data *os.File, name string) (*upgradeReportMarker, error) {
-	if name != upgradeReportMarkerName && name != nodeHealthAckName {
+	mode := uint32(0400)
+	switch name {
+	case upgradeReportMarkerName, nodeHealthAckName:
+	case upgradeIdentityName:
+		mode = 0600
+	default:
 		return nil, ErrRecoveryRequired
 	}
 	defer runtime.KeepAlive(data)
@@ -109,7 +117,7 @@ func openUpgradeAgentRecord(data *os.File, name string) (*upgradeReportMarker, e
 		return upgradeJournalStamp{uint64(st.Dev), st.Ino, st.Ctim, st.Size}
 	}
 	valid := func(st unix.Stat_t) bool {
-		return st.Mode == unix.S_IFREG|0400 && st.Uid == UID && st.Gid == GID && st.Nlink == 1 && st.Size > 0 && st.Size <= 16<<10
+		return st.Mode == unix.S_IFREG|mode && st.Uid == UID && st.Gid == GID && st.Nlink == 1 && st.Size > 0 && st.Size <= 16<<10
 	}
 	parent := int(state.Fd())
 	var listed, opened unix.Stat_t
@@ -128,8 +136,10 @@ func openUpgradeAgentRecord(data *os.File, name string) (*upgradeReportMarker, e
 	if unix.Fstat(fd, &opened) != nil || !valid(opened) || stamp(opened) != m.fileStamp {
 		return fail()
 	}
-	m.raw, err = io.ReadAll(io.LimitReader(m.file, listed.Size+1))
-	if err != nil || int64(len(m.raw)) != listed.Size ||
+	// Allocate once so private identity bytes can be cleared on every exit.
+	m.raw = make([]byte, listed.Size)
+	_, err = io.ReadFull(m.file, m.raw)
+	if err != nil ||
 		unix.Fstat(fd, &opened) != nil || !valid(opened) || stamp(opened) != m.fileStamp ||
 		unix.Fstatat(parent, name, &listed, unix.AT_SYMLINK_NOFOLLOW) != nil || !valid(listed) || stamp(listed) != m.fileStamp ||
 		unix.Fstatat(int(data.Fd()), "service-agent", &listed, unix.AT_SYMLINK_NOFOLLOW) != nil ||
