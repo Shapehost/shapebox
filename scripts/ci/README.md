@@ -126,6 +126,23 @@ python3 -I -B scripts/ci/test_doc_citations.py       # its tests (Python 3.9+)
 
 Run it on a committed tree (uncommitted citing lines have no history), and review `--fix` like any other change. Everything it does not fix is listed for a manual check: re-point those by content. `go test ./internal/docscheck` (`TestDocCitations`, in CI's `lint` job) is the cheap guard: every unpinned citation must name exactly one existing file and a non-blank line range inside it.
 
+## check-relative-links.py
+
+Checks every tracked Markdown file for repository-local link targets. The checker
+resolves paths from the document that contains each link, skips external URLs and
+absolute site paths, ignores fenced code examples, and fails on missing targets or
+paths that escape the repository. Markdown fragments are checked against heading
+slugs and explicit HTML `name` and `id` anchors. GitHub source-line fragments
+such as `#L46` are retained and checked for their target path only.
+
+```sh
+python3 -I -B scripts/ci/check-relative-links.py  # check the current checkout
+python3 -I -B scripts/ci/test_relative_links.py   # focused checker tests
+```
+
+The `python-tests` job runs the checker on every pull request. The focused tests
+are also picked up by `scripts/ci/python-tests.sh`.
+
 ## register_counts.py
 
 The counters of [docs/security/findings-register.md](../../docs/security/findings-register.md) are generated from its finding rows: the Severity, Status, Category and found-by-review lines and the group table (with its **Total** row) under "## Summary", each group's "N findings." line under "## Register", and the two counts at the top of "## Findings fixed during review". The line under the Summary table names the revision they were generated at.

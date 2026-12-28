@@ -5873,7 +5873,7 @@ again.** No CP API call, login or tunnel is needed or allowed:
 | M-D.2b′ | **The tunnel stays closed**: start no supervisor; `lsof -nP -iTCP:18443 -sTCP:LISTEN` on the Mac, then `observe-tunnel-closed.sh` | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent |
 | M-D.2c′ | **Off-lab dry run of the plan and apply argv**, before M-D.3′ (Mac and Colima only, nothing sent to lab02). Take the r4 binary from the pins PR's build and check `shasum -a 256` equals `TEARDOWN_SHA`. Run it in a fresh `golang:1.27.3` container on Colima as a non-root user (`--user 65534:65534 --network none`, the binary mounted read-only), with the argv of `teardown-run.sh`'s two `exec` lines: `plan --boot-id c1613882-bc6d-4db9-8b52-352ee9565fe3 --revocation revoked --database drop --abandon w5ppp-i5` and `apply --manifest-sha256 <any 64 lowercase hex> --abandon w5ppp-i5` | each exits 1 with exactly `lab-m5-teardown: root required` (the host adapter: parsing passed). Any other output, and in particular `… requires --…`, `… does not accept --…`, `go together`, `an accepted boot is an input` or `--abandon must name`: stop before M-D.3′, nothing changed on lab02 |
 | M-D.3′ | `teardown-stage.sh WHAT=replace`, `upload.py` of the new pinned binary, `WHAT=binary` (`WHAT=dirs` would refuse: the stage exists) | `removed superseded dd5c5150…` (before it, the stage held only `teardown-r4/` with that binary, and no `state/`), then `teardown_r4_stage_replace_done` (`teardown-r4/` now empty); binary pin `OK`, root 0500 single-link |
-| M-D.4–M-D.7 | as in the [M-D table](#m-dm-d7-run-one-window-same-boot-c1613882), unchanged (M-D.4's "only after M-D.2b passed" means M-D.2b′ and M-D.2c′ here) | as there |
+| M-D.4–M-D.7 | as in the [M-D table](#m-d1m-d7-run-one-window-same-boot-c1613882), unchanged (M-D.4's "only after M-D.2b passed" means M-D.2b′ and M-D.2c′ here) | as there |
 
 **Stops (resumed M-D):** as M-D's, with these:
 
@@ -5885,7 +5885,7 @@ again.** No CP API call, login or tunnel is needed or allowed:
 | M-D.2c′ refuses at argument parsing, or the binary is not the pin | nothing changed on lab02 | stop before M-D.3′; the fix is another reviewed r4 revision and pins PR |
 | M-D.3′ `WHAT=replace` refuses (`not a superseded r4 pin`, `not an unused stage`, a `state/` entry other than the empty lock, an extra file) | nothing changed (it removes only the superseded binary, last) | stop and report the printed value. Never remove or edit stage files by hand |
 | `WHAT=binary` pin `FAILED` | the stage holds the uploaded bytes, root 0500 (the mode is set before the check) | stop and escalate; nothing runs from the stage |
-| M-D.4–M-D.7 | as M-D | as [M-D's stops](#m-dm-d7-run-one-window-same-boot-c1613882) |
+| M-D.4–M-D.7 | as M-D | as [M-D's stops](#m-d1m-d7-run-one-window-same-boot-c1613882) |
 
 #### M5-H9 for M-D: the m-d purge binding
 
