@@ -1551,10 +1551,21 @@ candidate start. Rollback readers receive only the restored helper's
 start time. A stale boundary, missing observer, lost supervisor or
 out-of-order request requires recovery.
 
-The exec test exercises the transport with a fixture handler. Installed
-launch, independent operator and listener access to the observed files,
-continuous service exclusion, trust provisioning and the interruption
-drill remain open. Keep the installed restrictions in place.
+The [signed transport test](../../internal/serviceinstall/upgrade_stage_bridge_linux_test.go)
+executes two Linux processes with independent observer descriptors.
+The launcher checks the signed fixture against the issuer and inventory
+before exec. The child reads a separate public copy, checks the admission
+ticket and takes the fixture DATA lock. It publishes the plan, backs up
+the original units and preflight, then records intent. Both observers
+reopen those files and check the same reserved time. The child closes
+the channel before staging a release. The parent verifies that only
+the plan and intent remain in the attempt directory before fixture
+cleanup. Neither observer releases rollback evidence.
+
+The test uses disposable files, a synthetic service owner and a simulated
+running helper. Installed launch, independent operator and listener access
+to the observed files, continuous service exclusion, trust provisioning
+and the installed interruption drill remain open.
 
 ## Parent supervision on 27 December
 
@@ -1596,7 +1607,7 @@ each review and requires owner approval before inspecting DATA. The
 later `begin` exchange still compares the live helper and fleet identity.
 Reused close-on-exec descriptors stay with their local owners.
 
-The [process tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
+The [pipe tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
 use synthetic identities and stop at admission. A refusal sends neither
 a stage request nor a receipt. The CLI exposes only the supervisor
 rehearsal. Independent service exclusion, rollback observation and
