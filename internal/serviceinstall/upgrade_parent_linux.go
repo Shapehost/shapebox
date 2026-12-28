@@ -181,9 +181,12 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
 		}
 	}()
-	// Parent validation alone does not dispatch an upgrade. Once the
-	// exchange begins, require a verified terminal before releasing the pin.
+	// Reserve before exec, including when a reply or the supervisor itself
+	// will be lost. A forward receipt cannot clear the durable reservation.
 	attempted = true
+	if l.reserveLaunch(parent.trust) != nil {
+		return terminal, ErrRecoveryRequired
+	}
 	var witnessed forwardWitness
 	raw, err := l.exchangeChild(binary, []string{installedUpgradeChildCommand}, scope.admissionTicket(parent.trust), func(ctx context.Context, peer installedStagePeer) error {
 		peer.forward = &witnessed

@@ -1623,6 +1623,30 @@ out of the child across exec. The parent holds the lease through reap and
 terminal receipt checks. Independent owner cancellation and authority
 checks remain mandatory. A lost lease invalidates the outcome.
 
+Before starting an installed child, the supervisor also claims the
+[host attempt record](../../internal/serviceinstall/upgrade_owner_attempt_linux.go).
+The independent owner must provision a separate empty, single-link,
+root-owned 0600 file named `service-attempt.pending` beside the lock
+on persistent storage. The supervisor never creates or truncates that
+file. It refuses tmpfs and ramfs at dispatch. The owner must verify the
+mount and persistence across boots, including for a replacement supervisor.
+
+Under the lease, append the reviewed plan and observation digests,
+the admission commitment, node, installation, generation, DATA identity,
+units, deadlines and original directory, lock and slot identities.
+Sync the file and directory. Reopen by name and compare the entire
+record and its identity before exec and on subsequent lease checks.
+A missing slot, partial record, failed sync or changed identity requires
+recovery. Releasing the kernel lock on process death leaves a written
+record in place. A fresh supervisor must refuse it for every plan.
+
+Keep the record through reap, receipt verification and retirement.
+Neither deadline expiry nor a successful local receipt permits reuse.
+A later attempt requires independent reconciliation of the previous
+outcome against control-plane evidence, including the recorded restart
+for rollback, and explicit owner provisioning of the next slot.
+No automatic reset or reconciliation command is available.
+
 While the lifetime is active a separate goroutine checks the descriptor,
 path and exclusive lock every 100 ms. It can cancel the child and signal
 a blocked owner callback even when the lifetime mutex is held. Retirement
