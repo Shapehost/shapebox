@@ -118,12 +118,27 @@ func (r pairedRevalidation) answerQualifiedPreApply(ctx context.Context, issuer,
 // before and after signing. The signer is external to the SQL transactions.
 // A reply attests one observation and never consumes or releases an export.
 func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.PairedPlan, custody pairedPlanCustody, qualified *qualifiedPlanReview, preApply bool) (teardownproof.PairedRevalidation, []byte, error) {
+	return r.answerChecked(ctx, issuer, reader, authority, source, key, sign, nonce, plan, custody, qualified, preApply, nil)
+}
+
+func (r pairedRevalidation) validResponseKey(key [32]byte) bool {
+	p := r.pins
+	return key != [32]byte{} && key != p.Scope.Key && key != r.witness && key != p.Keys[0] && key != p.Keys[1]
+}
+
+// A separate history authorization checks the settled client in both
+// issuer snapshots without changing the bytes of a history response.
+// It cannot substitute for plan custody or a qualified challenge.
+func (r pairedRevalidation) answerChecked(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.PairedPlan, custody pairedPlanCustody, qualified *qualifiedPlanReview, preApply bool, history *qualifiedPlanReview) (teardownproof.PairedRevalidation, []byte, error) {
 	var zero teardownproof.PairedRevalidation
 	p, expected := r.pins, r.expected
 	if preApply && (plan == nil || qualified == nil) {
 		return zero, nil, ErrConflict
 	}
-	if sign == nil || key == [32]byte{} || key == p.Scope.Key || key == r.witness || key == p.Keys[0] || key == p.Keys[1] {
+	if history != nil && (plan != nil || custody != nil || qualified != nil || preApply) {
+		return zero, nil, ErrConflict
+	}
+	if sign == nil || !r.validResponseKey(key) {
 		return zero, nil, ErrConflict
 	}
 	checked, err := r.verify(ctx, issuer, reader, authority, source)
@@ -136,6 +151,7 @@ func (r pairedRevalidation) answerObservation(ctx context.Context, issuer, reade
 		if qualified != nil {
 			return zero, nil, ErrConflict
 		}
+		checked.qualified = history
 		message, err = expected.Message(nonce)
 	} else {
 		install := p.Scope.Installation

@@ -30,3 +30,21 @@ func launchAdmissionError(request, launch context.Context) error {
 	}
 	return launch.Err()
 }
+
+// Inspect finishes with local runtime and pidfd checks that cannot be
+// interrupted. Discard a late success before recording a running boot.
+// The launch context retains the deadline even after caller disconnect.
+func inspectLaunch(launch context.Context, session persistentBackend) (Evidence, error) {
+	evidence, err := session.Inspect(launch)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if err = launch.Err(); err != nil {
+		return Evidence{}, err
+	}
+	// The timer callback may still be queued at the boundary.
+	if d, ok := launch.Deadline(); ok && !time.Now().Before(d) {
+		return Evidence{}, context.DeadlineExceeded
+	}
+	return evidence, nil
+}

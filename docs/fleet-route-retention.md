@@ -129,7 +129,7 @@ reuse an operation ID.
 | R18 | Service-install drain verifier (`internal/serviceinstall/forwarding_runtime_linux.go:542-641`), **unlocked** by design | Each `fleet/*.json` route has terminal evidence: checkpoint history (`:565-585`), cold receipts (`:586-616`), or `persistent/<op>.stopped.json` with `CleanupVerified` and the route's command hash (`:617-636`). | Yes. A retired copy does not match `Base(Dir) == "fleet"`, and its name has none of the journal suffixes, so the walk ignores it. The rule should still change so that the verifier checks the copy exactly like a live route, adding `route.Owner == O` and `X != O`. A racing read can only fail (a vanished file), never pass a state that did not exist, as in #557. |
 | R19 | r4 abandon (`internal/m3teardown/m5_abandon.go:1129-1141`, `:1214`, `:1298`, `:1360`) and M5-H9 purge (`internal/m5purge/derive_linux.go:427`) | r4 moves `fleet/<owner>`, `fleet/<owner>.json` and `fleet/<resumeOp>.json` as a whole. Purge selects by owner subtree. | Yes. The abandoned resume op is non-terminal (`resuming` or `resume_retryable`), so it is never a victim (K2, K5). If it ever were, the rename of the missing route fails and r4 refuses. That fails closed. |
 | R20 | M5 observers: `observe-runtime.sh:409-433` lists `fleet` names; `observe-qualification.sh:485-497` and `observe-ownership.sh:162-187` enumerate owner directories (`fleet_too_many_entries` past 2,048) | Names only. They never decode a route. | Yes. Add one line to `observe-runtime.sh` that counts `fleet/<o>/retired-routes/` per owner, so the lab sees retirement happen. |
-| R21 | Lab fixtures that read a route: `publication_import_abort_fixture.py:72`, `cold_disposal_fixture.py:63` | Owner routes (publication and cold operations are owners). | Yes. |
+| R21 | Lab fixtures that read a route: `publication_import_abort_fixture.py:87`, `cold_disposal_fixture.py:63` | Owner routes (publication and cold operations are owners). | Yes. |
 | R22 | #592 tenant prune (proposed) | D2: `fleet/X.json` valid in `f.entries()` with restricted mode. The R2 `Setup` guard resolves `O` through `fleet/X.json`. Tombstone edge to `fleet/<id>.json`. | Yes, given K8 (§4): a route is retired only after its allocation is tombstoned or absent. The tombstone edge must target the route node's actual path. |
 
 ## 2. Evidence that a route is dead
@@ -523,7 +523,7 @@ A restricted ordinary launch that the CP later stops leaves at least:
 - 4 `persistent/` records (`.intent`, `.started`, `.stop-intent`,
   `.stopped`; `persistent.go:224`, `:253`, `:383`, `:401`);
 - 2–3 `persistent-ownership/` records (`.prepared`, `.launched`, and
-  `.containment` for contained starts only, `persistent_linux.go:344`);
+  `.containment` for contained starts only, `persistent_linux.go:365`);
 - 2–3 `persistent-shutdown/` records (`<op>.intent`, then `<op>.request`
   and/or `<op>.fallback`; `persistent_shutdown.go:110`, `:180`,
   `persistent_shutdown_linux.go:90`, `:183`). The helper's stop handler

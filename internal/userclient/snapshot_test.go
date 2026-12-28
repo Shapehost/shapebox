@@ -27,6 +27,116 @@ var workflowAdmissions = map[string]string{
 	"publication-restore":       `{"machine":{"id":"fork","project_id":"project1","operation_id":"op","current_operation_id":"op"}}`,
 }
 
+func TestConcurrentFreshLaunch(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		if posts.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		io.WriteString(w, `{"replayed":false,`+workflowAdmissions["create"][1:])
+	}))
+	defer srv.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	c := openTest(t, srv.URL, privateDir(t))
+	if err := c.Login(t.Context(), "a@example.test", "password"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := c.FreshLaunch(t.Context(), "shared", "project1", "create", "target1"); done <- err }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatal("no launch", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("launch timeout")
+	}
+	if _, err := c.Mutate(t.Context(), "shared", "project1", "create", "target1"); err == nil || posts.Load() != 1 {
+		t.Fatal("raced the fresh launch")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFreshLaunchRequiresNewRequestAndExplicitDecision(t *testing.T) {
+	for _, action := range []string{"create", "start", "snapshot-restore", "resume"} {
+		t.Run(action, func(t *testing.T) {
+			body := workflowAdmissions[action]
+			if action == "resume" {
+				body = checkpointAdmissionFixture(action)
+			}
+			var env map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(body), &env); err != nil {
+				t.Fatal(err)
+			}
+			delete(env, "replayed")
+			rest, err := json.Marshal(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var posts atomic.Int32
+			replies := []string{
+				`"replayed":false,`, `"replayed":true,`, "", `"replayed":null,`,
+				`"replayed":true,"replayed":false,`, `"Replayed":false,`, `"replayed":"false",`,
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/login" {
+					loginResponse(w)
+					return
+				}
+				if r.Method == "GET" {
+					io.WriteString(w, `{"can_manage":true}`)
+					return
+				}
+				i := int(posts.Add(1)) - 1
+				if i >= len(replies) {
+					http.Error(w, "pending", 503)
+					return
+				}
+				io.WriteString(w, "{"+replies[i]+string(rest[1:]))
+			}))
+			defer srv.Close()
+			c := openTest(t, srv.URL, privateDir(t))
+			if err := c.Login(t.Context(), "a@example.test", "password"); err != nil {
+				t.Fatal(err)
+			}
+			call := func(name string) (json.RawMessage, error) {
+				return c.FreshLaunch(t.Context(), name, "project1", action, "target1")
+			}
+			for i, name := range []string{"new", "replay", "absent", "null", "duplicate", "alias", "string", "lost"} {
+				raw, err := call(name)
+				if (err == nil) != (i == 0) || (len(raw) > 0) != (i == 0) {
+					t.Fatalf("%s: unexpected launch response %s err=%v", name, raw, err)
+				}
+				if raw, err = call(name); err == nil || len(raw) > 0 || int(posts.Load()) != i+1 {
+					t.Fatalf("%s: reused retained state or repeated POST", name)
+				}
+			}
+			// A refused replay is still available for authorized reconciliation.
+			raw, err := c.Mutate(t.Context(), "replay", "project1", action, "target1")
+			if err != nil || !bytes.Contains(raw, []byte(`"replayed":true`)) || posts.Load() != 8 {
+				t.Fatalf("reconciliation failed %s: %v", raw, err)
+			}
+			if _, err := c.FreshLaunch(t.Context(), "stop", "project1", "stop", "target1"); err == nil || posts.Load() != 8 {
+				t.Fatal("sent a non-launch action")
+			}
+		})
+	}
+}
+
 func TestWorkflowAdmissionIdentity(t *testing.T) {
 	for action, good := range workflowAdmissions {
 		t.Run(action, func(t *testing.T) {

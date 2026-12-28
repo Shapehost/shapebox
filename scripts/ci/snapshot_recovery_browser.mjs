@@ -233,8 +233,14 @@ export async function main(args){
  async function loadWindow(button,path,items){
   const response=page.waitForResponse(r=>r.url()===h.origin+path);
   await page.locator('#'+button).click();
-  assert.equal((await response).status(),200);
-  await page.waitForFunction(count=>Array.from(document.querySelectorAll('#recovery-list strong')).filter(e=>e.textContent.startsWith('Import into ')).length===count,items.length);
+  const reply=await response;
+  assert.equal(reply.status(),200);
+  // Refreshing the older window keeps the same IDs and row count. Wait
+  // for this response to replace the prior view before inspecting its DOM.
+  const view=await reply.json();
+  assert.equal(typeof view.observed_at,'string');
+  assert.deepEqual(view.restores,items);
+  await page.waitForFunction(stamp=>recoveryData?.observed_at===stamp,view.observed_at);
   const names=await page.locator('#recovery-list strong').allTextContents();
   assert.deepEqual(names.filter(n=>n.startsWith('Import into ')),items.map(r=>'Import into '+r.machine_id));
  }

@@ -1,7 +1,7 @@
 # Damaged checkpoint recovery and operator disposal (design, CKP-10)
 
 Status: **Accepted, in progress.** Slices S0, S1 and S2 are built (§7.3). Every §6 question
-except Q10 is decided by the owner (2026-12-04 to 2026-12-06, §6); a **HUMAN** mark below
+has an owner decision (2026-12-04 through 2026-12-27). A **HUMAN** mark below
 names a point that one of those answers now settles. Q2 removes slice S7 for beta.
 
 Base: `codex/network-retention-integration` at `3a9bf087`.
@@ -79,7 +79,7 @@ strict `Verify` through `checkpointPreclaimProof`, which then fails as well
 refusal observation is produced. The node only sends refusal evidence after it has seen an
 actual failed helper inspection (`internal/nodeclient/checkpoint_refusal_probe.go:20-22`,
 `:70-76`). Without an observation, the CP cannot admit an abort
-(`internal/machines/checkpoint_prelaunch.go:209`).
+(`internal/machines/checkpoint_prelaunch.go:216`).
 
 Integrity authority reaches cleanup **only through an abort**
 (`internal/hostruntime/checkpoint_integrity.go:7-15`). The cleanup executor therefore uses
@@ -117,13 +117,13 @@ This design must not weaken any of them.
 | Layer | Retained (evidence) |
 |---|---|
 | Host files | The checkpoint directory `checkpoint-artifacts/<id>/` with its five objects, `.ownership.json` and `.provenance.json` (when present). The byte copy in `checkpoint-captures/<id>/`, which Publish copies from and only cleanup removes (`internal/hostruntime/checkpoint_backend_linux.go:144-156`; `internal/hostruntime/checkpoint_cleanup_files_linux.go:206-208`). The source owner's writable disks under `persistent-disks/<start-op>/`, whose device and inode are sealed in the persistent ownership record (`internal/hostruntime/persistent_ownership.go:58-59`; checked at capture, `checkpoint_backend_linux.go:212`). The node's durable resume intent. Quarantine copies of retired attempts, if any (CKP-20) |
-| CP rows | `machine_checkpoints` row in state `resuming` (or `cleaning`/`collecting` for D8). `checkpoint_resume_attempts` row without a receipt. `machine_reservations` with compute and disk unreleased, which `checkpointPrelaunchCurrent` requires (`internal/machines/checkpoint_prelaunch.go:32-38`). `machine_checkpoint_reservations` with the three-copy budget. Retry-copy holds, if any. The latest `checkpoint_resume_failures` cause (30-day retention, `internal/machines/checkpoint_resume_failure.go:15-24`) |
+| CP rows | `machine_checkpoints` row in state `resuming` (or `cleaning`/`collecting` for D8). `checkpoint_resume_attempts` row without a receipt. `machine_reservations` with compute and disk unreleased, which `checkpointPrelaunchCurrent` requires (`internal/machines/checkpoint_prelaunch.go:39-45`). `machine_checkpoint_reservations` with the three-copy budget. Retry-copy holds, if any. The latest `checkpoint_resume_failures` cause (30-day retention, `internal/machines/checkpoint_resume_failure.go:15-24`) |
 | Reservations | None is released. Expiry never releases ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md) §Remaining gates) |
 
 ### 1.4 What the tenant and the operator see today
 
 - **Tenant.** The machine shows desired `running` and observed `resuming`, which the CP
-  only allows while it waits (`internal/machines/checkpoint_prelaunch.go:28`). The web UI
+  only allows while it waits (`internal/machines/checkpoint_prelaunch.go:35`). The web UI
   falls through to "Waiting for a current running observation or confirmed clean stop.
   Lifecycle actions are unavailable while state is pending or uncertain."
   (`internal/httpapi/assets.go:114`). Delete is refused: `DeleteCheckpointMachine` accepts
@@ -241,12 +241,12 @@ Two candidates exist, tried in this order:
    (when root and data are readable). With provenance, the identity must also equal the
    provenance inode. Without it (D6), content alone authenticates.
 
-The clone follows the existing cold recovery exactly: the source is hashed through the
-pinned FD, reflinked from that same FD, and the **copy** is re-hashed and must equal the
-manifest digest before it is sealed (`internal/hostruntime/checkpoint_cold_linux.go:66`,
-`:96`, `:111-117`). Authentication therefore binds the bytes the fresh owner boots, not
-the candidate path, and a write to the candidate after the hash cannot reach the new
-owner.
+The existing cold recovery pins and hashes both sources before creating the first
+target (`internal/hostruntime/checkpoint_cold_linux.go:53`). It reflinks each pinned
+file (`:104`) and verifies the copy against the allocated inode and manifest (`:117`,
+`:220-238`). It reopens live directories and verifies the pair again before launch
+(`:140`, `:184-201`). A second file with identical content cannot replace an allocated
+disk. S3 still needs its separate damage fence admission before using these checks.
 
 This is the same trust root the existing cold recovery uses, a signed manifest digest, but
 applied to a named candidate instead of only the checkpoint copy. A content match proves
@@ -519,7 +519,7 @@ outside the owner root, no grant secrets and no CKP-12 messages.
 
 ## 6. Questions for the human owner
 
-Q3, Q5, Q6 and Q8 are **security-design decisions**: they set who may destroy evidence,
+Q3, Q5, Q6, Q8 and Q10 are **security-design decisions**: they set who may destroy evidence,
 what a tamper signal triggers, and which bytes may boot a tenant's machine. Q1, Q2, Q4
 and Q7 are product, retention and accounting decisions.
 
@@ -528,7 +528,7 @@ and Q7 are product, retention and accounting decisions.
 [CKP-101](../security/findings-register.md#ckp-101)), and Q6 the same day (brief S5,
 batch C). Q3, Q5 and Q8 were decided on 2026-12-06 ("Accept all three (Recommended)",
 brief S5), and Q4(e) the same day ("3 diagnoses, 10 min apart (Recommended)"). Q9 was
-decided on 2026-12-04. Q10 is open. Each answer follows its question below. The Q4
+decided on 2026-12-04. The owner decided Q10 on 2026-12-27. Each answer follows its question below. The Q4
 periods are control-plane configuration with the decided values as defaults
 ([checkpoint damage](../operator/checkpoint-damage.md#configuration)).
 
@@ -621,8 +621,8 @@ periods are control-plane configuration with the decided values as defaults
    paths are those of §3.2 (cold restart from an authentic pair, or operator disposal). For the
    same reason Q8's content-only authentication of a D6 checkpoint copy would also cover a new
    checkpoint whose record was deleted; the diagnosis cannot tell them apart either.
-10. **Damaged ownership journal** (S0 finding). `.ownership.json` damage has no class in §1.2.
-    Should it be a class of its own (operator only), or part of D7?
+10. **Damaged ownership journal** (S0 finding). How should Shapebox handle damage to `.ownership.json`?
+    **Decided 2026-12-27.** Use a separate operator-only hold outside D7 with no automated disposal. Preserve existing records and storage holds. This decision authorizes no deletion or release.
 
 ## 7. Rollout
 
@@ -722,7 +722,7 @@ one new helper route:
   way). Every corpus kind is diagnosed with exactly its named states and class.
 - **Source pair.** The helper observes the source start's retained `root.ext4` and
   `data.ext4` against the identities its prepared ownership sealed, the runtime owner, mode,
-  size and full digest (§2.3), and reports `matches`, `differs`, `missing` or `unreadable`.
+  size and full digest (§2.3), and reports `matches`, `differs`, `missing` or `unreadable`. The probe also checks the prepared boot and jail identity and reopens both matching names while the hashed files remain pinned.
 - **Probe and record.** The trigger is `resume_preclaim` only: after the helper answers a
   refusal probe with no observation, the node asks for a damage probe (scope
   `linux_checkpoint_damage_probe`, bound like the refusal probe's grant), the helper
@@ -914,3 +914,16 @@ killed by a named test. At least these:
 - [multi-generation-reboot-contract.md](multi-generation-reboot-contract.md) §3: a cold
   restart from S3 is a cold recovery for that contract's Q4 (`generation_straddle_untyped`
   when it lands on a newer helper generation). It adds no new straddle class.
+
+## 9. S3 verification before launch
+
+The helper can check a proposed successor under the owner lock. It requires
+one current suspend receipt and the matching completed fence on disk. It
+compares the canonical source exit journal with the suspend receipt, repeats
+the diagnosis on the same host boot and hashes both selected disks while
+holding them open. A different pair requires a new decision. A damaged
+journal stays on the separate operator hold without automated disposal.
+
+The check closes its descriptors before returning. Its result cannot be
+used as a launch grant. A future launcher must repeat verification under
+the lock, clone through the verified descriptors and verify both copies.

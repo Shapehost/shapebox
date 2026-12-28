@@ -141,15 +141,35 @@ func (p teardownExportPins) verify(review teardownAssignmentReview, approvals [2
 // assignment review. No transport is installed. Keep the candidate private
 // until both signatures verify and the scoped disclosure event commits.
 func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins, review teardownAssignmentReview, approvals [2][]byte) (*teardownSignedReview, error) {
+	released, _, err := s.releaseTeardownExportWindow(ctx, p, review, approvals)
+	return released, err
+}
+
+// Only the intersected time bounds leave the audit transaction. The
+// successor reader needs neither session identifiers nor credentials.
+type teardownReleaseWindow struct{ start, end time.Time }
+
+func (w teardownReleaseWindow) liveAt(ctx context.Context, now time.Time) bool {
+	if ctx == nil || ctx.Err() != nil || now.Before(w.start) || !now.Before(w.end) {
+		return false
+	}
+	deadline, bounded := ctx.Deadline()
+	return !bounded || now.Before(deadline)
+}
+
+// Keep the original signed review intact. Session expiry and authentication
+// age can further shorten the time available for the committed handoff.
+func (s *Store) releaseTeardownExportWindow(ctx context.Context, p teardownExportPins, review teardownAssignmentReview, approvals [2][]byte) (*teardownSignedReview, teardownReleaseWindow, error) {
+	var zero teardownReleaseWindow
 	if ctx == nil || s == nil || s.db == nil || assignmentReviewExpired(ctx) || len(review.inventory.Body) > 4<<20 || len(review.inventory.Signature) != ed25519.SignatureSize {
-		return nil, ErrConflict
+		return nil, zero, ErrConflict
 	}
 	scope := p.Scope
 	review.inventory = teardownSignedReview{Body: bytes.Clone(review.inventory.Body), Signature: bytes.Clone(review.inventory.Signature)}
 	inv := review.inventory
 	approved, err := p.verify(review, approvals)
 	if err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(approved.expires, 0))
 	defer cancel()
@@ -157,34 +177,34 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 	// the exact signed bytes from a fresh read, including assignment coverage.
 	body, err := s.teardownInventoryBody(ctx, scope, review.head, approved.issued, approved.expires, nil)
 	if err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	if !bytes.Equal(body, inv.Body) || !teardownExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
-		return nil, ErrConflict
+		return nil, zero, ErrConflict
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx, "SET LOCAL row_security = off"); err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	if err = pinTeardownInventory(ctx, tx, scope.Schema); err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	for _, actor := range []string{scope.Actor, p.SecondAdmin} {
 		if err = admin(ctx, tx, actor); err != nil {
-			return nil, err
+			return nil, zero, err
 		}
 	}
-	end, err := approved.lockSessions(ctx, tx, approvals)
+	start, end, err := approved.lockSessions(ctx, tx, approvals)
 	if err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 	var node string
 	if err = tx.QueryRowContext(ctx, "SELECT node_id FROM node_capacities WHERE node_id=$1 AND maintenance AND NOT drain_only FOR SHARE", scope.NodeID).Scan(&node); err != nil {
-		return nil, ErrConflict
+		return nil, zero, ErrConflict
 	}
 	// The committed audit event consumes both approvals. A session override
 	// can acknowledge it before WAL is durable even on a synchronous cluster.
@@ -192,17 +212,21 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 	if err = tx.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('fsync')='on'
  AND pg_catalog.current_setting('full_page_writes')='on'
  AND pg_catalog.current_setting('synchronous_commit') IN ('on','remote_apply')`).Scan(&durable); err != nil || !durable {
-		return nil, ErrConflict
+		return nil, zero, ErrConflict
 	}
 
+	window := teardownReleaseWindow{start: start, end: end}
+	if !window.liveAt(ctx, time.Now()) {
+		return nil, zero, ErrConflict
+	}
 	event := audit.Admin(scope.Actor, "node.inventory.export", audit.OutcomeSucceeded).Target("", scope.NodeID).Operation(scope.Challenge).
 		With("second_admin_id", p.SecondAdmin, "install_plan_sha256", scope.InstallPlanSHA256, "inventory_sha256", approved.inventory, "approval_sha256", approved.approval).
-		WithExpectedHead(scope.Schema, p.Tip.Seq, p.Tip.Hash).WithCommitWindow(time.Unix(approved.issued, 0), end)
+		WithExpectedHead(scope.Schema, p.Tip.Seq, p.Tip.Hash).WithCommitWindow(start, end)
 	if err = audit.RecordAndCommit(ctx, tx, event); err != nil {
-		return nil, err
+		return nil, zero, err
 	}
-	if !time.Now().Before(end) || !teardownExportLive(ctx, approved.issued, approved.expires, time.Now().Unix()) {
-		return nil, ErrConflict
+	if !window.liveAt(ctx, time.Now()) {
+		return nil, zero, ErrConflict
 	}
-	return &inv, nil
+	return &inv, window, nil
 }

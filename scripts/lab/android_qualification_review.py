@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Compare one private CP qualification capture with a full format 4 Android replay."""
 import argparse
+import hashlib
+import re
 import json
 import os
 from pathlib import Path
@@ -61,7 +63,11 @@ def review(args, runner):
                             stderr=subprocess.DEVNULL, env={}, timeout=15)
     require(result.returncode == 0 and result.stdout == (capture['receipt_sha256'] + '\n').encode(),
             'receipt mismatch')
-    return dict(scope='offline-android-qualification-comparison', applicable=False,
+    node, generation = capture.get('node'), capture.get('generation')
+    require(isinstance(node, str) and node == expected['node'] and re.fullmatch('[0-9a-f]{32}', node)
+            and isinstance(generation, str) and SHA_RE.fullmatch(generation), 'invalid qualification target')
+    target_sha256 = hashlib.sha256(f'android-target-v1\n{node}\n{generation}\n'.encode('ascii')).hexdigest()
+    return dict(target_sha256=target_sha256, scope='offline-android-qualification-comparison', applicable=False,
                 review_sha256=plan['review_sha256'], capture_sha256=args.capture_sha256,
                 receipt_sha256=capture['receipt_sha256'], initrd_sha256=artifacts['initrd'])
 

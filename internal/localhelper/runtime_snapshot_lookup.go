@@ -48,8 +48,12 @@ func (h *runtimeHandler) serveSnapshotLookup(w http.ResponseWriter, r *http.Requ
 	// The helper socket already enforces its configured node UID. This path can
 	// only retrieve a verified terminal receipt; it has no mutation authority.
 	result, found, err := manager.LookupSnapshot(r.Context(), command)
-	if err != nil || (found && result.ValidateFor(command) != nil) {
+	if err != nil {
 		http.Error(w, "snapshot ownership uncertain", 409)
+		return
+	}
+	if found && result.ValidateFor(command) != nil {
+		http.Error(w, "invalid snapshot receipt", http.StatusInternalServerError)
 		return
 	}
 	response := snapshotLookupResponse{Version: 1, OperationID: command.OperationID, CommandSHA256: command.SHA256(), Found: found}

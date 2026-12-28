@@ -6,13 +6,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/androidops"
 	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
@@ -41,10 +44,13 @@ type Driver struct {
 	initialButtonSHA256    string
 	operations             []string
 	checkpoint             hostruntime.CheckpointPin
+	earlierCheckpoints     []hostruntime.CheckpointPin
+	resumedRuntime         checkpoint.RuntimeIdentity
 	cycle                  int
 	admitted               time.Time
 	forkAdmission          machines.Machine
 	forkUnverified         bool
+	placementDrift         bool
 	templatePolicyID       string
 	snapshotManifestSHA256 string
 	snapshotID             string
@@ -96,45 +102,67 @@ func (d *Driver) track(ref string) {
 // by the runtime (current) operation, which changes on every start and resume,
 // so the teardown leak check must cover each incarnation the run observed.
 func (d *Driver) trackMachine(m machines.Machine) {
+	if !d.matchesTarget(m) {
+		d.placementDrift = true
+	}
 	d.track(m.OperationID)
 	d.track(m.CurrentOperationID)
 }
 
 // wait polls probe until it reports done, its deadline passes or it errors.
 // Read errors fail closed: they are returned, never silently re-polled.
-func (d *Driver) wait(ctx context.Context, timeout time.Duration, probe func() (bool, string, error)) (string, error) {
+func (d *Driver) wait(ctx context.Context, timeout time.Duration, probe func(context.Context) (bool, string, error)) (string, error) {
 	end := d.Now().Add(timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	last := "not observed"
+	check := func() (time.Duration, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		remaining := end.Sub(d.Now())
+		if remaining <= 0 {
+			return 0, fmt.Errorf("deadline %s exceeded; last observed %s: %w", timeout, last, context.DeadlineExceeded)
+		}
+		return remaining, nil
+	}
 	for {
-		done, observed, e := probe()
+		if _, err := check(); err != nil {
+			return last, err
+		}
+		done, observed, err := probe(ctx)
 		if observed != "" {
 			last = observed
 		}
-		if e != nil {
-			return last, e
+		if err != nil {
+			return last, err
+		}
+		remaining, err := check()
+		if err != nil {
+			return last, err
 		}
 		if done {
 			return last, nil
 		}
-		if !d.Now().Before(end) {
-			return last, fmt.Errorf("deadline %s exceeded; last observed %s", timeout, last)
-		}
-		if e := d.Sleep(ctx, d.Config.PollInterval); e != nil {
-			return last, e
+		if err := d.Sleep(ctx, min(remaining, d.Config.PollInterval)); err != nil {
+			return last, err
 		}
 	}
 }
 
 var terminalMachine = []string{"deleted", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered", "checkpoint_damaged", "checkpoint_lost", "awaiting_operator_disposal"}
 
-func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time.Duration) (machines.Machine, error) {
+func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time.Duration, cleanup bool) (machines.Machine, error) {
 	var m machines.Machine
-	_, e := d.wait(ctx, timeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, timeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if m, e = d.API.Machine(ctx, id); e != nil {
 			return false, "", e
 		}
 		d.trackMachine(m)
+		if d.placementDrift && !cleanup {
+			return false, "", errPlacement
+		}
 		observed := m.DesiredState + "/" + m.ObservedState
 		if m.ObservedState != state && slices.Contains(terminalMachine, m.ObservedState) {
 			return false, observed, errors.New("machine reached terminal state " + m.ObservedState)
@@ -146,15 +174,20 @@ func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time
 
 var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning", "suspend_recovery_required", "suspend_disposed", "suspend_aborting", "suspend_aborted", "damage_fencing", "damage_fenced"}
 
-func (d *Driver) waitCheckpoint(ctx context.Context, id, state string) (machines.CheckpointOperation, error) {
+func (d *Driver) waitCheckpoint(ctx context.Context, id, state string, resume *machines.Command) (machines.CheckpointOperation, error) {
 	var c machines.CheckpointOperation
-	_, e := d.wait(ctx, d.Config.CheckpointTimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.CheckpointTimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if c, e = d.API.Checkpoint(ctx, id); e != nil {
 			return false, "", e
 		}
-		if c.ID != id {
+		// A later matching result cannot repair a contradictory in-flight
+		// observation of the checkpoint owner or admitted resume attempt.
+		if !d.ownsCheckpoint(c, id) {
 			return false, c.ID, errors.New("checkpoint identity differs")
+		}
+		if state == "running" && !sameResumeCommand(resume, c.ResumeCommand) {
+			return false, c.State, errors.New("checkpoint resume differs from admission")
 		}
 		if c.State != state && slices.Contains(badCheckpoint, c.State) && !(state == "retired" && c.State == "cleaning") {
 			return false, c.State, errors.New("checkpoint reached " + c.State)
@@ -211,17 +244,38 @@ func (t *stageTracker) rowsInOrder() []StageTiming {
 	return out
 }
 
+var errPlacement = errors.New("machine placement differs from reviewed Android qualification")
+
+func (d *Driver) matchesTarget(m machines.Machine) bool {
+	if d.Config.ExpectedTargetSHA256 == "" {
+		return true
+	}
+	if m.ProjectID != d.Config.Project || m.TemplateID != d.Config.TemplateID ||
+		!operationID.MatchString(m.NodeID) || !containerID.MatchString(m.NodeGenerationSHA256) {
+		return false
+	}
+	sum := sha256.Sum256([]byte("android-target-v1\n" + m.NodeID + "\n" + m.NodeGenerationSHA256 + "\n"))
+	return hex.EncodeToString(sum[:]) == d.Config.ExpectedTargetSHA256
+}
+
 // awaitReady polls the control plane until the machine runs, then the node
 // observer until the guest's typed staged readiness reports ready.
 func (d *Driver) awaitReady(ctx context.Context, phase string, admission machines.Machine, since time.Time) (machines.Machine, Readiness, *stageTracker, error) {
 	t := newStages(phase)
+	if !d.matchesTarget(admission) {
+		return admission, Readiness{}, t, errPlacement
+	}
 	var m machines.Machine
 	var r Readiness
 	at := func() float64 { return d.Now().Sub(since).Seconds() }
-	_, e := d.wait(ctx, d.Config.ReadinessTimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.ReadinessTimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if m, e = d.API.Machine(ctx, admission.ID); e != nil {
 			return false, "", e
+		}
+		if !d.matchesTarget(m) {
+			d.trackMachine(m)
+			return false, "", errPlacement
 		}
 		if phase == "fork" && !sameRuntimeAdmission(admission, m) {
 			return false, "", errors.New("fork inventory identity changed")
@@ -329,7 +383,7 @@ func (d *Driver) waitScreen(ctx context.Context, v Viewer, want func(ProbeScreen
 	var s ProbeScreen
 	var f *Frame
 	var previous string
-	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.UITimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if f, e = d.readFrame(ctx, v); e != nil {
 			return false, "", e
@@ -425,6 +479,41 @@ func errText(e error, ok string) string {
 	return ok
 }
 
+// ValidADBTargets checks the runbook coverage before creating a machine.
+// The operator must still verify ownership and routes from the vantage point.
+func ValidADBTargets(targets []string) bool {
+	pairs := make(map[netip.Addr]uint8)
+	var v4, v6 bool
+	for _, target := range targets {
+		ap, err := netip.ParseAddrPort(target)
+		ip := ap.Addr()
+		if err != nil || ip.Zone() != "" || ip.Is4In6() || !ip.IsGlobalUnicast() {
+			return false
+		}
+		var bit uint8
+		switch ap.Port() {
+		case androidruntime.ADBServerPort:
+			bit = 1
+		case androidruntime.ADBDevicePort:
+			bit = 2
+		default:
+			return false
+		}
+		if pairs[ip]&bit != 0 {
+			return false
+		}
+		pairs[ip] |= bit
+		v4 = v4 || ip.Is4()
+		v6 = v6 || ip.Is6()
+	}
+	for _, bits := range pairs {
+		if bits != 3 {
+			return false
+		}
+	}
+	return v4 && v6
+}
+
 // Run executes the complete sequence and always returns a finished report.
 func (d *Driver) Run(ctx context.Context) *Report {
 	d.Config.defaults()
@@ -446,13 +535,28 @@ func (d *Driver) Run(ctx context.Context) *Report {
 	d.r.minimumDwell = d.Config.SuspendDwell.Seconds()
 	d.r.ClockToleranceMS = d.Config.ClockTolerance.Milliseconds()
 	for k, v := range d.Identity {
-		if k != "runtime_acceptance_label" {
+		if k != "apk_sha256" && k != "runtime_acceptance_label" && k != "qualification_target_sha256" {
 			d.r.Identity[k] = v
 		}
+	}
+	if target := d.Config.ExpectedTargetSHA256; target != "" {
+		if !containerID.MatchString(target) {
+			d.fail("config", "configuration", errors.New("invalid Android qualification target digest"))
+			d.r.finish(d.Now())
+			return d.r
+		}
+		d.r.Identity["qualification_target_sha256"] = target
 	}
 	sum := sha256.Sum256(d.Config.APK)
 	if d.Config.Cycles < 1 || len(d.Config.APK) == 0 || hex.EncodeToString(sum[:]) != d.Config.APKSHA256 {
 		d.check("config", "configuration", "at least one cycle and the pinned probe APK bytes", false, fmt.Sprintf("cycles=%d apk_sha256=%s", d.Config.Cycles, hex.EncodeToString(sum[:])))
+		d.r.finish(d.Now())
+		return d.r
+	}
+	d.r.Identity["apk_sha256"] = d.Config.APKSHA256
+	d.Config.ExternalADBTargets = slices.Clone(d.Config.ExternalADBTargets)
+	if d.Ports == nil || !ValidADBTargets(d.Config.ExternalADBTargets) {
+		d.check("config", "configuration", "both ADB ports on IPv4 and IPv6", false, "invalid external ADB coverage")
 		d.r.finish(d.Now())
 		return d.r
 	}
@@ -822,12 +926,18 @@ func (d *Driver) stepNegatives(ctx context.Context) error {
 	}
 	d.exposure(ctx, d.source, "M6-05.adb_loopback_only")
 	d.privilege(ctx, d.source, "M6-05.privilege_inside_microvm")
-	if len(d.Config.ExternalADBTargets) == 0 {
-		d.check("M6-05.no_public_adb", "public ADB reachability", "at least one external vantage target configured", false, "none configured")
-	}
 	for _, target := range d.Config.ExternalADBTargets {
 		e := d.Ports.Dial(ctx, target)
-		d.check("M6-05.no_public_adb", "public ADB reachability", "TCP connect to "+target+" fails", e != nil, errText(e, "connected"))
+		// Local network failures, deadline expiry and cancellation do not
+		// demonstrate that a reachable node refused the connection.
+		refused := ctx.Err() == nil && errors.Is(e, syscall.ECONNREFUSED)
+		observed := "inconclusive"
+		if refused {
+			observed = "connection refused"
+		} else if e == nil {
+			observed = "connected"
+		}
+		d.check("M6-05.no_public_adb", "public ADB reachability", "TCP refusal from "+target, refused, observed)
 	}
 	// Negative checks never change device state; continue regardless.
 	return nil
@@ -849,12 +959,16 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 		d.fail("M6-01.stop", "clean stop", e)
 		return errStop
 	}
-	m, e := d.waitMachine(ctx, d.source.ID, "stopped", d.Config.LifecycleTimeout)
+	m, e := d.waitMachine(ctx, d.source.ID, "stopped", d.Config.LifecycleTimeout, false)
 	if !d.check("M6-01.stop", "clean stop", "machine observed stopped", e == nil, errText(e, m.ObservedState)) {
 		return errStop
 	}
 	d.source = m
 	d.fork(ctx, sourceIdentity)
+	if d.placementDrift {
+		d.fail("M6-03.placement", "fork inventory", errPlacement)
+		return errStop
+	}
 	// Do not consume a second runtime or extra disk while cleanup is pending.
 	if d.snapshotUnverified || d.forkUnverified || d.forkAdmission.ID != "" || d.snapshotID != "" {
 		return errStop
@@ -896,7 +1010,9 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 		return errStop
 	}
 	d.binding, d.display = res.Binding, res.Display.Epoch
-	d.check("M0-10.cold_new_boot", "cold restart", "new guest boot identity after stop/start", res.Binding.GuestBootID != previous.GuestBootID, res.Binding.GuestBootID)
+	if !d.check("M0-10.cold_new_boot", "cold restart", "new guest boot identity after stop/start", res.Binding.GuestBootID != previous.GuestBootID, res.Binding.GuestBootID) {
+		return errStop
+	}
 	if !d.packagePresent(ctx, d.source.ID, "M0-10.cold_package_retained", "app persistence across stop/start") {
 		return errStop
 	}
@@ -957,7 +1073,7 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		return
 	}
 	d.r.Identity["snapshot_id"] = snap.ID
-	_, e = d.wait(ctx, d.Config.LifecycleTimeout, func() (bool, string, error) {
+	_, e = d.wait(ctx, d.Config.LifecycleTimeout, func(ctx context.Context) (bool, string, error) {
 		s, e := d.API.Snapshot(ctx, snap.ID)
 		if e != nil {
 			return false, "", e
@@ -1007,6 +1123,11 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 	d.r.Identity["fork_restore_operation_id"] = f.Machine.OperationID
 	d.check("M6-03.fork_disclosure", "fork disclosure", "restore response carries the fixed Android fork disclosure", f.Disclosure != nil && reflect.DeepEqual(*f.Disclosure, androidruntime.AndroidForkDisclosure()), fmt.Sprintf("%v", f.Disclosure != nil))
 	fm, r, _, e := d.awaitReady(ctx, "fork", f.Machine, admitted)
+	if errors.Is(e, errPlacement) {
+		// Keep the verified fork and snapshot for teardown. Do not restart the source.
+		d.fail("M6-03.fork_readiness", "fork", e)
+		return
+	}
 	if d.check("M6-03.fork_readiness", "fork", "fork reaches staged readiness 'ready'", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
 		d.r.sample("fork_restore_running", d.Now().Sub(admitted).Seconds())
 		res, e := d.describe(ctx, fm.ID)
@@ -1035,10 +1156,12 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 				fi.AndroidDataInode > 2 && fi.AndroidDataInode == sourceIdentity.AndroidDataInode, fmt.Sprintf("inode=%d", fi.AndroidDataInode))
 			// A missing identifier on either side cannot prove regeneration.
 			machineReset := sourceIdentity.OSMachineID != "" && fi.OSMachineID != "" && fi.OSMachineID != sourceIdentity.OSMachineID
-			hostReset := sourceIdentity.Hostname != "" && fi.Hostname != "" && fi.Hostname != sourceIdentity.Hostname
+			// guestbootstrap.ResetIdentity writes the admitted machine's hostname before init.
+			expectedHost := sha256.Sum256([]byte("ac-" + fm.ID))
+			hostReset := sourceIdentity.Hostname != "" && fi.Hostname == hex.EncodeToString(expectedHost[:]) && fi.Hostname != sourceIdentity.Hostname
 			ssh := (fi.SSHHostKeys == "" && sourceIdentity.SSHHostKeys == "") ||
 				(fi.SSHHostKeys != "" && sourceIdentity.SSHHostKeys != "" && fi.SSHHostKeys != sourceIdentity.SSHHostKeys)
-			d.check("M6-03.platform_identity_reset", "fork identifiers", "OS machine-id and hostname (and SSH host keys, when present) differ from the source", machineReset && hostReset && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", machineReset, hostReset, fi.SSHHostKeys != ""))
+			d.check("M6-03.platform_identity_reset", "fork identifiers", "fork hostname matches the admitted machine and platform identifiers differ from the source", machineReset && hostReset && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", machineReset, hostReset, fi.SSHHostKeys != ""))
 			// ADB keys may be absent on both sides; the observation says so
 			// rather than reporting absent keys as copied.
 			d.check("M6-03.android_identifiers_copied", "fork identifiers", "ANDROID_ID copied as disclosed; ADB keys equal (copied, or absent on both)", fi.AndroidID != "" && fi.AndroidID == sourceIdentity.AndroidID && fi.ADBKeys == sourceIdentity.ADBKeys, fmt.Sprintf("android_id_copied=%t adb_keys_equal=%t adb_keys_present=%t", fi.AndroidID == sourceIdentity.AndroidID, fi.ADBKeys == sourceIdentity.ADBKeys, fi.ADBKeys != ""))
@@ -1100,7 +1223,7 @@ func (d *Driver) deleteFork(ctx context.Context, label, check string) {
 		d.fail(check, "fork cleanup", e)
 		return
 	}
-	deleted, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout)
+	deleted, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout, true)
 	if e == nil && (!sameRuntimeAdmission(d.forkAdmission, deleted) || !deletionConfirmed(deleted)) {
 		e = errors.New("deleted machine does not match the fork")
 	}
@@ -1114,7 +1237,7 @@ func (d *Driver) deleteSnapshot(ctx context.Context, id, label, check string) {
 		d.fail(check, "snapshot cleanup", e)
 		return
 	}
-	_, e := d.wait(ctx, d.Config.LifecycleTimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.LifecycleTimeout, func(ctx context.Context) (bool, string, error) {
 		s, e := d.API.Snapshot(ctx, id)
 		if e != nil {
 			return false, "", e
@@ -1160,15 +1283,24 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	}
 	admitted := cp
 	c.CheckpointID = cp.ID
+	if previous.CheckpointID != "" {
+		d.earlierCheckpoints = append(d.earlierCheckpoints, previous)
+	}
 	d.checkpoint = hostruntime.CheckpointPin{CheckpointID: cp.ID}
 	var suspended machines.Machine
-	cp, e = d.waitCheckpoint(ctx, cp.ID, "suspended")
+	cp, e = d.waitCheckpoint(ctx, cp.ID, "suspended", nil)
 	if e == nil {
-		suspended, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout)
+		suspended, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout, false)
+	}
+	// Only the first suspend follows a cold start. Later exits must
+	// identify the exact process returned by the preceding warm resume.
+	if e == nil && c.Cycle > 1 && cp.SuspendReceipt != nil && cp.SuspendReceipt.SourceExit.Runtime != d.resumedRuntime {
+		e = errors.New("suspend exit runtime differs from previous resume")
 	}
 	if !d.check("M0-10.suspend", "checkpoint", "checkpoint and machine suspended with a matching source-exit receipt", e == nil && cp.ID != previous.CheckpointID && d.suspendedCheckpoint(admitted, cp, suspended), errText(e, cp.State)) {
 		return errStop
 	}
+	c.SourceRuntimeSHA256 = runtimeDigest(cp.SuspendReceipt.SourceExit.Runtime)
 	d.checkpoint.ManifestSHA256 = cp.SuspendReceipt.Manifest.SHA256()
 	c.SuspendSeconds = d.Now().Sub(t).Seconds()
 	d.r.sample("checkpoint_suspend", c.SuspendSeconds)
@@ -1184,23 +1316,27 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 		return errStop
 	}
 	admitted = cp
-	cp, e = d.waitCheckpoint(ctx, c.CheckpointID, "running")
+	cp, e = d.waitCheckpoint(ctx, c.CheckpointID, "running", admitted.ResumeCommand)
 	var m machines.Machine
 	if e == nil {
-		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout)
+		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout, false)
 	}
 	// The resume must restore this cycle's checkpoint, not another one.
-	warm := d.resumedCheckpoint(admitted, cp, m)
+	warm := e == nil && d.resumedCheckpoint(admitted, cp, m)
 	if !d.check("M0-10.resume", "restore", "warm RAM resume (command v5 machine.resume) of this cycle's manifest reaches running with a matching runtime receipt", e == nil && warm, errText(e, fmt.Sprintf("%s warm=%t", cp.State, warm))) {
 		return errStop
 	}
 	d.source = m
+	d.resumedRuntime = cp.ResumeReceipt.Runtime
+	c.ResumeRuntimeSHA256 = runtimeDigest(d.resumedRuntime)
 	c.ResumeOperationID = m.CurrentOperationID
 	c.ResumeSeconds = d.Now().Sub(t).Seconds()
 	d.r.sample("checkpoint_resume", c.ResumeSeconds)
 	verify := d.Now()
 	r, e := d.Observer.Readiness(ctx, refOf(m))
-	d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot and container", e == nil && r.Stage == "ready" && r.MachineID == m.ID && r.matches(refOf(m)) && r.GuestBootID == before.GuestBootID && r.ContainerID == before.ContainerID, errText(e, r.Stage+" "+r.GuestBootID))
+	if !d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot and container", e == nil && r.Stage == "ready" && r.MachineID == m.ID && r.matches(refOf(m)) && r.GuestBootID == before.GuestBootID && r.ContainerID == before.ContainerID, errText(e, r.Stage+" "+r.GuestBootID)) {
+		return errStop
+	}
 	res, e := d.describe(ctx, d.source.ID)
 	if !d.check("M0-10.same_incarnation", "RAM restore", "same guest boot, agent epoch, profile, container and container epoch after resume", e == nil && before.Valid() && res.Binding == before, errText(e, func() string {
 		if res == nil {
@@ -1211,17 +1347,23 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 		return errStop
 	}
 	d.binding, d.display = res.Binding, res.Display.Epoch
-	d.exposure(ctx, m, "M0-10.adb_loopback_only")
+	if !d.exposure(ctx, m, "M0-10.adb_loopback_only") {
+		return errStop
+	}
 	if s, e := d.Observer.Clock(ctx, refOf(m)); e != nil {
 		d.fail("M0-10.clock", "clock", e)
+		return errStop
 	} else if !s.validFor(refOf(m)) {
 		d.fail("M0-10.clock", "clock", errors.New("invalid resume clock sample"))
+		return errStop
 	} else {
 		c.ClockSample = &s
 		tol := d.r.ClockToleranceMS
 		skew, within := s.compare(tol)
 		c.ClockSkewMS = &skew
-		d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), within, fmt.Sprintf("skew %dms", skew))
+		if !d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), within, fmt.Sprintf("skew %dms", skew)) {
+			return errStop
+		}
 	}
 	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M0-10.display", "display")
 	if !ok {
@@ -1255,7 +1397,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 			d.fail("M0-10.collect", "checkpoint collection", e)
 			return errStop
 		}
-		old, e := d.waitCheckpoint(ctx, previous.CheckpointID, "retired")
+		old, e := d.waitCheckpoint(ctx, previous.CheckpointID, "retired", nil)
 		ok := e == nil && d.collectedCheckpoint(admitted, old, previous)
 		if !d.check("M0-10.collect", "checkpoint collection", "previous checkpoint retired with artifacts and backing removed", ok, errText(e, old.State)) {
 			return errStop
@@ -1325,7 +1467,7 @@ func (d *Driver) teardown(ctx context.Context) {
 	} else if e == nil {
 		if m.ObservedState == "running" || m.DesiredState == "running" {
 			if e = d.API.Lifecycle(ctx, d.name("teardown-stop"), "stop", m.ID); e == nil {
-				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout)
+				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout, true)
 				if e == nil {
 					e = d.checkSource(m)
 				}
@@ -1337,7 +1479,7 @@ func (d *Driver) teardown(ctx context.Context) {
 			var admitted machines.CheckpointOperation
 			if admitted, e = d.API.CheckpointAction(ctx, d.name("teardown-checkpoint-delete"), "checkpoint-delete", m.ID); e == nil {
 				var c machines.CheckpointOperation
-				c, e = d.waitCheckpoint(ctx, d.checkpoint.CheckpointID, "retired")
+				c, e = d.waitCheckpoint(ctx, d.checkpoint.CheckpointID, "retired", nil)
 				if e == nil && (!d.ownsCheckpoint(admitted, d.checkpoint.CheckpointID) || admitted.CleanupCommand == nil ||
 					!d.cleanedCheckpoint(c, admitted.CleanupCommand.OperationID) || admitted.CleanupCommand.SHA256() != c.CleanupCommand.SHA256()) {
 					e = errors.New("checkpoint cleanup lacks removal proof matching the original suspend manifest")
@@ -1352,7 +1494,7 @@ func (d *Driver) teardown(ctx context.Context) {
 			d.check("teardown.delete_admitted", "teardown", "delete admitted", e == nil, errText(e, "admitted"))
 		}
 		if e == nil {
-			m, e = d.waitMachine(ctx, m.ID, "deleted", d.Config.LifecycleTimeout)
+			m, e = d.waitMachine(ctx, m.ID, "deleted", d.Config.LifecycleTimeout, true)
 			if e == nil {
 				e = d.checkSource(m)
 			}
@@ -1362,8 +1504,12 @@ func (d *Driver) teardown(ctx context.Context) {
 			d.check("teardown.deleted", "teardown", "machine observed deleted", e == nil, errText(e, "deleted"))
 		}
 	}
+	// Even an empty scan on the reviewed node cannot account for
+	// operations observed on a different node or generation.
 	leaks, e := d.Observer.Leaks(ctx, slices.Clone(d.operations))
-	if e != nil {
+	if d.placementDrift {
+		d.fail("teardown.leaks", "leak check", errors.New("observer cannot certify cleanup after placement drift"))
+	} else if e != nil {
 		d.fail("teardown.leaks", "leak check", e)
 	} else {
 		d.r.scannedOperations = slices.Clone(leaks.Operations)

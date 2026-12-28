@@ -15,13 +15,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/qualificationtest"
 	"github.com/shapehost/shapebox/internal/runtimeprofile"
@@ -42,7 +46,30 @@ func TestTeardownJointMixedAssignmentInventory(t *testing.T) {
 	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true}, jointtest.Start{})
 }
 
+func checkJointChallengePurpose(t *testing.T) {
+	plan, client := new(teardownproof.PairedPlan), new(teardownproof.QualifiedClient)
+	for _, want := range []teardownproof.QualifiedPurpose{teardownproof.QualifiedReview, teardownproof.QualifiedPreApply} {
+		c := jointtest.Challenge{Plan: plan, Qualified: client, Refresh: true, Purpose: want}
+		if !c.MatchesPurpose(want) || c.MatchesPurpose("") {
+			t.Fatal("wrong qualified challenge selection", want)
+		}
+		for _, bad := range []teardownproof.QualifiedPurpose{"", "unknown", teardownproof.QualifiedReview, teardownproof.QualifiedPreApply} {
+			changed := c
+			changed.Purpose = bad
+			if bad != want && changed.MatchesPurpose(want) || bad == "unknown" && changed.MatchesPurpose(bad) {
+				t.Fatal("accepted substituted purpose", want, bad)
+			}
+		}
+		noPlan, noClient, noRefresh := c, c, c
+		noPlan.Plan, noClient.Qualified, noRefresh.Refresh = nil, nil, false
+		if noPlan.MatchesPurpose(want) || noClient.MatchesPurpose(want) || noRefresh.MatchesPurpose(want) || noClient.MatchesPurpose("") {
+			t.Fatal("accepted incomplete qualified challenge", want)
+		}
+	}
+}
+
 func TestTeardownJointPairedInventory(t *testing.T) {
+	t.Run("challenge_purpose", checkJointChallengePurpose)
 	child := jointInventoryChild(t)
 	// The additional fault probes exceed one key's replay budget. Run
 	// the complete Linux exchange on a separate database and export.
@@ -150,6 +177,65 @@ const (
 )
 
 func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, starts ...jointtest.Start) {
+	jointInventoryWithLogin(t, child, mode, nil, starts...)
+}
+
+type jointHTTPSLogin func(context.Context, *sql.DB, [2]string, [2]ed25519.PrivateKey) (auth.Principal, [2]TeardownFixtureDelivery, TeardownSessionCollector)
+
+// RunTeardownJointHTTPSQualifiedInventory uses a fresh cold disclosure.
+// Only the external integration test imports the HTTPS server and clients.
+func RunTeardownJointHTTPSQualifiedInventory(t *testing.T, login jointHTTPSLogin) {
+	t.Helper()
+	if login == nil {
+		t.Fatal("missing HTTPS administrators")
+	}
+	jointInventoryWithLogin(t, jointInventoryChild(t), jointQualifiedIssuer, login, jointtest.Start{Fork: true, ProbeOnly: true})
+}
+
+// Use a separate export and witness budget for the complete service walk.
+// This time the child keeps the original DATA lock during pre-apply.
+func RunTeardownJointHTTPSLockedInventory(t *testing.T, login jointHTTPSLogin) {
+	t.Helper()
+	if login == nil {
+		t.Fatal("missing HTTPS administrators")
+	}
+	jointInventoryWithLogin(t, jointInventoryChild(t), jointDetached, login, jointtest.Start{Fork: true})
+}
+
+// A detached snapshot witness needs the approved successor before the
+// post-commit read. Copy only signatures accepted by the live session round.
+// The collector must finish before the witness can see the approval pair.
+func jointHTTPSCollector(collect TeardownSessionCollector, pins teardownExportPins, signed teardownSignedReview, approved **approvedTeardownExport) TeardownSessionCollector {
+	return func(ctx context.Context, statement []byte, submit func(context.Context, auth.Principal, []byte) error) error {
+		if *approved != nil {
+			return ErrConflict
+		}
+		var mu sync.Mutex
+		var signatures [2][]byte
+		err := collect(ctx, statement, func(step context.Context, actor auth.Principal, sig []byte) error {
+			if err := submit(step, actor, sig); err != nil {
+				return err
+			}
+			i := 0
+			if actor.User.ID == pins.SecondAdmin {
+				i = 1
+			}
+			mu.Lock()
+			signatures[i] = bytes.Clone(sig)
+			mu.Unlock()
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		*approved, err = pins.verify(teardownAssignmentReview{inventory: signed}, signatures)
+		return err
+	}
+}
+
+func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode, login jointHTTPSLogin, starts ...jointtest.Start) {
 	detachedCold := mode == jointDetached
 	probeOnly := mode == jointSelectorCustody || mode == jointQualifiedIssuer
 	if probeOnly && (len(starts) != 1 || starts[0] != (jointtest.Start{Fork: true, ProbeOnly: true})) {
@@ -191,7 +277,7 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 	if err != nil {
 		t.Fatal(err)
 	}
-	send, receive, finish := openJointFixture(t, child, fixture, refreshKey, args...)
+	send, receive, finish, boundPipes := openJointFixturePipes(t, child, fixture, refreshKey, args...)
 	var q jointtest.Qualification
 	prior := machinesDatabase
 	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
@@ -389,6 +475,31 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 
 		// Paired histories have no ordinary assignment head. Even here the
 		// Linux child only receives the bytes returned by the audited release.
+		// Login and account recovery append audit rows. Finish both before
+		// freezing the predecessor or allocating any witness.
+		request := ctx
+		var pins teardownExportPins
+		var deliver [2]TeardownFixtureDelivery
+		var collect TeardownSessionCollector
+		var requester auth.Principal
+		if login != nil {
+			registerSecondAdmin(t, db)
+			pins = teardownExportPins{Scope: scope, SecondAdmin: "second"}
+			var keys [2]ed25519.PrivateKey
+			for i := range keys {
+				public, private, err := ed25519.GenerateKey(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				keys[i], pins.Keys[i] = private, [32]byte(public)
+				defer clear(private)
+			}
+			requester, deliver, collect = login(ctx, db, [2]string{scope.Actor, pins.SecondAdmin}, keys)
+			if collect == nil || !requester.User.PlatformAdmin || requester.User.ID != scope.Actor || !commandID.MatchString(requester.SessionID) {
+				t.Fatal("missing authenticated cold inventory requester")
+			}
+			request = audit.WithRequest(ctx, audit.Request{UserID: scope.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: requester.SessionID})
+		}
 		_, tip := testAssignmentHeads(t, db, ctx, scope)
 		var approved *approvedTeardownExport
 		var authority teardownAssignmentAuthority
@@ -399,6 +510,9 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 		} else {
 			authority, _, nonces = testAssignmentAuthority(t, db, pool, ctx, scope)
 		}
+		var approvalAuthority teardownAssignmentAuthority
+		var approvalSource teardownReviewSource
+		var approvalNonces, enrollmentNonces map[[32]byte]bool
 		var source, serviceSource, qualifiedSource teardownReviewSource
 		var planSources [2]teardownReviewSource
 		var directNonces, qualifiedNonces map[[32]byte]bool
@@ -422,6 +536,15 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 				w, seen := restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
 				return observer(w), seen
 			}
+			if login != nil {
+				approvalAuthority, approvalNonces = restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
+				k := [32]byte(approvalAuthority.Witness)
+				if keys[k] {
+					t.Fatal("reused approval witness")
+				}
+				keys[k] = true
+				approvalSource, enrollmentNonces = fresh()
+			}
 			source, directNonces = fresh()
 			if mode == jointFull || mode == jointQualifiedIssuer {
 				// Reserve a separate replay ledger for the qualified
@@ -436,33 +559,63 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 				serviceSource, serviceNonces = fresh()
 			}
 		}
-		review := signJointPairs(t, ctx, s, scope, key, pairs, source)
-		// The extended cold case uses an in-process assignment witness to
-		// stay within its replay budget. The two one-shot approval processes
-		// are independent of that witness and apply to every paired release.
-		pins, freeze, signApprovals := detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
-			return teardownAssignmentReview{inventory: review.Signed}
-		}, -1)
-		freeze()
-		approve := func(ctx context.Context, statement []byte) ([2][]byte, error) {
-			if approved != nil {
-				return [2][]byte{}, ErrConflict
+		review := signJointPairs(t, request, s, scope, key, pairs, source)
+		var approve teardownExportApprover
+		if login != nil {
+			pins.Tip = tip
+			request = WithTeardownSessionCollector(request, jointHTTPSCollector(collect, pins, review.Signed, &approved))
+			request = withTeardownApprovalReview(request, teardownApprovalReview{
+				store: s, reader: NewStore(pool), authority: approvalAuthority, pins: pins,
+				source: approvalSource, paired: true, deliver: deliver,
+			})
+		} else {
+			var freeze func()
+			var signApprovals teardownExportApprover
+			pins, freeze, signApprovals = detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
+				return teardownAssignmentReview{inventory: review.Signed}
+			}, -1)
+			freeze()
+			approve = func(ctx context.Context, statement []byte) ([2][]byte, error) {
+				if approved != nil {
+					return [2][]byte{}, ErrConflict
+				}
+				signatures, err := signApprovals(ctx, statement)
+				if err != nil {
+					return [2][]byte{}, err
+				}
+				approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
+				return signatures, err
 			}
-			signatures, err := signApprovals(ctx, statement)
-			if err != nil {
-				return [2][]byte{}, err
-			}
-			approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
-			return signatures, err
 		}
-		released, refresh, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
+		released, refresh, err := s.releaseTeardownPairsWithRefresh(request, NewStore(pool), authority, pins, source, review.Signed, approve)
 		if err != nil || released == nil || refresh == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
 			t.Fatal("paired approval", err)
 		}
-		if cold {
+		if login != nil {
+			// Four independent reviews, each with two passes, two tip
+			// challenges per pass and two enrolled source reads per pass.
+			if approved == nil || len(approvalNonces) != 16 || len(enrollmentNonces) != 32 {
+				t.Fatal("missing HTTPS approval observations", len(approvalNonces), len(enrollmentNonces))
+			}
+			var attributed bool
+			err := db.QueryRowContext(ctx, `SELECT count(*)=1 AND count(*) FILTER (WHERE
+ seq=$1 AND actor_id=$2 AND authn_method='session' AND auth_session_id=$3 AND platform_admin
+ AND details->>'second_admin_id'=$4 AND operation_id=$5 AND row_hash=$6 AND outcome='succeeded')=1
+ FROM audit_events WHERE action='node.inventory.export'`,
+				tip.Seq+1, scope.Actor, requester.SessionID, pins.SecondAdmin, scope.Challenge, refresh.expected.Successor.Hash[:]).Scan(&attributed)
+			if err != nil || !attributed {
+				t.Fatal("expected one session-attributed cold export", err)
+			}
+		} else if cold {
 			t.Logf("cold pair released with detached approvals for %s", t.Name())
 		}
 		review.Signed = *released
+		var serviceProvision pairedSupervisorProvision
+		if cold && !probeOnly {
+			// Retain the authority independently before disclosing the export.
+			client := jointQualifiedClient(t, ctx, enrolled, savedQualification)
+			serviceProvision = publishPairedProvision(t, ctx, *refresh, qualifiedPlanReview{pin: enrolled.pin, client: client}, [32]byte(refreshKey))
+		}
 		exportSHA = review.ExportSHA256
 		review.PairedRefresh = refresh.expected
 		// Keep the issuer's private export separate from the locked node
@@ -502,12 +655,12 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 			}
 		}
 		setAdmin := func(active bool) { setRole(demote, active) }
-		nextChallenge := func() jointtest.Challenge {
+		nextChallenge := func(want teardownproof.QualifiedPurpose) jointtest.Challenge {
 			t.Helper()
 			var c jointtest.Challenge
 			receive(&c)
-			if !c.Refresh || c.Nonce == [32]byte{} || seen[c.Nonce] {
-				t.Fatal("missing or repeated paired challenge")
+			if !c.MatchesPurpose(want) || !c.Refresh || c.Nonce == [32]byte{} || seen[c.Nonce] {
+				t.Fatal("wrong purpose, missing or repeated paired challenge")
 			}
 			seen[c.Nonce] = true
 			return c
@@ -621,19 +774,136 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 			if cold && i == 18 {
 				// The service wrote a different identity inode. Require three
 				// fresh walks before accepting its separate locked review.
+				// The issuer fixes every field except the fresh nonce.
+				clientReview := qualifiedPlanReview{pin: enrolled.pin, client: *review.Qualified}
+				session, err := serviceProvision.open(ctx, *refresh, clientReview, [32]byte(refreshKey))
+				if err != nil {
+					t.Fatal("opening service comparison", err)
+				}
+				defer session.closeProvision()
+				record, marker := session.provision, session.reservation
+				requireReservation := func() {
+					t.Helper()
+					if session.provision != record || session.reservation != marker || !record.intact() || !session.reserved() {
+						t.Fatal("lost supervisor record or service export reservation")
+					}
+				}
+				var selected restartInput
+				direct := login != nil
+				send(jointtest.ServiceTransport{Direct: direct})
+				// Terminate the worker's TLS connection here. The handler owns
+				// admission through flush. Never claim the same session twice.
+				directResponse := func(purpose teardownproof.QualifiedPurpose) []byte {
+					t.Helper()
+					step, cancel := context.WithTimeout(ctx, pairedExchangeLimit)
+					defer cancel()
+					local := teardownproof.PairedChallenge{Expected: refresh.expected}
+					defer boundPipes(step)()
+					var message []byte
+					signed := false
+					signOnce := func(call context.Context, b []byte) ([]byte, error) {
+						if signed || message == nil || !bytes.Equal(b, message) || !pairedCustodyLive(call) || !session.reserved() {
+							return nil, ErrConflict
+						}
+						signed = true
+						return sign(call, b)
+					}
+					var handler http.Handler
+					if purpose == "" {
+						handler = &pairedHistoryHandler{
+							session: session, opening: step, state: *refresh, review: clientReview,
+							responseKey: [32]byte(refreshKey), issuer: s, reader: NewStore(pool),
+							authority: authority, source: source, sign: signOnce,
+						}
+					} else {
+						if selected.Qualified == nil || *selected.Qualified != clientReview.client || selected.Expected != local.Expected ||
+							selected.custodian == nil || selected.custodian.reopened == nil {
+							t.Fatal("missing supervised service selection")
+						}
+						local.Purpose, local.Plan, local.Client = purpose, selected.Plan, clientReview.client
+						operator := selected.custodian.reopened
+						selection := pairedIssuerSelection{
+							purpose: purpose, selector: selected.SelectorPath, selectorPin: operator.digest,
+							anchor: selected.AnchorPath, record: selected.RecordPath,
+							reference: selected.Custody.Reference, envelope: selected.Custody.Path,
+							fetch: func(call context.Context, nonce [32]byte) (pairedCustodyProof, []byte, error) {
+								frame := operator.challenge(t, call, nonce)
+								return frame.Proof, frame.Data, nil
+							},
+						}
+						handler = &pairedChallengeHandler{
+							session: session, opening: step, local: local, selection: selection,
+							issuer: s, reader: NewStore(pool), authority: authority, sign: signOnce,
+						}
+					}
+
+					inspect := func(body []byte) bool {
+						nonce, err := local.Match(body)
+						if err != nil || message != nil || seen[nonce] || nonce == [32]byte{} {
+							return false
+						}
+						seen[nonce] = true
+						message = bytes.Clone(body)
+						if purpose != "" {
+							selected.Challenge = nonce
+						}
+						return true
+					}
+					before := session.completed
+					sig := jointDirectTLS(t, step, savedQualification.caPEM, handler, send, receive, inspect)
+					if !signed || message == nil || !ed25519.Verify(refreshKey, message, sig) || session.completed != before+1 || !session.live() {
+						t.Fatal("incomplete supervised HTTP delivery", purpose)
+					}
+					return sig
+				}
+				// Match against the supervisor's phase before reserving a nonce.
+				// Keep the wider replay ledger covering earlier issuance as well.
+				serviceResponse := func(purpose teardownproof.QualifiedPurpose) []byte {
+					t.Helper()
+					requireReservation()
+					defer requireReservation()
+					if direct {
+						return directResponse(purpose)
+					}
+					var raw []byte
+					receive(&raw)
+					sig, err := session.respond(raw, func(step context.Context, local teardownproof.PairedChallenge, nonce [32]byte, pins serviceReviewBinding, body []byte) ([]byte, error) {
+						if seen[nonce] || local.Purpose != purpose {
+							return nil, ErrConflict
+						}
+						seen[nonce] = true
+						if purpose == "" {
+							history := &pairedHistoryHandler{opening: step, state: *refresh, review: clientReview, responseKey: [32]byte(refreshKey), issuer: s, reader: NewStore(pool), authority: authority, source: source, sign: sign}
+							got, sig, err := history.issue(step, body)
+							if err != nil || got != refresh.expected {
+								return nil, ErrConflict
+							}
+							return sig, nil
+						}
+						if selected.Qualified == nil || local.Client != *selected.Qualified || local.Expected != selected.Expected || local.Plan != selected.Plan {
+							return nil, ErrConflict
+						}
+						selected.Challenge = nonce
+						held := selected
+						held.supervised = &pins
+						return exchangeForPurpose(t, step, held, authority, refreshSigner, "answer", string(purpose)), nil
+					})
+					if err != nil || len(sig) != ed25519.SignatureSize {
+						t.Fatal("service comparison refused", purpose, err)
+					}
+					return sig
+				}
 				answerServiceWalks := func() {
 					t.Helper()
 					for walk := range 3 {
-						c := nextChallenge()
-						if c.Plan != nil || c.Qualified != nil {
-							t.Fatal("unexpected service review challenge", walk)
-						}
 						before := len(nonces)
-						got, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, c.Nonce)
-						if err != nil || got != refresh.expected || len(sig) != ed25519.SignatureSize || len(nonces) != before+4 {
-							t.Fatal("service review refresh failed", walk, err)
+						sig := serviceResponse("")
+						if len(nonces) != before+4 {
+							t.Fatal("service review refresh failed", walk)
 						}
-						send(jointtest.PairedRefreshResponse{Observation: got, Signature: sig})
+						if !direct {
+							send(sig)
+						}
 					}
 				}
 				answerServiceWalks()
@@ -652,7 +922,7 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 				// Retain the new record separately before seeing its challenge.
 				// The earlier records must remain available for refusal checks.
 				separate := writeJointCustody(t, ctx, refresh.expected, fresh.Record, fresh.Commitment)
-				selected, _ := retainQualified(newInput(fresh.Plan, fresh.Record, separate), true)
+				selected, _ = retainQualified(newInput(fresh.Plan, fresh.Record, separate), true)
 				serviceInput = selected
 				stale := selected
 				stale.SelectorPath = qualifiedInput.SelectorPath
@@ -669,34 +939,46 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 					t.Fatal("missing first service witness comparisons")
 				}
 				operator.check(t, 6, 12, 6)
+				admit := func(purpose teardownproof.QualifiedPurpose) {
+					t.Helper()
+					digest, err := pairedSupervisorDigest(*refresh, clientReview, [32]byte(refreshKey), fresh.Record)
+					if err != nil || session.admit(purpose, serviceReviewBinding{plan: want, selector: operator.digest, approved: digest}) != nil {
+						t.Fatal("service review admission failed", purpose, err)
+					}
+				}
+				admit(teardownproof.QualifiedReview)
 				answerServiceWalks()
 				t.Log("three additional history walks completed for the independent service plan review")
-				c := nextChallenge()
-				if c.Plan == nil || *c.Plan != selected.Plan || c.Qualified == nil || *c.Qualified != *selected.Qualified {
-					t.Fatal("service challenge differs from retained plan or client")
-				}
-				selected.Challenge = c.Nonce
+
 				before := len(nonces)
-				sig := exchangePairedChallenge(t, ctx, selected, authority, refreshSigner, "answer")
+				sig := serviceResponse(teardownproof.QualifiedReview)
 				if len(sig) != ed25519.SignatureSize || len(nonces) != before+10 {
 					t.Fatal("missing witnessed service plan response")
 				}
-				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: sig})
+				if !direct {
+					send(sig)
+				}
 				operator.check(t, 12, 24, 12)
 				t.Log("fresh service identity plan verified after prior selector refusal")
-				t.Log("two service issuers and twelve fresh custody processes completed")
+				if !direct {
+					t.Log("two service issuers and twelve fresh custody processes completed")
+				}
 
 				// The separate DATA lock requires another three walks. Only
 				// this final exchange uses the pre-apply signing domain.
-				answerServiceWalks()
-				final := nextChallenge()
-				if final.Plan == nil || *final.Plan != selected.Plan || final.Qualified == nil || *final.Qualified != *selected.Qualified {
-					t.Fatal("pre-apply challenge differs from retained plan or client")
+				var acquired jointtest.LockedServiceReview
+				receive(&acquired)
+				if acquired.Installation != plan || acquired.Record != fresh.Record {
+					t.Fatal("pre-apply lock associated with another installation or review")
 				}
+				admit(teardownproof.QualifiedPreApply)
+				retained := session.binding
+				serviceInput.supervised = &retained
+				answerServiceWalks()
 				before = len(nonces)
-				selected.Challenge = final.Nonce
-				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", restartPreApply)
-				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, final.Nonce)
+
+				proof := serviceResponse(teardownproof.QualifiedPreApply)
+				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, selected.Challenge)
 				if err != nil || len(proof) != ed25519.SignatureSize || len(nonces) != before+10 ||
 					ed25519.Verify(refreshKey, reviewMessage, proof) {
 					t.Fatal("wrong witnessed pre-apply response", err)
@@ -705,10 +987,30 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 				if len(serviceNonces) != 72 {
 					t.Fatal("missing service enrollment comparisons", len(serviceNonces))
 				}
-				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: proof})
+				if direct {
+					t.Logf("supervised HTTP delivered nine history replies and both qualified replies for %s", t.Name())
+				} else {
+					send(proof)
+					t.Log("verified supervisor approval across separate review and pre-apply issuer restarts")
+				}
+				requireReservation()
+				if reopened, err := serviceProvision.open(ctx, *refresh, clientReview, [32]byte(refreshKey)); err != ErrConflict || reopened != nil {
+					t.Fatal("reopened spent service export")
+				}
+				requireReservation()
+				if !session.live() || session.completed != 11 || session.phase != teardownproof.QualifiedPreApply {
+					t.Fatal("incomplete provisioned service session")
+				}
+				t.Logf("held supervisor record and marker through eleven replies and refused reuse for %s", t.Name())
+				t.Log("matched nine canonical history requests and two purpose-bound service requests")
 				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}
-			challenge := nextChallenge()
+			qualified := cold && i == 17
+			var purpose teardownproof.QualifiedPurpose
+			if qualified {
+				purpose = teardownproof.QualifiedReview
+			}
+			challenge := nextChallenge(purpose)
 			if !probeOnly && i == total-1 {
 				setAdmin(false)
 			}
@@ -718,8 +1020,7 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 			if (challenge.Plan != nil) != (i >= 6 && (probeOnly || i < total-2)) {
 				t.Fatal("wrong paired challenge type", i)
 			}
-			qualified := cold && i == 17
-			if (challenge.Qualified != nil) != qualified || qualified && (review.Qualified == nil || *challenge.Qualified != *review.Qualified) {
+			if qualified && (review.Qualified == nil || *challenge.Qualified != *review.Qualified) {
 				t.Fatal("wrong qualified client challenge", i)
 			}
 			if challenge.Plan != nil {
@@ -910,7 +1211,11 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 				if len(nonces) != 241 {
 					t.Fatal("unexpected detached issuer witness count", len(nonces))
 				}
-				t.Log("detached cold comparison completed with 122 service enrollment challenges after restoration")
+				if login != nil {
+					t.Log("HTTPS export completed locked service comparison with 241 issuer and 122 service challenges")
+				} else {
+					t.Log("detached cold comparison completed with 122 service enrollment challenges after restoration")
+				}
 				return
 			}
 		}
@@ -1383,6 +1688,9 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			if got != want || got.issuer > 256 || len(serviceNonces) != 0 {
 				t.Fatal("unexpected cold probe witness counts", got, want, len(serviceNonces))
 			}
+			if login != nil {
+				t.Log("qualified pre-apply verified after authenticated HTTPS approvals")
+			}
 			t.Logf("cold probe witnesses issuer=%d direct=%d first=%d second=%d qualified=%d for %s", len(nonces), len(directNonces), len(planNonces[0]), len(planNonces[1]), len(qualifiedNonces), t.Name())
 			return
 		}
@@ -1539,7 +1847,7 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 				}
 				var challenge jointtest.Challenge
 				receive(&challenge)
-				if challenge.Qualified != nil || challenge.Plan != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
+				if !challenge.MatchesPurpose("") || challenge.Plan != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
 					t.Fatal("unexpected challenge", i)
 				}
 				seen[challenge.Nonce] = true
@@ -1586,6 +1894,11 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 }
 
 func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.PublicKey, args ...string) (send, receive func(any), finish func()) {
+	send, receive, finish, _ = openJointFixturePipes(t, child, fixture, refreshKey, args...)
+	return
+}
+
+func openJointFixturePipes(t *testing.T, child, fixture string, refreshKey ed25519.PublicKey, args ...string) (send, receive func(any), finish func(), boundPipes func(context.Context) func()) {
 	t.Helper()
 	// Testing cancels t.Context before cleanup. Allow EOF cleanup below
 	// to run first while keeping an independent deadline on the child.
@@ -1603,6 +1916,27 @@ func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.Pu
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
+	}
+	boundPipes = func(step context.Context) func() {
+		t.Helper()
+		outer, _ := ctx.Deadline()
+		end, ok := step.Deadline()
+		if !ok || step.Err() != nil {
+			t.Fatal("unbounded supervised pipe exchange")
+		}
+		if outer.Before(end) {
+			end = outer
+		}
+		reader, rok := stdout.(*os.File)
+		writer, wok := stdin.(*os.File)
+		set := func(deadline time.Time) {
+			t.Helper()
+			if !rok || !wok || reader.SetReadDeadline(deadline) != nil || writer.SetWriteDeadline(deadline) != nil {
+				t.Fatal("cannot bound supervised pipes")
+			}
+		}
+		set(end)
+		return func() { set(outer) }
 	}
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -1651,6 +1985,12 @@ func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.Pu
 		}
 		if err := decodeStrictJSON(raw, dst); err != nil {
 			t.Fatalf("fixture %T: %v", dst, err)
+		}
+		if frame, ok := dst.(*jointtest.ServiceFrame); ok {
+			canonical, err := json.Marshal(frame)
+			if err != nil || !bytes.Equal(canonical, raw) {
+				t.Fatal("noncanonical service frame")
+			}
 		}
 	}
 	send = func(msg any) {

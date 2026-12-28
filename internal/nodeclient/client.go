@@ -124,12 +124,16 @@ type Client struct {
 	// publication (SNP-57); publicationPublishClock is a test seam (nil in
 	// production). Both are guarded by publicationMu and never authority.
 	publicationPublishFailures map[string]*publicationPublishFailureRecord
-	publicationPublishClock    func() time.Time
+	// In-memory scan position under publicationMu. Never evidence of completion.
+	publicationProbeAfter   string
+	publicationPublishClock func() time.Time
 	// publicationJournalObserved is the journal size and the number of
 	// records whose retirement the control plane refused within the retry
 	// interval, as of the last publication poll (nil before it). It is read
 	// lock-free by metrics, because publicationMu is held for a whole export.
 	publicationJournalObserved atomic.Pointer[publicationJournalObservation]
+	publicationWorkers         atomic.Int64
+	publicationStorageFull     atomic.Uint64
 	// publicationJournalFault is a test seam called at each durable boundary
 	// of journal retirement; nil in production.
 	publicationJournalFault func(point, publicationID string) error
@@ -242,8 +246,9 @@ type Client struct {
 	// sync. Guarded by mu. Only the matching installation can retry it.
 	unconfirmed *identityInstall
 	// trust is nodeCA parsed (OPS-05 K3), read once at open.
-	trust *nodepki.NodeTrust
-	lock  *os.File
+	trust           *nodepki.NodeTrust
+	lock            *os.File
+	stateRootAtOpen os.FileInfo
 
 	checkpointRefusalObserver CheckpointRefusalObserver
 	// checkpointDamageObserver is the CKP-10 S1 helper damage probe;
@@ -400,7 +405,12 @@ func openClient(c Config, existingOnly bool, root *os.File, controlled bool) (*C
 		lock.Close()
 		return nil, errors.New("node state already in use")
 	}
-	client := &Client{cfg: c, lock: lock}
+	rootInfo, err := root.Stat()
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	client := &Client{cfg: c, lock: lock, stateRootAtOpen: rootInfo}
 	success := false
 	defer func() {
 		if !success {
@@ -996,7 +1006,7 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 	// The sequence was persisted before posting. Ordinary heartbeats may
 	// advance after a lost reply. An upgrade requires this exact sequence.
 	post := time.Now()
-	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, reply, true); err != nil {
+	if err := c.post(ctx, "/v1/nodes/heartbeat", c.heartbeatEnvelope(sequence, caps), reply, true); err != nil {
 		if (upgrade != nil || hold != nil) && !errors.Is(err, ErrNodeRevoked) {
 			return errUpgradeHeartbeat
 		}
@@ -1084,4 +1094,18 @@ func copyRuntimeProfiles(caps map[string]any, g hostruntime.GenerationObservatio
 		caps["runtime_profiles"] = append([]string{}, g.RuntimeProfiles...)
 		caps["runtime_profiles_generation_sha256"] = g.SHA256
 	}
+}
+
+// Optional node diagnostics never displace a required capability or an
+// upgrade report. Measure the complete request with the same encoder as post.
+func (c *Client) heartbeatEnvelope(sequence int64, caps map[string]any) map[string]any {
+	envelope := map[string]any{"sequence": sequence, "capabilities": caps}
+	if c.publicationWorkers.Load() > 0 {
+		const key = "publication_storage_full_total"
+		caps[key] = c.publicationStorageFull.Load()
+		if data, err := json.Marshal(envelope); err != nil || len(data) > 16384 {
+			delete(caps, key)
+		}
+	}
+	return envelope
 }

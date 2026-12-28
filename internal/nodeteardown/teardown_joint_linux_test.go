@@ -159,7 +159,19 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 
 	send := func(v any) { t.Helper(); _, err := fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, v)); must(err) }
-	scanner := bufio.NewScanner(os.Stdin)
+	// Reopen with separate flags so stalled replies cannot indefinitely
+	// retain DATA. Keep the same scanner through the service handoff.
+	var replies *os.File
+	inputPipe := os.Stdin
+	if history == jointPaired && phase == "second" {
+		replies, err = os.OpenFile("/proc/self/fd/0", os.O_RDONLY|unix.O_NONBLOCK, 0)
+		must(err)
+		defer replies.Close()
+		end, _ := ctx.Deadline()
+		must(replies.SetReadDeadline(end))
+		inputPipe = replies
+	}
+	scanner := bufio.NewScanner(inputPipe)
 	scanner.Buffer(nil, 1<<20)
 	receive := func(v any) {
 		t.Helper()
@@ -714,13 +726,13 @@ func jointComparator(t *testing.T, history jointHistory) {
 						acceptance = scope.acceptance
 
 						qualified := func() error {
-							return p.confirmQualifiedPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, got teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+							return p.confirmQualifiedPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, func(step context.Context, purpose teardownproof.QualifiedPurpose, nonce [32]byte, binding teardownproof.PairedPlan, got teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
 								locked()
 								if got != *supplied.Qualified || refreshes != 17 || step.Err() != nil {
 									t.Fatal("unexpected qualified challenge")
 								}
 								refreshes++
-								send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &got})
+								send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &got, Purpose: purpose})
 								var response jointtest.PairedRefreshResponse
 								receive(&response)
 								return response.Observation, response.Signature, nil
@@ -855,7 +867,28 @@ func jointComparator(t *testing.T, history jointHistory) {
 					client: *supplied.Qualified, acceptance: acceptance,
 					dir: dir, oldPin: recordPin, oldPlan: retained.binding,
 					locked: locked, unlocked: unlocked, lockCount: func() int { return locks },
-					send: send, receive: receive,
+					send: send, receive: receive, replies: replies,
+				}
+				receive(&next.transport)
+				if !bytes.Equal(scanner.Bytes(), dvJSON(t, next.transport)) {
+					t.Fatal("invalid service transport selection")
+				}
+				if next.transport.Direct {
+					deadline, _ := ctx.Deadline()
+					next.output = jointServiceWriter(t, deadline)
+					defer next.output.Close()
+					next.send = func(v any) {
+						t.Helper()
+						_, err := fmt.Fprintf(next.output, "%s%s\n", jointtest.Prefix, dvJSON(t, v))
+						must(err)
+					}
+					next.receive = func(v any) {
+						t.Helper()
+						receive(v)
+						if !bytes.Equal(scanner.Bytes(), dvJSON(t, v)) {
+							t.Fatal("invalid service frame")
+						}
+					}
 				}
 				next.compare(t, ctx)
 				// Two additional locks separate the final comparison from
@@ -1106,6 +1139,65 @@ func jointComparator(t *testing.T, history jointHistory) {
 		compareInventoryBeforeApply(ctx, env, request, &comparison, &pairedApplyReview{}) != errInventoryPreview || locks != 2 {
 		t.Fatal("missing or ambiguous history acquired DATA")
 	}
+	// Run against the same valid inputs as the positive comparison below.
+	// These local refusals must not spend any SQL or witness challenges.
+	for _, fault := range []string{"late pin", "replacement lock"} {
+		probe := f.env
+		selected := comparison
+		if fault == "late pin" {
+			selected.record.pin = [32]byte{}
+		}
+		var acquired *os.File
+		replaced := false
+		probe.Lock = func(path string) (io.Closer, error) {
+			if acquired != nil {
+				t.Fatal("comparison requested another DATA lock", fault)
+			}
+			lock, err := f.env.Lock(path)
+			must(err)
+			acquired = lock.(*os.File)
+			// An absent pin may be refused even before this callback.
+			// Restoring it here must never repair the original selection.
+			if fault == "late pin" {
+				selected.record.pin = ordinaryRecordPin
+			}
+			return acquired, nil
+		}
+		probe.Facts = func(step context.Context, plan serviceinstall.Plan) (HostFacts, error) {
+			locked()
+			if fault == "replacement lock" && !replaced {
+				// Keep the same descriptor number, directory inode and mount.
+				// Only the open file description owning the flock changes.
+				fd := int(acquired.Fd())
+				next, err := os.Open(q.Root.AllowedParent.Path)
+				must(err)
+				defer next.Close()
+				must(unix.Flock(fd, unix.LOCK_UN))
+				must(unix.Flock(int(next.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+				must(unix.Dup3(int(next.Fd()), fd, unix.O_CLOEXEC))
+				replaced = true
+				locked()
+			}
+			return f.env.Facts(step, plan)
+		}
+		if fault == "replacement lock" {
+			probe.Drain = func(context.Context, hostruntime.Profile) error {
+				t.Fatal("replacement lock reached drain")
+				return errInventoryPreview
+			}
+		}
+		selected.review.review.observe = func(context.Context) (inventoryAuthority, error) {
+			t.Fatal("invalid selection reached authority", fault)
+			return inventoryAuthority{}, errInventoryPreview
+		}
+		if err := compareInventoryBeforeApply(ctx, probe, request, &selected, nil); err != errInventoryPreview ||
+			ctx.Err() != nil || fault == "replacement lock" && !replaced ||
+			reads != 6 || checkpoints != 8 || refreshes != 3 || bound != 3 || len(challenges) != 6 {
+			t.Fatal("wrong local comparison refusal", fault, err, replaced)
+		}
+		released()
+	}
+	t.Log("ordinary comparison refused late record pin and replacement DATA lock before authority")
 	must(compareInventoryBeforeApply(ctx, env, request, &comparison, nil))
 	released()
 	if locks != 3 || builds != 8+localBuilds || drains != 15+localBuilds || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {

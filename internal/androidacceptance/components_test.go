@@ -92,6 +92,79 @@ func rfbServer(t *testing.T, conn net.Conn, width, height int, pixelFormat []byt
 	}
 }
 
+func TestRFBViewerGeometryBounds(t *testing.T) {
+	for _, size := range [][2]int{{0, 1}, {1, 0}, {1281, 1}, {1, 1281}} {
+		w, h := size[0], size[1]
+		t.Run(fmt.Sprintf("%dx%d", w, h), func(t *testing.T) {
+			client, server := net.Pipe()
+			defer client.Close()
+			go rfbServer(t, server, w, h, serverPixelFormat, nil)
+			if _, err := NewRFBViewer(client, w, h, nil); err == nil {
+				t.Fatal("accepted out-of-bounds display")
+			}
+		})
+	}
+}
+
+func TestRFBViewerFrameCoverage(t *testing.T) {
+	const width, height = 65, 2
+	update := func(x, w int, value byte) []byte {
+		msg := make([]byte, 16+w*height*4)
+		msg[3] = 1 // one raw rectangle
+		binary.BigEndian.PutUint16(msg[4:6], uint16(x))
+		binary.BigEndian.PutUint16(msg[8:10], uint16(w))
+		binary.BigEndian.PutUint16(msg[10:12], height)
+		for i := 16; i < len(msg); i += 4 {
+			msg[i] = value
+		}
+		return msg
+	}
+	for _, name := range []string{"missing_column", "late_column"} {
+		t.Run(name, func(t *testing.T) {
+			client, server := net.Pipe()
+			v := &RFBViewer{conn: client, width: width, height: height, fb: make([]byte, width*height*4), now: time.Now}
+			defer v.Close()
+			go func() {
+				defer server.Close()
+				var req [10]byte
+				if _, err := io.ReadFull(server, req[:]); err != nil {
+					return
+				}
+				server.Write(update(0, width, 1))
+				if _, err := io.ReadFull(server, req[:]); err != nil {
+					return
+				}
+				// Column 32 arrives twice. Column 64 still holds the old frame.
+				server.Write(update(0, 33, 2))
+				server.Write(update(32, 32, 3))
+				if name == "late_column" {
+					server.Write(update(64, 1, 4))
+				}
+			}()
+			first, err := v.Frame(t.Context())
+			if err != nil || first.Pix[64*4] != 1 {
+				t.Fatal("baseline frame", err)
+			}
+			got, err := v.Frame(t.Context())
+			if name == "missing_column" {
+				if !errors.Is(err, io.EOF) || got != nil {
+					t.Fatal("incomplete frame accepted or wrong error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for y := 0; y < height; y++ {
+				row := got.Pix[y*width*4:]
+				if row[0] != 2 || row[32*4] != 3 || row[64*4] != 4 {
+					t.Fatalf("row %d missing current pixels", y)
+				}
+			}
+		})
+	}
+}
+
 func TestRFBViewerHandshakeFrameAndInput(t *testing.T) {
 	client, server := net.Pipe()
 	inputs := make(chan []byte, 64)
@@ -481,5 +554,99 @@ func TestExposureRequiresNonLoopbackDropsOnTheExpectedChain(t *testing.T) {
 		if bad := ExposureVerdict(x); len(bad) == 0 {
 			t.Errorf("credited %s as confinement", name)
 		}
+	}
+}
+
+func TestExternalObserverHostListeners(t *testing.T) {
+	ref := MachineRef{ID: "m1", OperationID: "o", CurrentOperationID: "c"}
+	x := goodExposure(ref.ID)
+	x.RuntimeOperations = RuntimeOperations{ref.OperationID, ref.CurrentOperationID}
+	x.HostListeners = ""
+	raw, err := json.Marshal(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const field = `,"host_listeners":""`
+	if !strings.Contains(string(raw), field) {
+		t.Fatal("missing host listener fixture")
+	}
+	for _, tc := range []struct {
+		name, replacement string
+	}{
+		{"guest_duplicate", field + `,"guest_listeners":""`},
+		{"guest_alias", field + `,"GUEST_LISTENERS":""`},
+		{"missing", ""},
+		{"null", `,"host_listeners":null`},
+		{"wrong_type", `,"host_listeners":[]`},
+		{"duplicate", field + field},
+		{"case_alias", field + `,"HOST_LISTENERS":""`},
+		{"malformed", `,"host_listeners":"truncated"`},
+		{"empty", field},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Replace(string(raw), field, tc.replacement, 1)
+			got, err := observerScript(t, "printf '%s' '"+body+"'").Exposure(t.Context(), ref)
+			if tc.name == "empty" {
+				if err != nil || got.HostListeners != "" || len(ExposureVerdict(got)) != 0 {
+					t.Fatal("explicit empty evidence refused", err)
+				}
+			} else if err == nil {
+				t.Fatal("accepted invalid host listener evidence")
+			}
+		})
+	}
+}
+
+func TestHostListenerRows(t *testing.T) {
+	const row = "LISTEN 0 128 127.0.0.1:22 0.0.0.0:*"
+	x := goodExposure("m")
+	for _, raw := range []string{
+		"", row + "\n", row + "\n LISTEN\t1 32 *:443 *:*  ",
+		"LISTEN 0 5 127.0.0.1%lo:8443 0.0.0.0:65535",
+		"LISTEN 0 5 [fe80::1%eth0]:443 [::]:*",
+		"LISTEN 0 5 [fe80::1]%eth0:443 [::]:*",
+	} {
+		x.HostListeners = raw
+		if bad := ExposureVerdict(x); len(bad) != 0 {
+			t.Errorf("rejected %q: %v", raw, bad)
+		}
+	}
+	for _, raw := range []string{
+		" ", "\n", row + "\n\n", row + "\ntruncated", "LISTEN 0 1 *:22", row + " extra",
+		"CLOSED 0 1 *:22 *:*", "LISTEN -1 0 *:22 *:*", "LISTEN 0 ١ *:22 *:*",
+		"LISTEN 0 1 ::1:22 *:*", "LISTEN 0 1 localhost:22 *:*", "LISTEN 0 1 *:0 *:*", "LISTEN 0 1 *:65536 *:*",
+		"LISTEN 0 1 *:+22 *:*", "LISTEN 0 1 *:* *:*", "LISTEN 0 1 *:22 *:0",
+		"LISTEN 0 1 *:22 malformed", "LISTEN 0 1 [[::]]:22 *:*", "LISTEN 0 1 [::%]:22 *:*",
+		"LISTEN 0 1 [127.0.0.1]:22 *:*", "LISTEN 0 1 *:22\u00a0*:*",
+	} {
+		x.HostListeners = raw
+		if bad := ExposureVerdict(x); len(bad) != 1 || bad[0] != "invalid node host listener evidence" {
+			t.Errorf("unexpected verdict for %q: %v", raw, bad)
+		}
+	}
+	for _, port := range []int{androidruntime.ADBDevicePort, androidruntime.ADBServerPort} {
+		x.HostListeners = fmt.Sprintf("%s\nLISTEN 0 10 *:0%d *:*\n", row, port)
+		if bad := ExposureVerdict(x); len(bad) != 1 || !strings.Contains(bad[0], "node host listens") {
+			t.Errorf("missed host listener on %d: %v", port, bad)
+		}
+	}
+}
+
+func TestExternalObserverCaptureBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		valid        bool
+	}{
+		{"exact", `printf '{}%524286s' ''`, true},
+		{"overflow", `printf '{}%524287s' ''`, false},
+		{"warning", `printf '{}'; printf private >&2`, false},
+		{"failure", `printf private >&2; exit 1`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := observerScript(t, tc.script).run(t.Context(), &struct{}{}, "exposure")
+			if (err == nil) != tc.valid || (err != nil && strings.Contains(err.Error(), "private")) {
+				t.Fatal("unexpected observer status or disclosed diagnostic")
+			}
+		})
 	}
 }

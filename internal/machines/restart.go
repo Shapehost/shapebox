@@ -82,13 +82,6 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 	if m.DesiredState != "stopped" || m.ObservedState != "stopped" || m.Generation >= 1024 || cap.Maintenance {
 		return empty, false, ErrConflict
 	}
-	var ready bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id WHERE s.machine_id=$1 AND s.create_operation_id=$2 AND s.completed_at IS NOT NULL AND r.compute_released_at IS NOT NULL AND r.released_at IS NULL)`, m.ID, m.CurrentOperationID).Scan(&ready); e != nil {
-		return empty, false, e
-	}
-	if !ready {
-		return empty, false, ErrConflict
-	}
 	var checkpointsHeld bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=$1 AND r.released_at IS NULL)`, m.ID).Scan(&checkpointsHeld); e != nil {
 		return empty, false, e
@@ -97,6 +90,25 @@ func (s *Store) Start(ctx context.Context, actor, project, machine, key string) 
 		return empty, false, ErrConflict
 	}
 	old, e := loadCommand(ctx, tx, node, m.CurrentOperationID)
+	if e != nil {
+		return empty, false, e
+	}
+	if m.NodeID != node || old.MachineID != m.ID || old.AssignmentID != m.AssignmentID || old.Generation != m.Generation || old.Epoch != m.AssignmentEpoch || old.NodeGeneration != m.NodeGenerationSHA256 {
+		return empty, false, ErrConflict
+	}
+	// Reactivate precisely the reservation charged for this stopped command.
+	// A different shape cannot be repaired by checking available capacity.
+	var held string
+	e = tx.QueryRowContext(ctx, `SELECT r.machine_id FROM machine_reservations r
+ JOIN machine_stops s ON s.machine_id=r.machine_id AND s.node_id=r.node_id
+ WHERE r.machine_id=$1 AND r.node_id=$2 AND r.project_id=$3
+ AND s.create_operation_id=$4 AND s.command_sha256=$5 AND s.completed_at IS NOT NULL
+ AND r.released_at IS NULL AND r.compute_released_at IS NOT NULL AND r.disk_released_at IS NULL
+ AND r.vcpus=$6 AND r.memory_mib=$7 AND r.disk_mib=$8
+ FOR UPDATE OF r,s`, m.ID, node, project, old.OperationID, old.SHA256(), old.ReservedVCPUs, old.ReservedMemoryMiB, old.ReservedDiskMiB).Scan(&held)
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	}
 	if e != nil {
 		return empty, false, e
 	}

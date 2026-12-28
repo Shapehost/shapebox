@@ -17,7 +17,7 @@ func upgradeLauncherReply(reviewed, boot string, deadline time.Time, pid int) st
 }
 
 // CheckUpgradeLauncherChild runs only in the freshly executed CLI. It
-// consumes the inherited executable and supervisor descriptors. It does
+// consumes the executable, supervision socket and stage socket. It does
 // not open DATA, issue commands or approve the plan named by the digest.
 func CheckUpgradeLauncherChild(args []string, out io.Writer) error {
 	if len(args) != 3 || out == nil || len(os.Environ()) != 0 {
@@ -35,14 +35,30 @@ func CheckUpgradeLauncherChild(args []string, out io.Writer) error {
 	if err != nil || len(groups) != 0 || e != nil || dir != "/" || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	var binary, channel unix.Stat_t
-	if unix.Fstat(3, &binary) != nil || binary.Mode&unix.S_IFMT != unix.S_IFREG || unix.Fstat(4, &channel) != nil || channel.Mode&unix.S_IFMT != unix.S_IFSOCK {
+	var binary, channel, stage unix.Stat_t
+	if unix.Fstat(3, &binary) != nil || binary.Mode&unix.S_IFMT != unix.S_IFREG || unix.Fstat(4, &channel) != nil || channel.Mode&unix.S_IFMT != unix.S_IFSOCK || unix.Fstat(5, &stage) != nil || stage.Mode&unix.S_IFMT != unix.S_IFSOCK {
 		return ErrRecoveryRequired
 	}
-	unix.CloseOnExec(3)
-	unix.CloseOnExec(4)
-	supervisor, err := acceptUpgradeLauncher(ctx, os.NewFile(3, "launcher executable"), os.NewFile(4, "launcher child"), reviewed, boot)
+	image, control, endpoint := os.NewFile(3, "launcher executable"), os.NewFile(4, "launcher child"), os.NewFile(5, "stage child")
+	if !separateStageFiles(image, control, endpoint) {
+		image.Close()
+		control.Close()
+		endpoint.Close()
+		return ErrRecoveryRequired
+	}
+	supervisor, err := acceptUpgradeLauncher(ctx, image, control, reviewed, boot)
 	if err != nil {
+		endpoint.Close()
+		return ErrRecoveryRequired
+	}
+	client, err := newStageClient(ctx, endpoint, supervisor, reviewed, boot)
+	if err != nil {
+		supervisor.Close()
+		return ErrRecoveryRequired
+	}
+	_, err = client.exchange(ctx, "probe", 0)
+	if client.close() != nil || err != nil || supervisor.check(ctx) != nil {
+		supervisor.Close()
 		return ErrRecoveryRequired
 	}
 	reply := upgradeLauncherReply(reviewed, boot, deadline, os.Getpid())

@@ -125,7 +125,9 @@ class FakeHost(tool.Runner):
             if argv[0] == LINUX_GO:
                 self.linux_targets.append((env['GOOS'], env['GOARCH'], env['CGO_ENABLED']))
             binary = b'linux-shapebox' if argv[0] == LINUX_GO else b'mac-shapebox'
-            Path(argv[argv.index('-o') + 1]).write_bytes(binary)
+            path = Path(argv[argv.index('-o') + 1])
+            path.write_bytes(binary)
+            path.chmod(0o700)
         elif argv[0] == str(cfg.verifier_go) and argv[1] == 'version':
             build = LINUX_BUILD if argv[0] == LINUX_GO else VERIFIER_BUILD
             out = self.shapebox_info if self.shapebox_info is not None else (
@@ -148,7 +150,7 @@ class FakeHost(tool.Runner):
                     manifest['source_commit'] = self.receipt_rev
                 out = json.dumps({'operation': 'verify', 'manifest': manifest})
             else:
-                rc, err = 1, 'release verify failed: invalid release artifact'
+                rc, err = 1, 'release verify failed: invalid release artifact\n'
         if stdout:
             Path(stdout).write_bytes(b'x')
         if check and rc != 0:
@@ -319,6 +321,36 @@ class LinuxVerifierTests(unittest.TestCase):
                 tool.check_release(linux, again, pin)
             self.assertEqual(again.argvs, [])
 
+    def test_host_verifier_permissions_before_execution(self):
+        for linux in (True, False):
+            with self.subTest(linux=linux), setup() as (mac, _):
+                cfg = self.linux_config(mac) if linux else mac
+                record = tool.build(cfg, FakeHost(cfg))
+                pin = sha(tool.record_text(record).encode())
+                cfg.verifier.chmod(0o755)
+                self.assertEqual(tool.check_release(cfg, FakeHost(cfg), pin), record)
+                for mode in (0o600, 0o775, 0o757, 0o1755, 0o2755, 0o4755):
+                    with self.subTest(mode=oct(mode)):
+                        cfg.verifier.chmod(mode)
+                        again = FakeHost(cfg)
+                        with self.assertRaisesRegex(tool.Refused, 'unsafe host verifier permissions'):
+                            tool.check_release(cfg, again, pin)
+                        self.assertEqual(again.argvs, [])
+
+    def test_fresh_build_refuses_unsafe_verifier_before_bootstrap(self):
+        with setup() as (cfg, host):
+            def altered(*args, **kwargs):
+                result = host(*args, **kwargs)
+                if args[0] == cfg.verifier_go and args[1] == 'build':
+                    cfg.verifier.chmod(0o775)
+                return result
+
+            altered.dry_run = False
+            with self.assertRaisesRegex(tool.Refused, 'unsafe host verifier permissions'):
+                tool.build(cfg, altered)
+            self.assertFalse(host.ran(str(tool.BOOTSTRAP)))
+            self.assertFalse(host.ran('verify'))
+
     def test_linux_build_refuses_wrong_architecture_before_docker(self):
         with setup() as (cfg, _):
             linux = self.linux_config(cfg)
@@ -341,6 +373,7 @@ class LinuxVerifierTests(unittest.TestCase):
                 darwin, linux_cli = tools / 'shapebox-darwin', tools / 'shapebox-linux-amd64'
                 original, substitute = (linux_cli, darwin) if linux_first else (darwin, linux_cli)
                 substitute.write_bytes(original.read_bytes())
+                substitute.chmod(0o700)
                 again = FakeHost(other)
                 with self.assertRaises(tool.Refused):
                     tool.check_release(other, again, pin)
@@ -460,6 +493,59 @@ class BuildTests(unittest.TestCase):
                 with self.assertRaises(tool.Refused):
                     tool.check_release(cfg, again, pin)
                 self.assertEqual(again.argvs, [])
+
+    def test_each_record_digest_map_required_before_verification(self):
+        with setup() as (cfg, host):
+            original = tool.record_text(tool.build(cfg, host))
+            path = cfg.release / 'release-n-build.json'
+            for field in ('build_files', 'hashes'):
+                with self.subTest(field=field):
+                    record = json.loads(original)
+                    record[field].pop(next(iter(record[field])))
+                    changed = tool.record_text(record).encode()
+                    path.write_bytes(changed)
+                    again = FakeHost(cfg)
+                    with self.assertRaisesRegex(tool.Refused, 'release artifacts differ from build record'):
+                        tool.check_release(cfg, again, sha(changed))
+                    self.assertEqual(again.argvs, [])
+
+    def test_matching_substitutions_refused_before_either_verifier(self):
+        for field in tool.SUFFIXES:
+            with self.subTest(field=field), setup() as (cfg, host):
+                pin = sha(tool.record_text(tool.build(cfg, host)).encode())
+                for directory in ('build-a', 'build-b'):
+                    root = cfg.release / directory
+                    path = root / (cfg.base + tool.SUFFIXES[field])
+                    if field == 'manifest':
+                        path.write_bytes(path.read_bytes() + b' ')
+                    else:
+                        changed = b'x' * path.stat().st_size
+                        path.write_bytes(changed)
+                        if field in ('archive', 'companion'):
+                            # Keep the new bytes consistent with both manifests.
+                            manifest = root / (cfg.base + '.manifest.json')
+                            data = json.loads(manifest.read_bytes())
+                            entry = (data['archive'] if field == 'archive' else
+                                     next(item for item in data['files'] if item['path'] == 'bin/shapebox'))
+                            entry['sha256'] = sha(changed)
+                            manifest.write_text(json.dumps(data))
+                again = FakeHost(cfg)
+                with self.assertRaisesRegex(tool.Refused, 'release artifacts differ from build record'):
+                    tool.check_release(cfg, again, pin)
+                self.assertEqual(again.argvs, [])
+
+    def test_build_rejects_repeated_manifest_fields_before_verification(self):
+        with setup() as (cfg, host):
+            name = cfg.base + '.manifest.json'
+            original = release_files(cfg)[name]
+            changed = original.replace(b'"size":', b'"size":0,"size":', 1)
+            self.assertNotEqual(original, changed)
+            host.tar['extra'] = {'./build-' + side + '/' + name: changed for side in 'ab'}
+            with self.assertRaisesRegex(tool.Refused, 'duplicate JSON member'):
+                tool.build(cfg, host)
+            self.assertFalse(host.ran(str(tool.BOOTSTRAP)))
+            self.assertFalse(host.ran('verify'))
+            self.assertFalse((cfg.release / 'release-n-build.json').exists())
 
     def test_check_requires_independent_record_digest_before_execution(self):
         with setup() as (cfg, host):
@@ -603,7 +689,8 @@ class BuildTests(unittest.TestCase):
                     self.assertEqual(again.argvs, [])
 
     def test_receipts_require_unambiguous_values_and_clean_refusal(self):
-        for fault in ('verified number', 'duplicate executed', 'float format', 'duplicate size', 'refusal stdout'):
+        for fault in ('verified number', 'duplicate executed', 'float format', 'duplicate size', 'refusal stdout',
+                      'mixed refusal', 'truncated refusal'):
             with self.subTest(fault=fault), setup() as (cfg, host):
                 def altered(*args, **kwargs):
                     result = host(*args, **kwargs)
@@ -615,6 +702,10 @@ class BuildTests(unittest.TestCase):
                     if args[1:3] == ('release', 'verify'):
                         if result.returncode and fault == 'refusal stdout':
                             result.stdout = '{"operation":"verify"}'
+                        elif result.returncode and fault == 'mixed refusal':
+                            result.stderr += 'unexpected read error\n'
+                        elif result.returncode and fault == 'truncated refusal':
+                            result.stderr = result.stderr.rstrip('\n')
                         elif fault == 'float format':
                             result.stdout = result.stdout.replace('"format": 4', '"format": 4.0')
                         elif fault == 'duplicate size':

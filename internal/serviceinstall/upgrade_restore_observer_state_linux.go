@@ -15,6 +15,12 @@ type restoredObserverState struct {
 }
 
 func (s restoredObserverState) intact(proof upgradeHistoricalProof) bool {
+	return s.intactForReport(proof, false)
+}
+
+// A completed forward publication retains its report. Only the parent
+// readback may allow that name, and must verify its contents separately.
+func (s restoredObserverState) intactForReport(proof upgradeHistoricalProof, published bool) bool {
 	h := proof.Host
 	if s.data == nil || s.agent == nil || s.data.Name() != h.DataDir || h.DataDir != proof.Installed.Config.Installer.DataDir ||
 		h.DataDevice != proof.Installed.Snapshot.DataDevice || h.DataInode != proof.Installed.Snapshot.DataInode {
@@ -45,7 +51,8 @@ func (s restoredObserverState) intact(proof upgradeHistoricalProof) bool {
 		}
 		defer state.Close()
 		current, liveMount, valid := upgradeAgentLockParent(state)
-		if !valid || liveMount != mount || current.Dev != held.Dev || current.Ino != held.Ino || !cleanUpgradeStart(state) || !upgradeAgentRecordAbsent(state, upgradeReportMarkerName) {
+		if !valid || liveMount != mount || current.Dev != held.Dev || current.Ino != held.Ino || !cleanUpgradeStart(state) ||
+			!published && !upgradeAgentRecordAbsent(state, upgradeReportMarkerName) {
 			return false
 		}
 	}

@@ -85,6 +85,14 @@ func (m *M604) Validate() error {
 			return fmt.Errorf("m6_04: app %s kind must be %s or %s", a.Name, AppDurable, AppABIRefused)
 		case a.Kind == AppDurable && DurableFixtures[a.Package] == [3]int{}:
 			return fmt.Errorf("m6_04: app %s package %s has no known durable screen", a.Name, a.Package)
+		// The two 2026-11-30 builds have identical durable payloads
+		// that can report success after a failed write. Reject their
+		// signed pins even if a different package or kind is claimed.
+		case a.APKSHA256 == "3d260da8657d9fece9c608301c8b3b0ce1e73dd8c60ddb0f355f90f9a859902d" ||
+			a.APKSHA256 == "0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e" ||
+			a.APKSHA256 == "56c0813adf6a0552cd1d875864c2b797594af0b25ef7de81264684742575437b" ||
+			a.APKSHA256 == "6df9b336f05a0c8575c72230a7e212781546d0b8978ddf6f3b323d05d6e18368":
+			return fmt.Errorf("m6_04: app %s uses a historical durable APK. Rebuild and review the new pin", a.Name)
 		case len(a.APK) == 0 || hex.EncodeToString(sum[:]) != a.APKSHA256:
 			return fmt.Errorf("m6_04: app %s bytes differ from apk_sha256", a.Name)
 		}
@@ -129,7 +137,7 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want DurableScreen) 
 	var s DurableScreen
 	var f *Frame
 	previous := ""
-	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.UITimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if f, e = d.readFrame(ctx, v); e != nil {
 			return false, "", e
@@ -142,12 +150,16 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want DurableScreen) 
 		settled := located.String() == previous
 		previous = located.String()
 		s = located
-		if !settled || located.Package != want.Package {
+		if located.Package != want.Package {
 			return false, previous, nil
 		}
-		// Never allow an activity restart to hide a confirmed write error.
+		// A single decoded failure from this app invalidates the run.
+		// Waiting for another frame could hide it after activity recreation.
 		if located.State == DurableBad {
 			return false, previous, fmt.Errorf("durable fixture reported failure: %s", previous)
+		}
+		if !settled {
+			return false, previous, nil
 		}
 		// A fresh install must be empty on the first settled observation.
 		// After a tap, allow the previous generation while the write finishes.
@@ -304,10 +316,19 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button string, solo bool) (ProbeScreen, time.Time, error) {
 	start := d.Now()
 	end := start.Add(d.Config.UITimeout)
-	var first, last time.Time
+	ctx, cancel := context.WithTimeout(ctx, d.Config.UITimeout)
+	defer cancel()
+	var first, last, windowStart time.Time
+	var frames int
 	var got ProbeScreen
 	matched := 0
 	for {
+		if err := ctx.Err(); err != nil {
+			return got, first, err
+		}
+		if !d.Now().Before(end) {
+			return got, first, context.DeadlineExceeded
+		}
 		f, e := d.readFrame(ctx, v)
 		if e != nil {
 			return got, first, e
@@ -315,27 +336,38 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 		if f.ReceivedAt.Before(start) || !f.ReceivedAt.After(last) {
 			return got, first, errors.New("invalid swipe frame timestamp")
 		}
-		if f.ReceivedAt.After(end) {
+		s, le := LocateProbe(f)
+		if err := ctx.Err(); err != nil {
+			return got, first, err
+		}
+		if !f.ReceivedAt.Before(end) || !d.Now().Before(end) {
 			return got, first, fmt.Errorf("deadline %s exceeded waiting for swipe %s", d.Config.UITimeout, next)
 		}
-		if solo && !last.IsZero() {
-			d.r.sample("graphics_frame_interval", f.ReceivedAt.Sub(last).Seconds())
+		if solo {
+			if frames == 0 {
+				windowStart = f.ReceivedAt
+			} else {
+				d.r.sample("graphics_frame_interval", f.ReceivedAt.Sub(last).Seconds())
+			}
+			frames++
 		}
 		last = f.ReceivedAt
-		s, le := LocateProbe(f)
 		switch {
 		case le == nil && s.Swipe == next && s.ButtonSHA256 == button && matched > 0:
+			if solo {
+				// Count every complete read through confirmation, including
+				// frames before the new colour first appeared.
+				elapsed := last.Sub(windowStart).Seconds()
+				d.r.GraphicsWindows = append(d.r.GraphicsWindows, GraphicsWindow{
+					Swipe: len(d.r.GraphicsWindows) + 1, Frames: frames,
+					ElapsedSeconds: elapsed, ViewerFPS: float64(frames-1) / elapsed,
+				})
+			}
 			return s, first, nil
 		case le == nil && s.Swipe == next && s.ButtonSHA256 == button:
 			got, first, matched = s, f.ReceivedAt, 1
 		default:
 			matched = 0
-		}
-		if !d.Now().Before(end) {
-			return got, first, fmt.Errorf("deadline %s exceeded waiting for swipe %s", d.Config.UITimeout, next)
-		}
-		if e = ctx.Err(); e != nil {
-			return got, first, e
 		}
 	}
 }

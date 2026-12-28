@@ -17,9 +17,13 @@ func matchesQualifiedAcceptance(c teardownproof.QualifiedClient, a hostruntime.Q
 // Compare the installed client with the signed acceptance retained by all
 // three history walks. Only the public client fields leave this review.
 // The issuer independently checks enrollment and current SQL state.
-func (p *planner) confirmQualifiedPairedPlan(ctx context.Context, host Host, installPath, recordPath string, recordPin [32]byte, original teardownproof.Installation, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan, teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error)) error {
+func (p *planner) confirmQualifiedPairedPlan(ctx context.Context, host Host, installPath, recordPath string, recordPin [32]byte, original teardownproof.Installation, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch qualifiedPlanFetch) error {
 	if p == nil || p.pairedOutput == nil || p.pairedOutput.root == nil || p.pairedOutput.verifyAcceptance == nil || fetch == nil || refresh.qualified != nil {
 		return errInventoryPreview
+	}
+	purpose := teardownproof.QualifiedReview
+	if refresh.preApply {
+		purpose = teardownproof.QualifiedPreApply
 	}
 	scope := p.pairedOutput
 	root, a, verify := scope.root, scope.acceptance, scope.verifyAcceptance
@@ -32,7 +36,7 @@ func (p *planner) confirmQualifiedPairedPlan(ctx context.Context, host Host, ins
 			if !checkpointLive(step) || !stable() {
 				return teardownproof.PairedRevalidation{}, nil, errInventoryPreview
 			}
-			observed, sig, err := fetch(step, nonce, binding, client)
+			observed, sig, err := fetch(step, purpose, nonce, binding, client)
 			if err != nil || !checkpointLive(step) || !stable() {
 				return teardownproof.PairedRevalidation{}, nil, errInventoryPreview
 			}

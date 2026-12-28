@@ -117,6 +117,8 @@ func TestPublicationObjectStoreOutageNeverMarksDurableAndResumes(t *testing.T) {
 			var completion *machines.PublicationCompletion
 			open, dir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/v1/nodes/publications/collection-next":
+					json.NewEncoder(w).Encode(map[string]any{"collection_page": nil})
 				case "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get":
 					json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
 				case "/v1/nodes/publications/next":

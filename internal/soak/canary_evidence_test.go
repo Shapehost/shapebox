@@ -23,7 +23,7 @@ func TestCanaryMustBelongToItsOwnSteadyWorkload(t *testing.T) {
 			b.drain, b.final, b.finished, b.finalReserved = minutes+65, []int{minutes + 67}, minutes+68, 1
 			invalid := valid
 			change(&invalid)
-			a.events = []Event{{Time: at(5), Phase: PhaseSteady, Action: "create", Outcome: "success"}, invalid}
+			a.events = []Event{{Time: at(5), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"}, invalid}
 			b.events = []Event{valid}
 			da, db := writeRun(t, a), writeRun(t, b)
 			single, err := BuildReport(da)
@@ -34,11 +34,11 @@ func TestCanaryMustBelongToItsOwnSteadyWorkload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Timing and contradictory outcomes also invalidate the run.
-			// Machine and lifecycle semantics remain canary-specific.
+			// Malformed labels also invalidate cleanup accounting. A missing
+			// canary label or unknown step fails verification alone.
 			wantRecorded := "fail"
 			switch name {
-			case "unknown step", "invalid machine", "missing machine":
+			case "unknown step", "missing machine":
 				wantRecorded = "pass"
 			}
 			for _, rep := range []Report{single, both} {

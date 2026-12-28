@@ -325,7 +325,7 @@ concurrent writers or symlinks. The tool writes only the APK with mode
 python3 -IB scripts/lab/android_probe_bundle.py --bundle "$ACCEPTANCE_BUNDLE" --out "$PROBE_APK"
 ```
 
-To include the three proposed M6-04 apps, point `SAMPLE_DIR` at the sample
+To check the historical November APKs, point `SAMPLE_DIR` at the sample
 build's `build-a` directory and add `--sample-dir "$SAMPLE_DIR"`. The checker
 compares `kotlin-durable.apk`, `jni-durable.apk` and `arm-only.apk` against
 [sample-set.json](../reports/evidence/android-sample-apks-2026-11-30/sample-set.json).
@@ -334,6 +334,9 @@ Omit unavailable inputs for a partial report. Exit 1 indicates missing or
 mismatched inputs. Exit 0 means all seven default hashes matched, or all ten
 with `--sample-dir`. A match grants no approval to use a host, release or
 sample app and provides no evidence of installation.
+The [managed driver](android-managed-acceptance.md) refuses the old
+durable APKs. Use fresh reviewed builds for L15. The optional archival
+comparison cannot verify those replacements.
 Check input provenance, build-host
 identity, capacity and candidate pins separately. The builder still checks
 the installed BusyBox and the guest image on the admitted build host.

@@ -36,9 +36,15 @@ go test -count=1 -timeout 3m -v -run '^Test(ControlledHeartbeat|RunRefusesStartW
   ln -T "$stage/shapebox" /tmp/shapebox
   cli=/tmp/shapebox
   rm -- "$stage/shapebox"
-  env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
-    "$stage/serviceinstall.test" -test.v -test.timeout=90s \
-    -test.run='^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer)$' 2>&1 | tee "$private/probes.log"
+  # Start the supervision fixture in a clean process before the other
+  # probes exercise helper and node credentials. Use the same executable,
+  # mount and credentials, and require every case from each invocation.
+  {
+    for selector in '^TestInstalledParent$' '^TestInstalledPipeProbe$' '^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer|InstalledStageBegin)$'; do
+      env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
+        "$stage/serviceinstall.test" -test.v -test.timeout=90s -test.run="$selector" || exit 1
+    done
+  } 2>&1 | tee "$private/probes.log"
   if grep -F -- '--- SKIP:' "$private/probes.log"; then exit 1; fi
   cat "$private/probes.log" >> "$results"
 )
@@ -55,8 +61,28 @@ require_pass() {
   done
 }
 
-require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent}
-require_pass TestUpgradeSupervisor{,/late_cleanup,/image_drift,/thaw_image_drift,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
+require_pass TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories TestFreshRegistryChecksBracketActivation
+require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
+require_pass TestInstalledPipeProbe{,/success,/wrong_reply}
+require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply,/lease_downgrade,/lease_unlock}
+grep -q 'confirmed child retirement allowed supervisor reuse$' "$results"
+grep -q 'lost kernel lock blocked supervisor reuse through child reap$' "$results"
+grep -q 'lease downgrade interrupted blocked child before retirement$' "$results"
+require_pass TestInstalledChildStdio{,/ticket,/response,/no_deadline,/missing_eof,/blocked_output,/disconnected,/fifo,/identity,/unprovisioned,/suffix,/nil_child}
+require_pass TestInventoryReviewSnapshot TestInventoryComparisonSnapshot TestInventoryApplyWindow{,/ordinary,/mixed,/paired}
+require_pass TestInstalledParentTrust{,/mutate,/history,/ca,/node,/listener,/observation,/owner_refused}
+require_pass TestUpgradePlanProjectionElapsed{,/before_expiry,/at_expiry,/at_certificate_margin,/below_certificate_margin}
+require_pass TestInstalledChildAdmission{,/refused,/shared_peer,/unrelated_enrollment,/history_drift,/channel_drift,/short_parent,/missing_pin,/replay}
+require_pass TestInstalledChild{,/matching,/nil_child,/empty_ticket,/ticket_suffix,/other_ticket,/other_path,/other_node,/other_plan,/other_observation,/other_units,/other_installation,/other_cleanup,/short_deadline,/extended_deadline,/canceled,/missing_image,/missing_control,/missing_stage,/aliased_stage,/preloaded_image,/preloaded_control,/preloaded_stage,/legacy_operator,/retry}
+require_pass TestInstalledResponse{,/valid,/plan,/authorization,/receipt,/outcome,/suffix,/wrong_source,/oversized}
+require_pass TestInstalledLaunchScope TestInstalledObservationLifetime
+require_pass TestUpgradeOwnerLease{,/missing_pin,/wrong_file_pin,/wrong_root_pin,/cross_plan,/early_close,/unused,/missing,/mode,/owner,/nonempty,/symlink,/hardlink,/fifo,/directory_mode,/directory_replaced,/file_replaced,/lock_lost,/downgraded,/callback_change,/owner_loss,/owner_cancel,/loss_before,/owner_refused,/copy,/inheritance,/monitor_blocked_check}
+test "$(grep -c 'verified service lease contention across exec and release after reap$' "$results")" -eq 4
+require_pass TestUpgradeLaunchGrant{,/copies,/concurrent,/substitution,/refusal,/zero}
+require_pass TestInstalledLifetime{,/one_shot,/lost_before,/lost_blocked,/callback_loss,/short_owner,/owner_cancel,/forward_expiry,/scope_mismatch,/missing_notification}
+require_pass TestInstalledParentForwardReceipt{,/exact,/missing_wait,/future_completion,/extra_prior,/changed_time,/changed_install,/replaced_prefix,/unrelated_digest,/marker_agrees_with_wrong_digest,/missing_journal,/newer_attempt,/missing_receipt,/broken_stage_link,/missing_marker,/wrong_marker,/ack_reappeared,/owner_lost,/deadline,/changed_pin,/receipt_replaced,/marker_replaced}
+require_pass TestInstalledStageBegin{,/success,/mismatched_digest,/marker,/replaced_root,/source_lost,/peer_lost,/late_marker}
+require_pass TestUpgradeSupervisor{,/owner_loss,/owner_canceled,/owner_cancel_after_success,/owner_loss_at_cancel,/cleanup_limit,/late_cleanup,/image_drift,/thaw_image_drift,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
 require_pass TestUpgradeThawLimit{,/partial,/spent}
 require_pass TestUpgradeFreezeWindow{,/cancel_during_inventory,/lost_ownership,/cancel_during_thaw}
 require_pass TestUpgradeFleetWindow TestUpgradeFleetWindow/{forward_and_rollback,expired,pin_before,authority,pin_after}
@@ -68,6 +94,7 @@ require_pass TestHelperNodeProbe TestUpgradeGenerationNodeProbe TestUpgradeGener
 require_pass TestUpgradeCurrentResponder TestUpgradePlanCurrentSourceHistoryOrder
 require_pass TestUpgradeCurrentResponder/{issuer_witness,issuer_execution,issuer_length,unused_witness,unused_issuer,unused_execution,oversized_key,excess_entries}
 require_pass TestUpgradeCurrentResponder/{node,nonce,pin,missing,oversized,signature,snapshot,installation,unverified,proof,signer,canceled,drift,second_scan}
+require_pass TestTeardownDecision{,/completed,/cancelled,/loss,/duplicate_use,/duplicate_workload,/escaped_duplicate,/case_alias,/optional_null,/extra,/case_only,/duplicate_ticket,/version,/kind,/reference,/workload,/mixed,/missing_cancellation} TestApplyDecisionInterlock/invalid_direct_decision
 require_pass TestRetainedDecisionMatches TestRetainedDecisionsByInstallation
 require_pass TestRetainedDecisionMatches/{accepted_loss,duplicate,whitespace,never_enrolled,different_digest}
 require_pass TestRetainedDecisionsByInstallation/{missing,exchanged,reused,extra,exchanged_installations,reused_installation}
@@ -77,6 +104,10 @@ require_pass TestRetainedJournalWitness/{missing_disclosure,refused_disclosure,c
 require_pass TestRetainedJournalWitness/{stable,different_decision,longer_history,first_journal_replacement,first_owner_replacement,journal_replacement,owner_replacement}
 require_pass TestRetainedWitnessOriginalVerify/original_{next_decision,decision_reference,decision_whitespace,missing_decision}
 require_pass TestRetainedPairLocked
+require_pass TestRetainedPairLocked/cancel_{before_second_disclosure,final_lock}
+require_pass TestRetainedPairLocked/during_first_{next_receipt,first_owner}
+require_pass TestRetainedPairLocked/{short_prefix,wrong_receipt,swapped_pins,missing_target,second_receipt_replaced}
+require_pass TestRetainedPairLocked/original_{missing,plan,decision,data,current_decision}
 require_pass TestRetainedPairLocked/{originals,swapped_records,second_refused,missing_proof,first_refused}
 require_pass TestRetainedWitnessOriginalVerify
 require_pass TestRetainedWitnessOriginalVerify/{missing_disclosure,refused_disclosure,replacement_during_disclosure,cancelled_during_disclosure}
@@ -129,6 +160,16 @@ require_pass TestUpgradeIssuerNext/frozen_{stable,grant,certificate,historical}
 require_pass TestUpgradeReviewClock/{before_grant,at_grant,at_certificate_margin,below_certificate_margin,middle_jump_then_stall,middle_jump_before_expiry}
 require_pass TestUpgradeListener TestUpgradeListener/{nil_listener,unbounded,canceled,missing_identity,bad_certificate,missing_key,wrong_key,no_roots,empty_roots}
 require_pass TestUpgradeListener/{no_peer,self,wildcard,no_directory,unsafe_directory,bad_node,bad_plan,deadline,cancel_accept,cancel_handshake}
+require_pass TestInstallerOperatorMode TestInstallerOperatorMode/{legacy,modern,empty,missing_observation,missing_socket,legacy_observation,legacy_socket,modern_operator,legacy_stages,legacy_consumed,legacy_unavailable}
+require_pass TestInstallerObservationPins/{trust_digest,bad_text,partial_legacy,oversize_legacy}
+require_pass TestUpgradeStageExec/wrong_trust
+require_pass TestRestoredFleetStageDigest/observation TestInstallerObservationPins
+require_pass TestInstallerObservationPins/{equal,row_limit,stages,node,bad_node,issuer_fetch,catalog_fetch,observer_issuer_fetch}
+require_pass TestInstallerObservationPins/{observer_catalog_fetch,report,observer_report,issuer,catalog,shared_key,short_issuer,short_catalog}
+require_pass TestInstallerObservationPins/{plan,receipt,trust,config,preflight,version,manifest,prior_count}
+require_pass TestInstallerObservationPins/{prior_digest,empty_rows,excess_rows,row_count,row_order,row_value,legacy_manifest,legacy_agent}
+require_pass TestInstallerObservationPins/{modern_manifest,modern_agent,modern_missing,modern_extra,legacy_overlap,release_manifest,release_key,release_missing}
+require_pass TestInstallerObservationPins/{release_extra,short_release_key}
 require_pass TestInstalledOperator TestInstalledOperator/{forward,rollback,no_peer,no_listener,closed_listener,no_observer,no_reader,mismatch,no_operator_pin,no_retention,expired,canceled}
 require_pass TestOperatorRetention TestOperatorRetention/{durable,uncertain,missing,wrong,changed,cancel,no_publish,no_reader}
 require_pass TestOperatorConfirmationStore TestOperatorConfirmationStore/{reopen,duplicate,node,plan,invalid,offset,future,expired,cancel,unsafe_directory}
@@ -136,14 +177,21 @@ require_pass TestOperatorConfirmationStore/{file_sync,directory_sync,late_cancel
 require_pass TestOperatorConfirmationStore/{read_sync,read_cancel,read_exchange,truncated,trailing,duplicate_field,version,oversize,historical}
 require_pass TestRestoredIdentity TestRestoredIdentity/{before,posted,missing,pre_replaced,early_post,no_post,in_place,old_link,wrong_sequence,skipped,wrong_expiry,certificate}
 require_pass TestRestoredIdentity/{node,plan,authorization,ca,server,pending,ack,temp,revoked,wrong_dir,unlocked,closed_original,canceled}
-require_pass TestCaptureRestoredFleetSource{,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
+require_pass TestRunningStageDigest{,/boot,/cgroup_device,/cgroup_inode,/node_inode,/supervisor_inode}
+require_pass TestRunningStageDigest/{node,helper,forwarding}/{load,active,sub,fragment,dropins,pid,file,control,changed,invocation,started}
+require_pass TestRunningStageDigest/{node_process,helper_process}/{pid,start,digest,device,inode,size,seconds,nanoseconds}
+require_pass TestRestoredFleetStageDigest/{units,missing_units}
+require_pass TestCaptureRestoredFleetSource{,/node_drift,/node_missing,/node_clock,/forwarding_clock,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
 require_pass TestRestoredFleetSource{,/reused_pid,/installation,/plan,/generation,/boot,/capacity,/executable,/digest,/unpinned,/invocation,/invalid_invocation}
 require_pass TestRestoredFleetSource/{zero_capture,capture_at_start,capture_after_start,equal_ticks,older_restart}
+require_pass TestObservationListenerPreflight TestObservationListenerPreflight/{valid,nil_socket,closed,wrong_key,missing_peer,no_node,node_server,node_client}
+require_pass TestObservationListenerPreflight/{canceled,close_during_ready,cancel_during_ready,refused,mutate_roots,mutate_identity}
 require_pass TestRestoredObservationListener/{missing_owner,lost_before_ready,lost_during_ready,lost_before_first,lost_before_second,lost_before_third,lost_during_first,lost_during_second,lost_during_third}
 require_pass TestRestoredObservationListener TestRestoredObservationListener/{success,ready_refused,wrong_ready_registration,second_process_drift,third_generation_drift,marker_during_first_read,wrong_registration,canceled}
 require_pass TestUpgradeStageObserver/{wait_release,wait_failure,wait_canceled,wait_reentrant,wait_scope}
 require_pass TestObservedRollbackFiles TestObservedRollbackFiles/{restored,target,backup,restored_unit,original_unit,wrong_digest}
 require_pass TestObservationForms TestObservationForms/{stable,forwarding,nil_data,bad_plan,missing_parent,missing_backup,parent_mode,backup_mode,parent_link,backup_link,wrong_root,closed_data}
+require_pass TestUpgradeActivationHandoff TestUpgradeActivationHandoff/{target,restored}/{stable,job,missing,invocation,changed,started,process,cancel,stamp}
 require_pass TestObservationReleases TestObservationReleases/{stable,metadata,nil_journal,empty,short_tail,wrong_tail,missing_staged,wrong_plan,missing_old,missing_target,bad_old,bad_target,canceled}
 require_pass TestObservedFilePins TestObservedFilePins/{restored,mixed_swap,wrong_original,changed_live,backup_replaced,backup_directory,missing_target,missing_installed,installed_replaced,target_replaced,backup_after_swap,not_restored,restored_replaced,late_replacement,late_backup_directory,late_target}
 require_pass TestStageSourceReady TestStageSourceReady/{live,wrong_plan,wrong_install,wrong_generation,wrong_boot,wrong_digest,closed,failed,terminal,canceled,missing_clock,missing_channel}
@@ -157,12 +205,21 @@ require_pass TestRestoredFleetStageDigest TestRestoredFleetStageDigest/{capture_
 require_pass TestStagePacketIO TestStagePacketIO/{pair,roundtrip,maximum,reply_close,empty_send,oversize_send,empty_receive,oversize_receive,wrong_pid,invalid_pid,rights,many_rights,passcred,stream,closed,nil_socket,peer_closed,unbounded,nil_context,expired,canceled,cancel_wait,deadline,backpressure}
 require_pass TestUpgradeStageRequestRefusal TestUpgradeStageRequestRefusal/{empty,oversize,whitespace,duplicate,unknown,version,plan,boot,attempt,bad_plan,bad_boot,zero_attempt,upper_attempt,short_attempt,missing_attempt,sequence_zero,sequence_high,replay,early_plan,late_begin,verified,operation,missing_from,extra_from,expired,over_limit,zone,fraction,value}
 require_pass TestUpgradeStageResponseRefusal TestUpgradeStageResponseRefusal/{empty,oversize,whitespace,version,plan,boot,attempt,sequence,operation,from,until,missing,zero_time,zone,fraction,instant_ok,begin,forward,release,zero,signed,leading_zero,overflow,boundary_ok}
-require_pass TestUpgradeStageExec TestUpgradeStageExec/{success,wrong_plan,wrong_image,wrong_source,refused_boundary,wrong_reply}
+require_pass TestStageRetirement TestStageRetirement/{forward,not_waiting,failed,canceled,lost_reply}
+require_pass TestSupervisorPoll TestSupervisorPoll/{immediate,last_retry,readable,persistent,other_error}
+require_pass TestStageDescriptors TestStageDescriptors/{cloexec,same_file,duplicate_socket,reopened_image,closed,nil}
+require_pass TestUpgradeStageExec/{observer_unbound,observer_dead_guard,observer_missing_roots}
+require_pass TestInstalledObservationPreflight TestInstalledObservationPreflight/{canceled,unbounded,self,injected,no_state,image_alias}
+require_pass TestStageProposal TestStageProposal/{valid,wrong_plan,wrong_node,expired,envelope,interrupted,version,receipt,noncanonical}
+require_pass TestUpgradeStageExec TestUpgradeStageExec/{success,probe,probe_to_installer,installer_to_probe,wrong_plan,wrong_image,wrong_source,refused_boundary,wrong_reply}
 require_pass TestUpgradeStagePacket TestUpgradeStagePacket/{begin,plan,intent,staged,admission_closed,helper_quiescent,helper_stopped,swap_intent,swapped,helper_started,rollback_intent,boundary,release,forward}
 require_pass TestUpgradeStageClock TestUpgradeStageClock/{fresh,confirmed,changed,stale,future,zero,zone,error,lost,canceled,missing}
 require_pass TestUpgradeStageObserver TestUpgradeStageObserver/{swap,helper,retry_swap,retry_helper,wrong_review,omitted_consumption,skipped,duplicate,early_rollback,adjacent,unlinked,extra,plan_replaced,stage_replaced,install_replaced,receipt_replaced,late_replacement,identity_replaced,marker,guard,canceled,backwards,reentrant,after_rollback}
 require_pass TestUpgradeStageObserver/{boundary_early,boundary_zero,boundary_error,boundary_guard,boundary_identity,boundary_journal,boundary_marker,boundary_canceled,boundary_reentrant,boundary_replay,release_early,release_wrong,release_error,release_guard,release_identity,release_journal,release_marker,release_canceled,release_reentrant,release_replay,release_regression,release_expired,release_last_tick}
 require_pass TestRestoredPrefix TestRestoredPrefix/{initial,retry,repair_key,repair_row,receipt_drift,late_pending,missing_issuance,omitted_consumption,adjacent,unlinked,wrong_source,wrong_review,lost_guard,cancel}
+require_pass TestModernRestartDispatch/{guard_listen,guard_publish,guard_pre,guard_start,guard_accept,guard_post,guard_load}
+require_pass TestModernRestartObserver/{missing_guard,guard_capture,guard_start,guard_operator,guard_before_retain,guard_retain}
+require_pass TestRestoredObservationListener/{guard_ready,guard_first,guard_second,guard_third}
 require_pass TestModernRestartObserver/{missing_data,missing_agent,wrong_root,dangling_marker,ack}
 require_pass TestModernRestartDispatch/{observer_marker_before,observer_marker_after,observer_ack_tmp,observer_revoked,observer_replaced_state,observer_identity_rename}
 require_pass TestModernRestartObserver TestModernRestartObserver/{swap,helper,source,missing_operator,registration,rollback_intent,attempt,clock,operator_error,wrong_sequence,wrong_invocation,future}
@@ -331,6 +388,19 @@ require_pass TestUpgradeOrphanAcknowledgement TestUpgradeOrphanAcknowledgement/{
 require_pass TestUpgradeNodeHealthAck TestUpgradeNodeHealthAck/{stable,missing,torn,whitespace,duplicate,node,invocation,generation,sequence,authorization,plan,invalid_expected,missing_pending,changed_pending,terminal_pending,ack_mode,pending_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,temporary,state_mode,shared_lock,replaced_ack,replaced_pending,replaced_state,late_temporary,changed_bytes,mode_drift,lock_lost,inspection_error,canceled,sync_error,sync_exchange}
 require_pass TestRunningUpgradeGroups{,/stable,/node_extra,/supervisor_extra,/helper_extra,/node_child,/supervisor_child,/helper_child,/slice_freezing,/helper_frozen,/node_empty,/supervisor_threaded,/node_link}
 require_pass TestRunningUpgradeUnits/{node_replaced,supervisor_replaced}
+require_pass TestRunningUpgradeProcessLifetime{,/neither,/node,/helper,/cancel}
+require_pass TestRunningUpgradeUnits/{node_kill_signal,node_restart_signal,node_final_signal,node_sighup,node_final_missing}
+require_pass TestActiveHelperPin/{helper_kill_signal,helper_restart_signal,helper_final_signal,helper_sighup,helper_final_missing}
+require_pass TestUpgradeActivatingHelper TestNodeUnitStopsCleanlyOnRevocation
+require_pass TestHelperPolicyWithoutMemoryLimit{,/continue,/stop,/kill,/missing,/duplicate,/other_pid,/other_group,/unexpected_limit,/truncated}
+require_pass TestVerifyHelperMemoryValues TestHelperUnitRendersOOMPolicyContinueByDefault TestOOMPolicyDefaultKeepsOptedInPlans
+require_pass TestActiveHelperPin/{helper_oom_stop,helper_oom_kill,helper_oom_missing,helper_oom_duplicate}
+require_pass TestRunningUpgradeUnits/{node_stop_timeout,node_stop_missing,node_survivors,node_remain}
+require_pass TestActiveHelperPin/{helper_stop_timeout,helper_stop_missing,helper_survivors,helper_remain}
+require_pass TestRunningUpgradeUnits/{node_success_extra,node_success_empty,node_prevent_missing,node_prevent_wrong,node_force_revoked,node_force_missing}
+require_pass TestActiveHelperPin/{helper_success_extra,helper_prevent_extra,helper_force_extra,helper_success_missing}
+require_pass TestRunningUpgradeUnits/{node_restart_policy,node_restart_delay,node_kill_mode,node_kill_missing}
+require_pass TestActiveHelperPin/{helper_restart_policy,helper_restart_delay,helper_kill_mode,helper_restart_missing}
 require_pass TestUpgradeNodeStart TestRunningUpgradeUnits TestUpgradeReportGeneration
 require_pass TestUpgradeLegacyReleaseCatalog TestUpgradeLegacyReleaseCatalog/{initial_absent,target_absent,initial_digest_v1,target_digest_v1,corrupt_initial}
 require_pass TestUpgradeSourcePolicy TestUpgradeSourcePolicy/{completed,rolled_back,lower_floor,policy,controllers,reboot,host_pin,missing_target,agent}

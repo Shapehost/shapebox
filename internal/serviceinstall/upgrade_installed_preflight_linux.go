@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"crypto/ed25519"
 	"os"
 	"reflect"
 	"slices"
@@ -18,12 +19,52 @@ import (
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
 	support     envelopeSupport
-	operator    *installedOperator
+	operator    *installedOperator // legacy forward-only input
+	observation *installerObservation
 	stageSocket *os.File
 	// Consumed by run. A live launcher cannot substitute for exclusive.
 	launcherImage, supervision            *os.File
 	opt, units, config, freezeDir, source *os.File
-	exclusive                             func(context.Context) error
+	// Return ctx.Err() verbatim only for cancellation without any
+	// ownership failure. Ambiguous or combined errors revoke authority.
+	exclusive func(context.Context) error
+}
+
+// Check independent exclusion even after the installer releases DATA and
+// fleet pins. Losing the owner invalidates the whole attempt, including
+// thaw. Forward cancellation alone still allows a fresh bounded thaw check.
+func (a installedUpgradeAttempt) checkOwner(ctx context.Context, s *upgradeSupervisor) error {
+	check := s.check
+	if ctx != nil && ctx.Value(upgradeThawOnly{}) == true {
+		check = s.checkThaw
+	}
+	if check(ctx) != nil {
+		return ErrRecoveryRequired
+	}
+	err := ErrRecoveryRequired
+	if a.exclusive != nil {
+		err = a.exclusive(ctx)
+	}
+	if err != nil {
+		s.mu.Lock()
+		if err == ctx.Err() {
+			s.stopped = true
+		} else {
+			s.lost = true
+		}
+		s.mu.Unlock()
+		return ErrRecoveryRequired
+	}
+	return check(ctx)
+}
+
+// Only a modern installer has the stage socket. Never fall back to a
+// prebuilt operator if its independent input is missing or invalid.
+func (a installedUpgradeAttempt) validOperatorMode() bool {
+	if a.stageSocket != nil {
+		return a.operator == nil && a.observation != nil
+	}
+	return a.observation == nil && a.operator.available() && a.operator.localStages == nil
 }
 
 func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (terminal upgradegrant.Terminal, resultErr error) {
@@ -45,10 +86,10 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	}
 	var plan upgradeJournalPlan
 	var e upgradePlanEvidence
-	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil || !a.operator.available() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
+	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil || !a.validOperatorMode() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
 		return zero, ErrRecoveryRequired
 	}
-	if !s.boundedPins() || len(rows) > 1024 {
+	if !s.boundedPins() || len(rows) > 1024 || len(w.Key) != ed25519.PublicKeySize {
 		return zero, ErrRecoveryRequired
 	}
 	supervisor, err := acceptUpgradeLauncher(ctx, a.launcherImage, a.supervision, reviewed, e.Generation.BootID)
@@ -59,7 +100,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	ctx = context.WithValue(ctx, upgradeThawLimit{}, supervisor.until)
 	// Check again after the install and fleet descriptors have closed.
 	defer func() {
-		final := supervisor.check(ctx)
+		final := a.checkOwner(ctx, supervisor)
 		if supervisor.Close() != nil || final != nil {
 			terminal, resultErr = zero, ErrRecoveryRequired
 		}
@@ -77,6 +118,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			}
 		}()
 	}
+	w.Key = slices.Clone(w.Key)
 	s = s.clonePins()
 	rows = slices.Clone(rows)
 	data, err := lockData(path)
@@ -105,7 +147,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		if step != nil && step.Value(upgradeThawOnly{}) == true {
 			check = supervisor.checkThaw
 		}
-		if check(step) != nil || a.exclusive(step) != nil || !lease.Intact() || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) {
+		if a.checkOwner(step, supervisor) != nil || !lease.Intact() || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) {
 			return ErrRecoveryRequired
 		}
 		if _, err := lockedUpgradeDataStamp(data); err != nil || check(step) != nil {
@@ -113,7 +155,13 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		}
 		return nil
 	}
-	if intact(ctx) != nil {
+	if client != nil {
+		a.operator, err = a.observation.bind(ctx, supervisor, intact, reviewed, next, w, s, prior, rows)
+		if err != nil {
+			return zero, ErrRecoveryRequired
+		}
+	}
+	if intact(ctx) != nil || !a.operator.available() {
 		return zero, ErrRecoveryRequired
 	}
 	next.Clock = time.Now
@@ -182,10 +230,11 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			}
 			client.local = a.operator.localStages
 			original := a.operator.source
-			if client.local == nil || original.process != live.process || original.invocation != live.helper.invocation || !live.helper.validInvocation() ||
+			now, clockErr := nodeHealthUsec()
+			if client.local == nil || original.units != live.stageUnitsDigest() || original.process != live.process || original.invocation != live.helper.invocation || !live.helper.validInvocation() ||
 				original.boot != live.bootID || original.generation != verified.Generation.SHA256() || original.reviewed != reviewed ||
 				original.installation != p.Digest || p.Config.Runtime == nil || original.capacity != p.Config.Runtime.Capacity ||
-				original.captured < live.helper.changed || client.begin(ctx, original.stageDigest()) != nil {
+				clockErr != nil || original.captured > now || original.captured < live.helper.changed || client.begin(ctx, original.boundDigest(next.Observation, a.operator.trust)) != nil {
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)

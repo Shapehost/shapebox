@@ -17,6 +17,22 @@ func stopVerificationLive(now, created, deadline time.Time, approval executiongr
 		now.Before(created.Add(executiongrant.MaxLifetime)) && now.Before(deadline)
 }
 
+// Private, synchronous handoff for the original authorized call only.
+// Hold f.mu then m.mu throughout shutdownOriginalLocked. Bind the session
+// before shutdown and use the original command's node and generation.
+// The only output is the pinned session slot. No delivery or publication.
+func (f *PersistentFleet) stopTimeoutHandoffLocked(ctx context.Context, m *PersistentManager, node, generation, stop string) func(shutdownBackend, ShutdownEvidence, error) {
+	s, _ := m.session.(*persistentSession)
+	return func(backend shutdownBackend, result ShutdownEvidence, failure error) {
+		if s == nil || backend != s || m.session != s || ctx.Err() != nil || s.verification != nil {
+			return
+		}
+		if _, err := f.challengeStopStorageLocked(m, node, generation, stop, result, failure); err == nil && ctx.Err() != nil {
+			s.verification.spent = true
+		}
+	}
+}
+
 // Keep the route observed by the original helper before handing out the
 // challenge. Hold fleet.mu then manager.mu. A failed pin retires the slot
 // and cannot be repaired by constructing a new challenge on delivery.
@@ -35,11 +51,19 @@ func (f *PersistentFleet) challengeStopStorageLocked(m *PersistentManager, node,
 	}
 	a := s.verification
 	route, err := f.pinStopRouteLocked(a)
-	if err != nil || !time.Now().Before(a.created.Add(executiongrant.MaxLifetime)) {
+	if err != nil || !a.original.matchesLocked(s) {
 		a.spent = true
 		return zero, ErrRecoveryRequired
 	}
-	a.route = route
+	// Establish the storage baseline before handing out the challenge.
+	// No disk sync or source verification is authorized here.
+	storage, err := a.pinBindingLocked()
+	if err != nil || storage.spent || !route.namedLocked() || !a.original.matchesLocked(s) ||
+		!time.Now().Before(a.created.Add(executiongrant.MaxLifetime)) {
+		a.spent = true
+		return zero, ErrRecoveryRequired
+	}
+	a.route, a.storage = route, storage
 	return r, nil
 }
 
@@ -82,8 +106,14 @@ func (f *PersistentFleet) verifyStopStorageLocked(ctx context.Context, m *Persis
 			result = ErrRecoveryRequired
 		}
 	}()
-	p, err := a.pinBindingLocked()
-	if err != nil || !live() || !route.namedLocked() || !live() {
+	// Only the spend bit may advance. Keep the challenge's original disk,
+	// launch and journal observations throughout all verification barriers.
+	if a.storage == nil || a.storage.attempt != a || a.storage.spent {
+		return ErrRecoveryRequired
+	}
+	p := *a.storage
+	p.spent = true
+	if p.recheckLocked() != nil || !live() || !route.namedLocked() || !live() {
 		return ErrRecoveryRequired
 	}
 

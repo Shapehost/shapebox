@@ -288,3 +288,59 @@ completion released compute and delete completion released disk.
 Replaying deletion preserved the release time. The observations were
 synthetic. The original timeout remains unexplained and installed
 launch, cleanup and resource absence still need independent evidence.
+
+
+## Ownership boundary on 26 December
+
+At `86f1135cd` the disk clone path checked the deadline after verification,
+then updated the stage timer before changing ownership. Cancellation
+during that update could still reach the ownership syscall. The shared
+metadata helper now checks the context on entry and again between the
+ownership and mode changes. This cannot interrupt a syscall in progress.
+
+The [Linux fixture](../../internal/hostruntime/launch_artifact_cancel_linux_test.go)
+cancels during the transition from root or data verification to setup.
+It uses a small synthetic clone and requires the same root-owned inode
+and mode afterwards. The two other cases change both UID and GID on a
+private file. They cancel when the open descriptor first shows the new
+owner and require the original read-only mode to survive. Hosted results
+are pending. These checks do not prove installed cleanup or real reflink
+performance.
+
+The clone path also checks the context after recording the transition
+to cloning, either file sync and verification. Cancellation before
+cloning invokes the existing empty-file identity and cleanup checks.
+The fixture closes a test descriptor at each sync boundary and moves
+a synthetic disk before verification. A late sync or verification
+would return a file error instead of cancellation. The launcher checks
+again before opening the jail directory after the final setup transition.
+
+## Final inspection and restart handoff on 27 December
+
+At `d969b8565` create and restart check the service context and absolute
+deadline after the last backend inspection. The final local checks can
+finish after the deadline even when inspection returns success. On expiry
+the manager follows the existing live launch cleanup path. An unconfirmed
+stop keeps ownership. A client disconnect alone after durable intent still
+allows an on-time launch to settle.
+
+At `4d9cc9fca` restart checks cancellation before copying and changing
+metadata, before the directory sync and before advancing preparation,
+successor and retirement work. Once removal begins it must finish recording
+its outcome. A syscall or journal sync already in flight can finish late.
+
+The isolated [Linux job](../../scripts/lab/stop-verification-joint-test.sh)
+requires the following results. Hosted execution remains pending.
+
+- [TestPersistentLaunchFinalInspection](../../internal/hostruntime/launch_context_test.go)
+  rejects successful inspection after expiry or service shutdown and
+  preserves an on-time result after client disconnect.
+- [TestFailedLiveLaunchCleanupRetry](../../internal/hostruntime/persistent_terminal_linux_test.go)
+  retains the owner lock through failed cleanup and retries the stop.
+- [TestRestartDeadlineDuringHandoff](../../internal/hostruntime/persistent_restart_deadline_linux_test.go)
+  expires the request or service deadline during each disk copy. The late
+  clone must retain its test mode, both predecessor seals must survive,
+  and retry must rebuild both disks before retiring the old owner.
+
+L04 still needs a measured installed launch, cancellation, cleanup and
+independent resource inventory under the approved workload.

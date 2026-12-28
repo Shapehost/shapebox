@@ -7,6 +7,8 @@ import (
 	"errors"
 	"golang.org/x/sys/unix"
 	"io"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,6 +219,18 @@ func TestSnapshotLookupHistoricalExactTerminalOnly(t *testing.T) {
 	}
 }
 
+type snapshotStageHandler struct {
+	slog.Handler
+	check func(slog.Record)
+}
+
+func (h snapshotStageHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "snapshot_capture_failed" {
+		h.check(r)
+	}
+	return nil
+}
+
 func TestSnapshotCaptureUsesQualificationLaneProfile(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "qualification-lane"}[enabled], func(t *testing.T) {
@@ -245,6 +259,34 @@ func TestSnapshotCaptureUsesQualificationLaneProfile(t *testing.T) {
 				want = profileHash(f.qualification.profile)
 				wrong = append(wrong, profileHash(f.p))
 			}
+			var stages []string
+			defer log.SetOutput(log.Writer())
+			defer log.SetFlags(log.Flags())
+			defer slog.SetDefault(slog.Default())
+			slog.SetDefault(slog.New(snapshotStageHandler{slog.NewTextHandler(io.Discard, nil), func(r slog.Record) {
+				if !f.mu.TryLock() {
+					t.Fatal("snapshot event under fleet lock")
+				}
+				defer f.mu.Unlock()
+				if !owner.mu.TryLock() {
+					t.Fatal("snapshot event under manager lock")
+				}
+				defer owner.mu.Unlock()
+				r.Attrs(func(a slog.Attr) bool {
+					if r.NumAttrs() != 1 || a.Key != "stage" {
+						t.Fatal("unexpected capture diagnostic fields")
+					}
+					stages = append(stages, a.Value.String())
+					return true
+				})
+			}}))
+			checkStage := func(want string) {
+				t.Helper()
+				if len(stages) != 1 || stages[0] != want {
+					t.Fatalf("want one %s event, got %v", want, stages)
+				}
+				stages = nil
+			}
 			for _, hash := range wrong {
 				if hash == want {
 					t.Fatal("fixture profiles must differ")
@@ -253,12 +295,19 @@ func TestSnapshotCaptureUsesQualificationLaneProfile(t *testing.T) {
 				if _, e := f.Snapshot(context.Background(), c); !errors.Is(e, ErrProfileConflict) {
 					t.Fatal("non-qualified profile accepted", e)
 				}
+				checkStage("source_profile")
 			}
 			c.QualifiedProfileSHA256 = want
 			// Correct qualification must pass the profile gate. The intentionally
 			// proofless terminal owner is then refused by the shutdown safety gate.
 			if _, e := f.Snapshot(context.Background(), c); !errors.Is(e, ErrRecoveryRequired) {
 				t.Fatal("qualified profile did not reach shutdown validation", e)
+			}
+			checkStage("stopped_source")
+			c.Action = "delete"
+			c.SnapshotManifestSHA256 = strings.Repeat("a", 64)
+			if _, e := f.Snapshot(context.Background(), c); !errors.Is(e, ErrProfileConflict) || len(stages) != 0 {
+				t.Fatal("failed deletion reported as a capture", e)
 			}
 		})
 	}

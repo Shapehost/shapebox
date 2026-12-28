@@ -530,7 +530,11 @@ Review each run in recorded order. The sampler waits for all targets in
 one batch before starting the next. Across targets, phases cannot move
 backward and a later phase cannot start before the last request start of
 an earlier phase, even when that request failed. Equal timestamps are
-valid. Within a phase, different targets can finish in either order.
+valid. Within a batch, different targets can finish in either order.
+Each target appears once per complete batch. A request cannot predate
+the latest request start in an earlier batch, including a failed scrape.
+Sampler cancellation can leave a partial last batch. The separate final
+scrape after sampler shutdown must cover every target.
 Apply this check separately to each run before combining tenants.
 
 Compare `gap_start`, `gap_end` and `longest_gap_ns` with the configured
@@ -734,6 +738,11 @@ integer on every successful scrape. Zero means the control plane has
 never completed a database snapshot. Check the
 [database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
 separately. A positive timestamp alone does not establish freshness.
+
+A node-agent build identity or helper cgroup metric identifies a node
+target for PID checks. A missing PID count cannot establish an idle
+helper. Confirm target identity independently when both signals are absent.
+
 See [accounting evidence](#accounting-evidence) for hold gauges,
 malformed scrapes and older recordings.
 
@@ -750,10 +759,13 @@ malformed scrapes and older recordings.
 | `resident_growth_ratio` | `shapebox_process_resident_memory_bytes` (Linux) | final/baseline − 1 > tolerance |
 | `gc_pause_p99` | `shapebox_go_gc_pause_p99_seconds` | final > tolerance |
 | `series_refused` | `shapebox_metrics_series_refused_total` | any new refusal |
+| `helper_pid_evidence` | Helper cgroup PID count | A successful node scrape lacks one unlabelled nonnegative integer count, or the collector flagged duplicate or nonfinite counts |
+| `latency_evidence` | Retained server histogram endpoints | Inconsistent bucket counts, shape or elapsed time. The report omits affected targets from the latency table |
 | `helper_processes` | `shapebox_node_helper_cgroup_pids` | final > baseline + tolerance (VMM/jailer process leak) |
 | `helper_oom_kills`, `host_oom_kills` | node cgroup and `/proc/vmstat` OOM-kill counters | any OOM kill during the run |
 | `disk_free_<volume>` | `shapebox_node_filesystem_free_bytes{volume}` | final < baseline − tolerance (disk leak) |
 | `filesystem_evidence_<volume>` | Free bytes and `shapebox_node_filesystem_readable{volume}` | A successful scrape lacks a nonnegative free byte count or readable=1 for an observed volume. This failure counts for every tenant, including those finishing early. |
+| `filesystem_inode_evidence` | `shapebox_node_filesystem_free_inodes{volume}` | Once a target exports any inode count, a successful scrape lacks a valid count for any observed volume or its matching readable and free byte gauges. |
 | `action_failure_ratio` | client events (drain actions excluded) | failures / actions > tolerance, or no actions completed |
 | `scrape_failure_ratio` | samples per target | failed / total > tolerance |
 | `drain_complete`, `phases_recorded` | run.json and samples | anything left behind, or a phase without samples |
@@ -780,9 +792,15 @@ The report also contains:
   that `count` exceeds `failures` before using the numeric ranks.
 - **Server-side latency** uses histogram bucket deltas between the first
   successful baseline and the last successful scrape. This covers operation
-  steps, HTTP route classes, helper calls and VM readiness stages. A result
-  at the last finite bucket can indicate overflow. The [private latency check](lab-load-test.md#private-latency-check)
-  reports HTTP upper bounds and overflows.
+  steps, HTTP route classes, helper calls and VM readiness stages. For
+  each rank, check the matching `p50_overflow`, `p90_overflow` or
+  `p99_overflow` flag. When true, the numeric seconds field is a strict
+  lower bound. For example, `>30.000` means the rank exceeded 30 seconds.
+  Otherwise the new report gives a bucket upper bound. Recompute older
+  reports from the original records before interpreting last-bucket ranks.
+  Preserve the originals. Endpoint checks cannot detect a reset hidden
+  between samples. The [private latency check](lab-load-test.md#private-latency-check)
+  also verifies adjacent HTTP observations.
 - **Capacity** pairs the peak machine count with resources from that scrape.
   The last tie wins. Missing values stay absent. Independent maxima in
   `max_reserved_by_resource` may come from different times. The report
@@ -879,6 +897,24 @@ on other machines between these events. A separate restart verification
 or a peer’s cycle cannot fill the gap. Check RAM marker availability
 and planting failures separately before drawing conclusions about RAM.
 
+For a multi-run review choose a maximum checkpoint completion gap
+before the test. Pass `--checkpoint-max-gap DURATION` to `report` or
+`combine`. There is no default. The separate `checkpoint_coverage`
+check requires a checkpoint workload and evaluates each enabled runner
+individually. A successful cycle in another tenant cannot cover an idle
+runner. Keep the 72-hour scrape check and the canary requirements separate.
+
+The `checkpoints` rows in the observation window count distinct completion
+times. All results from suspend through resume and any required verification
+must fall within the shared interval, including its start and excluding
+its end. The timestamps measure completed actions, not submission time.
+The longest gap includes both boundaries. For example, completions at
+minutes 2 and 8 of a ten-minute interval give a longest gap of six minutes.
+A gap equal to the selected limit passes. No completions, a reused successful
+suspend or resume operation ID within a run, or backwards steady timestamps
+on one workload worker or machine fail this check. Different workers on
+different machines can finish in any order.
+
 ## Storage path comparison
 
 After drain, supply two private, regular JSON files in the run directory.
@@ -954,11 +990,37 @@ The [drain evidence checks](../reports/s35-soak-evidence-2026-12-14.md#interrupt
 require an explicit nonnegative `drain_remaining` in each `run.json`,
 including older archives. A missing count means cleanup is unknown.
 Each tenant's final scrapes must fall between its drain start and finish.
-Its drain actions must complete by its first final scrape. A passing
+Its drain actions must complete by its first final scrape.
+A successful create or restore must name a machine. Each machine seen in
+the steady workload needs a drain delete unless a steady delete succeeded
+or the runner explicitly preserved it. A failed wait or guest probe still
+leaves a labeled machine to clean up. A rejected admission without a
+machine label adds no cleanup obligation. Machine resumes
+and deletes require a runner label such as `m00001`. Each `drain_resume`
+must be followed in that tenant's event file by one `drain_delete` for the
+same machine at the same or a later time. A snapshot delete cannot satisfy
+this check. Only a failed resume explicitly preserved for that machine may
+omit the delete, and preservation still fails qualification. A passing
 `drain_complete` alone cannot establish that the run was uninterrupted
 or that no resources were preserved for recovery.
 
 ## Accounting evidence
+
+Review `capacity.min_filesystem_free_inodes` by target and volume alongside
+the minimum free bytes. Each count must be a finite nonnegative integer.
+Zero is a measured value. Check the installed alert thresholds separately.
+The report withholds all inode minima for a target if any volume has
+incomplete evidence, including when combining tenants. Only the single
+`volume` label is accepted on these filesystem gauges. Failed scrapes
+count toward the scrape failure ratio. Duplicate or nonfinite filesystem
+readings also fail the evidence check regardless of that tolerance.
+
+For older filesystem recordings without any inode gauge on a target,
+`filesystem_inode_evidence` is skipped and inode headroom is unmeasured.
+A passing report alone cannot establish resistance to inode exhaustion
+or sustained disk I/O. For SEC-12, retain the installed load, recovery
+and [filesystem observations](../observability.md) on the actual tenant
+storage volumes.
 
 A target reporting any resource gauge, database snapshot timestamp or
 storage hold gauge must include both count and disk MiB for every hold
@@ -1014,6 +1076,33 @@ each runner's full steady phase.
 The check cannot prove continuous workload activity between scrapes,
 host uptime, actual disk pressure or snapshot concurrency. Review those
 independently, together with the other soak checks and operator history.
+
+### Storage pressure command frequency
+
+For each pressure workload agree on an acceptable gap between successful
+guest commands. Use the same limit for all pressure runners in a combined
+report. There is no default. For example, with the reviewed durations
+already set in the environment, run
+
+```sh
+soak-harness report --run "$RUN" --pressure-max-gap "$PRESSURE_GAP"
+soak-harness combine --run "$RUN_A" --run "$RUN_B" --pressure-max-gap "$PRESSURE_GAP" --coverage-72h-max-gap "$MAX_GAP"
+```
+
+The optional `pressure_coverage` check requires at least one successful
+completion per enabled runner in the shared interval, including the start
+and excluding the end. It checks both boundary gaps and all interior gaps
+on each runner's monotonic clock. Simultaneous completions count once.
+A missing pressure workload, missing client timing or contradictory
+worker and machine claims fail the requested check. A successful command
+from a peer cannot fill the gap.
+
+Inspect `observation_window.pressure` for the longest gap, its endpoints,
+the largest difference between elapsed wall and monotonic time across
+successful pressure commands and whether the built-in size check applied.
+A custom command can succeed without writing any bytes. Verify actual
+space use separately. Use the [overlap option](#require-overlap-when-reviewing-a-recorded-run)
+to check client waits during pressure.
 
 ## Snapshot budgets
 

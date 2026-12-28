@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -76,6 +77,55 @@ type appState struct {
 	launched bool
 	taps     int
 	swipe    string
+}
+
+func TestQualificationPlacement(t *testing.T) {
+	// Shared Python comparison vector for a*32 and b*64.
+	const target = "bbd1a9b3041a705fa0baf3ceda086a6877db387ce728c5de5791205513608e65"
+	w := newWorld()
+	w.faults["bound_target"] = -1
+	d := driver(w, 2)
+	d.Config.ExpectedTargetSHA256 = target
+	if r := d.Run(t.Context()); !r.Passed || r.Identity["qualification_target_sha256"] != target {
+		t.Fatalf("matching placement: %v", r.Failures)
+	}
+	for _, tc := range []struct{ fault, phase, assertion string }{
+		{"wrong_node", "cold", "M6-01.cold_readiness"},
+		{"fork_delete_drift", "restart", "M6-03.placement"},
+		{"transient_stop_drift", "restart", "M6-01.stop"},
+		{"wrong_generation_fork", "fork", "M6-03.fork_readiness"},
+		{"wrong_generation_restart", "restart", "M6-01.cold_restart_readiness"},
+		{"wrong_generation_resume", "resume", "M0-10.resume"},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults["bound_target"], w.faults[tc.fault] = -1, -1
+			if tc.fault == "transient_stop_drift" || tc.fault == "fork_delete_drift" {
+				w.faults[tc.fault] = 1
+			}
+			d := driver(w, 2)
+			d.Config.ExpectedTargetSHA256 = target
+			r := d.Run(t.Context())
+			if r.Passed || !failedIDs(r)[tc.assertion] || w.hits["observed:"+tc.phase] != 0 {
+				t.Fatalf("placement drift: %v %v", r.Failures, w.hits)
+			}
+			if !failedIDs(r)["teardown.leaks"] || r.Teardown["passed"] != false {
+				t.Fatal("certified cleanup after placement drift")
+			}
+			if tc.phase == "cold" && w.machines[r.Identity["machine_id"]].m.ObservedState != "deleted" {
+				t.Fatal("misplaced source left behind")
+			}
+			if (tc.phase == "fork" || tc.fault == "fork_delete_drift") && r.Identity["cold_restart_operation_id"] != "" {
+				t.Fatal("restarted source after misplaced fork")
+			}
+		})
+	}
+	w = newWorld()
+	d = driver(w, 2)
+	d.Config.ExpectedTargetSHA256 = "invalid"
+	if r := d.Run(t.Context()); r.Passed || w.hits["create"] != 0 {
+		t.Fatal("invalid target admitted")
+	}
 }
 
 func newWorld() *world {
@@ -172,6 +222,9 @@ func (a fakeAPI) Templates(ctx context.Context) ([]machines.Template, error) {
 func (a fakeAPI) add(container string) *fakeMachine {
 	id := a.w.id()
 	f := &fakeMachine{m: machines.Machine{ID: id, ProjectID: fixtureProject, TemplateID: "tmpl", Generation: 1, AssignmentID: a.w.id(), AssignmentEpoch: 1, NodeGenerationSHA256: hexN(1, 64), OperationID: a.w.id(), NodeID: "node-a", DesiredState: "running", ObservedState: "running", RuntimeCurrent: true}, container: container, packages: map[string]bool{}, data: map[string]int{}}
+	if a.w.on("bound_target") {
+		f.m.NodeID, f.m.NodeGenerationSHA256 = strings.Repeat("a", 32), strings.Repeat("b", 64)
+	}
 	f.m.CurrentOperationID = f.m.OperationID
 	a.w.newBoot(f)
 	f.identity.AndroidID, f.identity.ADBKeys = hexN(99, 64), hexN(98, 64)
@@ -188,6 +241,9 @@ func (a fakeAPI) CreateMachine(ctx context.Context, _, template string) (machine
 	}
 	f := a.add(hexN(4242, 64))
 	f.phase = "cold"
+	if a.w.on("wrong_node") {
+		f.m.NodeID = strings.Repeat("f", 32)
+	}
 	if a.w.on("changed_create_operation") {
 		admission := f.m
 		admission.OperationID = a.w.id()
@@ -207,6 +263,18 @@ func (a fakeAPI) Machine(ctx context.Context, id string) (machines.Machine, erro
 	f, ok := a.w.machines[id]
 	if !ok {
 		return machines.Machine{}, errors.New("absent")
+	}
+	if f.phase == "fork" && f.m.ObservedState == "deleted" && a.w.hit("fork_delete_drift") {
+		pending := f.m
+		pending.ObservedState = "deleting"
+		pending.NodeGenerationSHA256 = hexN(3, 64)
+		return pending, nil
+	}
+	if f.m.ObservedState == "stopped" && a.w.hit("transient_stop_drift") {
+		pending := f.m
+		pending.ObservedState = "stopping"
+		pending.NodeGenerationSHA256 = hexN(3, 64)
+		return pending, nil
 	}
 	if f.phase == "restart" && a.w.hit("pending_restart_operation") {
 		pending := f.m
@@ -248,6 +316,9 @@ func (a fakeAPI) StartMachine(ctx context.Context, name, id string) (machines.Ma
 		f.boot = boot
 	}
 	f.phase = "restart"
+	if a.w.on("wrong_generation_restart") {
+		f.m.NodeGenerationSHA256 = hexN(2, 64)
+	}
 	if a.w.on("cold_data_lost") {
 		f.data = map[string]int{}
 	}
@@ -339,6 +410,9 @@ func (a fakeAPI) CheckpointAction(ctx context.Context, name, action, id string) 
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "running", "running", true
 		f.resumes++
 		f.phase = "resume"
+		if a.w.on("wrong_generation_resume") {
+			f.m.NodeGenerationSHA256 = hexN(2, 64)
+		}
 		if a.w.hit("resume_new_boot") {
 			a.w.newBoot(f)
 		}
@@ -492,6 +566,9 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 	}
 	f := a.add(container)
 	f.phase = "fork"
+	if a.w.on("wrong_generation_fork") {
+		f.m.NodeGenerationSHA256 = hexN(2, 64)
+	}
 	f.installed = src.installed && !a.w.on("fork_app_lost")
 	if !a.w.on("fork_app_lost") {
 		maps.Copy(f.packages, src.packages)
@@ -507,6 +584,12 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 	}
 	if a.w.on("fork_platform_kept") {
 		f.identity.OSMachineID = src.identity.OSMachineID
+	}
+	host := sha256.Sum256([]byte("ac-" + f.m.ID))
+	f.identity.Hostname = hex.EncodeToString(host[:])
+	if a.w.on("fork_hostname_foreign") {
+		other := sha256.Sum256([]byte("ac-" + src.m.ID))
+		f.identity.Hostname = hex.EncodeToString(other[:])
 	}
 	if a.w.on("fork_hostname_kept") {
 		f.identity.Hostname = src.identity.Hostname
@@ -858,6 +941,9 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 		if v.w.on("durable_bad:" + v.f.foreground) {
 			state = DurableBad
 		}
+		if generation == 2 && v.w.hit("single_bad:"+v.f.foreground) {
+			state, generation = DurableBad, 0
+		}
 		if generation == 2 && v.w.on("bad_then_ok:"+v.f.foreground) {
 			v.w.hits["bad_frames"]++
 			if v.w.hits["bad_frames"] <= 2 {
@@ -987,6 +1073,7 @@ func (o fakeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, e
 	f := o.w.machines[m.ID]
 	progression := []string{"agent", "container", "android", "binder", "ready"}
 	stage := progression[min(f.ready, len(progression)-1)]
+	o.w.hit("observed:" + f.phase)
 	f.ready++
 	if o.w.on("stuck:" + f.phase) {
 		stage = "display"
@@ -1032,6 +1119,9 @@ func (o fakeObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, err
 func (o fakeObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, error) {
 	if e := ctx.Err(); e != nil {
 		return ClockSample{}, e
+	}
+	if o.w.hit("clock_unavailable") {
+		return ClockSample{}, errFake
 	}
 	g := o.w.now.Unix()
 	if o.w.hit("clock_skew") {
@@ -1172,7 +1262,13 @@ func (p fakePorts) Dial(ctx context.Context, _ string) error {
 	if p.w.on("public_adb") {
 		return nil
 	}
-	return errors.New("connection refused")
+	if p.w.on("adb_timeout") {
+		return context.DeadlineExceeded
+	}
+	if p.w.on("adb_route") {
+		return syscall.ENETUNREACH
+	}
+	return fmt.Errorf("dial: %w", syscall.ECONNREFUSED)
 }
 
 var probeAPK = []byte("probe apk bytes")
@@ -1180,7 +1276,7 @@ var probeAPK = []byte("probe apk bytes")
 func driver(w *world, cycles int) *Driver {
 	sum := sha256.Sum256(probeAPK)
 	d := &Driver{API: fakeAPI{w}, Foreign: fakeForeign{w}, Observer: fakeObserver{w}, Ports: fakePorts{w}, RunID: "android-accept-test0001",
-		Config: Config{Project: fixtureProject, TemplateID: "tmpl", APK: probeAPK, APKSHA256: hex.EncodeToString(sum[:]), Cycles: cycles, ExternalADBTargets: []string{"192.0.2.1:1"}},
+		Config: Config{Project: fixtureProject, TemplateID: "tmpl", APK: probeAPK, APKSHA256: hex.EncodeToString(sum[:]), Cycles: cycles, ExternalADBTargets: []string{"192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"}},
 		Now:    func() time.Time { return w.now },
 		Sleep: func(ctx context.Context, d time.Duration) error {
 			if e := ctx.Err(); e != nil {
@@ -1314,6 +1410,8 @@ var failureCases = []struct {
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_other_container": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_observer": -1}},
 	{"M6-05.no_public_adb", map[string]int{"public_adb": -1}},
+	{"M6-05.no_public_adb", map[string]int{"adb_timeout": -1}},
+	{"M6-05.no_public_adb", map[string]int{"adb_route": -1}},
 	{"M6-03.source_identity", map[string]int{"identity": 1}},
 	{"M6-03.source_identity", map[string]int{"identity_other_runtime": 1}},
 	{"M6-03.fork_identity", map[string]int{"identity_other_runtime": 2}},
@@ -1350,6 +1448,7 @@ var failureCases = []struct {
 	{"M6-03.platform_identity_reset", map[string]int{"identity_empty_hostname": 2}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_platform_kept": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_kept": -1}},
+	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_foreign": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_ssh_keys_kept": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 1}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 2}},
@@ -1373,7 +1472,8 @@ var failureCases = []struct {
 	{"M0-10.resume", map[string]int{"resume_foreign_checkpoint": 1}},
 	{"M0-10.binder_display_ready", map[string]int{"stuck:resume": -1}},
 	{"M0-10.binder_display_ready", map[string]int{"foreign_ready_container": 1}},
-	{"M0-10.same_incarnation", map[string]int{"resume_new_boot": 1}},
+	{"M0-10.binder_display_ready", map[string]int{"resume_new_boot": 1}},
+	{"M0-10.same_incarnation", map[string]int{"resume_agent_changed": 1}},
 	{"M0-10.adb_loopback_only", map[string]int{"exposure_wildcard": 2}},
 	{"M0-10.clock", map[string]int{"clock_skew": 1}},
 	{"M0-10.display", map[string]int{"viewer_geometry": 6}},
@@ -1636,6 +1736,48 @@ func TestIndependentFailuresDoNotSkipCycles(t *testing.T) {
 	r := run(t, map[string]int{"name:fork-delete": -1}, 2)
 	if len(r.Cycles) != 0 || len(r.Skipped) != 1 || !strings.HasPrefix(r.Skipped[0], "checkpoint_cycles") {
 		t.Fatalf("cycles ran with a leftover fork: %v", r.Skipped)
+	}
+}
+
+func TestColdBootMismatchStopsBeforeRelaunch(t *testing.T) {
+	w := newWorld()
+	w.faults["start_same_boot"] = -1
+	r := driver(w, 2).Run(t.Context())
+	if r.Passed || !failedIDs(r)["M0-10.cold_new_boot"] || w.hits["android_launch"] != 1 ||
+		len(r.Cycles) != 0 || r.Teardown["passed"] != true {
+		t.Fatalf("unexpected cold restart outcome: %v hits=%v teardown=%v", r.Failures, w.hits, r.Teardown)
+	}
+}
+
+func TestResumeMismatchStopsBeforeInteractionAndCollection(t *testing.T) {
+	for _, tc := range []struct {
+		fault, check string
+		at           int
+	}{
+		{"foreign_ready_container", "binder_display_ready", 2},
+		{"exposure_wildcard", "adb_loopback_only", 3}, // initial launch, then two resumes
+		{"clock_unavailable", "clock", 2},
+		{"clock_missing", "clock", 2},
+		{"clock_skew", "clock", 2},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[tc.fault] = tc.at
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || len(r.Cycles) != 2 || !r.Cycles[0].Passed || r.Cycles[1].Passed ||
+				len(r.Failures) != 1 || !failedIDs(r)["M0-10."+tc.check] || r.Teardown["passed"] != true {
+				t.Fatalf("unexpected failure or teardown: %v %v", r.Failures, r.Teardown)
+			}
+			var last Assertion
+			for _, a := range r.Assertions {
+				if a.Cycle == 2 {
+					last = a
+				}
+			}
+			if last.ID != "M0-10."+tc.check || last.Passed || w.hits["swipe_at:resume"] != 1 || w.hits["collect_backing_kept"] != 0 {
+				t.Fatalf("continued after failure: last=%+v hits=%v", last, w.hits)
+			}
+		})
 	}
 }
 
@@ -1946,6 +2088,72 @@ func TestForkProbeUninstall(t *testing.T) {
 						t.Errorf("missing %s", id)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestExternalADBCoverage(t *testing.T) {
+	good := []string{"192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"}
+	if !ValidADBTargets(good) {
+		t.Fatal("valid paired targets refused")
+	}
+	for _, bad := range [][]string{nil, good[:2], good[2:], good[:3], append(slices.Clone(good), good[0]), append(slices.Clone(good), "192.0.2.11:5555")} {
+		if ValidADBTargets(bad) {
+			t.Fatal("incomplete or duplicate targets")
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "[::1]", "[::ffff:192.0.2.11]", "0.0.0.0", "[fe80::1%lo]", "[2001:db8::11%lo]", "[ff02::1]"} {
+		if ValidADBTargets(append(slices.Clone(good), host+":5555", host+":5037")) {
+			t.Fatal("invalid address pair accepted", host)
+		}
+	}
+	for _, bad := range []string{"localhost:5555", "127.0.0.1:5555", "[::1]:5555", "192.0.2.10:1", "[::ffff:192.0.2.10]:5555", "0.0.0.0:5555", "[fe80::1%lo]:5555", "192.0.2.10"} {
+		if ValidADBTargets(append([]string{bad}, good[1:]...)) {
+			t.Fatal("invalid address accepted", bad)
+		}
+	}
+}
+
+func TestPollDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		elapsed, interval time.Duration
+		readyAt           int
+		cancel            bool
+		want              error
+		calls             int
+	}{
+		{"on_time", 0, time.Second / 2, 2, false, nil, 2},
+		{"late_read", 2 * time.Second, time.Second, 1, false, context.DeadlineExceeded, 1},
+		{"at_deadline", time.Second, time.Second, 1, false, context.DeadlineExceeded, 1},
+		{"long_interval", 0, 2 * time.Second, 2, false, context.DeadlineExceeded, 1},
+		{"canceled", 0, time.Second, 1, true, context.Canceled, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			d := driver(w, 2)
+			d.Config.PollInterval = tc.interval
+			start := w.now
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			last, err := d.wait(ctx, time.Second, func(poll context.Context) (bool, string, error) {
+				if _, ok := poll.Deadline(); !ok {
+					t.Fatal("unbounded read")
+				}
+				calls++
+				w.now = w.now.Add(tc.elapsed)
+				if tc.cancel {
+					cancel()
+				}
+				return calls >= tc.readyAt, "observed", nil
+			})
+			if !errors.Is(err, tc.want) || last != "observed" || calls != tc.calls {
+				t.Fatalf("last=%q err=%v calls=%d", last, err, calls)
+			}
+			if tc.interval > time.Second && w.now.Sub(start) != time.Second {
+				t.Fatal("sleep exceeded remaining time")
 			}
 		})
 	}

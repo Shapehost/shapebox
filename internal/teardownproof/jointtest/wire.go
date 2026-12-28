@@ -53,11 +53,29 @@ type OrdinaryChallenge struct {
 	Plan  teardownproof.AssignmentPlan
 }
 type Challenge struct {
+	Purpose   teardownproof.QualifiedPurpose `json:",omitempty"`
 	Qualified *teardownproof.QualifiedClient `json:",omitempty"`
 	Plan      *teardownproof.PairedPlan      `json:",omitempty"`
 	Nonce     [32]byte
 	Refresh   bool
 }
+
+// MatchesPurpose checks the issuer's independently selected step. Plain
+// history walks and unqualified plans carry no qualified purpose.
+func (c Challenge) MatchesPurpose(want teardownproof.QualifiedPurpose) bool {
+	if c.Purpose != want {
+		return false
+	}
+	switch want {
+	case "":
+		return c.Qualified == nil
+	case teardownproof.QualifiedReview, teardownproof.QualifiedPreApply:
+		return c.Refresh && c.Plan != nil && c.Qualified != nil
+	default:
+		return false
+	}
+}
+
 type RefreshResponse struct {
 	Observation teardownproof.Revalidation
 	Signature   []byte
@@ -107,4 +125,22 @@ type QualificationCall struct {
 type FreshReview struct {
 	Record, Commitment [32]byte
 	Plan               teardownproof.PairedPlan
+}
+
+// Sent only by the isolated comparator after it verifies the original
+// pre-apply descriptor and exclusive lock. This is a synchronization
+// point for the fixture, never a remote attestation of lock ownership.
+type LockedServiceReview struct {
+	Installation teardownproof.Installation
+	Record       [32]byte
+}
+
+// ServiceTransport selects the fixture path once before service review.
+type ServiceTransport struct{ Direct bool }
+
+// Exchange opaque TLS bytes until server EOF, then acknowledge the
+// signature received by the reaped client. Never send private keys.
+type ServiceFrame struct {
+	Data []byte
+	Done bool
 }

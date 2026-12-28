@@ -124,6 +124,7 @@ var rebootFenceExemptTables = map[string]string{
 	// typed diagnostic of its own failed import. The only writer calls
 	// rebootUnfenced, and the abort a terminal count requests is a
 	// publication_restore_aborts row, which 0084 fences.
+	"publication_restore_attempts": "replay identities of fenced restore diagnostics, no release authority",
 	"publication_restore_failures": "typed failure count of an unstarted publication restore; the abort it requests is fenced by 0084",
 	// Customer domain reservations have no machine or route authority.
 	"preview_customer_sites":        "project registration claim, no machine lineage",

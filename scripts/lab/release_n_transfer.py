@@ -39,7 +39,7 @@ def inventory(root: Path, rev: str, record_pin: str) -> bytes:
             info = path.lstat()
             build.require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'expected single-link file')
             if folder == 'tools':
-                build.require(info.st_mode & stat.S_IXUSR, 'verifier is not executable')
+                build.check_verifier_mode(info.st_mode)
             paths[path.relative_to(root).as_posix()] = path
 
     digests = {name: build.sha_file(path) for name, path in paths.items()}

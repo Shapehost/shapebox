@@ -320,7 +320,7 @@ Source: the ancestor fence at every fresh admission
      ([INS-04 map (c) 3](../ins-04-oom-capacity.md#c-an-ancestor-cgroup-runs-out-helper-unit-systemslice-or-host)).
 3. The same payload writes the recorded value back at the end of `HOLD_S`. On the
    opt-in variant that value is `H + R`, which replay compares with the
-   systemd property (`internal/serviceinstall/memory.go:249-297`).
+   systemd property (`internal/serviceinstall/memory.go:286-295`).
 4. Expect `VC` to start on the node's next retry once the limit is back.
    If it does not start within two report passes, record that and delete it.
 
@@ -337,7 +337,7 @@ the report says so. Between `fence-helper-lower` and `fence-helper-restore`
 run no `systemctl daemon-reload`, `set-property` or restart of the helper:
 systemd may write its own value back, and the restore check would then be
 comparing against systemd, not the payload. On the opt-in variant the
-install's memory check (`internal/serviceinstall/memory.go:272-278`) fails
+install's memory check (`internal/serviceinstall/memory.go:289-295`) fails
 while D holds the lowered value; do not run a replay in that time.
 
 ## E. Recovery and capacity release
@@ -346,7 +346,7 @@ For every VMM killed in B, C or F:
 
 1. `shapebox user stop --project "$P" --machine <M>`. The session sees the exit,
    classifies it once more before it removes the leaf
-   (`internal/hostruntime/persistent_linux.go:565-568`) and writes an ordinary
+   (`internal/hostruntime/persistent_linux.go:590-593`) and writes an ordinary
    stopped record ([INS-04 map (a) 6](../ins-04-oom-capacity.md#a-a-guests-firecracker-process-is-oom-killed)).
 2. Expect the CP to release compute on the stop proof
    (`internal/machines/stop.go:286`). `shapebox_capacity_reserved` falls by
@@ -452,7 +452,7 @@ it is sent or run.
 | `scripts/lab/lw_lab02/lw7-memory-max.sh` (mutating; lab fault injection) | `de6ad48cecfd1e9efae209a0bc09bd3f888d21977b7cbbb97aff202ddb05cb24` |
 | `scripts/lab/lw_lab02/lw7-cp-vmm-exit.sh` (read-only SQL) | `30813ccfa9a8ef131ef04199fecfcc3e6180e2f42e44e1904cc26adb0ed83adb` |
 | `scripts/lab/lw_lab02/lw7_guest_fill.py` (Mac-side exec-job generator) | `66037b01af5cb1c4216a7d8f681c88895eedce19d40c4c6ad58bd0673a03d8fc` |
-| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `d2510431cc9c25d189baee4e3cf29d7f3306b80b2efd93e763a348e4327aed26` |
+| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `a1611828f92061b0f6fcb36a1eeb13b9f94072474337310797a90151f02ecb93` |
 
 ## Validation of this page
 

@@ -43,7 +43,7 @@ func TestPersistentConsoleBindingGuardBeforeSpawn(t *testing.T) {
 		if !ok || fn.Recv != nil || fn.Name.Name != "startPersistentSessionGuardedBoot" {
 			continue
 		}
-		for _, stmt := range fn.Body.List {
+		for i, stmt := range fn.Body.List {
 			assign, ok := stmt.(*ast.AssignStmt)
 			if !ok {
 				continue
@@ -53,6 +53,13 @@ func TestPersistentConsoleBindingGuardBeforeSpawn(t *testing.T) {
 				t.Fatal(err)
 			}
 			if line.String() == want[0] {
+				if strings.HasPrefix(want[0], "s.serial.tail =") {
+					var prior strings.Builder
+					if i == 0 || format.Node(&prior, files, fn.Body.List[i-1]) != nil ||
+						strings.Join(strings.Fields(prior.String()), " ") != "if e = ctx.Err(); e != nil { cgFile.Close() return nil, e }" {
+						t.Fatal("check cancellation and close the cgroup descriptor immediately before console setup")
+					}
+				}
 				want = want[1:]
 				if len(want) == 0 {
 					return

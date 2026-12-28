@@ -1,7 +1,14 @@
 package com.agentscloud.kotlindurable
 
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+
 /**
- * Pure durable-record rules shared by the activity and the JVM test. The
+ * Durable-record rules shared by the activity and the JVM test. The
  * driver (internal/androidacceptance/durable.go) applies the same rules to the
  * screen: AC durable screen v1.
  */
@@ -18,9 +25,18 @@ object DurableRecord {
     }
 
     // SharedPreferences can return the new value even when commit fails.
-    // A matching read must not erase a write failure on resume.
+    // Share only the failure flag across activities on the main thread.
+    // Generation and check bytes must always come from storage.
+    val processWrites = WriteStatus()
+
     class WriteStatus {
-        private var failed = false
+        var failed = false
+            private set
+
+        // An older activity can restore a clean snapshot after a failure.
+        fun restoreFailure(saved: Boolean) {
+            if (saved) failed = true
+        }
 
         fun record(committed: Boolean) {
             if (!committed) failed = true
@@ -28,6 +44,47 @@ object DurableRecord {
 
         fun read(pkg: String, file: ByteArray?, prefs: Int?): Model =
             if (failed) Model(BAD, 0, 0) else evaluate(pkg, file, prefs)
+
+        // The fixture creates ac-durable only when writing. Once present,
+        // a missing record or leftover temporary file is an incomplete write.
+        fun observe(pkg: String, directory: () -> Path, preference: () -> Int?): Model {
+            if (failed) return Model(BAD, 0, 0)
+            val model = try {
+                read(pkg, readRecord(directory()), preference())
+            } catch (_: Exception) {
+                // Includes access errors and SharedPreferences type mismatches.
+                Model(BAD, 0, 0)
+            }
+            if (model.state == BAD) failed = true
+            return model
+        }
+    }
+
+    private fun attributes(path: Path): BasicFileAttributes? = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (_: NoSuchFileException) {
+        null
+    }
+
+    private fun readRecord(dir: Path): ByteArray? {
+        val folder = attributes(dir) ?: return null
+        if (!folder.isDirectory || attributes(dir.resolve("record.tmp")) != null) {
+            throw IOException("invalid durable directory")
+        }
+        val record = dir.resolve("record")
+        if (attributes(record)?.isRegularFile != true) throw IOException("invalid durable record")
+        Files.newInputStream(record, LinkOption.NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(MAX_RECORD_BYTES + 1)
+            var total = 0
+            while (total < buffer.size) {
+                val n = input.read(buffer, total, buffer.size - total)
+                if (n < 0) break
+                if (n == 0) throw IOException("short record read")
+                total += n
+            }
+            if (total > MAX_RECORD_BYTES) throw IOException("record too large")
+            return buffer.copyOf(total)
+        }
     }
 
     fun content(pkg: String, generation: Int): ByteArray {

@@ -33,11 +33,19 @@ cleanup() {
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 # Check identity pins and qualified responses before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedReviewWindow|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
+go test -tags integration -count=1 -v -run '^Test(PairedChallenge|JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedReviewWindow|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown ./internal/teardownproof |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedReviewWindow (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
+for name in history review pre-apply; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedChallenge/$name [(]" "$tmp/identity"
+done
+for name in exact short trailing signed_error changed_request wrong_key canceled wrong_pin empty_purpose unbounded; do
+  for prefix in '' pre_apply/; do
+    grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/${prefix}exchange/$name [(]" "$tmp/identity"
+  done
+done
 for name in fresh replayed_response wrong_purpose v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
   different_{plan,signature,plan_file,intent,complete,data_identity,request,graph,response_key}; do
   for prefix in '' pre_apply/; do
@@ -46,7 +54,7 @@ for name in fresh replayed_response wrong_purpose v1_response different_certific
 done
 grep -Eq '^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/pre_apply/unqualified [(]' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
-for name in valid changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
+for name in valid direct direct_outage direct_replay direct_changed_successor direct_wrong_qualification direct_shared_key direct_missing_issuer direct_ambiguous changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/$name [(]" "$tmp/identity"
 done
 for name in private_key CSR leaf_node CA server_URL server_CA duplicate_node sequence node_CA_hash trailing_certificate trailing_key; do
@@ -228,8 +236,30 @@ export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # The full inventory suite took 492 seconds before adding two independent
 # disclosures. The extended SQL case has three minutes including its
 # post-review probes. Child and individual challenge deadlines are unchanged.
-go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(PairedRequestSigner|PairedReservation(Restart|Authority|Loss)|PairedHTTPPublication|PairedServiceDelivery|PairedDeliveryAdmissionDuringPublication|PairedHistoryHandler|PairedChallengeHandlerRefusals|PairedServiceSession|PairedSupervisor(Approval|Provision)|CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(CommitmentStream|(Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint(HTTPS(Qualified|Locked)Inventory|(Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
+for name in once changed foreign before during canceled error; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedRequestSigner/$name [(]" "$tmp/result"
+done
+for name in success unprovisioned unreserved short write flush cancel; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedHTTPPublication/$name [(]" "$tmp/result"
+done
+for name in request_deadline supervisor_deadline expired_request unbounded_request canceled_request canceled_supervisor cancel_during_signing wrong_key wrong_client wrong_expected wrong_purpose wrong_observation bad_signature publish_failure; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedServiceDelivery/$name [(]" "$tmp/result"
+done
+for name in PairedDeliveryAdmissionDuringPublication PairedHistoryHandler/missing_database PairedChallengeHandlerRefusals/missing_custody; do
+  grep -Eq "^[[:space:]]*--- PASS: Test$name [(]" "$tmp/result"
+done
+for name in Restart Authority Loss Loss/before_issue Loss/during_issue Loss/during_publish; do
+  grep -Eq "^[[:space:]]*--- PASS: TestPairedReservation$name [(]" "$tmp/result"
+done
+for name in eleven replay stage selector retained readmission failure invalid_signature canceled concurrent; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedServiceSession/$name [(]" "$tmp/result"
+done
+grep -Eq '^--- PASS: TestPairedSupervisorProvision [(]' "$tmp/result"
+for name in enrollment sequence locked_review response_key witness admin record observation; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedSupervisorApproval/$name [(]" "$tmp/result"
+done
 engine rm -f "$approvals" >/dev/null
 grep -Fq 'detached approval pair verified under Linux UIDs 61004 and 61005' "$tmp/result"
 for name in CustodianChallengeDeadline AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart TeardownPairedIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
@@ -267,6 +297,12 @@ grep -Fq 'restarted issuers withheld signed replies after either administrator d
 # The parent requires the child to pass after both locked SQL comparisons
 # and the two position-specific refusals. A skipped parent cannot qualify.
 grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
+for fault in missing plan decision data current_decision; do
+  grep -Fq -- "--- PASS: TestTeardownRetainedPairChild/original_$fault (" "$tmp/result"
+done
+for fault in short_prefix wrong_receipt swapped_pins missing_target second_receipt_replaced during_first_next_receipt during_first_first_owner; do
+  grep -Fq -- "--- PASS: TestTeardownRetainedPairChild/$fault (" "$tmp/result"
+done
 # Each cold handoff must finish its own isolated Linux observer.
 for name in TestAssignmentStream/{verified,max_node,zero,short,empty_node,bad_node,long_node,missing_request_eof,refusal,bad_head,short_signature,late_cancel,cancel,missing_reply_eof,oversize,malformed,duplicate,trailing,wrong_node,wrong_key,replay,invalid_signature} \
   TestAssignmentExchange/{verified,missing,duplicate,wrong_node,late_pin,peer_failure,late_cancel} \
@@ -278,7 +314,8 @@ for name in TestAssignmentStream/{verified,max_node,zero,short,empty_node,bad_no
   TestTeardownColdProcessHandoff/process_restart/{missing_approval,wrong_successor,late_witness,late_admin,late_snapshot,interrupt,stale_phase,late_retention,cross_phase_replay,exact}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
-for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_request_eof,/missing_reply_eof,/cancel,/oversize,/duplicate,/trailing,/short_signature,/invalid_signature} \
+for name in TestTeardownCommitmentStream{,/ok,/actor,/key,/refuse,/cancel,/reflected,/wrong_nonce,/short,/extra,/missing_eof} \
+  TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_request_eof,/missing_reply_eof,/cancel,/oversize,/duplicate,/trailing,/short_signature,/invalid_signature} \
   TestColdSuccessorInputs/{digest,witness}/{stable,alias,missing,short,long,closed,cancel,exchange,rewrite,mode,parent_exchange} \
   TestTeardownColdProcessHandoff{,/process_restart,/lost_reply,/pin_drift,/seed_drift} TestTeardownJointColdProcessHandoff; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
@@ -359,6 +396,17 @@ for restart in false true; do
   grep -q "ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=$restart$" "$tmp/result"
 done
 grep -q 'detached enrollment observer verified both phases and withheld evidence without approval$' "$tmp/result"
+grep -Eq '^--- PASS: TestTeardownJointHTTPSQualifiedInventory [(]' "$tmp/result"
+grep -Fq 'qualified pre-apply verified after authenticated HTTPS approvals' "$tmp/result"
+grep -Fq 'cold probe witnesses issuer=105 direct=38 first=14 second=12 qualified=64 for TestTeardownJointHTTPSQualifiedInventory' "$tmp/result"
+grep -Eq '^--- PASS: TestTeardownJointHTTPSLockedInventory [(]' "$tmp/result"
+grep -Fq 'independent cold plan enrollment first=144 second=144 service=72 for TestTeardownJointHTTPSLockedInventory' "$tmp/result"
+grep -Fq 'service pre-apply refused after demotion and verified after restoration for TestTeardownJointHTTPSLockedInventory' "$tmp/result"
+grep -q 'supervised HTTP delivered nine history replies and both qualified replies for TestTeardownJointHTTPSLockedInventory$' "$tmp/result"
+grep -Fq 'HTTPS export completed locked service comparison with 241 issuer and 122 service challenges' "$tmp/result"
+for fixture in HTTPSLockedInventory PairedInventory/detached PairedInventory/extended; do
+  [[ $(grep -c "held supervisor record and marker through eleven replies and refused reuse for TestTeardownJoint$fixture$" "$tmp/result") == 1 ]]
+done
 for scenario in selector_custody qualified_issuer; do
   [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
   [[ $(grep -Ec "cold probe witnesses issuer=[1-9][0-9]* direct=[1-9][0-9]* first=[1-9][0-9]* second=[1-9][0-9]* qualified=[0-9]+ for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
@@ -379,6 +427,7 @@ for history in Warm FourOwner; do
   grep -q "paired Linux review used 125 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
   grep -q "paired custody checks used 225 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
 done
+grep -Eq '^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/challenge_purpose [(]' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
 grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
 grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"
@@ -394,11 +443,16 @@ grep -q 'wrong receipt and changed decision bytes refused before authority$' "$t
 grep -q 'paired pre-apply refused a rehashed prior plan, wrong hash, confirmation, check and resume before authority$' "$tmp/result"
 grep -q "qualified pre-apply check repeated the retained review under the caller's DATA lock$" "$tmp/result"
 grep -q 'issuer refused unqualified or unknown purpose and a same-nonce review signature$' "$tmp/result"
+grep -q 'verified supervisor approval across separate review and pre-apply issuer restarts$' "$tmp/result"
+grep -q 'matched nine canonical history requests and two purpose-bound service requests$' "$tmp/result"
 grep -q 'fresh pre-apply issuer completed six custody processes and ten witness comparisons$' "$tmp/result"
 grep -q 'pre-apply issuer refused either disabled administrator before request and during signing$' "$tmp/result"
 grep -q 'pre-apply issuer refused plan signatures, replay and loss of either administrator during signing$' "$tmp/result"
 grep -q 'retained review refused busy DATA before authority and preserved the competing lock$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
+grep -q 'ordinary comparison refused late record pin and replacement DATA lock before authority$' "$tmp/result"
+grep -q 'eleven service UID mutual TLS exchanges preserved the installed identity under DATA$' "$tmp/result"
+grep -q 'original pre-apply DATA descriptor held through issuer exchange and final host observations$' "$tmp/result"
 grep -q 'retained review reacquired DATA independently after record creation and released it after every attempt$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
 for name in overlapping_anchor older_selection_with_newer_acceptance; do

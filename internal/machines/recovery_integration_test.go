@@ -1210,17 +1210,23 @@ func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
 	timings["key_export_seconds"] = time.Since(start).Seconds()
 	start = time.Now()
 	var manifest cprecovery.BackupManifest
-	if err := json.Unmarshal(runCLI("backup", "--config", configPath, "--output", filepath.Join(root, "backups", "backup-1"), "--postgres-bin", os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")), &manifest); err != nil {
+	manifestBytes := runCLI("backup", "--config", configPath, "--output", filepath.Join(root, "backups", "backup-1"), "--postgres-bin", os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"))
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 		t.Fatal(err)
 	}
 	timings["backup_seconds"] = time.Since(start).Seconds()
 	timings["backup_completed_at"] = time.Now().UTC()
 	timings["snapshot_at"] = manifest.SnapshotAt
+	// Retain the backup command output digest before losing the source.
+	// Require verification against the exact manifest the CLI emitted.
+	pin := fmt.Sprintf("%x", sha256.Sum256(manifestBytes))
+	timings["backup_manifest_sha256"] = pin
+	timings["source_keys"] = manifest.Keys
 	timings["backup_stages"] = manifest.Stages
 	timings["inventory"] = manifest.Inventory
 	timings["dump_bytes"] = manifest.Files["metadata.dump"].Bytes
 	start = time.Now()
-	runCLI("verify-backup", "--backup", filepath.Join(root, "backups", "backup-1"), "--publication-backend", filepath.Join(keysDir, "publication-backend.json"))
+	runCLI("verify-backup", "--backup-manifest-sha256", pin, "--backup", filepath.Join(root, "backups", "backup-1"), "--publication-backend", filepath.Join(keysDir, "publication-backend.json"))
 	timings["verify_backup_seconds"] = time.Since(start).Seconds()
 
 	// One write after the backup: a recovery point objective is the data

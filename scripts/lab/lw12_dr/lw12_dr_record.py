@@ -63,6 +63,9 @@ REQUIRED_CHECKS = {'served', 'snapshot_before_t0', 'receipt_complete_fenced', 'f
                    'marker_absent_in_target', 'marker_on_original_after_snapshot', 'older_data_present', 'fencing_complete',
                    'publications_restorable', 'target_stopped', 'startup_refusals_all_refused'}
 RTO_PARTS = ('copy', 'unseal', 'key_bundle_check', 'verify_restore', 'provision_target', 'restore', 'startup')
+# Completed fenced path in internal/cprecovery/restore.go.
+RESTORE_STAGES = ('verify_backup', 'target_configuration', 'keys', 'artifacts', 'target_preflight',
+                  'pg_restore', 'verify_and_fence', 'install_keys')
 MIN_RUNS, MIN_ENTRIES = 3, 2
 # Anything that looks like a credential, URL with credentials or key material.
 SECRET = [re.compile(p) for p in (r'postgres(ql)?://', r'PRIVATE KEY', r'(?i)password', r'(?<![0-9a-f])[0-9a-f]{48}(?![0-9a-f])',
@@ -108,18 +111,30 @@ def release_pins(tool):
     return out
 
 
-def load(path):
+def unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('duplicate evidence field')
+    return obj
+
+
+def load(path, *, custody=False):
     try:
         text = Path(path).read_text(encoding='utf-8')
     except OSError:
         raise Refused('missing evidence file %s' % path)
-    lines = [l for l in text.splitlines() if l.startswith('{')]
-    if not lines:
-        raise Refused('%s holds no JSON document' % path)
+    # Custody files are direct, indented CLI output. Only the guest
+    # runner wraps its compact result in transport diagnostics.
+    payload = text
+    if not custody:
+        lines = [l for l in text.splitlines() if l.startswith('{')]
+        if not lines:
+            raise Refused('%s holds no JSON document' % path)
+        payload = lines[-1]
     try:
-        doc = json.loads(lines[-1])
+        doc = json.loads(payload, object_pairs_hook=unique_fields)
     except ValueError:
-        raise Refused('%s: last JSON line does not parse' % path)
+        raise Refused('%s: invalid JSON evidence' % path)
     if not isinstance(doc, dict):
         raise Refused('%s: not a JSON object' % path)
     return doc, text
@@ -250,6 +265,17 @@ def verified_publications(volume, artifacts, state):
             and (counts[0] != 0 or logical == 0))
 
 
+def verified_bundle(bundle, result_field, manifest):
+    # The pinned CLI returns the digest of the manifest it actually verified.
+    keys = bundle.get('keys')
+    return (bundle.get(result_field) == 'verified' and isinstance(manifest, str)
+            and bundle.get('backup_manifest_sha256') == manifest and isinstance(keys, dict)
+            and isinstance(keys.get('execution_signing_public_key'), str)
+            and bool(keys['execution_signing_public_key'].strip())
+            and isinstance(keys.get('node_ca_cert_sha256'), str)
+            and HEX64.fullmatch(keys['node_ca_cert_sha256']) is not None)
+
+
 def verified_refusals(probes):
     """A crash, unrelated startup error or missing probe is not a gate refusal."""
     if not isinstance(probes, dict) or set(probes) != set(PROBES):
@@ -283,6 +309,32 @@ def verified_before(entries, name, entry):
         return False
 
 
+def consistent_restore_clock(receipt, restore_ms):
+    """The CLI receipt covers part of the outer restore call."""
+    total = receipt.get('total_ms')
+    stages = receipt.get('stages')
+    # Go truncates monotonic milliseconds. Allow one millisecond at the
+    # boundary with the wrapper's independently rounded wall clock.
+    if type(total) is not int or not 0 <= total < 2**63 or total > restore_ms + 1:
+        return False
+    if not isinstance(stages, list) or len(stages) != len(RESTORE_STAGES):
+        return False
+    elapsed = 0
+    for name, stage in zip(RESTORE_STAGES, stages):
+        if not isinstance(stage, dict) or stage.get('name') != name:
+            return False
+        ms = stage.get('duration_ms')
+        if type(ms) is not int or not 0 <= ms < 2**63:
+            return False
+        if name == 'artifacts':
+            duration = receipt['artifacts']['duration_ms']
+            if type(duration) is not int or not 0 <= duration <= ms:
+                return False
+        elapsed += ms
+    # Non-overlapping Go stages all use the same monotonic clock.
+    return elapsed <= total
+
+
 def consistent_timing(run, key_custody):
     try:
         snapshot = instant_ns(run['entry_record']['snapshot_at'])
@@ -298,6 +350,8 @@ def consistent_timing(run, key_custody):
         if not (snapshot < start < serving and rpo > 0 and rto > 0
                 and abs(start - snapshot - rpo * 10**6) <= 10**6
                 and abs(serving - start - rto * 10**6) <= 10**6):
+            return False
+        if not consistent_restore_clock(run['receipt'], milliseconds(durations['restore'])):
             return False
         parts = []
         for name in RTO_PARTS:
@@ -326,8 +380,8 @@ def evaluate(evidence, key_custody, objectives, tool):
             failures.append(why)
         return bool(cond)
 
-    def get(name):
-        doc, text = load(ev / name)
+    def get(name, *, custody=False):
+        doc, text = load(ev / name, custody=custody)
         texts[name] = text
         return doc
 
@@ -421,12 +475,12 @@ def evaluate(evidence, key_custody, objectives, tool):
         ok &= backup_ok and receipt_ok
         if key_custody == 'offhost':
             try:
-                kb = get('key-bundle-r%d.json' % n)
-                ok &= need(kb.get('key_bundle') == 'verified', '%s: custody-side key bundle not verified' % tag)
+                kb = get('key-bundle-r%d.json' % n, custody=True)
+                ok &= need(verified_bundle(kb, 'key_bundle', manifest), '%s: custody-side key bundle not verified' % tag)
             except Refused as e:
                 ok &= need(False, '%s: %s' % (tag, e))
         else:
-            ok &= need((r.get('key_bundle') or {}).get('result') == 'verified', '%s: key bundle not verified on host' % tag)
+            ok &= need(verified_bundle(fields(r.get('key_bundle')), 'result', manifest), '%s: key bundle not verified on host' % tag)
         try:
             c = get('cleanup-r%d.json' % n)
             receipt_ok &= need(c.get('receipt_sha256') == digest, '%s: cleanup receipt digest differs' % tag)

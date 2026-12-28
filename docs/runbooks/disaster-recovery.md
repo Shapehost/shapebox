@@ -81,6 +81,15 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 ## Backup procedure
 
+Use a single PostgreSQL endpoint and specify the port explicitly for
+nondefault TCP connections. Clear conflicting PGPORT settings before
+running recovery. The preflight compares the driver host, port, user
+and database with the target passed to the PostgreSQL tools. Every
+fallback must use the same host and port. Empty host overrides, socket
+directory lists and database names containing an equals sign are refused.
+Still verify that the endpoint routes to the intended cluster, especially
+when using a proxy or a hostname with multiple addresses.
+
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
 PostgreSQL client tools must live in a real (non-symlink) directory owned by
@@ -123,7 +132,7 @@ control-plane-recovery verify-backup --backup /PROTECTED/backups/cp-... \
 
 # Inside custody, prove the bundle still opens and holds the keys this backup
 # records (installs and writes nothing):
-control-plane-recovery verify-key-bundle --backup /PROTECTED/backups/cp-... \
+control-plane-recovery verify-key-bundle --backup /PROTECTED/backups/cp-... --backup-manifest-sha256 "${manifest_sha256:?missing independent digest}" \
   --keys /CUSTODY/keys-....bundle --wrapping-key /CUSTODY/wrapping.key
 ```
 
@@ -214,9 +223,12 @@ latency but not the bytes.
      paths that do not exist yet, under protected directories (the restore
      creates the keys there: fresh ones for `fenced`, the source's for
      `takeover`);
-   - for `fenced`, any `execution_retired_public_keys` the target needs of its
-     own (at most three; the restore adds the source key itself, see below).
-     After a key compromise it must not list the source execution key;
+   - for `fenced` with an execution key in the backup, count the source
+     key against the four verification-only
+     slots in `execution_retired_public_keys` when choosing `retained`.
+     Startup adds it if absent, leaving room for three other keys.
+     With `compromised`, exclude the source key. All four slots remain
+     available for unrelated keys. See the [disposition checks](../reports/scheduled-fenced-2026-12-16.md#source-signer-disposition-on-26-december).
    - `recovery_receipt_file` pointing to a new path under a protected
      directory. Omit `recovery_receipt_sha256` while restoring. Only the
      completed restore determines that digest.
@@ -255,8 +267,9 @@ latency but not the bytes.
    Without the flag, or with any other value, the restore refuses at once,
    before it opens a backend or reads the backup, with
    `fenced restore requires --source-execution-key: retained (…) or
-   compromised (…)`. Changing the disposition after the restore still needs
-   a hand edit of the protected receipt (K5 Q5b, a later slice). A
+   compromised (…)`. There is no supported command for changing
+   the disposition after restore (K5 Q5b). An authorized change to the
+   protected receipt requires separate review and an updated pin. A
    takeover adds `--keys /CUSTODY/keys-....bundle --wrapping-key
    /CUSTODY/wrapping.key --attestation FILE` and takes no
    `--source-execution-key`.
@@ -366,14 +379,17 @@ fencing already committed in the database, but it disables the receipt,
 origin and key checks; never remove it, and treat a target whose receipt is
 incomplete as unusable.
 
-With a verify-only node CA configured (`node_ca_verify_cert_files`, OPS-05
-K2, [trust inputs](../operator/nodes.md#control-plane-trust-inputs)), the
-node CA check is rotation-aware: the receipt's node CA must be exactly one of
-the active CA and the verify-only CA, so a restored installation can move to
-a new active CA while it keeps the receipt's CA listed as verify-only
-(`internal/cprecovery/receipt_ca_set.go`). The execution key check is
-unchanged. A configuration that no longer lists the receipt's CA is still
-refused; dropping it needs the rotation state of K2's later part.
+The [rolling CA procedure](../operator/nodes.md#node-ca-rotation) has
+an additional constraint after restore. When present, the receipt's node CA must remain
+loaded exactly once, either as issuer or in the single verify-only slot
+(`node_ca_verify_cert_files`). Recording a cutover does not release that
+pin. Never remove or retire the receipt CA. Once it occupies the
+verify-only slot, a later replacement has no overlap window for the
+outgoing issuer. Prepare every affected node before switching. Follow
+[restored installations](node-ca-replacement.md#7-restored-installations)
+and preserve the receipt's execution signer throughout. The
+[two-switch fixture](../reports/scheduled-fenced-2026-12-16.md#two-ca-replacements-after-fenced-recovery-on-26-december)
+retired the intermediate CA only. It used disposable nodes without workloads.
 
 ## Identity, fencing and nodes
 
@@ -427,16 +443,14 @@ moved; sessions, OIDC flows and unconsumed tickets are still revoked, and the
 same origin may be served. If writes after the backup are possible, nodes may
 hold newer state than the restored metadata: use fenced mode and re-enrollment.
 
-Takeover is unchanged by OPS-05 K1: it installs the **source's** CA and
-signing keys from the bundle, because the nodes keep their identities and
-pins, and writes a v1 receipt. After a takeover only one live installation
-should hold the keys (the original is attested fenced), but the bundle has
-left custody. There is no CA or execution-key rotation feature yet (OPS-05
-K2–K8), so plan a re-install of the nodes with new keys if the takeover
-follows a key compromise (D-04). Node certificates are short-lived (one hour),
-so revoked identities also expire quickly. The restored
-installation holds no object-store credentials and its nodes are revoked, so
-it cannot delete artifacts the original still references.
+Takeover installs the authority keys recorded in the backup
+and writes a v1 receipt. Keep the original site fenced. If the source
+control plane or its execution key may be compromised, use fenced recovery
+and re-enroll the nodes. Use `--source-execution-key compromised` when
+the backup includes an execution key. Never
+retain a suspected key for verification. The
+[manual execution signer procedure](resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation)
+cannot replace the execution signer pinned by a recovery receipt.
 
 ## Recovery objectives (stated separately)
 
@@ -494,20 +508,24 @@ establish the managed-role check.
 - Installed lab drill on the reviewed release with a realistic metadata volume
   and the lab object store, recorded with the measurement template above
   ([installed drill procedure](control-plane-dr-drill.md)).
-- Key custody decision (D-04): who holds the wrapping key and bundle, and
-  rotation. A fenced restore no longer shares authority (OPS-05 K1); scheduled
-  and emergency CA/execution-key rotation (OPS-05 K2–K8,
-  [design](../design/authority-key-rotation.md)) and operator-supplied
-  pre-generated target keys are not built.
+- Verify [beta key custody](../decisions-brief.md#keys-and-custody) (D-04).
+  Authority keys remain in files on the control plane. The owner holds the
+  wrapped bundle and audit public key off-host and destroys old bundles
+  with their key. The production plan calls for a separate signer.
+- Exercise installed node CA replacement, execution signer rotation and
+  compromise recovery. [Rolling CA rotation](../operator/nodes.md#node-ca-rotation)
+  requires compatible agents. The [interim replacement procedure](node-ca-replacement.md)
+  covers older agents. Execution signer rotation still requires manual
+  action. Restore generates fresh fenced target keys internally.
 - Object-store durability and the product's stated objectives (D-05/D-06),
   and off-site copies of backup directories. Scheduling, a restore check and
   local retention are now the [scheduled backup job](control-plane-backup-schedule.md)
   (source only); its off-site step is an operator hook with no destination.
 - A restore as the [managed role](#managed-postgresql-role) on an actual
   managed PostgreSQL service (tested on PostgreSQL 16.16 only).
-- Artifact verification cost at scale (full re-read of every referenced
-  logical byte); a sampled or parallel mode would be a separate, explicit
-  decision.
+- Measure full artifact verification at installed scale with the recovery
+  backend and the intended `--artifact-concurrency`. The default verifies
+  four publications in parallel. Sampling is unsupported.
 
 ## Managed PostgreSQL role
 
@@ -789,3 +807,17 @@ Fenced mode refuses ambiguous numeric hosts, scoped IPv6 addresses and
 names that fail IDNA conversion. Keep the configured target exactly as
 recorded in the receipt. The comparison performs no DNS lookup. Independently
 confirm the routing and isolation of the target. Takeover remains separate.
+
+## Source isolation in the disposable drill
+
+The restore shell receives only the target login and drill role from the
+fixture environment file. Reject source database or test bucket variables
+even when empty. Only the psql subprocesses inherit the target password.
+The recovery tool uses private files for the database and publication backend.
+
+After removing the source database server, move the source installation
+directory aside on the same private temporary filesystem. Check that the
+original path is absent before recovery and again after the HTTPS check,
+state queries and service shutdown. Return the directory for the refusal
+test with the original keys. These two observations cover a shared runner.
+Independent custody and recovery on another host still require a separate drill.

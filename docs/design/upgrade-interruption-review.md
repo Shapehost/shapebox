@@ -1493,8 +1493,9 @@ release checks those identities again.
 
 The [reader](../../internal/serviceinstall/upgrade_restore_input_linux.go)
 waits for the reviewed plan under a deadline. Terminal failure wakes
-waiters without exposing a partial journal. On forward success the
-supervisor must cancel the attempt context. Each reader receives a
+waiters without exposing a partial journal. After sending the forward reply the
+supervisor retires the waiting listener without publishing a rollback.
+A failed send still requires recovery. Each reader receives a
 private copy of the timeline and journal and uses its own directory
 descriptors to reopen backups, hash both executables and compare
 restored files. It repeats the identity checks after deriving the
@@ -1529,3 +1530,97 @@ The exec test exercises the transport with a fixture handler. Installed
 launch, independent operator and listener access to the observed files,
 continuous service exclusion, trust provisioning and the interruption
 drill remain open. Keep the installed restrictions in place.
+
+## Parent supervision on 27 December
+
+The private [launch scope](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+binds the signed proposal and canonical host observation to the node,
+installation, generation, DATA identity, ordered services and deadlines.
+It checks rollback eligibility even if the candidate could have started
+before its journal entry. The independently supplied grant must match
+this scope. A matching proposal alone cannot prevent service starts.
+
+The [parent](../../internal/serviceinstall/upgrade_parent_linux.go)
+retains its executable and supervision socket through child exit. A
+failed stage exchange closes the stage socket. The child can still
+ask for bounded thaw while ownership remains intact. Loss of ownership
+cancels the child lifetime even during a blocked exchange. Retirement
+requires the child to have been reaped. A clean child exit cannot turn
+a refused exchange into successful admission.
+
+The Linux tests use synthetic grants. Actual exclusion must come from
+an independent owner that can prevent competing starts and notify the
+launcher immediately if its authority is lost. No installed command
+or external enforcement mechanism is enabled by these changes.
+
+For forward completion the parent retains the journal observed through
+`helper_verified` and the eight times it issued through `helper_started`.
+After child exit it compares the installation, prior attempts, directory
+identity, immutable records and timestamp prefix against the published
+receipt. It checks the marker, acknowledgement absence and linked records,
+then repeats the scan after the owner callback. Any mismatch requires
+recovery. The parent leaves all evidence in place. It records UTC
+immediately after waiting for the child, before checking ownership again.
+The last ordered stage must be at or before that observation. A backward
+clock step can require recovery. This upper bound cannot independently
+establish later stage times, service health or control-plane settlement.
+
+## Parent ownership during launch
+
+The Linux parent opens an existing single-link, empty, root-owned
+`service-owner.lock` with mode 0600 under the pinned root-owned 0700
+directory. It takes an exclusive nonblocking lock and keeps the descriptor
+out of the child across exec. The parent holds the lease through reap and
+terminal receipt checks. Independent owner cancellation and authority
+checks remain mandatory. A lost lease invalidates the outcome.
+
+While the lifetime is active a separate goroutine checks the descriptor,
+path and exclusive lock every 100 ms. It can cancel the child and signal
+a blocked owner callback even when the lifetime mutex is held. Retirement
+joins the monitor. A callback must still honor cancellation. Sampling
+can miss a change reversed between checks, so the owner must report
+every loss independently.
+
+Only launchers using the same inode participate. Installed acceptance
+still requires evidence that service manager restarts and other launch
+paths cannot bypass the owner, including after interruption. The fixture
+does not provision or activate that control.
+
+## Effective launch policy on 27 December
+
+During helper activation and running service observations the reviewer
+requires the effective systemd service type, notification access, user,
+group and delegation policy. The helper uses notify, main, root, group
+61002 and delegation. The node uses simple, no notification access,
+UID and GID 61002 and no delegation. Missing or conflicting fields
+invalidate the observation. Both units must report `Restart=on-failure`,
+`RestartUSec=10s` and `KillMode=control-group`. A zero restart count
+only describes the period already observed. The restart delay and stop
+scope govern subsequent behavior. The node must also report exit code 77 alone in
+`SuccessExitStatus` and `RestartPreventExitStatus`. The helper reports
+both sets empty. Neither unit may force a restart for any exit status.
+Missing fields prevent confirmation. These settings prevent an automatic
+restart on a verified node revocation under the reviewed policy. An
+installed revocation and restart drill remains necessary. Delegation enabled alone cannot identify
+the controllers or prove exclusive service ownership.
+
+The effective stop timeout must match the installed unit, 30 seconds
+for the node and 40 seconds for the helper. Require `SendSIGKILL=yes`
+and `RemainAfterExit=no`. Stop and restart must send SIGTERM (15)
+without an additional SIGHUP. The final signal must be SIGKILL (9).
+A different final signal can leave an unresponsive process alive.
+Both process descriptors remain open across the health and executable
+checks. After the final helper query, poll both descriptors together.
+An exit invalidates the sample even if the earlier node query succeeded.
+The sample cannot exclude an exit after the poll. Checking the kill mode alone could accept a
+unit with no final kill or an unlimited stop timeout. A stop request
+still needs independent confirmation.
+
+The hosted probe loads a temporary inactive node unit to check systemd
+defaults without starting a process under the node UID. A separate
+helper probe uses a sleeper awaiting readiness. It checks a populated,
+thawed cgroup before stopping the unit. After stop it checks for
+inactive and dead state, no main or control PID, no pending job and
+zero restarts. The cgroup must be unpopulated and thawed or absent
+under the system slice. Installed observation
+and restart exclusion still require the approved host.

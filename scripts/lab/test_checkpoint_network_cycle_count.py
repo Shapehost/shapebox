@@ -7,13 +7,18 @@ from test_checkpoint_network_witness_controller import fixture
 
 class CycleCountTests(unittest.TestCase):
     def test_backing_check_required_on_each_joint_cycle(self):
-        for fault in ('missing', 'boolean', 'duration'):
+        for fault in ('missing', 'boolean', 'duration', 'missing_pair', 'alias'):
             report = json.loads(fixture()['report_raw'])
             managed = report['linux_product_candidate']['managed_checkpoint']
             if fault == 'missing':
                 del managed['backing_check']
             elif fault == 'boolean':
                 managed['cycles'][0]['backing_rehashed'] = 1
+            elif fault == 'missing_pair':
+                del managed['cycles'][0]['current_backing']
+            elif fault == 'alias':
+                pair = managed['cycles'][1]['current_backing']
+                pair['checkpoint-state.bin']['inode'] = pair['checkpoint-memory.bin']['inode']
             else:
                 managed['cycles'][1]['timing_seconds']['backing_rehash'] = -1
             with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, 'checkpoint collection'):
@@ -55,6 +60,42 @@ class CycleCountTests(unittest.TestCase):
                     validate_cycle_count(report, 2)
                 with self.assertRaisesRegex(ValueError, 'joint cleanup'):
                     validate_acceptance(**values)
+
+    def test_joint_assignment_and_placement(self):
+        for count in (2, 100):
+            values = fixture(count)
+            raw = values['report_raw']
+            for field, value in (('assignment_id', '9' * 32), ('assignment_epoch', True),
+                                 ('assignment_epoch', 2), ('machine_generation', count + 1),
+                                 ('node_generation_sha256', '3' * 64), ('cleanup', 'other'),
+                                 ('final_node', 'other'), ('final_generation', 'bad'),
+                                 ('repeated_assignment', None), ('first_machine', '9' * 32)):
+                report = json.loads(raw)
+                managed = report['linux_product_candidate']['managed_checkpoint']
+                cycles = managed['cycles']
+                final = cycles[-1]
+                cleanup = managed['cleanup_receipt']['command']
+                if field == 'cleanup':
+                    cleanup['node_id'] = value
+                elif field == 'final_node':
+                    cleanup['node_id'] = final['machine']['node_id'] = value
+                elif field == 'final_generation':
+                    cleanup['node_generation_sha256'] = final['machine']['node_generation_sha256'] = value
+                elif field == 'repeated_assignment':
+                    final['machine']['assignment_id'] = cycles[0]['machine']['assignment_id']
+                elif field == 'first_machine':
+                    cycles[0]['machine']['id'] = value
+                else:
+                    # Matching copies alone cannot establish the resumed assignment.
+                    receipt = final['previous_collection']
+                    receipt['command']['resume']['command']['identity'][field] = value
+                    receipt['collection']['ownership']['resume'][field] = value
+                values['report_raw'] = json.dumps(report).encode()
+                with self.subTest(count=count, field=field, value=value):
+                    with self.assertRaises(ValueError):
+                        validate_cycle_count(report, count)
+                    with self.assertRaises(ValueError):
+                        validate_acceptance(**values, expected_cycles=count)
 
     def test_pre_forwarding_check_precedes_final_host_cleanup(self):
         values = fixture()
@@ -334,7 +375,7 @@ class CycleCountTests(unittest.TestCase):
         for count in (2, 100):
             values = fixture(count)
             raw = values['report_raw']
-            for fault in ('stopped', 'missing', 'initial', 'previous', 'first_resume', 'boot', 'ticks', 'owner', 'source_digest'):
+            for fault in ('stopped', 'missing', 'initial', 'previous', 'first_resume', 'boot', 'ticks', 'earlier_start', 'owner', 'source_digest'):
                 report = json.loads(raw)
                 cycles = report['linux_product_candidate']['managed_checkpoint']['cycles']
                 final = cycles[-1]
@@ -354,6 +395,8 @@ class CycleCountTests(unittest.TestCase):
                     collection['collection']['ownership']['resume_exit'] = final['source_exit']
                 elif fault == 'ticks':
                     runtime['start_ticks'] = True
+                elif fault == 'earlier_start':
+                    runtime['start_ticks'] = final['source_exit']['runtime']['start_ticks'] - 1
                 else:
                     prior = {'initial': cycles[0]['source_exit']['runtime'],
                              'previous': cycles[-2]['resume_runtime'],
@@ -365,6 +408,14 @@ class CycleCountTests(unittest.TestCase):
                         validate_cycle_count(report, count)
                     with self.assertRaisesRegex(ValueError, 'joint runtime'):
                         validate_acceptance(**values, expected_cycles=count)
+
+    def test_joint_runtime_distinct_pid_same_tick(self):
+        values = fixture()
+        report = json.loads(values['report_raw'])
+        final = report['linux_product_candidate']['managed_checkpoint']['cycles'][-1]
+        final['resume_runtime']['start_ticks'] = final['source_exit']['runtime']['start_ticks']
+        values['report_raw'] = json.dumps(report).encode()
+        validate_acceptance(**values)
 
     def test_joint_runtime_pid_reuse_with_new_start(self):
         values = fixture()

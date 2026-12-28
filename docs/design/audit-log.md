@@ -9,7 +9,7 @@ citation is against that commit. On 2026-12-06 its `path:line` citations were re
 
 Finding: [SEC-07](../security/findings-register.md#sec-07), "No tamper-evident audit log"
 (high). Sources: `docs/security/threat-model.md:120` (B3 node row: "Repudiation of node
-actions … no tamper-evident audit log") and `docs/security/threat-model.md:211` (§5 item 11:
+actions … no tamper-evident audit log") and `docs/security/threat-model.md:233` (§5 item 11:
 "no tamper-evident audit log for permission changes, exec/session creation or snapshot
 access (plan §14)"). The requirement itself is
 `firecracker-orchestrator-implementation-plan.md:449`: "Audit enrollment, permission
@@ -99,7 +99,7 @@ stop application bugs, not the role that owns the table.
 |---|---|---|---|---|
 | Machine create | `internal/machines/admission.go:270`, `:274` | `operations` row `machine.create` (desired state is only the template ID, `:87-89`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
 | Machine stop, start, delete | stop `internal/machines/stop.go:48` (operation `machine.stop`, `:113`); start `restart.go:15` (`Start`, operation `machine.start`, `:169`; there is no separate restart action); delete `internal/machines/deletion.go:49` (operation `machine.delete`, `:131`; a running machine also gets a `machine.stop` at `:147`; `machine_deletions` at `:163`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
-| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:18` (operation `machine.checkpoint.cancel`, `:115`); resume abort `internal/machines/checkpoint_prelaunch.go:148` (`machine.checkpoint.abort`, `:225`); checkpoint machine delete `internal/machines/checkpoint_cleanup.go:19` (`machine.checkpoint.delete`, `:252`); publication-restore abort `internal/machines/publication_restore_abort.go:134` (`machine.restore.abort`, `:230`); exec job cancel `internal/machines/guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
+| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:18` (operation `machine.checkpoint.cancel`, `:115`); resume abort `internal/machines/checkpoint_prelaunch.go:155` (`machine.checkpoint.abort`, `:225`); checkpoint machine delete `internal/machines/checkpoint_cleanup.go:19` (`machine.checkpoint.delete`, `:252`); publication-restore abort `internal/machines/publication_restore_abort.go:134` (`machine.restore.abort`, `:230`); exec job cancel `internal/machines/guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
 | Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
 | Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:261`, `:300`, `:321`) |
@@ -122,7 +122,7 @@ stop application bugs, not the role that owns the table.
 | Snapshot read (get and list) | `internal/machines/snapshot.go:62`, `:81` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
 | Publication create (upload off-host) | `internal/machines/publication_admission.go:17`, `:177`, `:181` | `operations`, `snapshot_publications` | **none** | no actor |
-| Publication restore | `internal/machines/publication_restore.go:26`, `:312` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
+| Publication restore | `internal/machines/publication_restore.go:26`, `:281-282` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
 | Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:16`, `publication_retention.go:222`, `:318` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
 | Checkpoint suspend and resume | `internal/machines/checkpoint.go:251-254`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 
@@ -468,7 +468,7 @@ anchor target.
 ### 3.5 Key custody (ties to D-04 and REL-02)
 
 - **A new, dedicated Ed25519 key, `audit_signing_key_file`.** It is not the execution-grant
-  key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:201`). A leak of one
+  key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:222-224`). A leak of one
   key must not forge another key's artifacts, and the audit key's verifiers (operators and
   auditors) are not the grant key's verifiers (helpers). It must never be the release
   signing key (REL-02, `SECURITY.md:37`).

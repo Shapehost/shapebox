@@ -126,6 +126,21 @@ func deliveryAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, 
 	if e = authenticate(ctx, tx, leaf, c.NodeID); e != nil {
 		return e
 	}
+	// The first read determines lock order only. An observation can commit
+	// while authentication waits for the node, leaving the reservation intact.
+	// Pin the same pending assignment through delivery or grant issuance.
+	var current string
+	e = tx.QueryRowContext(ctx, `SELECT id FROM machines
+ WHERE id=$1 AND node_id=$2 AND current_operation_id=$3 AND project_id=$4 AND template_id=$5
+ AND assignment_id=$6 AND node_generation_sha256=$7 AND generation=$8 AND assignment_epoch=$9
+ AND desired_state='running' AND observed_state='pending' FOR SHARE`,
+		c.MachineID, c.NodeID, c.OperationID, project, template, c.AssignmentID, c.NodeGeneration, c.Generation, c.Epoch).Scan(&current)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if e != nil {
+		return e
+	}
 	var eligible bool
 	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_capacities cap ON cap.node_id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN machine_reservations r ON r.machine_id=$1 WHERE n.id=$2 AND n.pool=$3 AND n.reported_generation=$4 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND NOT cap.maintenance AND q.receipt->'host_generation'->'artifacts'=$5::jsonb AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL AND r.node_id=n.id AND r.project_id=$6 AND r.vcpus=$7 AND r.memory_mib=$8 AND r.disk_mib=$9)`, c.MachineID, c.NodeID, pool, c.NodeGeneration, string(c.Artifacts), project, c.ReservedVCPUs, c.ReservedMemoryMiB, c.ReservedDiskMiB).Scan(&eligible)
 	if e != nil {
@@ -264,12 +279,17 @@ func (s *Store) AckCommand(ctx context.Context, leaf *x509.Certificate, operatio
 		}
 		return empty, ErrConflict
 	}
-	if e = deliveryAuthority(ctx, tx, leaf, c); e != nil {
+	authorityErr := deliveryAuthority(ctx, tx, leaf, c)
+	if authorityErr != nil {
 		if authErr := authenticate(ctx, tx, leaf, node); authErr != nil {
 			return empty, authErr
 		}
-		return empty, e
+		if !errors.Is(authorityErr, ErrConflict) {
+			return empty, authorityErr
+		}
 	}
+	// An identical ack followed by a running observation may have
+	// committed during the lock wait. Only replay an existing receipt.
 	r, e = replay()
 	if e == nil {
 		if r.CommandSHA256 != hash {
@@ -279,6 +299,9 @@ func (s *Store) AckCommand(ctx context.Context, leaf *x509.Certificate, operatio
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, e
+	}
+	if authorityErr != nil {
+		return empty, authorityErr
 	}
 	r, e = scanCommandReceipt(tx.QueryRowContext(ctx, `INSERT INTO machine_command_receipts(operation_id,machine_id,assignment_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING operation_id,assignment_id,node_id,command_sha256,received_at`, operation, c.MachineID, c.AssignmentID, node, hash))
 	if e != nil {

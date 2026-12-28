@@ -20,6 +20,17 @@ func TestADBListenersRequireExactLoopback(t *testing.T) {
 			t.Fatal("ADB exposure accepted", socket)
 		}
 	}
+	for _, bad := range []string{
+		strings.Replace(base, " 0.0.0.0:*", "", 1),
+		strings.Replace(base, "LISTEN", "CLOSED", 1),
+		strings.Replace(base, " 0 ", " -1 ", 1),
+		strings.Replace(base, "0.0.0.0:*", "bad", 1),
+		base + " extra", base + "\n\n", base + "\nLISTEN 0 128 *:22",
+	} {
+		if device, server, valid := ADBListeners([]byte(bad)); valid || device || server {
+			t.Errorf("accepted incomplete listener evidence %q", bad)
+		}
+	}
 	if _, _, ok := ADBListeners([]byte(base + "\ntruncated")); ok {
 		t.Fatal("malformed table accepted")
 	}

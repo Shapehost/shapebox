@@ -26,6 +26,7 @@ import (
 // Keep the qualification key and last confirmed heartbeat on the SQL
 // side. Only the key digest and sequence are returned in the plan review.
 type jointQualificationState struct {
+	caPEM     []byte
 	key       string
 	heartbeat enrollment.Node
 }
@@ -195,7 +196,7 @@ func jointTicketNode(t *testing.T, ctx context.Context, db *sql.DB, send, receiv
 		CSRSHA256: hex.EncodeToString(hash[:]), Certificate: sha256.Sum256(cert.Raw),
 		ChallengeID: q.ID, ReceiptSHA256: digest, GenerationSHA256: generation, InstallPlanSHA256: baseline.PlanDigest,
 	}
-	return enrolledTeardownNode{installation: installation, store: s, nodes: nodes, cert: cert, template: template, receipt: r, want: want, pin: pin}, qual, jointQualificationState{key: challenge.Key, heartbeat: confirmed}
+	return enrolledTeardownNode{installation: installation, store: s, nodes: nodes, cert: cert, template: template, receipt: r, want: want, pin: pin}, qual, jointQualificationState{caPEM: bytes.Clone(ca), key: challenge.Key, heartbeat: confirmed}
 }
 
 func checkJointClient(t *testing.T, receive func(any), node string, certificate [32]byte, csr string) {

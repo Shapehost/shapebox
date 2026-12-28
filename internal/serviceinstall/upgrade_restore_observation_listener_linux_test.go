@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +23,10 @@ func TestRestoredObservationListener(t *testing.T) {
 	}{
 		{"success", 3, 3},
 		{"ready_refused", 0, 0},
+		{"guard_ready", 0, 0},
+		{"guard_first", 1, 1},
+		{"guard_second", 2, 2},
+		{"guard_third", 3, 3},
 		{"missing_owner", 0, 0},
 		{"lost_before_ready", 0, 0},
 		{"lost_during_ready", 0, 0},
@@ -58,7 +64,14 @@ func TestRestoredObservationListener(t *testing.T) {
 				checks++
 				return !lost.Load()
 			}
+			var guardLost bool
 			observer := modernRestartObserver{
+				liveGuard: func(context.Context) error {
+					if guardLost {
+						return ErrRecoveryRequired
+					}
+					return nil
+				},
 				state: f.state, source: f.source, registration: f.reg, helper: f.helper,
 				records: f.records, evidence: f.evidence,
 				reader: nodeHealthReader{
@@ -94,6 +107,8 @@ func TestRestoredObservationListener(t *testing.T) {
 						g := f.proof.Generation
 						g.CgroupInode = f.units.cgroupInode
 						switch tc.name {
+						case "guard_first", "guard_second", "guard_third":
+							guardLost = probes == tc.requests
 						case "lost_during_first", "lost_during_second", "lost_during_third":
 							if probes == tc.requests {
 								lost.Store(true)
@@ -195,6 +210,9 @@ func TestRestoredObservationListener(t *testing.T) {
 				if checks != 1 || lost.Load() || step.Err() != nil || reads != 0 || probes != 0 || readyCalls != 1 {
 					t.Fatal("unexpected readiness notification")
 				}
+				if tc.name == "guard_ready" {
+					guardLost = true
+				}
 				if tc.name == "lost_during_ready" {
 					lost.Store(true)
 				}
@@ -240,6 +258,135 @@ func TestRestoredObservationListener(t *testing.T) {
 			if !o.serving || o.serveObservations(retry, listener, ready, owns) == nil || retry.Err() != nil ||
 				checks != before || probes != tc.probes || readyCalls != wantReadyCalls {
 				t.Fatal("reused listener or waited for another connection")
+			}
+		})
+	}
+}
+
+func TestObservationListenerPreflight(t *testing.T) {
+	for _, fault := range []string{
+		"valid", "nil_socket", "closed", "wrong_key", "missing_peer", "no_node", "node_server", "node_client",
+		"canceled", "close_during_ready", "cancel_during_ready", "refused", "mutate_roots", "mutate_identity",
+	} {
+		t.Run(fault, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			socket, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			journalOK(t, err)
+			defer socket.Close()
+			client, server := custodyTLSFixture(t)
+			l := UpgradeListener{
+				Listener: socket, Identity: server.Certificates[0], Roots: server.ClientCAs,
+				Peer: sha256.Sum256(client.Certificates[0].Certificate[0]),
+			}
+			local := sha256.Sum256(l.Identity.Certificate[0])
+			roots := l.Roots.Clone()
+			enrolled := sha256.Sum256([]byte("node"))
+			switch fault {
+			case "nil_socket":
+				l.Listener = nil
+			case "closed":
+				journalOK(t, socket.Close())
+			case "wrong_key":
+				l.Identity.PrivateKey = client.Certificates[0].PrivateKey
+			case "missing_peer":
+				l.Peer = [32]byte{}
+			case "no_node":
+				enrolled = [32]byte{}
+			case "node_client":
+				enrolled = l.Peer
+			case "node_server":
+				enrolled = local
+			case "canceled":
+				cancel()
+			}
+			pinned, pinErr := pinObservationListener(ctx, l, enrolled)
+			calls := 0
+			err = l.withObservationReady(ctx, enrolled, func(step context.Context, available func(context.Context) bool) error {
+				calls++
+				if !available(step) {
+					t.Fatal("listener unavailable at publication")
+				}
+				switch fault {
+				case "close_during_ready":
+					journalOK(t, socket.Close())
+					if available(step) {
+						t.Fatal("stage guard accepted closed listener during publication")
+					}
+				case "cancel_during_ready":
+					cancel()
+				case "refused":
+					return ErrRecoveryRequired
+				case "mutate_identity":
+					l.Identity.Certificate[0][0] ^= 1
+				case "mutate_roots":
+					cert, err := x509.ParseCertificate(client.Certificates[0].Certificate[0])
+					journalOK(t, err)
+					l.Roots.AddCert(cert)
+				}
+				return nil
+			})
+			switch fault {
+			case "valid", "mutate_identity", "mutate_roots":
+				if err != nil || pinErr != nil || calls != 1 || pinned.Listener != socket || pinned.Peer != l.Peer ||
+					!pinned.Roots.Equal(roots) || sha256.Sum256(pinned.Identity.Certificate[0]) != local {
+					t.Fatal("lost listener snapshot", err, pinErr, calls)
+				}
+			case "close_during_ready", "cancel_during_ready", "refused":
+				if pinErr != nil || calls != 1 || err != ErrRecoveryRequired {
+					t.Fatal("readiness survived failure", err, pinErr, calls)
+				}
+			default:
+				if pinErr != ErrRecoveryRequired || !reflect.DeepEqual(pinned, UpgradeListener{}) || calls != 0 || err != ErrRecoveryRequired {
+					t.Fatal("invalid listener reached readiness", err, pinErr, calls)
+				}
+			}
+		})
+	}
+}
+
+func TestStageProposal(t *testing.T) {
+	for _, name := range []string{"valid", "wrong_plan", "wrong_node", "expired", "envelope", "interrupted", "version", "receipt", "noncanonical"} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			if name != "envelope" {
+				f.e.Installed.Config.ResourceEnvelope = false
+				f.e.Installed = sealFixture(f.e.Installed)
+				f.b.FromPlanSHA256 = f.e.Installed.Digest
+				f.e.Generation.ResourceEnvelope = nil
+				f.b.GenerationSHA256 = f.e.Generation.SHA256()
+				f.a.GenerationSHA256 = f.b.GenerationSHA256
+			}
+			raw := f.sign(t)
+			f.check(t, raw, nil)
+			var auth upgradeAuthorization
+			if !canonicalUpgradeRecord(string(raw), &auth) {
+				t.Fatal("authorization")
+			}
+			plan := upgradeJournalPlan{1, f.b, auth}
+			now, node := f.now, f.e.NodeID
+			switch name {
+			case "wrong_node":
+				node += "other"
+			case "expired":
+				now = f.a.ExpiresAt
+			case "interrupted":
+				f.e.Interrupted = true
+			case "version":
+				plan.Version++
+			case "receipt":
+				plan.Binding.FromReceiptSHA256 = hash(nil)
+			}
+			body := string(upgradeJSON(t, plan))
+			if name == "noncanonical" {
+				body += " "
+			}
+			o := stageObserver{reviewed: hash([]byte(body)), evidence: f.e}
+			if name == "wrong_plan" {
+				o.reviewed = hash(nil)
+			}
+			if o.acceptsProposal(body, node, now) != (name == "valid") {
+				t.Fatal("unexpected proposal decision")
 			}
 		})
 	}

@@ -119,7 +119,7 @@ func TestOIDCBrowserFixture(t *testing.T) {
 				removed = false
 			}
 		}
-		if e := recoveryBrowserWrite(filepath.Join(work, "fixture-result.json"), map[string]any{"completed": completed, "schema_cleanup_completed": drop == nil, "credential_cleanup_completed": removed}); e != nil || drop != nil || !removed {
+		if e := recoveryBrowserWrite(filepath.Join(work, "fixture-result.json"), map[string]any{"completed": completed, "session_audit_verified": completed, "schema_cleanup_completed": drop == nil, "credential_cleanup_completed": removed}); e != nil || drop != nil || !removed {
 			t.Error("fixture cleanup failed")
 		}
 	}()
@@ -141,7 +141,7 @@ func TestOIDCBrowserFixture(t *testing.T) {
 	defer cp.Listener.Close()
 	origin := "https://" + cp.Listener.Addr().String()
 	redirect := origin + "/v1/oidc/callback"
-	idp, _ := oidcFixtureIssuer(t, redirect, secret, random)
+	idp, exchanges := oidcFixtureIssuer(t, redirect, secret, random)
 	defer idp.Close()
 	issuer := idp.URL
 	ca := filepath.Join(work, "ca.pem")
@@ -184,10 +184,28 @@ func TestOIDCBrowserFixture(t *testing.T) {
 				t.Fatal("invalid stop receipt")
 			}
 			if ok {
-				completed = stop.Completed
-				if !completed {
-					t.Error("browser reported failure")
+				if !stop.Completed || exchanges.Load() != 1 {
+					t.Fatal("expected one successful browser exchange")
 				}
+				// Compare browser logout with the committed session and its
+				// ordered audit events. The bootstrap session is separate.
+				var total, revoked, matched int
+				if err := db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER(WHERE s.revoked_at IS NOT NULL),
+                    count(*) FILTER(WHERE EXISTS (
+                        SELECT 1 FROM audit_events a JOIN audit_events b ON b.seq>a.seq
+                        WHERE a.action='auth.login' AND a.authn_method='oidc'
+                          AND b.action='auth.logout' AND b.authn_method='session'
+                          AND a.actor_id=s.user_id AND b.actor_id=s.user_id
+                          AND a.auth_session_id=s.id AND b.auth_session_id=s.id
+                          AND a.target_id=s.id AND b.target_id=s.id
+                          AND a.outcome='succeeded' AND b.outcome='succeeded'))
+                    FROM auth_sessions s WHERE s.user_id=$1 AND s.id<>$2`, login.User.ID, login.SessionID).Scan(&total, &revoked, &matched); err != nil || total != 1 || revoked != 1 || matched != 1 {
+					t.Fatal("browser session or audit trail differs")
+				}
+				if _, err := svc.Authenticate(ctx, login.SessionToken); err != nil {
+					t.Fatal("unrelated bootstrap session lost")
+				}
+				completed = true
 				return
 			}
 		}

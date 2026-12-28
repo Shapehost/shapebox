@@ -16,16 +16,18 @@ import (
 // The session owns one slot, including after a failed or expired attempt.
 // Never reconstruct it from a journal, an approval or a replayed request.
 type stopVerificationAttempt struct {
-	manager  *PersistentManager
-	session  *persistentSession
-	lock     *os.File
-	original stopChallengeOwner
-	route    *stopRoutePin
-	request  executiongrant.StopVerificationRequest
-	proof    ShutdownEvidence
-	binding  [sha256.Size]byte
-	created  time.Time
-	spent    bool
+	manager         *PersistentManager
+	session         *persistentSession
+	lock            *os.File
+	original        stopChallengeOwner
+	route           *stopRoutePin
+	storage         *stopVerificationPin
+	request         executiongrant.StopVerificationRequest
+	proof           ShutdownEvidence
+	binding         [sha256.Size]byte
+	created         time.Time
+	spent           bool
+	storageVerified bool
 }
 
 // Bind the wire observation, including nested profile and network evidence,

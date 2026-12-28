@@ -22,7 +22,7 @@ export async function readFixture(path) {
   const h = JSON.parse(await readFile(path, 'utf8'));
   const origin = new URL(h.origin);
   assert.equal(h.origin, origin.origin);
-  assert(origin.protocol === 'https:' && ['127.0.0.1', '[::1]'].includes(origin.hostname) && origin.port);
+  assert(origin.protocol === 'https:' && ['127.0.0.1', '[::1]'].includes(origin.hostname) && Number(origin.port) > 0);
   assert.equal(h.completion_file, join(dir, 'complete.json'));
   assert.equal(h.ca_file, join(dir, 'ca.pem'));
   await privatePath(h.ca_file);
@@ -38,6 +38,16 @@ export async function readFixture(path) {
 
 export function runFixture(h, launch, exercise = exerciseDashboard) {
   return runBrowserChecks(h, checks, launch, exercise);
+}
+
+// The dashboard probes the session asynchronously on both visits to /login.
+// Finish each probe before entering credentials or closing the context.
+export async function signedOutVisit(page, origin, navigate) {
+  const [session] = await Promise.all([page.waitForResponse(origin + '/v1/session'), navigate()]);
+  assert.equal(session.status(), 401);
+  assert.equal(await session.finished(), null);
+  await page.locator('#auth-form').waitFor();
+  assert(await page.locator('#workspace').isHidden());
 }
 
 let stage = 'handoff';
@@ -74,7 +84,7 @@ async function exerciseDashboard(browser, h) {
   }
 
   stage = 'login';
-  await page.goto(h.origin + '/login');
+  await signedOutVisit(page, h.origin, () => page.goto(h.origin + '/login'));
   await page.locator('#email').fill(h.email);
   await page.locator('#password').fill(h.password);
   await page.locator('#submit').click();
@@ -132,11 +142,7 @@ async function exerciseDashboard(browser, h) {
     await page.locator('#terminal-dismiss').click();
   }
   stage = 'logout';
-  const [session] = await Promise.all([
-    page.waitForResponse(h.origin + '/v1/session'),
-    post(page.locator('#logout'), h.origin + '/v1/logout', 204),
-  ]);
-  assert.equal(session.status(), 401);
+  await signedOutVisit(page, h.origin, () => post(page.locator('#logout'), h.origin + '/v1/logout', 204));
   stage = 'console';
   await context.close();
   assert(clean);

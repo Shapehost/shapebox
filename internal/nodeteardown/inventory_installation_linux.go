@@ -51,6 +51,7 @@ func (p *planner) installationLockHeld(host *Host) bool {
 	}
 	defer unix.Close(named)
 	defer runtime.KeepAlive(p.env.heldData)
+	defer runtime.KeepAlive(p.env.comparisonPin)
 	fd := int(p.env.heldData.Fd())
 	mount, e := statxMountID(fd, "")
 	other, e2 := statxMountID(named, "")
@@ -59,7 +60,8 @@ func (p *planner) installationLockHeld(host *Host) bool {
 	return e == nil && e2 == nil && mount == other &&
 		ok && found && held == live && held.Mode == 0700 && held.UID == 0 && held.GID == 0 &&
 		(host == nil || strconv.FormatUint(mount, 10) == host.MountID && held.Identity.Device == host.DataDevice && held.Identity.Inode == host.DataInode) &&
-		fsidentity.ExclusiveFlockHeld(fd, held.Identity.Inode)
+		fsidentity.ExclusiveFlockHeld(fd, held.Identity.Inode) &&
+		(p.env.comparisonPin == nil || fsidentity.ExclusiveFlockHeld(int(p.env.comparisonPin.Fd()), held.Identity.Inode))
 }
 
 // Only for the ordinary planner callback. Never issue an applicable plan,

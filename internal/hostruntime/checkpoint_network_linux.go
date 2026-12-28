@@ -39,7 +39,7 @@ func (s *persistentSession) CheckpointNetwork(ctx context.Context) (*checkpoint.
 		}
 		return nil, nil
 	}
-	if s.network == nil || !s.evidence.NetworkRebind || !persistentNetworkPassed(s.evidence.Network) {
+	if s.network == nil || !s.evidence.NetworkRebind || !persistentNetworkPassed(s.evidence.Network) || !s.evidence.Network.appliedLimitsMatch(s.p.RuntimeShape()) {
 		return nil, ErrRecoveryRequired
 	}
 	if _, e := s.ownershipNetworkClaim(ctx); e != nil {

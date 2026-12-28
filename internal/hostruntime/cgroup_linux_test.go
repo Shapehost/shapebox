@@ -107,7 +107,7 @@ func TestRuntimeLimitWritesStayInsideOwnedLeafAndRejectSymlinks(t *testing.T) {
 				t.Fatal(e)
 			}
 			defer fd.Close()
-			e = writeRuntimeCgroupLimits(int(fd.Fd()))
+			e = writeRuntimeCgroupLimits(t.Context(), int(fd.Fd()))
 			if (e != nil) != unsafe {
 				t.Fatal("unexpected limit write result", e)
 			}
@@ -118,6 +118,56 @@ func TestRuntimeLimitWritesStayInsideOwnedLeafAndRejectSymlinks(t *testing.T) {
 		})
 	}
 }
+
+// Trigger cancellation on the first budget check after a real limit write,
+// without depending on a timer or on the number of earlier checks.
+type cancelAfterLimitWrite struct {
+	context.Context
+	path   string
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterLimitWrite) Err() error {
+	if st, err := os.Stat(c.path); err == nil && st.Size() > 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestRuntimeCgroupLimitCancellation(t *testing.T) {
+	names := []string{"memory.max", "cpu.max", "pids.max"}
+	for stop, name := range append([]string{"before"}, names...) {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, limit := range names {
+				if err := os.WriteFile(filepath.Join(dir, limit), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fd, err := os.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fd.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if stop == 0 {
+				cancel()
+			}
+			watch := cancelAfterLimitWrite{ctx, filepath.Join(dir, name), cancel}
+			if err := writeRuntimeCgroupLimits(watch, int(fd.Fd())); err != context.Canceled {
+				t.Fatal("expected cancellation", err)
+			}
+			for i, limit := range names {
+				raw, err := os.ReadFile(filepath.Join(dir, limit))
+				if err != nil || (len(raw) > 0) != (i < stop) {
+					t.Fatal("unexpected limit write", limit, err)
+				}
+			}
+		})
+	}
+}
+
 func TestRuntimeLaunchRequiresAtomicPlacementWithoutJailerCgroupWrites(t *testing.T) {
 	file, e := os.Open(t.TempDir())
 	if e != nil {

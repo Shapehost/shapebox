@@ -70,20 +70,27 @@ func (l upgradeMaintenanceLock) assessNew(ctx context.Context, generation string
 // issueTime returns the same server instant used to check liveness and
 // certificate validity. Never sign a later timestamp after a lock wait.
 func (l upgradeMaintenanceLock) issueTime(ctx context.Context) (time.Time, error) {
-	var checked time.Time
-	var current bool
+	now, _, err := l.issueWindow(ctx)
+	return now, err
+}
+
+// The node row stays locked through commit, but its heartbeat and
+// certificate still age while the issuer waits for the audit head.
+// Use the database clock and the same locked row for both boundaries.
+func (l upgradeMaintenanceLock) issueWindow(ctx context.Context) (time.Time, time.Time, error) {
+	var checked, until time.Time
 	err := l.tx.QueryRowContext(ctx, `WITH observed AS (SELECT clock_timestamp() AS checked_at)
-		SELECT checked_at,COALESCE(state='Validating' AND revoked_at IS NULL
+		SELECT checked_at,LEAST(last_heartbeat_at+interval '2 minutes',cert_not_after-interval '30 minutes')
+		FROM nodes CROSS JOIN observed WHERE id=$1 AND state='Validating' AND revoked_at IS NULL
 		AND isfinite(cert_not_before) AND cert_not_before <= checked_at
 		AND isfinite(cert_not_after) AND cert_not_after >= checked_at+interval '30 minutes'
 		AND last_heartbeat_at <= checked_at
-		AND last_heartbeat_at > checked_at-interval '2 minutes', false)
-		FROM nodes CROSS JOIN observed WHERE id=$1`, l.node).Scan(&checked, &current)
+		AND last_heartbeat_at > checked_at-interval '2 minutes'`, l.node).Scan(&checked, &until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, time.Time{}, ErrConflict
+	}
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, time.Time{}, err
 	}
-	if !current {
-		return time.Time{}, ErrConflict
-	}
-	return checked.UTC(), nil
+	return checked.UTC(), until.UTC(), nil
 }

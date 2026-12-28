@@ -23,8 +23,9 @@ import (
 // mutation goes through userclient's durable request records, so a request
 // name is bound to one exact input and is never silently resent.
 type ClientAPI struct {
-	C       *userclient.Client
-	Project string
+	C                  *userclient.Client
+	Project            string
+	RequireFreshLaunch bool
 	// ActionTimeout bounds waiting for one typed Android operation.
 	ActionTimeout time.Duration
 	Poll          time.Duration
@@ -62,11 +63,20 @@ func (a ClientAPI) StartMachine(ctx context.Context, name, machine string) (mach
 	return a.admitMachine(ctx, name, "start", machine)
 }
 
+// Only release-bound launches require a fresh qualification decision.
+// Leave stop, delete and checkpoint cleanup on the normal recovery path.
+func (a ClientAPI) launch(ctx context.Context, name, action, target string) (json.RawMessage, error) {
+	if a.RequireFreshLaunch {
+		return a.C.FreshLaunch(ctx, name, a.Project, action, target)
+	}
+	return a.C.Mutate(ctx, name, a.Project, action, target)
+}
+
 func (a ClientAPI) admitMachine(ctx context.Context, name, action, target string) (machines.Machine, error) {
 	var out struct {
 		Machine machines.Machine `json:"machine"`
 	}
-	raw, e := a.C.Mutate(ctx, name, a.Project, action, target)
+	raw, e := a.launch(ctx, name, action, target)
 	if e = decodeInto(raw, e, &out); e == nil && out.Machine.ID == "" {
 		e = errors.New("machine admission lacks identity")
 	}
@@ -136,7 +146,13 @@ func (a ClientAPI) CheckpointAction(ctx context.Context, name, action, machine s
 	if action != "suspend" && action != "resume" && action != "checkpoint-delete" {
 		return out.Checkpoint, errors.New("unsupported checkpoint action")
 	}
-	raw, e := a.C.Mutate(ctx, name, a.Project, action, machine)
+	var raw json.RawMessage
+	var e error
+	if action == "resume" {
+		raw, e = a.launch(ctx, name, action, machine)
+	} else {
+		raw, e = a.C.Mutate(ctx, name, a.Project, action, machine)
+	}
 	if e = decodeInto(raw, e, &out); e == nil && out.Checkpoint.ID == "" {
 		e = errors.New("checkpoint response lacks identity")
 	}
@@ -179,7 +195,7 @@ func (a ClientAPI) RestoreSnapshot(ctx context.Context, name, snapshot string) (
 		Machine    machines.Machine               `json:"machine"`
 		Disclosure *androidruntime.ForkDisclosure `json:"fork_disclosure"`
 	}
-	raw, e := a.C.Mutate(ctx, name, a.Project, "snapshot-restore", snapshot)
+	raw, e := a.launch(ctx, name, "snapshot-restore", snapshot)
 	if e = decodeInto(raw, e, &out); e == nil && out.Machine.ID == "" {
 		e = errors.New("restore response lacks machine identity")
 	}

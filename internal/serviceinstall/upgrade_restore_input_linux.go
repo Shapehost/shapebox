@@ -28,8 +28,17 @@ type installedObservationInput struct {
 
 type pinnedObservationInput struct {
 	installedObservationInput
-	wait func(context.Context, string) (observedRollbackStages, error)
-	used atomic.Bool
+	trust string
+	wait  func(context.Context, string) (observedRollbackStages, error)
+	used  atomic.Bool
+}
+
+func (in installedObservationInput) cloneTrust() installedObservationInput {
+	in.witness.Key = slices.Clone(in.witness.Key)
+	in.catalog = in.catalog.clonePins()
+	in.rows = slices.Clone(in.rows)
+	in.ca = slices.Clone(in.ca)
+	return in
 }
 
 func (in installedObservationInput) pin(reviewed string) (*pinnedObservationInput, error) {
@@ -37,11 +46,12 @@ func (in installedObservationInput) pin(reviewed string) (*pinnedObservationInpu
 		in.enrolled == [32]byte{} || len(in.ca) == 0 || len(in.ca) > nodepki.MaxPEMBytes || in.witness.Fetch == nil || len(in.witness.Key) != ed25519.PublicKeySize || in.catalog.Fetch == nil || !in.catalog.boundedPins() || len(in.rows) == 0 || len(in.rows) > 1024 {
 		return nil, ErrRecoveryRequired
 	}
-	in.witness.Key = slices.Clone(in.witness.Key)
-	in.catalog = in.catalog.clonePins()
-	in.rows = slices.Clone(in.rows)
-	in.ca = slices.Clone(in.ca)
-	return &pinnedObservationInput{installedObservationInput: in, wait: in.stages.wait}, nil
+	in = in.cloneTrust()
+	trust := in.trustDigest(in.stages.evidence.Installed.NodeCA.SHA256)
+	if trust == "" {
+		return nil, ErrRecoveryRequired
+	}
+	return &pinnedObservationInput{installedObservationInput: in, trust: trust, wait: in.stages.wait}, nil
 }
 
 func (in *pinnedObservationInput) capture(ctx context.Context, source restoredFleetSource) (restoredCapture, error) {
@@ -103,6 +113,9 @@ func (in *pinnedObservationInput) observe(ctx context.Context, source restoredFl
 	if err != nil || !verify(false) {
 		return modernRestartObserver{}, ErrRecoveryRequired
 	}
+	// Keep the independent roots and supervision live after the stopped
+	// capture. The agent lock and original sequence can change on restart.
+	observer.liveGuard = guard
 	return observer, nil
 }
 

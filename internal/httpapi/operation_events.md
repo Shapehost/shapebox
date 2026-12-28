@@ -17,6 +17,11 @@ The notification is immutable evidence that a lifecycle change committed. Fetch
 the machine list separately for current runtime evidence. No outbox payload,
 artifact manifest, command, token, or inferred per-event status is returned.
 
+A direct CLI read and a watch both require an operation in the requested
+project with a recognized status. A JSON null revision differs from a
+legacy reply that omits the field. The dashboard and CLI reject null
+revisions and conflicting project identity fields.
+
 The CLI watch and dashboard compare successive operation GET revisions
 for the selected operation, including after a disconnect. A lower revision,
 a changed status at the same revision or a missing revision after a numbered

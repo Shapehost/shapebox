@@ -84,8 +84,37 @@ From the repository root, pass the absolute path of the compiled
 a literal loopback address. See the [fixture setup](../../docs/design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026).
 The runner requires explicit passes for the customer preview parent,
 fresh admission and replay. It then enables SHAPEBOX_OPERATION_BROWSER
-and requires both native EventSource and dashboard reconnect tests. Keep the test database separate from
-any installed service.
+and requires both native EventSource and dashboard reconnect tests.
+
+For the [native gateway tests](../../internal/httpapi/gateway_browser_integration_test.go),
+build `shapebox` and `httpapi.test` together in a fresh private directory
+from the same revision. Supply the two variables above. Run from the
+repository root with the absolute path of that directory in `BIN`.
+
+```sh
+go build -o "$BIN/shapebox" ./cmd/shapebox
+go test -tags integration -c -o "$BIN/httpapi.test" ./internal/httpapi
+bash scripts/ci/customer-preview-browser.sh "$BIN/httpapi.test" --gateway
+```
+
+This opt-in additionally checks foreign project denials and
+[idle gateway revocation](../../internal/httpapi/gateway_browser_membership_integration_test.go).
+It requires the CLI's membership removal and restoration receipts and an
+unauthorized close for both the terminal and desktop streams.
+
+## dashboard_browser.py
+
+Run the [combined suite](../../docs/reports/s39-dashboard-suite-2026-12-14.md)
+only against a disposable loopback `shapebox_test`. The default builds
+the CLI and a race-enabled HTTP test binary. Use `--binaries "$BIN"`
+to reuse the reviewed pair above.
+
+Require each named test to pass and report schema and credential removal.
+Idle policy needs released leases and revoked sessions. OIDC needs the
+issuer exchange, ordered session audit and logout. Account recovery must
+preserve memberships and the other user. Snapshot recovery uses seeded
+rows only. Check the database for residual schemas even after a failed
+fixture. Keep handoffs, raw logs and screenshots private.
 
 ## node-tests.sh
 

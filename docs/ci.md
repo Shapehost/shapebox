@@ -21,10 +21,9 @@ run of a commit pushed while an earlier run was still going.
 
 ## Where it runs
 
-Every regular job runs on a GitHub-hosted `ubuntu-24.04` runner. The repository
-is public (since 2026-12-10), so these runners cost no Actions minutes, and
-the fourteen jobs of a run start in parallel; a run takes about 25 minutes,
-set by its two longest jobs.
+Regular jobs currently run on GitHub-hosted `ubuntu-24.04` runners.
+The repository has been public since 10 December 2026. Job start times
+depend on runner availability and queue depth.
 
 The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
 regular job is routed to the self-hosted [lab-first pilot](ci-lab-hetzner.md).
@@ -76,7 +75,10 @@ agent against the signed inventory and compares the initrd program with
 the release bootstrap. It also checks the agent in an unmounted 4 GiB
 ext4 fixture and requires refusal of an incorrect digest. It uses
 disposable signing and starts no guests. No current workflow schedules
-this script.
+this script. The Android driver must match byte for byte
+across two builds with separate caches. It replays synthetic receipts. The
+release invocation must refuse a substitute launcher. The private
+reviewed APK stays outside this rehearsal.
 
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)
 runs separately on manual dispatch and on same-repository pull requests
@@ -291,6 +293,19 @@ in Chromium. Native EventSource and the dashboard must each reconnect
 after revision zero using the same session and resume on a new handler.
 Both tests must report a pass. Installed failover remains unverified.
 
+For a separate native Chromium check, pass `--gateway` after the test
+binary as described in the [runner instructions](../scripts/ci/README.md#customer-preview-browsersh).
+Build the CLI beside the test binary from the same commit.
+The [gateway fixture](../internal/httpapi/gateway_browser_integration_test.go)
+uses a separate TLS handler and a non-administrator with another project.
+It checks known and absent IDs in PostgreSQL before and after the
+[Chromium run](../scripts/ci/a1-gateway-browser.mjs). A separate operator
+profile reads seven known records. The foreign profile must receive
+28 exact denials across 14 route pairs. Each terminal, desktop and file
+upgrade must fail before opening. A one-use fixture reader returns the
+actual 403 JSON denial hidden by the WebSocket API. Installed A1 evidence
+and live membership revocation remain separate acceptance steps.
+
 The Node file runner sets `umask 022` and unsets every `NODE*` variable except its own
 `NODE` (`NODE_OPTIONS` would load code into every node process the tests
 start). Each file gets a private `TMPDIR` under the runner's temporary
@@ -322,6 +337,14 @@ in an isolated test environment to verify cleanup and retry after ownership
 transfer. For bootstrap changes, check the PostgreSQL results for
 `TestDBMigrateCommand` and both the checksum and future-version cases of
 `TestInstallPreflightRefusesIncompatibleBootstrap`.
+
+The [creation crash fixture](../internal/httpapi/machine_create_crash_linux_integration_test.go)
+requires a compiled control plane in `SHAPEBOX_TEST_CREATE_CONTROL_PLANE`
+and an isolated loopback PostgreSQL instance. Run `TestOIDCRestartDatabaseGuard`
+and `TestMachineCreateControlPlaneCrash` and check for the acknowledgement
+replay message. The fixture runs four control-plane processes with one
+schema. A synthetic node certificate exercises mTLS without running a VM
+or an agent. The HTTP job with a service hostname skips the process fixture.
 
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
@@ -512,6 +535,28 @@ group. It checks a temporary notify service and its pending start job
 twice. It uses no installed Shapebox service. This test is outside the
 current workflows.
 
+A separate opt-in check for disposable hosted runners starts the compiled
+node agent as an unprivileged user in a transient service. It is also
+outside the current workflows. A loopback mTLS server enrolls the agent and
+refuses its heartbeat with a typed revocation for that identity. The
+stop hook reports the systemd result, exit code, status and invocation
+ID. Require a single success with exit 77 and the revocation message.
+After 30 seconds the manager must have collected the unit. Recreate it
+once under the same name and check the same outcome with a different
+invocation ID. After another 30 seconds require collection again.
+The marker must retain its identity and contents. The combined request
+counts must remain one enrollment and one heartbeat.
+
+The [probe](../cmd/node-agent/revocation_systemd_linux_test.go) uses
+the node restart settings with a shorter runtime and a two-start cap.
+It does not run as the installed node account, reproduce the complete
+sandbox or continuously sample a retained unit. The installed R4 watch
+and 120-second control-plane observation remain separate.
+
+The [offline KVM variant](testing/revocation-systemd-guest.md) exercises the
+same two starts on a newly provisioned VM. It has its own guest and boot
+checks. The hosted runner opt-in stays unset.
+
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
@@ -572,6 +617,23 @@ and `TestReleaseNServices`, `TestReleaseNPlanReview` and
 The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
+
+The optional [Android record tests](../scripts/ci/android-durable-models.sh)
+exercise the JVM models and compile the two activities against API 34.
+They require JDK 17, Kotlin, the platform SDK and a private work directory.
+
+Run [the isolated stage transport tests](../scripts/ci/stage-transport.sh)
+separately on a disposable Linux host with Docker. Set
+`GITHUB_WORKSPACE` to the clean checkout. The probe container uses a
+read-only root, private process namespace, temporary installed
+directories and no network. Check each required parent and child case.
+
+For Android observer qualification, use simulated command replies
+and check how the Go driver handles the Python observer's output.
+Require a complete capture and the expected refusals for a host ADB
+listener, a wildcard guest binding, automatic publication, incomplete
+tables and a guest warning. Both inspection paths must refuse ambiguous
+Docker publication data. These tests run without an Android installation.
 
 For separate Linux upgrade qualification, run `TestInheritedUpgradeObserver`
 in `./cmd/control-plane`. Require the inherited stream socket pair to work
@@ -923,16 +985,21 @@ The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the container's 300-second timer starts.
 Before database startup, a separate invocation of the same isolated
 binary checks launch cancellation, guest drain, handoff and torn
-snapshot routes. It requires ten top-level passes and 27 subtest passes
-and rejects skips. The [restart fixture](reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect)
+snapshot routes. It requires the named cases in the runner, including
+four cgroup cancellation boundaries, and rejects skips. The [restart fixture](reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect)
 stops at profile validation.
 
-The stop runner rejects skips and requires all 40 disk sync cases and
-five joint approval cases. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
-must leave all five stops pending with reservations held. In addition
-to `verified`, `interrupted_work` and `failed_route_sync`, it requires
-`rollback_before_ack` and `lost_commit_ack`. Both require an empty
-approval on error and a successful retry on the same live challenge.
+The stop runner rejects skips in disk sync, publication and joint approval.
+At each publication readback it tests a replaced shutdown request, a
+replaced launch record and a disk mode change. Each must preserve the
+unfinished shutdown and prevent another cleanup attempt.
+
+The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
+requires ten outcomes. Only `completed` delivers the terminal and releases
+compute. The other cases keep the stop pending and reservations held.
+A fresh helper must read the journal after process exit following intent
+or terminal publication. Both `rollback_before_ack` and `lost_commit_ack`
+require an empty approval on error and a successful retry on the same live challenge.
 The fixture cancels one attempt after syncing the work directory and fails another at the
 final fleet directory sync. Each must refuse replay under a live context. LNX-24 still needs
 installed recovery and a durable terminal result after interruption.
@@ -1028,6 +1095,28 @@ git log --first-parent --format='%H %P' f3b7566ea..87927b25b
 These observations cover the recorded updates only. They do not test
 a rejected push or resolve the [earlier integration review](#integration-review-still-open).
 
+### Enforcement through PR 1292
+
+On 26 December 2026 at 22:33 UTC both branches reported protection.
+The effective rules and parameters matched active ruleset
+[29519131](https://github.com/Shapehost/shapebox/rules/29519131).
+The five required checks still used Actions app 15368 with strict
+updates. Administrator bypass was limited to pull requests.
+The integration branch remained at `338161069` with no suites in the
+preceding week.
+
+Using the month filter on the same rule suites endpoint, the review
+matched all 82 subsequent first-parent merges from `87927b25b`
+exclusive through [#1292](https://github.com/Shapehost/shapebox/pull/1292)
+at `5840dc0618a33cb554c3b9dcf515222c0e845f3e`. Each suite matched
+the first parent and the resulting merge. All 328 evaluations reported
+`pass` under the same ruleset. Each merge had exactly two parents and
+the same tree as the second parent. The first and last suite IDs were
+`5865826340` and `6092394315`.
+
+This review covers recorded main updates only. It leaves the earlier
+integration review open. Repeat the check at release.
+
 ### Earlier observations
 
 A read-only API check on 13 December 2026 at 22:28 UTC found that
@@ -1112,3 +1201,6 @@ The [LNX-24](reports/g2-lnx24-2026-12-15.md) and
 to 702 findings. The [16 December comparison](reports/g2-integration-delta-2026-12-16.md)
 checks 31 changed register entries and records further regression runs.
 It leaves the owner decision open.
+The [27 December comparison](reports/g2-integration-delta-2026-12-27.md)
+separates citation updates from eight changed descriptions and reconciles
+the A3 sample change.

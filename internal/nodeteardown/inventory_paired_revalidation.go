@@ -39,22 +39,27 @@ func (r pairedInventoryRevalidation) refresh(ctx context.Context, current invent
 }
 
 func (r pairedInventoryRevalidation) refreshBound(ctx context.Context, current inventoryAuthority, plan *teardownproof.PairedPlan) (inventoryAuthority, error) {
+	e := r.expected
+	if !current.PlatformAdmin || current.Disabled || !current.independentKeys() ||
+		current.Actor != e.Actor || current.NodeID != e.NodeID || current.InstallPlanSHA256 != e.InstallPlanSHA256 ||
+		current.Snapshot != e.Snapshot || current.Challenge != e.Challenge || current.ExportSHA256 != e.ExportSHA256 ||
+		current.OrdinaryAssignments != (teardownproof.AssignmentHead{}) || !bytes.Equal(current.PublicKey, e.InventoryKey[:]) {
+		return inventoryAuthority{}, errInventoryPreview
+	}
+	return r.observe(ctx, current.Qualification, plan)
+}
+
+// The issuer signs only after checking both active administrators and the
+// exact witnessed successor. The execution key comes from separate custody.
+func (r pairedInventoryRevalidation) observe(ctx context.Context, q inventoryQualification, plan *teardownproof.PairedPlan) (inventoryAuthority, error) {
 	var zero inventoryAuthority
-	if ctx == nil || !inventoryKeyPresent(r.key) || r.fetch == nil || r.preApply && (plan == nil || r.qualified == nil) {
+	e := r.expected
+	if !r.liveAt(ctx, time.Now()) || !inventoryKeyPresent(r.key) || r.fetch == nil || r.preApply && (plan == nil || r.qualified == nil) ||
+		!q.valid() || q.QualificationChallengeID != e.QualificationChallengeID || bytes.Equal(r.key, e.InventoryKey[:]) ||
+		q.ExecutionPublicKey == base64.RawURLEncoding.EncodeToString(r.key) || q.ExecutionPublicKey == base64.RawURLEncoding.EncodeToString(e.InventoryKey[:]) {
 		return zero, errInventoryPreview
 	}
 	r.key = bytes.Clone(r.key)
-	e := r.expected
-	if !r.liveAt(ctx, time.Now()) ||
-		!current.PlatformAdmin || current.Disabled || !current.independentKeys() ||
-		current.Actor != e.Actor || current.NodeID != e.NodeID || current.InstallPlanSHA256 != e.InstallPlanSHA256 ||
-		current.Snapshot != e.Snapshot || current.Challenge != e.Challenge || current.ExportSHA256 != e.ExportSHA256 ||
-		current.OrdinaryAssignments != (teardownproof.AssignmentHead{}) || !bytes.Equal(current.PublicKey, e.InventoryKey[:]) ||
-		current.Qualification.QualificationChallengeID != e.QualificationChallengeID ||
-		current.Qualification.ExecutionPublicKey == base64.RawURLEncoding.EncodeToString(r.key) {
-		return zero, errInventoryPreview
-	}
-	current.PublicKey = bytes.Clone(current.PublicKey)
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	var message []byte
@@ -83,5 +88,9 @@ func (r pairedInventoryRevalidation) refreshBound(ctx context.Context, current i
 	if err != nil || observed != e || !ed25519.Verify(r.key, message, signature) || !r.liveAt(ctx, time.Now()) {
 		return zero, errInventoryPreview
 	}
-	return current, nil
+	return inventoryAuthority{
+		Actor: observed.Actor, PlatformAdmin: true, NodeID: observed.NodeID, InstallPlanSHA256: observed.InstallPlanSHA256,
+		Snapshot: observed.Snapshot, Challenge: observed.Challenge, ExportSHA256: observed.ExportSHA256,
+		PublicKey: bytes.Clone(observed.InventoryKey[:]), Qualification: q,
+	}, nil
 }

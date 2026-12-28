@@ -475,12 +475,33 @@ func TestGuardedSpawnCommitIsTheLastStepBeforeStart(t *testing.T) {
 	if err == nil || command.Process != nil || strings.Join(order, ",") != "guard" {
 		t.Fatal("refused guard committed or started", err, order)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	order = nil
-	command = exec.Command(executable, "-test.run=^TestTransitionGuardedChildProcess$")
-	if err = startGuardedPersistentCommand(ctx, command, func(context.Context) error { return nil }, func() error { order = append(order, "commit"); return nil }); err == nil || len(order) != 0 || command.Process != nil {
-		t.Fatal("canceled call committed or started", err, order)
+	for _, tc := range []struct {
+		name      string
+		wantOrder string
+	}{
+		{"canceled before guard", ""},
+		{"canceled during guard", "guard"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.wantOrder == "" {
+				cancel()
+			}
+			var calls []string
+			cmd := exec.Command(executable, "-test.run=^TestTransitionGuardedChildProcess$")
+			err := startGuardedPersistentCommand(ctx, cmd, func(context.Context) error {
+				calls = append(calls, "guard")
+				cancel()
+				return nil
+			}, func() error {
+				calls = append(calls, "commit")
+				return nil
+			})
+			if !errors.Is(err, context.Canceled) || strings.Join(calls, ",") != tc.wantOrder || cmd.Process != nil {
+				t.Fatalf("calls %v, process %v, error %v", calls, cmd.Process, err)
+			}
+		})
 	}
 }
 

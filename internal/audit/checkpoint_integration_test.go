@@ -119,6 +119,17 @@ func TestDetachedCheckpointsPostgreSQL(t *testing.T) {
 		t.Fatal("row security was not refused", r, err)
 	}
 	exec("ALTER TABLE audit_events DISABLE ROW LEVEL SECURITY")
+	// Even an empty child invalidates the schema. Dropping it must restore
+	// eligibility despite pg_class.relhassubclass remaining set.
+	for _, parent := range []string{"audit_events", "audit_chain_head"} {
+		exec("CREATE TABLE audit_child () INHERITS (" + parent + ")")
+		check(f.Runtime, ErrSchema, 0)
+		if r, err := ReviewRetentionWarning(ctx, f.Runtime, 24*time.Hour); !errors.Is(err, ErrSchema) || r != (RetentionWarning{}) {
+			t.Fatalf("inherited %s: got %+v %v", parent, r, err)
+		}
+		exec("DROP TABLE audit_child")
+		check(f.Runtime, nil, 2)
+	}
 	exec("ALTER TABLE audit_chain_head RENAME TO original_head")
 	exec("CREATE VIEW audit_chain_head AS SELECT * FROM original_head")
 	exec("GRANT SELECT ON audit_chain_head TO " + f.RuntimeRole)

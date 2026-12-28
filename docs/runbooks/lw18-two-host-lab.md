@@ -442,8 +442,79 @@ delivery estimate.
 
 ## §8 Two-host cases
 
-Each case has, or needs, its own procedure. This page gives the order and the
-inputs, not the steps.
+Run the M2 placement matrix below first. The remaining cases follow
+their own procedures in the order listed after the matrix.
+
+### M2 placement and contention (LNX-05)
+
+**Pending installed evidence.** Apply §§0–4 and §9. This procedure grants
+no access or allocation. Run only on an approved disposable pair with
+workloads, configuration changes and read-only accounting in scope.
+It involves no fault injection, power change or rescheduling.
+
+1. Record the signed release, both installed identities, boots, node
+   generations and qualification deadlines. Require exactly two eligible
+   Ready nodes in the isolated pool. Both must accept the same approved
+   Linux template. Record their order from the control plane's
+   `ORDER BY n.id` as first and second, independently of labels A and B.
+   Require a quiet baseline with no competing tenants or outstanding holds.
+2. Save the original budgets. Use the [Linux workflow](linux-user-workflow.md)
+   with separate administrator and operator sessions. Set each node to one
+   slot with `shapebox user node-capacity-set`. A slot costs the template's
+   vCPUs, memory plus overhead and disk plus snapshot allowance, in MiB
+   for both byte budgets. Verify physical headroom separately, including
+   the qualification reserve. Defer if either host cannot support the slot.
+   Use `shapebox user project-quota-set` for two fixture projects P and Q
+   in that pool. Allow P three slots and Q two, including machine counts,
+   unless a row specifies less. Read back the effective limits.
+3. For each request use `shapebox user create` with the operator's
+   connection flags, `--project`, `--template` and a fresh `--request`.
+   Use separate authenticated state directories for concurrent callers.
+   For a race, release both callers from one barrier. Record monotonic
+   send and response times on the same coordinator and corroborate
+   overlapping requests with CP timing. Mark unproven overlap pending.
+   Keep the same caller and state directory for the explicit replay only.
+4. Start each row empty. Reconcile each sequential step and both sides of
+   a race before cleanup. For every admission use `shapebox user watch`
+   with `--project`, `--operation` and a bounded `--timeout`. Verify
+   `shapebox user machines --project` with the same connection flags shows
+   the admitted identity, `observed_state=running` and `runtime_current=true`.
+   Check the assigned host's VMM and network ownership and absence on
+   the other host using the [LW4 read set](lw4-create-family-kills.md#b-names-and-reads).
+
+| Case | Requests | Required observations |
+|---|---|---|
+| Sequential spill | Create in P three times, waiting for each result | One node, then the remaining node, then HTTP 409 `no_capacity`. Both slots remain occupied. |
+| Last node slot | Admit one in P on either node. Race P against Q for the other slot | Exactly one new admission on the remaining node and one HTTP 409 `no_capacity`. Replay the winner's identical create while full. Require the original operation, machine, generation and assignment with no additional charge or launch. |
+| Last project slot | Limit P to one machine with two slots of resource quota. Race two distinct creates in P | One admission and one HTTP 409 `quota_exceeded`. A subsequent Q create must occupy the other node. |
+
+The [scheduler](../../internal/machines/admission.go) can skip locked
+candidates and can return `no_capacity` on retry exhaustion. A refusal
+alone cannot establish saturation. Record any departure from ID order
+and leave the order check pending if a skipped lock cannot be ruled out.
+Confirm HTTP status in correlated control-plane evidence. The CLI shows
+the refusal code. Check only resources applicable to the network mode. For every observation use one
+read-only repeatable-read snapshot. Reconcile [usage](../../internal/machines/store.go)
+by node and project against the recorded ceilings. Check the
+[admission invariants](../../internal/machines/scheduling_capacity_integration_test.go)
+for this run before deletion. Each winner needs one create operation,
+one matching incarnation, one unreleased reservation and one
+`operation.requested` outbox event. Match the watch history to that
+operation. Refused requests must leave no new admission rows or events.
+
+After each row, use `shapebox user stop` then `shapebox user delete`
+with the connection flags, project, machine and distinct request names.
+Watch each operation to completion. Verify compute release after stop,
+disk release after delete and return to baseline on both hosts including
+disks, VMMs, cgroups, TAPs, namespaces and network claims. Preserve
+required journals. Restore and verify saved budgets before leaving the
+case. On uncertainty, unexpected results or lost observation stop under
+§9, preserve evidence and reconcile before any further mutation.
+Report each row separately with times, identities, request outcomes,
+charge deltas, cleanup and evidence digests under §9. This leaves
+LNX-04 pressure, LNX-17 interruption and LNX-03 isolation separate.
+
+### Two-host case order
 
 1. **M2 (LNX-05, LNX-17, LNX-03 part).** Placement races and spill across the
    two Ready nodes. Rescheduling of an interrupted create after a host fault on
@@ -475,6 +546,21 @@ and independent store. Use only disposable test publications. Obtain
 explicit owner approval for each fault and its repair, including any
 retained versions. Never change retained archives or bypass host pins.
 
+For the same-host paired fixture, stage `publication_import_abort_fixture.py`
+and `publication_crash_fixture.py` with `paired_snapshot_fixture.py`
+even for runs without an abort. The reader compares the local ready
+record and seals to the catalog, including source and captured disk
+hashes and sizes. It does not reread disk bodies. Verify the stopped
+machine, disk owner, command and shutdown evidence against the manifest
+before using that snapshot.
+
+Use a fresh 128-bit challenge for each run. Keep its SHA-256 with the
+queue and marker observations. Verify both original markers and the
+captured queue on source restart before changing either. Check that
+each marker belongs to its expected filesystem and that root and data
+are distinct. Device numbers can change across boots. Same-host reads
+do not establish source loss or independent recovery.
+
 - **Before source loss.** Write and sync distinct synthetic markers on
   the guest root and data disks. Record each path, mount and SHA-256,
   both node IDs, the publication ID and the verified manifest SHA-256.
@@ -491,13 +577,17 @@ retained versions. Never change retained archives or bypass host pins.
 - **Separate refusal cases.** [LW9 A6](object-store-provider-acceptance.md#a6-a-tampered-chunk-is-refused-before-any-import)
   covers a corrupt chunk (`integrity_mismatch`). Its driver cannot
   stage a missing chunk. That case needs a separately reviewed fixture
-  and an authenticated 404 for a referenced object (`store_missing`).
+  and an authenticated 404 with S3 `NoSuchKey` for the referenced
+  object (`store_missing`). A generic HTTP 404 is inconclusive.
   A permissions probe, timeout or 403 cannot establish this result.
   For each fault record the target operation ID, five counted failures,
   automatic abort, no import seal or guest start, release of target
   reservations and preservation of the remote charge.
 - **Successful control.** After each approved repair, verify the original
-  manifest pin and both disks' referenced objects. Use a new restore
+  manifest pin and both disks' referenced objects. Where lab02 is an
+  approved active verifier, use [LW9 signed reads](object-store-provider-acceptance.md#verify-stored-objects).
+  If lab02 must remain off, use a separately reviewed verifier on the
+  approved target. Preserve all host pins. Use a new restore
   request. Record the target machine and operation IDs, boot on the
   independent target and guest reads matching both original marker
   hashes on their respective mounts. A `running` state alone is

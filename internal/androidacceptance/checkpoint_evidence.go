@@ -1,11 +1,26 @@
 package androidacceptance
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"slices"
+	"strings"
 
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
+
+// Only retain the digest of the validated receipt identity in the public report.
+func runtimeDigest(runtime checkpoint.RuntimeIdentity) string {
+	raw, err := json.Marshal(runtime)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
 
 // A state label alone does not bind an observation to this run. Check both the
 // outer row and the identities in the runtime receipts.
@@ -27,15 +42,22 @@ func (d *Driver) suspendedCheckpoint(admitted, cp machines.CheckpointOperation, 
 		m.ID == cp.MachineID && m.ProjectID == cp.ProjectID && m.NodeID == cp.NodeID && m.CurrentOperationID == source.StartOperationID && m.Generation == source.Generation && m.AssignmentID == source.AssignmentID && m.DesiredState == "suspended"
 }
 
+// The v5 hash binds the nested resume to the entire machine command
+// preimage. Check both versions before accepting an equal digest.
+func sameResumeCommand(admitted, current *machines.Command) bool {
+	if admitted == nil || current == nil || admitted.Version != 5 || current.Version != 5 ||
+		admitted.CheckpointResume == nil || current.CheckpointResume == nil {
+		return false
+	}
+	digest := admitted.SHA256()
+	return digest != "" && current.SHA256() == digest
+}
+
 func (d *Driver) resumedCheckpoint(admitted, cp machines.CheckpointOperation, m machines.Machine) bool {
 	id := d.checkpoint.CheckpointID
 	cmd := cp.ResumeCommand
-	if !d.ownsCheckpoint(admitted, id) || !d.ownsCheckpoint(cp, id) || admitted.ResumeCommand == nil || cmd == nil || cp.ResumeReceipt == nil {
-		return false
-	}
-	// The v5 hash binds the nested resume to the entire machine command
-	// preimage. Check both versions before accepting an equal digest.
-	if digest := cmd.SHA256(); cmd.Version != 5 || admitted.ResumeCommand.Version != 5 || digest == "" || admitted.ResumeCommand.SHA256() != digest {
+	if !d.ownsCheckpoint(admitted, id) || !d.ownsCheckpoint(cp, id) ||
+		!sameResumeCommand(admitted.ResumeCommand, cmd) || cp.ResumeReceipt == nil {
 		return false
 	}
 	r := cmd.CheckpointResume
@@ -65,5 +87,10 @@ func (d *Driver) cleanedCheckpoint(cp machines.CheckpointOperation, operation st
 		cp.SuspendReceipt.Manifest.SHA256() != d.checkpoint.ManifestSHA256 {
 		return false
 	}
-	return slices.Contains(c.Checkpoints, d.checkpoint)
+	// Machine cleanup includes prior suspensions even after collection.
+	// Compare independent pins in command order, including a predecessor
+	// left uncollected when a resume check stopped the run.
+	want := append(slices.Clone(d.earlierCheckpoints), d.checkpoint)
+	slices.SortFunc(want, func(a, b hostruntime.CheckpointPin) int { return strings.Compare(a.CheckpointID, b.CheckpointID) })
+	return slices.Equal(c.Checkpoints, want)
 }

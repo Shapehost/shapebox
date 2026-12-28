@@ -13,7 +13,7 @@ import (
 func TestBackupManifestPinArguments(t *testing.T) {
 	const flag = "--backup-manifest-sha256"
 	pin := strings.Repeat("0123456789abcdef", 4)
-	for _, command := range []string{"verify-backup", "decrypt-backup", "verify-restore", "restore"} {
+	for _, command := range []string{"verify-backup", "decrypt-backup", "verify-restore", "verify-key-bundle", "restore"} {
 		t.Run(command, func(t *testing.T) {
 			for _, args := range [][]string{
 				{flag + "="}, {flag, ""}, {flag, pin[:63]}, {flag, pin + "0"},
@@ -34,7 +34,7 @@ func TestBackupManifestPinArguments(t *testing.T) {
 			}
 		})
 	}
-	for _, command := range []string{"generate-wrapping-key", "export-keys", "backup", "upgrade-check", "scheduled-backup", "verify-key-bundle"} {
+	for _, command := range []string{"generate-wrapping-key", "export-keys", "backup", "upgrade-check", "scheduled-backup"} {
 		out, err := run(context.Background(), command, []string{flag, pin})
 		if out != nil || err == nil || !strings.HasPrefix(err.Error(), flag+" is only for") {
 			t.Fatalf("%s: output %v, error %v", command, out, err)
@@ -54,6 +54,7 @@ func TestBackupManifestPinForwardedBeforeDecode(t *testing.T) {
 	}{
 		{"verify-backup", nil},
 		{"verify-restore", nil},
+		{"verify-key-bundle", []string{"--keys", "unused", "--wrapping-key", "unused"}},
 		{"restore", []string{"--mode", "fenced", "--source-execution-key", "retained"}},
 		{"restore", []string{"--mode", "takeover", "--keys", "unused", "--wrapping-key", "unused"}},
 	} {
@@ -67,7 +68,10 @@ func TestBackupManifestPinForwardedBeforeDecode(t *testing.T) {
 		} {
 			pin := fmt.Sprintf("%x", sha256.Sum256(check.data))
 			args := append([]string{"--backup", dir, "--backup-manifest-sha256", pin}, tc.extra...)
-			_, err := run(context.Background(), tc.command, args)
+			out, err := run(context.Background(), tc.command, args)
+			if tc.command == "verify-key-bundle" && out != nil {
+				t.Fatal("unexpected custody evidence on refusal")
+			}
 			if err == nil || !strings.Contains(err.Error(), check.want) {
 				t.Fatalf("%s %v: got %v, want %s", tc.command, tc.extra, err, check.want)
 			}

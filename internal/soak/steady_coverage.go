@@ -27,6 +27,7 @@ func (info RunInfo) steadyCoverage(samples []Sample) ([]SteadyCoverage, string) 
 func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, distinct bool) ([]SteadyCoverage, string) {
 	type cursor struct {
 		last, observed time.Time
+		batch          int
 		coverage       *SteadyCoverage
 	}
 	rows := make([]SteadyCoverage, len(info.Targets))
@@ -40,11 +41,12 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 	}
 	ranks := map[string]int{PhaseBaseline: 1, PhaseSteady: 2, PhaseDrain: 3, PhaseFinal: 4}
 	// scrapeAll chooses one phase for the whole batch and waits for every
-	// write. Targets can finish in either order within a phase, but each
-	// new phase starts at or after the latest scrape of every earlier phase.
-	phase := 0
+	// write. Each batch contains one request per target. The last sampler
+	// batch may be partial on cancellation. It can even have read PhaseFinal
+	// before cancellation, so count the explicit final batch from the end.
+	phase, batch, count := 0, 0, 0
 	previousEnd, latest := info.Started, info.Started
-	for _, s := range samples {
+	for i, s := range samples {
 		c := byName[s.Target]
 		rank := ranks[s.Phase]
 		// Scrape publishes measurements only after successful parsing.
@@ -53,10 +55,23 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 			(!s.OK && (s.Error == "" || len(s.Values) != 0)) {
 			return nil, "invalid scrape target, phase or outcome"
 		}
-		if rank > phase {
-			phase, previousEnd = rank, latest
+		if rank < phase {
+			return nil, "out-of-order scrape phase"
 		}
-		if rank < phase || s.Time.Before(previousEnd) || s.Time.Before(c.last) || s.Time.After(info.Finished) {
+		if rank > phase || count == len(rows) || (s.Phase == PhaseFinal && len(samples)-i == len(rows)) {
+			if phase != 0 && rank > phase && s.Phase != PhaseFinal && count != len(rows) {
+				return nil, "incomplete scrape batch before sampler shutdown"
+			}
+			phase, previousEnd = rank, latest
+			batch++
+			count = 0
+		}
+		if c.batch == batch {
+			return nil, "duplicate target in scrape batch"
+		}
+		c.batch = batch
+		count++
+		if s.Time.Before(previousEnd) || s.Time.Before(c.last) || s.Time.After(info.Finished) {
 			return nil, "out-of-order or out-of-run scrape"
 		}
 		if s.Time.After(latest) {
@@ -83,6 +98,11 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 			c.coverage.Samples++
 		}
 	}
+	// The explicit post-join scrape uses the uncancelled cleanup context.
+	// A partial sampler batch cannot replace its full set of final records.
+	if phase == ranks[PhaseFinal] && count != len(rows) {
+		return nil, "incomplete final scrape batch"
+	}
 	for _, c := range byName {
 		c.coverage.gap(c.observed, end)
 	}
@@ -97,14 +117,16 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 // ObservationWindow intersects the workload scheduling intervals. Waiting
 // for a last in-flight action can delay DrainStart past the workload timer.
 type ObservationWindow struct {
-	Start         time.Time         `json:"start"`
-	End           time.Time         `json:"end"`
-	Shared        time.Duration     `json:"shared_ns"`
-	Longest       time.Duration     `json:"longest_gap_ns"`
-	MaxGap        time.Duration     `json:"required_max_gap_ns,omitempty"`
-	Targets       []SteadyCoverage  `json:"targets"`
-	Browser       []BrowserCoverage `json:"browser,omitempty"`
-	SnapshotWaits []SnapshotWaits   `json:"snapshot_waits,omitempty"`
+	Pressure      []PressureCoverage   `json:"pressure,omitempty"`
+	Start         time.Time            `json:"start"`
+	End           time.Time            `json:"end"`
+	Shared        time.Duration        `json:"shared_ns"`
+	Longest       time.Duration        `json:"longest_gap_ns"`
+	MaxGap        time.Duration        `json:"required_max_gap_ns,omitempty"`
+	Targets       []SteadyCoverage     `json:"targets"`
+	Checkpoints   []CheckpointCoverage `json:"checkpoints,omitempty"`
+	Browser       []BrowserCoverage    `json:"browser,omitempty"`
+	SnapshotWaits []SnapshotWaits      `json:"snapshot_waits,omitempty"`
 }
 
 func observationWindow(runs []recordedRun) *ObservationWindow {
@@ -140,10 +162,27 @@ func observationWindow(runs []recordedRun) *ObservationWindow {
 		}
 		o.Targets = append(o.Targets, rows...)
 		o.Browser = append(o.Browser, browserCoverage(r, o.Start, o.End)...)
-		if r.info.Mix.Snapshot > 0 || r.info.Mix.SnapshotRestore > 0 {
+		if r.info.Mix.CheckpointCycle > 0 {
+			o.Checkpoints = append(o.Checkpoints, checkpointCoverage(r, o.Start, o.End))
+		}
+		snapshots := r.info.Mix.Snapshot > 0 || r.info.Mix.SnapshotRestore > 0
+		if snapshots || r.info.Mix.StoragePressure > 0 {
 			from := o.Start.Sub(r.info.SteadyStart).Nanoseconds()
 			to := o.End.Sub(r.info.SteadyStart).Nanoseconds()
-			o.SnapshotWaits = append(o.SnapshotWaits, snapshotWaitsBetween(r.info, r.events, from, to))
+			var pressure *PressureCoverage
+			if r.info.Mix.StoragePressure > 0 {
+				pressure = &PressureCoverage{RunID: r.info.RunID, SizeChecked: r.info.PressureSizeCheck}
+			}
+			waits := timedWorkload(r.info, r.events, from, to, pressure)
+			if pressure != nil {
+				if pressure.Status == "" {
+					*pressure = PressureCoverage{RunID: r.info.RunID, SizeChecked: r.info.PressureSizeCheck, Status: waits.Status}
+				}
+				o.Pressure = append(o.Pressure, *pressure)
+			}
+			if snapshots {
+				o.SnapshotWaits = append(o.SnapshotWaits, waits)
+			}
 		}
 	}
 	return o

@@ -1,0 +1,103 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+)
+
+func bindCandidateJournal(t *testing.T, ctx context.Context, db *sql.DB, d *checkpoint.DamageDiagnosis) {
+	t.Helper()
+	r, err := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1`, d.CheckpointID))
+	if err != nil || r.SuspendReceipt == nil {
+		t.Fatal("suspend receipt", err)
+	}
+	o := checkpoint.Ownership{Version: 1, CheckpointID: d.CheckpointID, ManifestSHA256: d.ManifestSHA256, Revision: 1, Phase: "source_exited", SourceExit: &r.SuspendReceipt.SourceExit}
+	raw, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, '\n')
+	sum := sha256.Sum256(raw)
+	j := d.Objects[6].Observed
+	j.Bytes, j.SHA256, j.UID = int64(len(raw)), hex.EncodeToString(sum[:]), 0
+}
+
+func checkDamageCandidate(t *testing.T, ctx context.Context, db *sql.DB, current Command, receipt hostruntime.CheckpointDamageFenceResult, source string) {
+	t.Helper()
+	onCheckpointBoot(t, ctx, db, current.NodeID, current.CheckpointResume.Manifest.Compatibility)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	propose := func(hash, pair string, ack bool) (hostruntime.CheckpointDamageCandidate, error) {
+		return checkpointDamageCandidate(ctx, tx, execProject, current.MachineID, hash, pair, ack)
+	}
+	pin := receipt.SHA256()
+	if _, err = propose(pin, source, false); !errors.Is(err, ErrInvalid) {
+		t.Fatal("missing acknowledgement", err)
+	}
+	if _, err = propose(strings.Repeat("a", 64), source, true); !errors.Is(err, ErrConflict) {
+		t.Fatal("other receipt", err)
+	}
+	other := checkpoint.DamageSourceOwnerDisks
+	if source == other {
+		other = checkpoint.DamageSourceCheckpointDisks
+	}
+	if _, err = propose(pin, other, true); !errors.Is(err, ErrConflict) {
+		t.Fatal("other pair", err)
+	}
+	c, err := propose(pin, source, true)
+	if err != nil || !c.Valid() || c.Identity.MachineGeneration != current.Generation+1 || c.FenceSHA256 != pin || c.Source != source {
+		t.Fatal("proposal", err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
+		t.Fatal("changed holds", got)
+	}
+}
+
+func TestCheckpointDamageCandidateIncident(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	q, _, err := s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := damageObservationFor(q)
+	o.Diagnosis = damageDiagnosisKind(t, q.Resume.Manifest, q.Trigger, q.IssuedAt, "d4")
+	bindCandidateJournal(t, ctx, db, &o.Diagnosis)
+	if _, _, err = s.ObserveCheckpointDamage(ctx, cert, o); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "incident"); err != nil {
+		t.Fatal(err)
+	}
+	_, receipt := completeDamageFence(t, s, ctx, cert, false)
+	checkDamageCandidate(t, ctx, db, current, receipt, checkpoint.DamageSourceOwnerDisks)
+	if _, _, err = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "delete"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = checkpointDamageCandidate(ctx, tx, execProject, current.MachineID, receipt.SHA256(), checkpoint.DamageSourceOwnerDisks, true); !errors.Is(err, ErrConflict) {
+		t.Fatal("after deletion request", err)
+	}
+}

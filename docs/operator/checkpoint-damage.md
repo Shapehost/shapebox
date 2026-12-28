@@ -53,6 +53,21 @@ logs `checkpoint_damage_probe` with `outcome=observed` and the class, or
 The diagnosis never changes the delivery's result, the machine, the checkpoint or any
 hold.
 
+### Checking a disk preservation report
+
+The helper prefers the source owner's complete pair. When it cannot use
+that pair, the control plane checks both checkpoint disk observations
+against the pinned manifest before reporting that disk data survived.
+Both files must be distinct, regular, owned by root, mode 0600 and have
+one link. Each size and digest must match. When publication records
+exist, both file identities must also match those records. A legacy D6
+observation supplies only the expected sizes and digests. Never recreate
+missing publication records. D4 and D7 allow only the source owner's pair.
+
+A contradictory fallback report is invalid. The node can send a corrected
+report while the same challenge remains valid. Preserve the records and
+holds. A preservation notice alone gives no authority to restart.
+
 ### Large disks
 
 A diagnosis hashes every publication object and the source owner's disk pair in full,
@@ -71,7 +86,18 @@ delivery lock only for the probe it is waiting on.
 
 ## Fence
 
-When the latest recorded diagnosis of a held resume has a damage class (D1–D7; never
+A damaged ownership journal puts the checkpoint on a separate operator-only
+hold (Q10). The admin summary shows `journal_hold` for a listed checkpoint
+even after later diagnoses. Preserve records and reservations. Do not repair
+or dispose of objects automatically. No release procedure is authorized.
+The hold suppresses the recovery offer and prevents new damage fences.
+Once the diagnosis commits, the control plane skips the held resume on
+delivery and rejects new resume grants, refusal probes and late resume
+or refusal results. A grant already signed can remain valid until expiry.
+The read-only damage endpoint still accepts valid observations. Normal
+delivery no longer triggers automatic probes for this checkpoint.
+
+When there is no journal hold and the latest recorded diagnosis of a held resume has a damage class (D1–D7; never
 `intact`, never `unclassified`), a project writer (owner, admin or operator) may fence
 it:
 
@@ -110,6 +136,13 @@ does the reboot inventory: an owner with a fence is not registrable after a rebo
 a later slice adds its adapter (fail closed). A lost response is recovered by exactly one
 lookup (`checkpoints/damage-fence-lookup`); a re-delivered command answers the helper's
 own receipt.
+
+Before granting a fence, accepting its first receipt or transferring
+storage charges, the control plane checks the stored command against the
+locked checkpoint and machine assignment. It derives the reason, disk
+preservation and disposal requirements from the diagnosis. If the stored
+fields disagree, preserve the records for operator review. An exact replay
+of a completed receipt can still confirm the earlier outcome.
 
 On completion the control plane cancels the resume, releases its compute (as an abort
 does), keeps every disk and checkpoint hold, and records a `machine.checkpoint_damaged`
@@ -179,8 +212,7 @@ diagnoses, newest first, and one summary per checkpoint:
 
 The design's tenant-visible reasons are `artifact_damaged` (D1, D2), `artifact_missing`
 (D3 with a missing object), `artifact_unreadable` (D5), `legacy_checkpoint` (D6) and
-`integrity_suspect` (D4, D7, a D3 with only an extra name, and an unclassified damaged
-ownership journal). `old_boot_checkpoint` is reserved: old-boot recovery waits for the
+`integrity_suspect` (D4, D7, and a D3 with only an extra name). `old_boot_checkpoint` is reserved: old-boot recovery waits for the
 reboot contract review (§6 Q6).
 
 To match a node log line to a record, look up the machine of the resume operation and

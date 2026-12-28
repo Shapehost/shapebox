@@ -174,7 +174,12 @@ match the lane profile digest and runtime UID 61001. Go encodes an omitted
 Both forbid retry evidence. A true value permits a validated retry.
 
 Require exit zero and compare the reported initrd, receipt, capture and
-review hashes with independent evidence. The result always has
+review hashes with independent evidence. Recompute `target_sha256` over
+the ASCII lines `android-target-v1`, the verified 32-character node ID
+and its 64-character generation digest. Use lowercase hexadecimal and
+terminate each line with LF, including the last. Compare with the
+independently verified capture. Regenerate and pin older comparisons
+from verified inputs before use. The result always has
 `applicable=false`. A successful comparison establishes internal consistency
 at capture only. It cannot authenticate the database, guarantee continued
 freshness, prove the running guest's app behavior or replace review of
@@ -249,6 +254,17 @@ The restore workflow requires three separate passes without skips.
 With [schema 109](../operator/upgrade.md#inventory-freshness-0109), the
 inventory itself also rejected the future heartbeat in three local replays.
 The collector retains its own timestamp check for older installations.
+
+For release-bound runs use a new private state directory for each run.
+The driver uses action and cycle names within that directory. The name
+prefix alone does not distinguish runs. Create, restart, snapshot restore
+and checkpoint resume each require a new durable request and an explicit
+`replayed: false` response. A retained successful response cannot establish
+a new scheduler decision. Preserve ambiguous requests and reconcile by
+their existing names and keys before proceeding. Never delete an unknown
+machine on the strength of a replay. Admission checks current eligibility
+for the selected placement. A later qualification on the same generation
+can change the receipt, so verify the receipt independently.
 
 **Installed Android qualification remains open.** Obtain a current receipt
 from an authorized installation and compare it with the approved service

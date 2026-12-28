@@ -445,6 +445,7 @@ func TestResumeClockEvidence(t *testing.T) {
 // A warm resume intentionally preserves the machine, guest and container.
 // Previous observations for that same machine must not count a second time.
 type staleResumeObserver struct {
+	stale string
 	Observer
 	driver   *Driver
 	ready    Readiness
@@ -453,7 +454,7 @@ type staleResumeObserver struct {
 }
 
 func (o *staleResumeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, error) {
-	if o.driver.cycle == 100 {
+	if o.driver.cycle == 100 && o.stale == "ready" {
 		return o.ready, nil
 	}
 	r, err := o.Observer.Readiness(ctx, m)
@@ -464,7 +465,7 @@ func (o *staleResumeObserver) Readiness(ctx context.Context, m MachineRef) (Read
 }
 
 func (o *staleResumeObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, error) {
-	if o.driver.cycle == 100 {
+	if o.driver.cycle == 100 && o.stale == "exposure" {
 		return o.exposure, nil
 	}
 	r, err := o.Observer.Exposure(ctx, m)
@@ -475,7 +476,7 @@ func (o *staleResumeObserver) Exposure(ctx context.Context, m MachineRef) (Expos
 }
 
 func (o *staleResumeObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, error) {
-	if o.driver.cycle == 100 {
+	if o.driver.cycle == 100 && o.stale == "clock" {
 		return o.clock, nil
 	}
 	r, err := o.Observer.Clock(ctx, m)
@@ -486,16 +487,19 @@ func (o *staleResumeObserver) Clock(ctx context.Context, m MachineRef) (ClockSam
 }
 
 func TestLastCycleRejectsEarlierRuntimeObservations(t *testing.T) {
-	d := driver(newWorld(), 100)
-	d.Observer = &staleResumeObserver{Observer: d.Observer, driver: d}
-	r := d.Run(t.Context())
-	if r.Passed || len(r.Cycles) != 100 || r.Cycles[99].Passed || r.Teardown["passed"] != true {
-		t.Fatalf("passed=%t cycles=%d failures=%v teardown=%v", r.Passed, len(r.Cycles), r.Failures, r.Teardown["passed"])
-	}
-	for _, id := range []string{"M0-10.binder_display_ready", "M0-10.adb_loopback_only", "M0-10.clock"} {
-		if !failedIDs(r)[id] {
-			t.Errorf("credited earlier observation for %s", id)
-		}
+	for _, tc := range []struct{ field, id string }{
+		{"ready", "M0-10.binder_display_ready"},
+		{"exposure", "M0-10.adb_loopback_only"},
+		{"clock", "M0-10.clock"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			d := driver(newWorld(), 100)
+			d.Observer = &staleResumeObserver{Observer: d.Observer, driver: d, stale: tc.field}
+			r := d.Run(t.Context())
+			if r.Passed || len(r.Cycles) != 100 || r.Cycles[99].Passed || r.Teardown["passed"] != true || len(r.Failures) != 1 || !failedIDs(r)[tc.id] {
+				t.Fatalf("passed=%t cycles=%d failures=%v teardown=%v", r.Passed, len(r.Cycles), r.Failures, r.Teardown["passed"])
+			}
+		})
 	}
 }
 
@@ -605,5 +609,36 @@ func TestCheckpointProbeStateLiveAndArchived(t *testing.T) {
 			}
 			check(r, true)
 		})
+	}
+}
+
+func TestCollectionFollowsVerification(t *testing.T) {
+	for _, n := range []int{2, 100} {
+		r := run(t, nil, n)
+		r.RunID = "android-accept-abcdef123456"
+		checkReportEvidence(t, r, true)
+		at := func(id string) *float64 {
+			t.Helper()
+			i := slices.IndexFunc(r.Assertions, func(a Assertion) bool {
+				return a.Cycle == n && a.ID == "M0-10."+id
+			})
+			if i < 0 {
+				t.Fatalf("missing %s at cycle %d", id, n)
+			}
+			return &r.Assertions[i].AtSecond
+		}
+		c := r.Cycles[n-1]
+		earliest := *at("suspend") + c.DwellSeconds + c.ResumeSeconds + c.VerifySeconds
+		input, collect := at("input_after_resume"), at("collect")
+		// Leave room to move collection earlier without reversing the
+		// assertions or changing any phase duration or measurement.
+		*input = *at("app_state")
+		if *input >= earliest-2e-9 {
+			t.Fatalf("expected a measurable input interval at cycle %d", n)
+		}
+		*collect = earliest
+		checkReportEvidence(t, r, true)
+		*collect -= 2e-9
+		checkReportEvidence(t, r, false)
 	}
 }

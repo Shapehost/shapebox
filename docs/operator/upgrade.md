@@ -47,8 +47,8 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
     supported drop-in: replay refuses any drop-in on the owned units. On
     systemd 243 and later (Ubuntu 24.04 has 255), the earlier unit's implicit
     policy already resolves to `continue` because the unit sets `Delegate=`.
-    Check with `systemctl show shapebox-helper.service -p OOMPolicy`. A
-    fresh installation of this release makes the line explicit.
+    Fresh completion and replay require `OOMPolicy=continue` even without
+    a memory limit. Check `systemctl show shapebox-helper.service -p OOMPolicy`.
 - Helper-only changes on the same host and boot have a separate, explicit
   **checkpoint transition** protocol
   ([design](../checkpoint-helper-upgrade-compatibility-design.md),
@@ -114,7 +114,11 @@ shapebox node upgrade-supervisor-check --plan-sha256 "$PLAN_SHA256"
 
 A successful check prints `supervisor_channel_verified`. This means a
 child running the same CLI received the digest and boot identity from
-its live parent and replied before the deadline. The check never reads
+its live parent and replied before the deadline. It also exchanged a
+single probe over the separate stage socket. The launcher checks the
+sender and executable identity on that exchange. The stage server
+rejects rehearsal packets and the rehearsal rejects installation requests.
+The check never reads
 the plan itself, accesses the installation, contacts the control plane
 or changes a service. It cannot certify the digest, release signature,
 independent service control or readiness to apply an upgrade. If the
@@ -1304,6 +1308,21 @@ CREATE INDEX CONCURRENTLY publication_restore_history ON publication_restore_ref
 
 Rerun `upgrade-check` before applying the migration. A conflicting or
 invalid index blocks the upgrade. Inspect its definition and dependencies
-before repair. Declare a minimum schema of 111 for this release. Verify
+before repair. The history index requires schema 111. Verify
 a pre-upgrade backup before rollout. The previous binary refuses a ledger
 containing 0111. Rollback requires the previous database and configuration.
+
+## Publication restore attempts (0112)
+
+[Migration 0112](../../migrations/0112_publication_restore_attempts.sql)
+requires minimum schema 112 for releases using restore attempt history.
+Stop new restores, drain pending failure reports and quiesce older writers.
+Rehearse with a verified backup and representative data. The migration scans
+the failure aggregates and inserts one indexed row per aggregate within the
+30 second migration budget. Only the last attempt ID and class survive from
+each old aggregate. Earlier IDs cannot be reconstructed, so replaying older
+reports could count them again. Counts and terminal decisions stay intact.
+
+Verify the backfill before admitting writers. New attempt IDs are unique
+within a restore and history is immutable. The previous binary rejects 0112.
+Rollback requires the matching pre-upgrade database and configuration.

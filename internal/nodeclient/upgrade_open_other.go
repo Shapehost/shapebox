@@ -14,10 +14,10 @@ type terminalSource struct{}
 
 func (*Client) addTerminalReport(context.Context, string, int64, map[string]any) {}
 
-func readFloorTerminal(*os.File) ([]byte, bool) { return nil, false }
-
 type restartSource struct{}
 
 func (*Client) addRestartObservation(context.Context, string, int64, string, map[string]any) {}
 
 func (*Client) restartIntact(context.Context, string, int64, string) bool { return false }
+
+func readFloorTerminal(*os.File) ([]byte, bool) { return nil, false }

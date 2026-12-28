@@ -226,3 +226,9 @@ func (e *Engine) RestoreVersionedPinnedToScratchWith(ctx context.Context, s snap
 	}
 	return p, nil
 }
+
+// VerifyVersionedPinned verifies both disks against a previously observed
+// manifest. Refuse a changed manifest before opening any chunk.
+func (e *Engine) VerifyVersionedPinned(ctx context.Context, s snapshotexport.SourceSpec, id string, version int, manifestSHA256 string) (VersionedPublication, error) {
+	return e.RestoreVersionedPinnedToScratch(ctx, s, id, version, manifestSHA256, discardOutput{}, discardOutput{})
+}

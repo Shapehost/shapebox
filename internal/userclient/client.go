@@ -221,6 +221,11 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 		}
 		return nil, nil, out
 	}
+	// Logout is synchronous. A queued or unrelated JSON response must
+	// not erase the only local credential needed to finish revocation.
+	if path == "/v1/logout" && response.StatusCode != http.StatusNoContent {
+		return nil, nil, errors.New("logout confirmation missing")
+	}
 	if response.StatusCode == 204 {
 		data = []byte(`{}`)
 	}
@@ -361,10 +366,8 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 			}
 			path += "snapshots/" + url.PathEscape(id)
 		case "operation":
-			if !identifier.MatchString(id) {
-				return nil, errors.New("operation ID required")
-			}
-			path += "operations/" + url.PathEscape(id)
+			op, err := c.readOperationSnapshot(ctx, project, id)
+			return op.raw, err
 		default:
 			return nil, errors.New("unknown read resource")
 		}
@@ -380,14 +383,6 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 	}
 	if e == nil && resource == "checkpoint-cold-status" && !validMachineAdmission(project, resource, id, data, nil) {
 		return nil, errors.New("cold recovery status does not match request")
-	}
-	if e == nil && resource == "operation" {
-		var op struct{ ID, ProjectID string }
-		// Operation fields are typed, but DesiredState and ObservedState
-		// are arbitrary JSON whose object keys are case-sensitive.
-		if !uniqueObjectKeys(data, false) || json.Unmarshal(data, &op) != nil || op.ID != id || op.ProjectID != project {
-			return nil, errors.New("operation response does not match request")
-		}
 	}
 	return data, e
 }
@@ -447,16 +442,36 @@ func (c *Client) mutate(ctx context.Context, name, project, action, target strin
 	return c.mutateWith(ctx, name, project, action, target, acknowledge, nil)
 }
 func (c *Client) mutateWith(ctx context.Context, name, project, action, target string, acknowledge bool, extra map[string]string) (json.RawMessage, error) {
-	return c.namedMutation(ctx, name, project, action, target, acknowledge, extra, false)
+	return c.namedMutation(ctx, name, project, action, target, acknowledge, extra, mutationReusable)
 }
 
 // ReplayPublicationRestore reuses an existing named restore admission. If
 // its private request file is missing it cannot safely generate a new key.
 func (c *Client) ReplayPublicationRestore(ctx context.Context, name, project, publication string) (json.RawMessage, error) {
-	return c.namedMutation(ctx, name, project, "publication-restore", publication, false, nil, true)
+	return c.namedMutation(ctx, name, project, "publication-restore", publication, false, nil, mutationReplayOnly)
 }
 
-func (c *Client) namedMutation(ctx context.Context, name, project, action, target string, acknowledge bool, extra map[string]string, replayOnly bool) (json.RawMessage, error) {
+type mutationMode uint8
+
+const (
+	mutationReusable mutationMode = iota
+	mutationReplayOnly
+	mutationFreshLaunch
+)
+
+// FreshLaunch requires a new durable request and a launch admission that ran
+// the scheduler's eligibility checks. A retained response can still contain
+// replayed=false. Leave the record for ordinary Mutate reconciliation.
+func (c *Client) FreshLaunch(ctx context.Context, name, project, action, target string) (json.RawMessage, error) {
+	switch action {
+	case "create", "start", "snapshot-restore", "resume":
+		return c.namedMutation(ctx, name, project, action, target, false, nil, mutationFreshLaunch)
+	default:
+		return nil, errors.New("unsupported launch action")
+	}
+}
+
+func (c *Client) namedMutation(ctx context.Context, name, project, action, target string, acknowledge bool, extra map[string]string, mode mutationMode) (json.RawMessage, error) {
 	if e := c.authenticated(); e != nil {
 		return nil, e
 	}
@@ -479,10 +494,16 @@ func (c *Client) namedMutation(ctx context.Context, name, project, action, targe
 		return nil, errors.New("unsupported mutation")
 	}
 	file := "request-" + name + ".json"
+	// The directory lock excludes other clients, but two calls on this
+	// client must not both create a key for the same missing request.
+	if _, busy := c.store.mutations.LoadOrStore(file, struct{}{}); busy {
+		return nil, errors.New("named mutation already in progress")
+	}
+	defer c.store.mutations.Delete(file)
 	var p pendingRequest
 	e := c.store.read(file, &p)
 	if errors.Is(e, os.ErrNotExist) {
-		if replayOnly {
+		if mode == mutationReplayOnly {
 			return nil, errors.New("missing retained restore request")
 		}
 		if e = c.store.requestBudget(); e != nil {
@@ -516,6 +537,8 @@ func (c *Client) namedMutation(ctx context.Context, name, project, action, targe
 		}
 	} else if e != nil {
 		return nil, e
+	} else if mode == mutationFreshLaunch {
+		return nil, errors.New("launch request already exists; reconcile the retained request")
 	}
 	if p.Version != 1 || p.Origin != c.cfg.Origin || p.UserID != c.session.UserID || p.Project != project || p.Action != action || p.Target != target {
 		return nil, errors.New("request name is already bound to different inputs or identity")
@@ -601,6 +624,17 @@ func (c *Client) namedMutation(ctx context.Context, name, project, action, targe
 	p.Response = data
 	if e = c.store.write(file, p); e != nil {
 		return nil, errors.New("response received but persistence failed; retry the same request name")
+	}
+	if mode == mutationFreshLaunch {
+		// validMachineAdmission above already rejects duplicate keys, aliases
+		// and non-boolean replay flags. Machines may omit the flag in legacy
+		// replies, which cannot establish eligibility for a fresh launch.
+		var result struct {
+			Replayed *bool `json:"replayed"`
+		}
+		if json.Unmarshal(data, &result) != nil || result.Replayed == nil || *result.Replayed {
+			return nil, errors.New("fresh launch unconfirmed; reconcile the retained request")
+		}
 	}
 	return data, nil
 }

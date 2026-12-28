@@ -483,6 +483,15 @@ func TestApplyDecisionInterlock(t *testing.T) {
 	if _, err := Apply(context.Background(), f.env, in); refusal(err) != RefusalCPUnbound {
 		t.Fatal(err)
 	}
+	t.Run("invalid_direct_decision", func(t *testing.T) {
+		d := f.decision
+		d.WorkloadTeardown = ""
+		input := f.input(&d)
+		input.DecisionSHA256 = FileSHA256(mustJSON(d))
+		if _, err := Build(context.Background(), f.env, input); refusal(err) != RefusalInvalidDecision {
+			t.Fatal("bound a decision without a workload attestation", err)
+		}
+	})
 	for _, use := range []string{"production", "", "LAB_DRILL"} {
 		d := f.decision
 		d.Use = use

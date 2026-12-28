@@ -15,7 +15,7 @@ import (
 // Private read-only entry point. The regular planner checks the installation,
 // decision, drain and workspace first. Discard its still-blocked plan.
 func previewPairedInventory(ctx context.Context, in Input, signed inventoryExport, review inventoryReview, local inventoryObservation) (inventoryPreview, error) {
-	if ctx == nil || ctx.Err() != nil || os.Geteuid() != 0 || in.ownJournal != "" || in.Decision == nil || review.observe == nil {
+	if ctx == nil || ctx.Err() != nil || os.Geteuid() != 0 || in.ownJournal != "" || in.Decision == nil || !review.hasSource() {
 		return inventoryPreview{}, errInventoryPreview
 	}
 	deadline, bounded := ctx.Deadline()

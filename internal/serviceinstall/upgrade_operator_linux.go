@@ -14,6 +14,7 @@ import (
 // This type carries no control-plane session or operator credentials.
 type installedOperator struct {
 	localStages *stageObserver
+	trust       string
 	source      restoredFleetSource
 	enrolled    [32]byte
 	listener    UpgradeListener

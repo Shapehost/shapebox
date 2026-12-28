@@ -15,3 +15,5 @@ func lockData(string) (*os.File, error)           { return nil, errors.New("Linu
 func readRegular(string, int64) (*os.File, error) { return nil, errors.New("Linux required") }
 
 func requireNoUpgradeJournal(*os.File) error { return errors.New("Linux required") }
+
+func emptyRecoveryRegistry(record) bool { return false }

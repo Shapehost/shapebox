@@ -9,7 +9,7 @@ func (s PersistentStatus) StartedSuccessfully() bool {
 	}
 	e := s.Evidence
 	limits := runtimeCgroupLimits(effectiveRuntimeProfile(s.RuntimeProfile))
-	return bootIDPattern.MatchString(s.GuestBootID) && s.GuestBootID == e.GuestBootID && e.GuestReady && e.BlockProbeVerified && e.VMState == "Running" && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.CgroupVerified && e.NetworkNamespaceVerified && e.ChrootVerified && len(e.CgroupLimits) == 3 && e.CgroupLimits["memory.max"] == limits["memory.max"] && e.CgroupLimits["cpu.max"] == limits["cpu.max"] && e.CgroupLimits["pids.max"] == limits["pids.max"] && ((s.NetworkMode == "isolated_no_nic" && e.Network == nil) || (s.NetworkMode == "restricted_ipv4_egress" && persistentNetworkPassed(e.Network))) && e.Storage == nil
+	return bootIDPattern.MatchString(s.GuestBootID) && s.GuestBootID == e.GuestBootID && e.GuestReady && e.BlockProbeVerified && e.VMState == "Running" && e.RuntimeUID != 0 && e.SeccompMode == 2 && e.CgroupVerified && e.NetworkNamespaceVerified && e.ChrootVerified && len(e.CgroupLimits) == 3 && e.CgroupLimits["memory.max"] == limits["memory.max"] && e.CgroupLimits["cpu.max"] == limits["cpu.max"] && e.CgroupLimits["pids.max"] == limits["pids.max"] && ((s.NetworkMode == "isolated_no_nic" && e.Network == nil) || (s.NetworkMode == "restricted_ipv4_egress" && persistentNetworkPassed(e.Network) && e.Network.recordedLimitsMatch(effectiveRuntimeProfile(s.RuntimeProfile)))) && e.Storage == nil
 }
 
 // ValidObservation checks the fixed, isolated persistent-runtime evidence

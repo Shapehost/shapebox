@@ -48,7 +48,8 @@ func TestReportRegeneratesFromRecordedRun(t *testing.T) {
 	for i, phase := range []string{soak.PhaseBaseline, soak.PhaseSteady, soak.PhaseFinal} {
 		rec.Sample(soak.Sample{Time: now.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: recordedMetrics(float64(i % 2))})
 	}
-	rec.Event(soak.Event{Time: now.Add(time.Minute), Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
+	rec.Event(soak.Event{Time: now.Add(time.Minute), Phase: soak.PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success", Seconds: 3})
+	rec.Event(soak.Event{Time: now.Add(2 * time.Minute), Phase: soak.PhaseDrain, Action: "drain_delete", Machine: "m00001", Outcome: "success"})
 	rec.Close()
 	info, _ := json.Marshal(soak.RunInfo{RunID: "r1", Started: now, SteadyStart: now.Add(time.Minute), DrainStart: now.Add(2 * time.Minute), Finished: now.Add(2 * time.Minute), Duration: soak.Duration{Duration: time.Minute}, Targets: []string{"cp"}, Tolerances: soak.Tolerances{OpenFDs: 1, ActionFailure: 0.01, ScrapeFailure: 0.01}})
 	os.WriteFile(filepath.Join(dir, soak.RunFile), info, 0o600)
@@ -74,7 +75,8 @@ func recordRun(t *testing.T, dir, id string, base time.Time, reserved float64) {
 	for i, phase := range []string{soak.PhaseBaseline, soak.PhaseSteady, soak.PhaseFinal} {
 		rec.Sample(soak.Sample{Time: base.Add(time.Duration(i) * time.Minute), Target: "cp", Phase: phase, OK: true, Values: recordedMetrics(reserved * float64(i%2))})
 	}
-	rec.Event(soak.Event{Time: base.Add(time.Minute), Phase: soak.PhaseSteady, Action: "create", Outcome: "success", Seconds: 3})
+	rec.Event(soak.Event{Time: base.Add(time.Minute), Phase: soak.PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success", Seconds: 3})
+	rec.Event(soak.Event{Time: base.Add(90 * time.Second), Phase: soak.PhaseDrain, Action: "drain_delete", Machine: "m00001", Outcome: "success"})
 	rec.Close()
 	info, _ := json.Marshal(soak.RunInfo{RunID: id, Started: base, Duration: soak.Duration{Duration: time.Minute}, Targets: []string{"cp"}, SteadyStart: base.Add(30 * time.Second), DrainStart: base.Add(90 * time.Second), Finished: base.Add(2 * time.Minute), Tolerances: soak.Tolerances{OpenFDs: 1, ActionFailure: 0.01, ScrapeFailure: 0.01}})
 	os.WriteFile(filepath.Join(dir, soak.RunFile), info, 0o600)
@@ -306,6 +308,46 @@ func TestBrowserGapOption(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"report", "--run", a, "--browser-max-gap", "0"}, {"report", "--run", a, "--browser-max-gap", "1s", "--browser-max-gap", "1m"}, {"run", "--browser-max-gap", "1s"}} {
+		var out bytes.Buffer
+		if code, err := run(args, &out); code != 2 || err == nil || out.Len() != 0 {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestCheckpointGapOption(t *testing.T) {
+	now := time.Now().UTC()
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	recordRun(t, a, "a", now, 1)
+	recordRun(t, b, "b", now, 1)
+	for _, args := range [][]string{{"report", "--run", a}, {"combine", "--run", a, "--run", b}} {
+		var out bytes.Buffer
+		code, err := run(append(args, "--checkpoint-max-gap", "1m"), &out)
+		if err != nil || code != 1 || !strings.Contains(out.String(), "checkpoint_coverage") {
+			t.Fatal("no checkpoint workload", code, err)
+		}
+	}
+	for _, args := range [][]string{{"report", "--run", a, "--checkpoint-max-gap", "0"}, {"report", "--run", a, "--checkpoint-max-gap", "1s", "--checkpoint-max-gap", "1m"}, {"run", "--checkpoint-max-gap", "1s"}} {
+		var out bytes.Buffer
+		if code, err := run(args, &out); code != 2 || err == nil || out.Len() != 0 {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestPressureGapOption(t *testing.T) {
+	now := time.Now().UTC()
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	recordRun(t, a, "a", now, 1)
+	recordRun(t, b, "b", now, 1)
+	for _, args := range [][]string{{"report", "--run", a}, {"combine", "--run", a, "--run", b}} {
+		var out bytes.Buffer
+		code, err := run(append(args, "--pressure-max-gap", "1m"), &out)
+		if err != nil || code != 1 || !strings.Contains(out.String(), "pressure_coverage") {
+			t.Fatal("no pressure workload", code, err)
+		}
+	}
+	for _, args := range [][]string{{"report", "--run", a, "--pressure-max-gap", "0"}, {"report", "--run", a, "--pressure-max-gap", "1s", "--pressure-max-gap", "1m"}, {"run", "--pressure-max-gap", "1s"}} {
 		var out bytes.Buffer
 		if code, err := run(args, &out); code != 2 || err == nil || out.Len() != 0 {
 			t.Fatal(args)

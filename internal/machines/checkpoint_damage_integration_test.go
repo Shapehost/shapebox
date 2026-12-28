@@ -237,8 +237,19 @@ func TestCheckpointDamageExpiredChallengeTamperedRowAndLimit(t *testing.T) {
 	if _, _, e = s.ObserveCheckpointDamage(ctx, cert, damageObservationFor(q2)); e != nil {
 		t.Fatal(e)
 	}
-	// A row whose stored digest is not its diagnosis's digest.
-	if _, e = db.ExecContext(ctx, `INSERT INTO checkpoint_damage_diagnoses(challenge_id,checkpoint_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation) SELECT $2,checkpoint_id,machine_id,project_id,node_id,trigger,class,repeat('a',64),jsonb_set(observation,'{probe,challenge_id}',to_jsonb($2::text)) FROM checkpoint_damage_diagnoses WHERE challenge_id=$1`, q2.ChallengeID, strings.Repeat("f", 32)); e != nil {
+	// Only the stored diagnosis digest is wrong. The challenge and
+	// request digest remain consistent so neither can mask this check.
+	alternate := q2
+	alternate.ChallengeID = strings.Repeat("f", 32)
+	valid := damageObservationFor(alternate)
+	if !validDamageReport(valid) {
+		t.Fatal("invalid alternate challenge")
+	}
+	encoded, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, e = db.ExecContext(ctx, `INSERT INTO checkpoint_damage_diagnoses(challenge_id,checkpoint_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation) SELECT $2,checkpoint_id,machine_id,project_id,node_id,trigger,class,repeat('a',64),$3::jsonb FROM checkpoint_damage_diagnoses WHERE challenge_id=$1`, q2.ChallengeID, alternate.ChallengeID, string(encoded)); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = s.CheckpointDamageDiagnoses(ctx, "admin", current.MachineID); !errors.Is(e, ErrConflict) {

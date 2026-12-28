@@ -489,8 +489,11 @@ try:
     if KEY_CUSTODY == 'onhost':
         t = time.time()
         out = recovery(stage, ['verify-key-bundle', '--backup', backup, '--keys', CUSTODY + '/keys.bundle', '--wrapping-key',
-                               CUSTODY + '/wrapping.key'], 600)
-        doc['key_bundle'] = {'result': out.get('key_bundle'), 'keys': out.get('keys')}
+                               CUSTODY + '/wrapping.key', '--backup-manifest-sha256', MANIFEST_PIN], 600)
+        if out.get('key_bundle') != 'verified' or out.get('backup_manifest_sha256') != MANIFEST_PIN:
+            raise StepFailed('key_bundle_check: missing verification or different backup manifest')
+        doc['key_bundle'] = {'result': out['key_bundle'], 'keys': out.get('keys'),
+                             'backup_manifest_sha256': out['backup_manifest_sha256']}
         durations['key_bundle_check'] = round(time.time() - t, 3)
         checks['key_bundle_verified'] = out.get('key_bundle') == 'verified'
     else:

@@ -53,6 +53,9 @@ engine exec -w /tmp "$cid" ./hostruntime.test -test.run='^TestStopVerificationDi
 if grep -q -- '--- SKIP:' "$tmp/disk-result"; then exit 1; fi
 grep -q '^--- PASS: TestStopVerificationDiskSync (' "$tmp/disk-result"
 for outcome in exact queued_{command,process,late_command,jail,launch,prepared,network} \
+  queued_{owner_unlock,runtime_downgrade,fleet_unlock,identity_downgrade} \
+  {owner_downgrade,runtime_unlock,fleet_downgrade,identity_unlock}_after_root \
+  pending_{data_write,request_replaced,started_replaced,launch_replaced} \
   pending_{route,identity_lock} checkpoint successor replace_route_after_{root,workspace} \
   change_{disk,cgroup}_final_scan_after_workspace {cancel,expire}_route_after_workspace \
   wrong_challenge issued_before_challenge expired retired canceled_before missing_data \
@@ -64,10 +67,22 @@ for outcome in exact queued_{command,process,late_command,jail,launch,prepared,n
     exit 1
   }
 done
+engine exec -w /tmp "$cid" ./hostruntime.test -test.run='^TestStopVerificationPublish$' -test.v -test.timeout=30s |
+  tee "$tmp/publication-result"
+if grep -q -- '--- SKIP:' "$tmp/publication-result"; then exit 1; fi
+grep -q '^--- PASS: TestStopVerificationPublish (' "$tmp/publication-result"
+for outcome in exact missing_key other_{grant,approval}_key wrong_{stop,generation} early_{grant,approval} \
+  key_drift closed canceled expired cancel_intent {rewrite,displaced}_{intent,terminal} \
+  late_{intent,terminal}_{shutdown,launch,disk} \
+  stale_session lost_lock replace_{intent,prior_intent,terminal} {intent,terminal}_{create,write,fsync,dirfsync,readback}; do
+  grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationPublish/$outcome [(]" "$tmp/publication-result" || exit 1
+done
 # Run cancellation tests in a separate process before starting PostgreSQL.
 launch_tests=(
+  LaunchWorkspaceCancellation RuntimeCgroupLimitCancellation
   FleetCanceledCreateReservations FleetCanceledRestartRoute FleetCanceledSnapshotRestoreRoute
   AuthorizedStopCancellationDuringGuestDrain PersistentLaunchContexts PersistentLaunchBudgetNotRenewed
+  PersistentLaunchFinalInspection FailedLiveLaunchCleanupRetry
   RestartDisconnectDuringHandoff RestartDeadlineDuringHandoff RestartHandoffPreservesBothRetainedImages
   RestartPartialPairRebuildAndCommittedRetirementRecovery SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords
 )
@@ -76,9 +91,11 @@ engine exec -w /tmp "$cid" ./hostruntime.test -test.run="^Test($pattern)$" -test
   tee "$tmp/launch-result"
 if grep -q -- '--- SKIP:' "$tmp/launch-result"; then exit 1; fi
 for name in "${launch_tests[@]}" \
+  RuntimeCgroupLimitCancellation/{before,memory.max,cpu.max,pids.max} \
   FleetCanceledCreateReservations/{before_admission,during_admission,retry_existing_route} \
   FleetCanceledSnapshotRestoreRoute/{none,routed} AuthorizedStopCancellationDuringGuestDrain/{file,job,exec} \
   PersistentLaunchBudgetNotRenewed/{grant,service,local} RestartDisconnectDuringHandoff/{retry,changed_command,other_successor} \
+  PersistentLaunchFinalInspection/{grant_deadline,service_shutdown,caller_disconnect} \
   RestartDeadlineDuringHandoff/{grant_root,grant_data,service_root,service_data} \
   RestartPartialPairRebuildAndCommittedRetirementRecovery/{partial-pair,partial-retirement} \
   SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords/{canceled,torn,owner-workspace-exists,reference-exists} \
@@ -105,6 +122,9 @@ export SHAPEBOX_TEST_STOP_CHILD="$tmp/child"
   tee "$tmp/result"
 if grep -q -- '--- SKIP:' "$tmp/result"; then exit 1; fi
 grep -q '^--- PASS: TestStopVerificationJointApproval (' "$tmp/result"
-for outcome in verified interrupted_work exit_after_work failed_route_sync rollback_before_ack lost_commit_ack; do
+for boundary in intent terminal; do
+  grep -Fq "fresh helper verified journal after exit_after_$boundary" "$tmp/result"
+done
+for outcome in verified published completed interrupted_work exit_after_work exit_after_intent exit_after_terminal failed_route_sync rollback_before_ack lost_commit_ack; do
   grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationJointApproval/$outcome [(]" "$tmp/result"
 done

@@ -263,6 +263,11 @@ func syncJournalDir(dir *os.File) error {
 // writeExclusiveAt is writeExclusive for the record name below the directory
 // descriptor dir.
 func writeExclusiveAt(dir *os.File, name string, value any) error {
+	return writeExclusivePinnedAt(dir, name, value, nil)
+}
+
+// When requested, retain the identity of the written file across directory sync.
+func writeExclusivePinnedAt(dir *os.File, name string, value any, stamp *unix.Stat_t) error {
 	b, e := json.Marshal(value)
 	if e != nil {
 		return e
@@ -291,6 +296,12 @@ func writeExclusiveAt(dir *os.File, name string, value any) error {
 	}
 	if e = durableSyncFile(f, "exclusive:"+name); e != nil {
 		return poison(e)
+	}
+	if stamp != nil {
+		*stamp, e = journalStat(f)
+		if e != nil || !journalRecordStat(*stamp) || stamp.Nlink != 1 || stamp.Mode&07777 != 0600 {
+			return poison(ErrRecoveryRequired)
+		}
 	}
 	if e = f.Close(); e != nil {
 		return e

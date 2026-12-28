@@ -1,6 +1,6 @@
 // Command lab-resilience-drill prints the M7-02 drill catalog, emits an
-// empty evidence-record template for one drill, and validates a completed
-// record. It never injects faults or contacts a host.
+// empty evidence-record template, validates records and compares modern
+// rollback evidence. It never injects faults or contacts a host.
 package main
 
 import (
@@ -13,7 +13,7 @@ import (
 	"github.com/shapehost/shapebox/internal/resiliencedrill"
 )
 
-const usage = "usage: lab-resilience-drill catalog | template DRILL_ID | validate RECORD_FILE|-"
+const usage = "usage: lab-resilience-drill catalog | template DRILL_ID | validate RECORD_FILE|- | review-upgrade-rollback FILE|-"
 
 func main() {
 	if e := run(os.Args[1:], os.Stdin, os.Stdout); e != nil {
@@ -45,7 +45,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			r.Observations[e.Key] = ""
 		}
 		return enc.Encode(r)
-	case len(args) == 2 && args[0] == "validate":
+	case len(args) == 2 && (args[0] == "validate" || args[0] == "review-upgrade-rollback"):
 		src := in
 		if args[1] != "-" {
 			f, e := os.Open(args[1])
@@ -54,6 +54,9 @@ func run(args []string, in io.Reader, out io.Writer) error {
 			}
 			defer f.Close()
 			src = f
+		}
+		if args[0] == "review-upgrade-rollback" {
+			return reviewUpgradeRollback(src, out)
 		}
 		r, e := resiliencedrill.DecodeRecord(src)
 		if e != nil {

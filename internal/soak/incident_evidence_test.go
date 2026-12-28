@@ -79,7 +79,7 @@ func TestSoakOOMCounterEvidence(t *testing.T) {
 			t.Run(name+"/"+tc.name, func(t *testing.T) {
 				var samples []Sample
 				for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
-					values := withProcessGauges(map[string]float64{})
+					values := withProcessGauges(map[string]float64{helperPIDs: 5})
 					if tc.values[i] >= 0 {
 						values[metric] = tc.values[i]
 					}

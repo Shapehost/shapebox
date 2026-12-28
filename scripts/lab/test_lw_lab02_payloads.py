@@ -442,6 +442,31 @@ if len(a) != 4 or a[0] != 'show' or a[1] != '-p':
     sys.exit(9)
 p = os.path.join(fake, 'unit_' + a[3] + '.json')
 state = json.load(open(p)) if os.path.exists(p) else {}
+scenario = os.path.join(fake, 'restart.json')
+if os.path.exists(scenario):
+    with open(scenario) as stream:
+        restart = json.load(stream)
+    assert a[3] == restart['unit']
+    group, removed = restart['group'], os.path.join(fake, 'removed')
+    phase = restart.get('phase', 'running')
+    if phase == 'running':
+        restart['phase'] = 'kill'
+    elif phase == 'kill':
+        with open(os.path.join(group, 'memory.max')) as limit:
+            assert limit.read().strip() != 'max'
+        if restart['gone']:
+            os.rename(group, removed)
+        state = restart['killed']
+        restart['phase'] = 'restart'
+    else:
+        if restart['gone']:
+            os.rename(os.path.join(fake, 'replacement'), group)
+        state = restart['restarted']
+    if phase == 'restart':
+        os.unlink(scenario)
+    else:
+        with open(scenario, 'w') as stream:
+            json.dump(restart, stream)
 for k in a[2].split(','):
     if k in state:
         print('%s=%s' % (k, state[k]))
@@ -766,21 +791,18 @@ class LW7MemoryMax(unittest.TestCase):
         self.assertLess(d['held_s'], 5)
 
     def kill_and_restart(self, f, gone=False):
-        def act():
-            f.unit(HELPER_UNIT, KILLED)
-            if gone:
-                shutil.rmtree(str(f.h / 'supervisor'))
-            def later():
-                time.sleep(0.3)
-                if gone:
-                    f.group(f.h / 'supervisor', 'max', 20 * MIB, anon=10 * MIB, procs='4200\n')
-                f.unit(HELPER_UNIT, RESTARTED)
-            threading.Thread(target=later, daemon=True).start()
-        return Watcher(f.h / 'supervisor' / 'memory.max', act)
+        # The first show sees a running unit. Only after the payload has
+        # read back the lowered limit can show report a kill. The next
+        # show follows restore, so restart cannot race that observation.
+        if gone:
+            f.group(f.fake / 'replacement', 'max', 20 * MIB, anon=10 * MIB, procs='4200\n')
+        write(f.fake / 'restart.json', json.dumps(dict(unit=HELPER_UNIT, group=str(f.h / 'supervisor'),
+                                                       gone=gone, killed=KILLED, restarted=RESTARTED)))
+        return self.go(f, values('supervisor'))
 
     def test_supervisor_restore_inside_restart_sec_then_restart(self):
         f = LW7Fixture(self)
-        d = self.go(f, values('supervisor'), self.kill_and_restart(f))
+        d = self.kill_and_restart(f)
         self.assertEqual((d['before'], d['target'], d['supervisor_procs']), ('max', str(36 * MIB), [4100]))
         self.assertTrue(d['kill_proof'])
         self.assertEqual(d['unit_at_proof']['ExecMainStatus'], '9')
@@ -792,7 +814,7 @@ class LW7MemoryMax(unittest.TestCase):
 
     def test_supervisor_cgroup_gone_and_recreated(self):
         f = LW7Fixture(self)
-        d = self.go(f, values('supervisor'), self.kill_and_restart(f, gone=True))
+        d = self.kill_and_restart(f, gone=True)
         self.assertEqual((d['restore'], d['after_restart_value'], d['verdict']), ('not_needed_cgroup_gone', 'max', 'restored'))
         self.assertEqual(len(d['writes']), 1)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -277,6 +278,17 @@ func TestM604PacedSwipeMeasurementWindows(t *testing.T) {
 			t.Errorf("%s measured %+v", tc.name, m)
 		}
 	}
+	// Only the solo reads count, even when the paced drag takes longer
+	// than a frame and the subsequent concurrent script also succeeds.
+	if len(r.GraphicsWindows) != m604Swipes {
+		t.Fatalf("unexpected viewer windows: %+v", r.GraphicsWindows)
+	}
+	for i, got := range r.GraphicsWindows {
+		want := GraphicsWindow{Swipe: i + 1, Frames: 2, ElapsedSeconds: frameRead.Seconds(), ViewerFPS: 1 / frameRead.Seconds()}
+		if got != want {
+			t.Fatalf("viewer window %+v, want %+v", got, want)
+		}
+	}
 	wall := m604Swipes * (pacedSwipe + 2*frameRead)
 	for _, a := range r.Assertions {
 		if a.ID == "M6-04.graphics_cpu" {
@@ -394,6 +406,7 @@ func m604FailureCases() []struct {
 			c{p + ".durable_write", map[string]int{"durable_write_lost:" + a.pkg: -1}},
 			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"fork_write_lost:" + a.pkg: -1}},
 			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"bad_then_ok:" + a.pkg: -1}},
+			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"single_bad:" + a.pkg: 1}},
 			c{"M6-04.fork." + a.name + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-advanced.png": -1}},
 			c{"M6-04.cold." + a.name + ".durable_retained", map[string]int{"fork_data_shared": -1}},
 		)
@@ -562,5 +575,141 @@ func TestM604ConfigRefusedBeforeAnyMutation(t *testing.T) {
 	m.GraphicsSwipes, m.ConcurrentViewers, m.Apps = 1, 1, m.Apps[1:2]
 	if e := m.Validate(); e != nil {
 		t.Fatal(e)
+	}
+}
+
+type graphicsReadScript struct {
+	Viewer
+	w      *world
+	frames []*Frame
+	gaps   []time.Duration
+	onLast func()
+}
+
+func (v *graphicsReadScript) Frame(context.Context) (*Frame, error) {
+	if len(v.frames) == 0 {
+		return nil, errFake
+	}
+	f := *v.frames[0]
+	v.w.now = v.w.now.Add(v.gaps[0])
+	f.ReceivedAt = v.w.now
+	v.frames, v.gaps = v.frames[1:], v.gaps[1:]
+	if len(v.frames) == 0 && v.onLast != nil {
+		v.onLast()
+	}
+	return &f, nil
+}
+
+func TestM604GraphicsWindows(t *testing.T) {
+	w := newWorld()
+	v := &fakeViewer{w: w, f: &fakeMachine{app: &appState{launched: true}}, width: 720, height: 1280}
+	read := func(swipe string) *Frame {
+		t.Helper()
+		v.f.app.swipe = swipe
+		f, err := v.Frame(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	left, right := read(SwipeLeft), read(SwipeRight)
+	want, err := LocateProbe(right)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"interrupted_match", "concurrent", "read_error", "duplicate_time", "late_confirmation", "deadline_confirmation", "canceled_confirmation", "late_return", "prior_success"} {
+		t.Run(name, func(t *testing.T) {
+			d := driver(w, 2)
+			d.Config.UITimeout = time.Second
+			d.r = &Report{}
+			if name == "prior_success" {
+				_, _, err := d.graphicsSwipe(t.Context(), v, SwipeRight, want.ButtonSHA256, true)
+				if err != nil || len(d.r.GraphicsWindows) != 1 {
+					t.Fatal("missing initial successful window", err)
+				}
+			}
+			before := slices.Clone(d.r.GraphicsWindows)
+			// A wrong colour interrupts the first match. The eventual
+			// confirmation must still count every complete read since frame 1.
+			script := &graphicsReadScript{
+				Viewer: v, w: w, frames: []*Frame{right, left, right, right},
+				gaps: []time.Duration{300 * time.Millisecond, 125 * time.Millisecond, 250 * time.Millisecond, 125 * time.Millisecond},
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch name {
+			case "deadline_confirmation":
+				script.gaps[3] = 325 * time.Millisecond
+			case "canceled_confirmation":
+				script.onLast = cancel
+			case "late_return":
+				script.onLast = func() { w.now = w.now.Add(time.Second) }
+			case "read_error", "prior_success":
+				script.frames = script.frames[:3]
+			case "duplicate_time":
+				script.gaps[3] = 0
+			case "late_confirmation":
+				script.gaps[3] = time.Second
+			}
+			start := w.now
+			_, seen, err := d.graphicsSwipe(ctx, script, SwipeRight, want.ButtonSHA256, name != "concurrent")
+			if name == "interrupted_match" || name == "concurrent" {
+				if err != nil || seen.Sub(start) != 675*time.Millisecond {
+					t.Fatal("wrong matching frame", seen.Sub(start), err)
+				}
+			} else if err == nil {
+				t.Fatal("failed swipe accepted")
+			}
+			if name != "interrupted_match" {
+				if !slices.Equal(d.r.GraphicsWindows, before) {
+					t.Fatalf("unexpected window change: %+v", d.r.GraphicsWindows)
+				}
+				if name == "concurrent" && len(d.r.samples["graphics_frame_interval"]) != 0 {
+					t.Fatal("concurrent frames counted as solo samples")
+				}
+				return
+			}
+			expected := GraphicsWindow{Swipe: 1, Frames: 4, ElapsedSeconds: 0.5, ViewerFPS: 6}
+			if !slices.Equal(d.r.GraphicsWindows, []GraphicsWindow{expected}) ||
+				!slices.Equal(d.r.samples["graphics_frame_interval"], []float64{0.125, 0.25, 0.125}) {
+				t.Fatalf("windows %+v intervals %v", d.r.GraphicsWindows, d.r.samples)
+			}
+		})
+	}
+}
+
+func TestGraphicsWindowReport(t *testing.T) {
+	for _, name := range []string{"empty", "measured"} {
+		t.Run(name, func(t *testing.T) {
+			r := &Report{}
+			if name == "measured" {
+				r.GraphicsWindows = []GraphicsWindow{{Swipe: 1, Frames: 4, ElapsedSeconds: 0.5, ViewerFPS: 6}}
+			}
+			raw, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			rows, present := fields["graphics_windows"]
+			if present != (name == "measured") {
+				t.Fatal("incorrect graphics_windows presence", present)
+			}
+			if present {
+				var windows []map[string]float64
+				if err := json.Unmarshal(rows, &windows); err != nil || len(windows) != 1 || len(windows[0]) != 4 ||
+					windows[0]["swipe"] != 1 || windows[0]["frames"] != 4 || windows[0]["elapsed_seconds"] != 0.5 || windows[0]["viewer_fps"] != 6 {
+					t.Fatalf("invalid graphics window JSON: %s", rows)
+				}
+			}
+			md := r.Markdown()
+			for _, text := range []string{"## RFB viewer windows", "| Swipe | Complete frames | Elapsed (s) | Viewer frames/s |", "| 1 | 4 | 0.5 | 6 |", "Application FPS remains unknown."} {
+				if strings.Contains(md, text) != present {
+					t.Fatalf("incorrect viewer window disclosure %q", text)
+				}
+			}
+		})
 	}
 }

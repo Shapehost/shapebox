@@ -49,6 +49,9 @@ type Environment struct {
 	// heldData is borrowed from Build or Apply for the duration of the
 	// inventory walk, never reopened to replace the installer lock.
 	heldData *os.File
+	// For the final inventory comparison, also retain a private duplicate
+	// so replacement by another exclusive opener cannot pass as continuity.
+	comparisonPin *os.File
 	// InventoryRequest is an optional operator-supplied, pinned request for
 	// a workspace that has owners. Its SHA-256 is bound into the plan.
 	InventoryRequest       *hostruntime.RecoveryInventoryRequest

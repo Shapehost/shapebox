@@ -146,7 +146,7 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 		return empty, false, ErrSnapshotInitramfsRequired
 	}
 	memory, disk := spec.MemoryMiB+spec.OverheadMiB, spec.DiskMiB+spec.SnapshotMiB
-	candidates, e := publicationRestoreCandidates(ctx, tx, project, quota, spec)
+	e = checkPublicationRestoreQuota(ctx, tx, project, quota, spec)
 	if e != nil {
 		return empty, false, e
 	}
@@ -202,40 +202,9 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 		}
 		return generation, true, nil
 	}
-	var node, generation string
-	var skipped []string
-	for _, candidate := range candidates {
-		var locked string
-		e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE SKIP LOCKED`, candidate).Scan(&locked)
-		if errors.Is(e, sql.ErrNoRows) {
-			skipped = append(skipped, candidate)
-			continue
-		}
-		if e != nil {
-			return empty, false, e
-		}
-		g, ok, e := fits(candidate, true)
-		if e != nil {
-			return empty, false, e
-		}
-		if ok {
-			node, generation = candidate, g
-			break
-		}
-	}
-	if node == "" {
-		// A skipped node is not proof of exhaustion. Retry the whole
-		// transaction (dropping all locks) while any skipped node could fit.
-		for _, candidate := range skipped {
-			_, ok, e := fits(candidate, false)
-			if e != nil {
-				return empty, false, e
-			}
-			if ok {
-				return empty, false, errPlacementContended
-			}
-		}
-		return empty, false, ErrNoCapacity
+	node, generation, e := selectPlacement(ctx, tx, spec.Pool, fits)
+	if e != nil {
+		return empty, false, e
 	}
 	// Target locks precede publication locks. Admission never locks or queries
 	// source node readiness, and source descriptor metadata is immutable.
@@ -313,34 +282,13 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 	return confirmedAdmission(m, false, audit.RecordAndCommit(ctx, tx, events...))
 }
 
-func publicationRestoreCandidates(ctx context.Context, tx *sql.Tx, project string, quota Quota, spec TemplateSpec) ([]string, error) {
+func checkPublicationRestoreQuota(ctx context.Context, tx *sql.Tx, project string, quota Quota, spec TemplateSpec) error {
 	u, e := usage(ctx, tx, "project_id", project)
 	if e != nil {
-		return nil, e
+		return e
 	}
 	if u.Machines >= quota.Machines || spec.VCPUs > quota.VCPUs-u.VCPUs || spec.MemoryMiB+spec.OverheadMiB > quota.MemoryMiB-u.MemoryMiB || spec.DiskMiB+spec.SnapshotMiB+PublicationStagingMiB > quota.DiskMiB-u.DiskMiB {
-		return nil, ErrQuotaExceeded
+		return ErrQuotaExceeded
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT n.id FROM nodes n JOIN node_capacities c ON c.node_id=n.id WHERE n.pool=$1 AND NOT c.maintenance ORDER BY n.id LIMIT 1001`, spec.Pool)
-	if e != nil {
-		return nil, e
-	}
-	var candidates []string
-	for rows.Next() {
-		var id string
-		if e = rows.Scan(&id); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		candidates = append(candidates, id)
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
-	if len(candidates) > 1000 {
-		return nil, ErrNoCapacity
-	}
-	return candidates, nil
+	return nil
 }

@@ -33,7 +33,7 @@ func TestRuntimeRolePreviewCustomerReservations(t *testing.T) {
 		}
 	}
 	// Each history table becomes mandatory only once its migration commits.
-	for _, version := range []int{103, 104, 106} {
+	for _, version := range []int{103, 104, 106, 111} {
 		if err := applyWith(ctx, f.Owner, migrationPlan()[:version], func(ctx context.Context, tx *sql.Tx) error {
 			return grantRuntime(ctx, tx, f.RuntimeRole)
 		}); err != nil {

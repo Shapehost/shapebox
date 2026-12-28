@@ -75,7 +75,9 @@ unless you pass `--allow-writer`. The receipt records that flag as `writer_role`
 On `fail`, keep the database as it is and treat the affected range as a security incident.
 Never repair the chain in place.
 
-The verifier requires both audit relations to be permanent base tables.
+The verifier requires both audit relations to be permanent base tables without inheritance.
+A child table can have separate privileges and independent sequence constraints.
+The reader refuses either direction of inheritance, even with no child rows.
 If row-level security would filter the reader, PostgreSQL refuses the
 scan. Check the role and schema with the database administrator before
 retrying. Do not treat a failed read as an empty audit log.

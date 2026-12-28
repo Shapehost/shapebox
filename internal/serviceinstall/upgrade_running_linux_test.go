@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,28 +12,57 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const lifecyclePolicyFixture = "SendSIGKILL=yes\nKillSignal=15\nRestartKillSignal=15\nFinalKillSignal=9\nSendSIGHUP=no\nRemainAfterExit=no\nRestart=on-failure\nRestartUSec=10s\nKillMode=control-group\nRestartForceExitStatus=\n"
+const helperPolicyFixture = lifecyclePolicyFixture + "OOMPolicy=continue\nTimeoutStopUSec=40s\nSuccessExitStatus=\nRestartPreventExitStatus=\nType=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
+const nodePolicyFixture = lifecyclePolicyFixture + "TimeoutStopUSec=30s\nSuccessExitStatus=77\nRestartPreventExitStatus=77\nType=simple\nNotifyAccess=none\nUser=61002\nGroup=61002\nDelegate=no\n"
+
 func TestRunningUpgradeUnits(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
 	const properties = "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
 	invalid := map[string][2]string{
-		"result_failure":       {"Result=success", "Result=exit-code"},
-		"result_missing":       {"Result=success\n", ""},
-		"restarted":            {"NRestarts=0", "NRestarts=1"},
-		"restart_format":       {"NRestarts=0", "NRestarts=00"},
-		"restart_missing":      {"NRestarts=0\n", ""},
-		"restart_duplicate":    {"NRestarts=0", "NRestarts=0\nNRestarts=0"},
-		"invocation_zero":      {invocation, strings.Repeat("0", 32)},
-		"invocation_upper":     {invocation, strings.ToUpper(invocation)},
-		"invocation_short":     {invocation, invocation[:31]},
-		"invocation_nonhex":    {invocation, strings.Repeat("g", 32)},
-		"invocation_missing":   {"InvocationID=" + invocation + "\n", ""},
-		"invocation_duplicate": {invocation, invocation + "\nInvocationID=" + invocation},
-		"start_zero":           {"=90\n", "=0\n"},
-		"start_format":         {"=90\n", "=090\n"},
-		"start_late":           {"=90\n", "=101\n"},
-		"start_overflow":       {"=90\n", "=18446744073709551616\n"},
-		"start_missing":        {"ExecMainStartTimestampMonotonic=90\n", ""},
-		"start_duplicate":      {"=90\n", "=90\nExecMainStartTimestampMonotonic=90\n"},
+		"node_success_extra":    {"SuccessExitStatus=77", "SuccessExitStatus=1 77"},
+		"node_success_empty":    {"SuccessExitStatus=77", "SuccessExitStatus="},
+		"node_prevent_missing":  {"RestartPreventExitStatus=77\n", ""},
+		"node_prevent_wrong":    {"RestartPreventExitStatus=77", "RestartPreventExitStatus=78"},
+		"node_force_revoked":    {"RestartForceExitStatus=", "RestartForceExitStatus=77"},
+		"node_force_missing":    {"RestartForceExitStatus=\n", ""},
+		"node_restart_policy":   {"Restart=on-failure", "Restart=always"},
+		"node_restart_delay":    {"RestartUSec=10s", "RestartUSec=1s"},
+		"node_stop_timeout":     {"TimeoutStopUSec=30s", "TimeoutStopUSec=infinity"},
+		"node_stop_missing":     {"TimeoutStopUSec=30s\n", ""},
+		"node_kill_signal":      {"KillSignal=15", "KillSignal=9"},
+		"node_restart_signal":   {"RestartKillSignal=15", "RestartKillSignal=9"},
+		"node_final_signal":     {"FinalKillSignal=9", "FinalKillSignal=15"},
+		"node_sighup":           {"SendSIGHUP=no", "SendSIGHUP=yes"},
+		"node_final_missing":    {"FinalKillSignal=9\n", ""},
+		"node_survivors":        {"SendSIGKILL=yes", "SendSIGKILL=no"},
+		"node_remain":           {"RemainAfterExit=no", "RemainAfterExit=yes"},
+		"node_kill_mode":        {"KillMode=control-group", "KillMode=process"},
+		"node_kill_missing":     {"KillMode=control-group\n", ""},
+		"node_type":             {"Type=simple", "Type=notify"},
+		"node_notify":           {"NotifyAccess=none", "NotifyAccess=main"},
+		"node_user":             {"User=61002", "User=root"},
+		"node_group":            {"Group=61002", "Group=root"},
+		"node_delegate":         {"Delegate=no", "Delegate=yes"},
+		"node_delegate_missing": {"Delegate=no\n", ""},
+		"result_failure":        {"Result=success", "Result=exit-code"},
+		"result_missing":        {"Result=success\n", ""},
+		"restarted":             {"NRestarts=0", "NRestarts=1"},
+		"restart_format":        {"NRestarts=0", "NRestarts=00"},
+		"restart_missing":       {"NRestarts=0\n", ""},
+		"restart_duplicate":     {"NRestarts=0", "NRestarts=0\nNRestarts=0"},
+		"invocation_zero":       {invocation, strings.Repeat("0", 32)},
+		"invocation_upper":      {invocation, strings.ToUpper(invocation)},
+		"invocation_short":      {invocation, invocation[:31]},
+		"invocation_nonhex":     {invocation, strings.Repeat("g", 32)},
+		"invocation_missing":    {"InvocationID=" + invocation + "\n", ""},
+		"invocation_duplicate":  {invocation, invocation + "\nInvocationID=" + invocation},
+		"start_zero":            {"=90\n", "=0\n"},
+		"start_format":          {"=90\n", "=090\n"},
+		"start_late":            {"=90\n", "=101\n"},
+		"start_overflow":        {"=90\n", "=18446744073709551616\n"},
+		"start_missing":         {"ExecMainStartTimestampMonotonic=90\n", ""},
+		"start_duplicate":       {"=90\n", "=90\nExecMainStartTimestampMonotonic=90\n"},
 	}
 	cases := []string{
 		"stable", "disabled", "forwarding", "node_stopped", "no_node_group", "shared_pid",
@@ -68,7 +98,7 @@ func TestRunningUpgradeUnits(t *testing.T) {
 					extra := ""
 					switch unit {
 					case nodeUnitName:
-						extra = properties
+						extra = properties + nodePolicyFixture
 						if bad, ok := invalid[name]; ok {
 							extra = strings.Replace(extra, bad[0], bad[1], 1)
 						}
@@ -96,7 +126,7 @@ func TestRunningUpgradeUnits(t *testing.T) {
 						}
 					case helperUnitName:
 						const helperID = "abcdef0123456789abcdef0123456789"
-						extra = strings.Replace(properties, invocation, helperID, 1)
+						extra = strings.Replace(properties, invocation, helperID, 1) + helperPolicyFixture
 						switch name {
 						case "helper_missing":
 							extra = ""
@@ -215,15 +245,42 @@ func TestUpgradeNodeStart(t *testing.T) {
 func TestActiveHelperPin(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
 	base := fmt.Sprintf("Id=%s\nLoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=%s\nDropInPaths=\nMainPID=234\nUnitFileState=enabled\nControlPID=0\nJob=\nTriggeredBy=\nControlGroup=%s\nStateChangeTimestampMonotonic=100\n", helperUnitName, unitPath(helperUnitName), helperMemoryCgroup)
-	raw := base + "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	raw := base + "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n" + helperPolicyFixture
 	initial, err := parseUpgradeUnitState([]byte(raw), helperUnitName, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, change := range map[string][2]string{
-		"invocation_drift": {invocation, strings.Repeat("a", 32)},
-		"start_drift":      {"=90\n", "=91\n"},
-		"stable":           {"234", "234"}, "pid": {"234\n", "235\n"}, "invocation": {invocation, strings.Repeat("0", 32)}, "changed": {"=100\n", "=101\n"}, "failure": {"Result=success", "Result=exit-code"}, "restart": {"NRestarts=0", "NRestarts=1"},
+		"helper_oom_stop":         {"OOMPolicy=continue", "OOMPolicy=stop"},
+		"helper_oom_kill":         {"OOMPolicy=continue", "OOMPolicy=kill"},
+		"helper_oom_missing":      {"OOMPolicy=continue\n", ""},
+		"helper_oom_duplicate":    {"OOMPolicy=continue", "OOMPolicy=continue\nOOMPolicy=continue"},
+		"helper_success_extra":    {"SuccessExitStatus=", "SuccessExitStatus=77"},
+		"helper_prevent_extra":    {"RestartPreventExitStatus=", "RestartPreventExitStatus=77"},
+		"helper_force_extra":      {"RestartForceExitStatus=", "RestartForceExitStatus=1"},
+		"helper_success_missing":  {"SuccessExitStatus=\n", ""},
+		"helper_restart_policy":   {"Restart=on-failure", "Restart=no"},
+		"helper_restart_delay":    {"RestartUSec=10s", "RestartUSec=0"},
+		"helper_stop_timeout":     {"TimeoutStopUSec=40s", "TimeoutStopUSec=infinity"},
+		"helper_stop_missing":     {"TimeoutStopUSec=40s\n", ""},
+		"helper_kill_signal":      {"KillSignal=15", "KillSignal=9"},
+		"helper_restart_signal":   {"RestartKillSignal=15", "RestartKillSignal=9"},
+		"helper_final_signal":     {"FinalKillSignal=9", "FinalKillSignal=15"},
+		"helper_sighup":           {"SendSIGHUP=no", "SendSIGHUP=yes"},
+		"helper_final_missing":    {"FinalKillSignal=9\n", ""},
+		"helper_survivors":        {"SendSIGKILL=yes", "SendSIGKILL=no"},
+		"helper_remain":           {"RemainAfterExit=no", "RemainAfterExit=yes"},
+		"helper_kill_mode":        {"KillMode=control-group", "KillMode=mixed"},
+		"helper_restart_missing":  {"Restart=on-failure\n", ""},
+		"helper_type":             {"Type=notify", "Type=simple"},
+		"helper_notify":           {"NotifyAccess=main", "NotifyAccess=all"},
+		"helper_user":             {"User=root", "User=61002"},
+		"helper_group":            {"Group=61002", "Group=root"},
+		"helper_delegate":         {"Delegate=yes", "Delegate=no"},
+		"helper_delegate_missing": {"Delegate=yes\n", ""},
+		"invocation_drift":        {invocation, strings.Repeat("a", 32)},
+		"start_drift":             {"=90\n", "=91\n"},
+		"stable":                  {"234", "234"}, "pid": {"234\n", "235\n"}, "invocation": {invocation, strings.Repeat("0", 32)}, "changed": {"=100\n", "=101\n"}, "failure": {"Result=success", "Result=exit-code"}, "restart": {"NRestarts=0", "NRestarts=1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := checkActiveHelper(initial, []byte(strings.Replace(raw, change[0], change[1], 1)))
@@ -308,6 +365,60 @@ func TestRunningUpgradeGroups(t *testing.T) {
 				}
 			} else if err != ErrRecoveryRequired || o != before {
 				t.Fatal("accepted uncertain running group", err)
+			}
+		})
+	}
+}
+
+func TestRunningUpgradeProcessLifetime(t *testing.T) {
+	for _, gone := range []string{"neither", "node", "helper", "cancel"} {
+		t.Run(gone, func(t *testing.T) {
+			child := func() *exec.Cmd {
+				cmd := exec.Command("/bin/sleep", "60")
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if cmd.ProcessState == nil {
+						_ = cmd.Process.Kill()
+						_ = cmd.Wait()
+					}
+				})
+				return cmd
+			}
+			node, helper := child(), child()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			want := runningUpgradeUnits{bootID: "observed"}
+			called := false
+			got, err := withRunningProcesses(ctx, node.Process.Pid, helper.Process.Pid, func() (runningUpgradeUnits, error) {
+				called = true
+				if gone == "cancel" {
+					cancel()
+				}
+				if gone == "node" || gone == "helper" {
+					victim := node
+					if gone == "helper" {
+						victim = helper
+					}
+					if err := victim.Process.Kill(); err != nil {
+						t.Fatal(err)
+					}
+					if victim.Wait() == nil || victim.ProcessState == nil {
+						t.Fatal("child did not exit on signal")
+					}
+				}
+				return want, nil
+			})
+			if !called {
+				t.Fatal("process observation did not run", err)
+			}
+			if gone == "neither" {
+				if err != nil || got != want {
+					t.Fatal("live pair refused", err)
+				}
+			} else if err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) {
+				t.Fatal("returned an invalid observation", err)
 			}
 		})
 	}

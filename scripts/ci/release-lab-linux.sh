@@ -6,12 +6,25 @@ umask 077
 [[ $(uname -sm) == 'Linux x86_64' && $(git rev-parse HEAD) == "$REV" ]]
 [[ -z $(git status --porcelain --ignored) ]]
 root=$(mktemp -d "$HOME/shapebox-release.XXXXXXXX")
+# Compare an exact checkout copy against the reviewed Git objects.
+# Keep the node observer separate from the 19-file release package.
+observer="$root/observer"
+mkdir "$observer"
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" >"$root/observer-inventory.json"
+observer_pin=$(sha256sum "$root/observer-inventory.json" | cut -d' ' -f1)
+for module in android_acceptance_observer runtime_ownership_fixture android_persistent_acceptance android_smoke boot_smoke checkpoint_smoke lab_identity network; do
+  install -m 0400 "scripts/lab/$module.py" "$observer/"
+done
+chmod 0500 "$observer"
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" --stage "$observer" --inventory-sha256 "$observer_pin"
+printf 'Verified eight Android observer files for %s inventory %s\n' "$REV" "$observer_pin"
 image=mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
 docker pull "$image"
 docker tag "$image" golang:1.27.3
 container=$(docker create "$image")
 trap 'docker rm "$container" >/dev/null' EXIT
 docker cp "$container:/usr/local/go" "$root/go"
+export GOTOOLCHAIN=local
 export PATH="$root/go/bin:$PATH"
 test "$(go version)" = 'go version go1.27.3 linux/amd64'
 day=$(date -u +%Y%m%d)
@@ -158,3 +171,88 @@ fi
 test ! -s "$root/rejected"
 rm "$disk"
 echo 'Verified release agent in offline ext4 fixture and rejected wrong agent digest'
+
+# Exercise a real stamped driver without a target, password or client state.
+# Keep the stamped acceptance driver outside the signed release. Rebuild
+# with separate Go build caches so the second pass cannot reuse the first.
+for target in driver driver-repeat; do
+  GOENV=off GOWORK=off GOFLAGS='' GOAMD64=v1 CGO_ENABLED=0 GOCACHE="$root/cache-$target" \
+    go build -mod=readonly -buildvcs=true -trimpath -o "$root/$target" ./cmd/android-acceptance
+done
+cmp "$root/driver" "$root/driver-repeat"
+echo 'Verified byte-identical Android drivers from two fresh build caches'
+python3 -IB - "$root" "$REV" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+root, rev = Path(sys.argv[1]), sys.argv[2]
+probe = root / 'fixture-probe'
+probe.write_bytes(b'probe')
+pin = hashlib.sha256(probe.read_bytes()).hexdigest()
+cfg = root / 'driver-config'
+cfg.write_text(json.dumps(dict(origin='https://cp.invalid', project='p1', template_id='t1',
+    apk=str(probe), apk_sha256=pin, observer=str(probe), observer_sha256=pin, cycles=2,
+    operator_email='op@example.test', foreign_email='foreign@example.test',
+    external_adb_targets=['192.0.2.10:5555','192.0.2.10:5037','[2001:db8::10]:5555','[2001:db8::10]:5037'])))
+receipt = root / 'driver-receipt'
+qualification = root / 'driver-qualification'
+receipt_pin = hashlib.sha256(b'synthetic qualification').hexdigest()
+compared = dict(scope='offline-android-qualification-comparison', applicable=False,
+                capture_sha256=hashlib.sha256(b'capture').hexdigest(), initrd_sha256=hashlib.sha256(b'initrd').hexdigest(),
+                receipt_sha256=receipt_pin, review_sha256=pin,
+                target_sha256=hashlib.sha256(b'android-target-v1\n'+b'a'*32+b'\n'+b'b'*64+b'\n').hexdigest())
+foreign = ('1' if rev[0] == '0' else '0') + rev[1:]
+for case in ('development', 'substitute_probe', 'revision', 'scope', 'applicable', 'review', 'receipt', 'target', 'comparison_pin', 'receipt_pin', 'missing'):
+    doc = dict(version=1, rev=foreign if case == 'revision' else rev, cycles=2, qualified=False, control_plane_sha256=pin,
+               data_disk_sha256=pin, guest_agent_sha256=pin, root_sha256=pin, review_sha256=pin)
+    receipt.write_text(json.dumps(doc, sort_keys=True, separators=(',', ':')) + '\n')
+    changes = {'target': dict(target_sha256='invalid'), 'scope': dict(scope='other'), 'applicable': dict(applicable=True),
+               'review': dict(review_sha256=receipt_pin), 'receipt': dict(receipt_sha256=pin)}
+    qualification.write_text(json.dumps(dict(compared, **changes.get(case, {})), sort_keys=True) + '\n')
+    comparison_pin = hashlib.sha256(qualification.read_bytes()).hexdigest()
+    extra = [] if case == 'missing' else [
+        '--qualification-review', qualification,
+        '--qualification-review-sha256', pin if case == 'comparison_pin' else comparison_pin,
+        '--qualification-receipt-sha256', pin if case == 'receipt_pin' else receipt_pin]
+    state, out = root / 'driver-state', root / 'driver-output'
+    args = [root / 'driver', '--config', cfg, '--state-dir', state, '--output', out]
+    if case != 'development':
+        args.extend(['--release-readback', receipt, '--review-sha256', pin, '--release-readback-sha256',
+                     hashlib.sha256(receipt.read_bytes()).hexdigest(), *extra])
+    p = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+    expected = {'development': b'standard input must hold exactly two lines: operator password, foreign password',
+                'substitute_probe': b'Android launcher APK differs from the reviewed acceptance bundle',
+                'revision': b'Android release readback does not match review, driver or cycle budget'}.get(case, b'Android qualification comparison does not match release review or receipt')
+    if p.returncode != 1 or p.stderr != b'android-acceptance: ' + expected + b'\n' or p.stdout or state.exists() or out.exists():
+        sys.exit('unexpected release binding result for ' + case + ': ' + repr(p.stderr[:256]))
+print('Verified driver revision and qualification checks, refused the synthetic launcher before login')
+PYTHON
+
+# Recheck the staged files after the negative probes. Publish only identities.
+[[ $(git rev-parse HEAD) == "$REV" && -z $(git status --porcelain --ignored) ]]
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" --stage "$observer" --inventory-sha256 "$observer_pin"
+python3 -IB - "$root" "$REV" "$pin" "$observer_pin" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+record = (root / 'record').read_bytes()
+inventory = (root / 'observer-inventory.json').read_bytes()
+if (hashlib.sha256(record).hexdigest() != sys.argv[3]
+        or hashlib.sha256(inventory).hexdigest() != sys.argv[4]):
+    raise SystemExit('release or observer inventory changed')
+files = json.loads(record)['manifest_files']
+pins = {'revision': sys.argv[2], 'record_sha256': sys.argv[3], 'inventory_sha256': sys.argv[4],
+        'control_plane_sha256': files['bin/control-plane'], 'guest_agent_sha256': files['bin/guest-agent']}
+for name, path in [('driver', root / 'driver'),
+                   ('observer', root / 'observer/android_acceptance_observer.py'),
+                   ('inventory_tool', Path('scripts/lab/android_observer_inventory.py'))]:
+    with path.open('rb') as stream:
+        pins[name + '_sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
+print('Disposable Android inputs', json.dumps(pins, sort_keys=True))
+PYTHON

@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -76,7 +77,7 @@ func TestUpgradeLauncher(t *testing.T) {
 	t.Run("malformed_order", func(t *testing.T) {
 		run(t, nil, false, "node", command, reviewed, flag)
 	})
-	for _, name := range []string{"direct_child", "lost_channel", "wrong_parent"} {
+	for _, name := range []string{"direct_child", "lost_channel", "wrong_parent", "missing_stage", "aliased_stage", "stage_file"} {
 		t.Run(name, func(t *testing.T) {
 			var files []*os.File
 			if name != "direct_child" {
@@ -92,6 +93,19 @@ func TestUpgradeLauncher(t *testing.T) {
 					journalOK(t, parent.Close())
 				}
 				files = []*os.File{cli, child}
+				switch name {
+				case "missing_stage":
+				case "aliased_stage":
+					files = append(files, child)
+				case "stage_file":
+					files = append(files, cli)
+				default:
+					socket, stage, err := newStageSocketPair()
+					journalOK(t, err)
+					defer socket.Close()
+					defer stage.Close()
+					files = append(files, stage)
+				}
 			}
 			deadline := time.Now().UTC().Add(10 * time.Second).Format(time.RFC3339Nano)
 			run(t, files, false, "__upgrade-supervisor-child", reviewed, boot, deadline)
@@ -145,13 +159,35 @@ func TestUpgradeStageExec(t *testing.T) {
 		c, err := newStageClient(ctx, stage, supervisor, reviewed, boot)
 		journalOK(t, err)
 		defer func() {
-			if err := c.close(); name == "success" && err != nil {
+			if err := c.close(); (name == "success" || name == "probe") && err != nil {
 				t.Fatal("stage close", err)
 			}
 			journalOK(t, ctx.Err())
 		}()
+		if name == "probe" || name == "probe_to_installer" {
+			_, err = c.exchange(ctx, "probe", 0)
+			if (err == nil) != (name == "probe") {
+				t.Fatal("probe protocol confusion", err)
+			}
+			return
+		}
+		if strings.HasPrefix(name, "observer_") {
+			// A mismatched digest could make begin fail even with a reply.
+			// Require the observer to withhold the source digest entirely.
+			if value, err := c.exchange(ctx, "begin", 0); err != ErrRecoveryRequired || value != "" {
+				t.Fatal("observer acknowledged an unsafe begin", err)
+			}
+			return
+		}
+		if name == "wrong_trust" {
+			want := testStageSource().boundDigest("observation", hash([]byte("installer trust")))
+			if !validHash(want) || c.begin(ctx, want) != ErrRecoveryRequired || !c.failed.Load() {
+				t.Fatal("accepted different observation trust")
+			}
+			return
+		}
 		err = c.begin(ctx, hash([]byte("source")))
-		if name == "wrong_plan" || name == "wrong_image" || name == "wrong_source" {
+		if name == "installer_to_probe" || name == "wrong_plan" || name == "wrong_image" || name == "wrong_source" {
 			if err != ErrRecoveryRequired {
 				t.Fatal("accepted mismatched peer or plan", err)
 			}
@@ -184,7 +220,7 @@ func TestUpgradeStageExec(t *testing.T) {
 		return
 	}
 
-	for _, name := range []string{"success", "wrong_plan", "wrong_image", "wrong_source", "refused_boundary", "wrong_reply"} {
+	for _, name := range []string{"success", "probe", "probe_to_installer", "installer_to_probe", "wrong_plan", "wrong_image", "wrong_source", "wrong_trust", "refused_boundary", "wrong_reply", "observer_unbound", "observer_dead_guard", "observer_missing_roots"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -222,12 +258,14 @@ func TestUpgradeStageExec(t *testing.T) {
 			journalOK(t, stage.Close())
 			plan, want := reviewed, 4
 			switch name {
+			case "probe", "probe_to_installer", "installer_to_probe":
+				want = 0
 			case "wrong_plan":
 				plan, want = strings.Repeat("cd", 32), 0
 			case "wrong_image":
 				image.Ino++
 				want = 0
-			case "wrong_source":
+			case "wrong_source", "wrong_trust":
 				want = 1
 			case "refused_boundary":
 				want = 3
@@ -246,6 +284,9 @@ func TestUpgradeStageExec(t *testing.T) {
 				}
 				switch op {
 				case "begin":
+					if name == "wrong_trust" {
+						return testStageSource().boundDigest("observation", hash([]byte("supervisor trust"))), nil
+					}
 					if name == "wrong_source" {
 						return hash(nil), nil
 					}
@@ -264,12 +305,96 @@ func TestUpgradeStageExec(t *testing.T) {
 					return "ok", nil
 				}
 			}
-			err = serveStagePackets(ctx, socket, cmd.Process.Pid, image, plan, boot, handle)
+			if strings.HasPrefix(name, "observer_") {
+				want = 0
+				o := &stageObserver{
+					reviewed: reviewed, done: make(chan struct{}), now: time.Now, clock: nodeHealthUsec,
+					protected: func(context.Context, bool) error {
+						t.Fatal("accessed installed state before source and root checks")
+						return ErrRecoveryRequired
+					},
+				}
+				o.evidence.Generation.BootID = boot
+				if name != "observer_unbound" {
+					want = 1
+					o.readySource.Store(&stageReadiness{digest: hash([]byte("source")), live: func(step context.Context) bool {
+						if step.Value(stagePeerKey{}) == nil || !stagePeerLive(step) {
+							t.Fatal("missing authenticated child")
+						}
+						calls++
+						return name != "observer_dead_guard"
+					}})
+				}
+				err = o.serveStages(ctx, socket, cmd.Process.Pid, image)
+				if err != ErrRecoveryRequired || !o.serving.Load() || !o.failed.Load() || o.retired.Load() {
+					t.Fatal("observer did not fail permanently on begin", err)
+				}
+				select {
+				case <-o.done:
+				default:
+					t.Fatal("observer left rollback readers blocked")
+				}
+				if got, e := o.wait(ctx, reviewed); e != ErrRecoveryRequired || !reflect.ValueOf(got).IsZero() {
+					t.Fatal("refused begin released rollback evidence", e)
+				}
+			} else if name == "probe" || name == "installer_to_probe" {
+				err = serveStageProbe(ctx, socket, cmd.Process.Pid, image, plan, boot)
+			} else {
+				err = serveStagePackets(ctx, socket, cmd.Process.Pid, image, plan, boot, handle)
+			}
 			journalOK(t, socket.Close())
-			journalOK(t, cmd.Wait())
+			if childErr := cmd.Wait(); childErr != nil {
+				t.Fatalf("stage child failed after %d requests (server error %v): %v", calls, err, childErr)
+			}
 			journalOK(t, ctx.Err())
-			if calls != want || (err == nil) != (name == "success") {
+			if calls != want || (err == nil) != (name == "success" || name == "probe") {
 				t.Fatal("unexpected stage exchange result", calls, err)
+			}
+		})
+	}
+}
+
+func TestInstalledObservationPreflight(t *testing.T) {
+	for _, name := range []string{"canceled", "unbounded", "self", "injected", "no_state", "image_alias"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			socket, stage, err := newStageSocketPair()
+			journalOK(t, err)
+			defer socket.Close()
+			defer stage.Close()
+			binary, err := os.Open("/proc/self/exe")
+			journalOK(t, err)
+			defer binary.Close()
+			peer := installedStagePeer{socket: socket, binary: binary, pid: os.Getpid() + 1}
+			input := installedObservationInput{}
+			switch name {
+			case "canceled":
+				cancel()
+			case "unbounded":
+				ctx = context.Background()
+			case "self":
+				peer.pid = os.Getpid()
+			case "injected":
+				input.stages = &stageObserver{}
+			case "image_alias":
+				peer.socket = binary
+			}
+			err = serveInstalledObservations(ctx, peer, hash(nil), "{}", "{}", input, func(context.Context, bool) error {
+				t.Fatal("guard before admission")
+				return ErrRecoveryRequired
+			}, UpgradeListener{}, func(context.Context) error {
+				t.Fatal("dispatch before admission")
+				return ErrRecoveryRequired
+			})
+			if err != ErrRecoveryRequired || (socket.Fd() == ^uintptr(0)) != (name != "image_alias") {
+				t.Fatal("incorrect stage endpoint ownership", err)
+			}
+			if _, err := binary.Stat(); err != nil {
+				t.Fatal("lost launcher image", err)
+			}
+			if _, err := stage.Stat(); err != nil {
+				t.Fatal("closed installer endpoint", err)
 			}
 		})
 	}

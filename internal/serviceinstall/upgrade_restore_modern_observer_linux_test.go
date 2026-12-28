@@ -102,7 +102,7 @@ func newModernObserverFixture(t *testing.T, c lockedCatalogFixture, n int) moder
 // Build the writer's exact receipt separately. Neither its journal window
 // nor its confirmation is an input to the observer's live measurements.
 func TestModernRestartObserver(t *testing.T) {
-	for _, fault := range []string{"swap", "helper", "missing_data", "missing_agent", "wrong_root", "dangling_marker", "ack", "source", "missing_operator", "registration", "rollback_intent", "attempt", "clock", "operator_error", "wrong_sequence", "wrong_invocation", "future", "process", "helper_drift", "generation", "journal", "expired", "writer_receipt", "writer_operator", "writer_window", "writer_process", "retain", "late_cancel", "late_clock"} {
+	for _, fault := range []string{"swap", "helper", "missing_data", "missing_agent", "wrong_root", "dangling_marker", "ack", "source", "missing_operator", "registration", "rollback_intent", "attempt", "clock", "operator_error", "wrong_sequence", "wrong_invocation", "future", "process", "helper_drift", "generation", "journal", "expired", "writer_receipt", "writer_operator", "writer_window", "writer_process", "retain", "late_cancel", "late_clock", "missing_guard", "guard_capture", "guard_start", "guard_operator", "guard_before_retain", "guard_retain"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
@@ -133,13 +133,21 @@ func TestModernRestartObserver(t *testing.T) {
 			now := w.from - 1
 			var calls, observations, reads, probes, writes int
 			var retained rollbackWitnessEvidence
+			var guardLost bool
 			observer := modernRestartObserver{state: f.state,
+				liveGuard: func(context.Context) error {
+					if guardLost {
+						return ErrRecoveryRequired
+					}
+					return nil
+				},
 				source: source, registration: reg, helper: stopped,
 				records: f.records, evidence: f.evidence,
 				reader: nodeHealthReader{
 					clock: func() (uint64, error) { return now, nil },
 					read: func(step context.Context, cursor string) ([]byte, error) {
 						if cursor == "" {
+							guardLost = fault == "guard_capture"
 							return encodeHealthJournal(t, rows[:1]), nil
 						}
 						if cursor != w.cursor || observations != 1 || step.Err() != nil {
@@ -183,6 +191,8 @@ func TestModernRestartObserver(t *testing.T) {
 					}
 					c := hold.confirmation
 					switch fault {
+					case "guard_operator":
+						guardLost = true
 					case "operator_error":
 						return c, ErrRecoveryRequired
 					case "wrong_sequence":
@@ -200,6 +210,8 @@ func TestModernRestartObserver(t *testing.T) {
 						t.Fatal("unexpected retention or missing independent samples")
 					}
 					switch fault {
+					case "guard_retain":
+						guardLost = true
 					case "retain":
 						return ErrRecoveryRequired
 					case "late_cancel":
@@ -212,6 +224,8 @@ func TestModernRestartObserver(t *testing.T) {
 				},
 			}
 			switch fault {
+			case "missing_guard":
+				observer.liveGuard = nil
 			case "missing_data":
 				observer.state.data = nil
 			case "missing_agent":
@@ -233,7 +247,7 @@ func TestModernRestartObserver(t *testing.T) {
 			}
 			o, err := observer.begin(ctx)
 			switch fault {
-			case "missing_data", "missing_agent", "wrong_root", "dangling_marker", "ack", "source", "missing_operator", "registration", "rollback_intent":
+			case "missing_guard", "guard_capture", "missing_data", "missing_agent", "wrong_root", "dangling_marker", "ack", "source", "missing_operator", "registration", "rollback_intent":
 				if err != ErrRecoveryRequired || o != nil || writes != 0 {
 					t.Fatal("invalid baseline accepted")
 				}
@@ -253,6 +267,13 @@ func TestModernRestartObserver(t *testing.T) {
 			if fault == "clock" {
 				now = w.from - 2
 			}
+			if fault == "guard_start" {
+				guardLost = true
+				if o.beforeStart(ctx, w.from) || o.record.dispatch != 0 {
+					t.Fatal("released dispatch after loss of protection")
+				}
+				return
+			}
 			if o.beforeStart(ctx, w.from) != (fault != "clock") {
 				t.Fatal("incorrect dispatch")
 			}
@@ -268,7 +289,7 @@ func TestModernRestartObserver(t *testing.T) {
 			}
 			err = o.review(ctx)
 			switch fault {
-			case "operator_error", "wrong_sequence", "wrong_invocation", "future", "process", "helper_drift", "generation", "journal", "expired":
+			case "guard_operator", "operator_error", "wrong_sequence", "wrong_invocation", "future", "process", "helper_drift", "generation", "journal", "expired":
 				if err != ErrRecoveryRequired || writes != 0 || o.review(ctx) != ErrRecoveryRequired {
 					t.Fatal("uncertain review accepted or repeated")
 				}
@@ -276,6 +297,8 @@ func TestModernRestartObserver(t *testing.T) {
 			}
 			journalOK(t, err)
 			switch fault {
+			case "guard_before_retain":
+				guardLost = true
 			case "writer_receipt":
 				writer.receipt += " "
 			case "writer_operator":
@@ -294,7 +317,7 @@ func TestModernRestartObserver(t *testing.T) {
 				if o.finish(ctx, at, writer, units) != ErrRecoveryRequired || writes != 1 {
 					t.Fatal("repeated retention")
 				}
-			case "retain", "late_cancel", "late_clock":
+			case "guard_retain", "retain", "late_cancel", "late_clock":
 				if err != ErrRecoveryRequired || writes != 1 {
 					t.Fatal("uncertain retention accepted")
 				}

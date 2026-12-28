@@ -22,6 +22,16 @@ type retainedJournalStamp struct {
 // DATA locks and an independent complete history. No archived object or
 // reusable installation path is opened by the journal walk.
 func inspectRetainedJournals(ctx context.Context, data int, host Host, pins []retainedPin, o retainedObservation) []retainedJournalStamp {
+	return inspectRetainedAfterRead(ctx, data, host, pins, o, nil)
+}
+
+// initial contains the journal root followed by each directory, plan and
+// receipt in witness order. Compare those stamps at their own positions,
+// before descending into each variable-length step directory.
+func inspectRetainedAfterRead(ctx context.Context, data int, host Host, pins []retainedPin, o retainedObservation, initial []retainedJournalStamp) []retainedJournalStamp {
+	if initial != nil && len(initial) != 1+3*len(pins) {
+		return nil
+	}
 	if ctx == nil || ctx.Err() != nil || data < 0 {
 		return nil
 	}
@@ -44,9 +54,16 @@ func inspectRetainedJournals(ctx context.Context, data int, host Host, pins []re
 	}
 	w.stamps = append(w.stamps, retainedJournalStamp{st.Ino, mount, st.Ctim})
 	if !w.dir(data, JournalDirName, names, func(root int) bool {
-		for _, j := range o.Journals {
+		if initial != nil && initial[0] != w.stamps[1] {
+			return false
+		}
+		for i, j := range o.Journals {
+			start := len(w.stamps)
 			if !w.dir(root, j.Name, []string{"plan.json", "receipt.json", "steps"}, func(fd int) bool {
 				if !w.record(fd, "plan.json", j.Plan) || !w.record(fd, "receipt.json", j.Receipt) {
+					return false
+				}
+				if initial != nil && !slices.Equal(initial[1+3*i:4+3*i], w.stamps[start:]) {
 					return false
 				}
 				p, err := Decode(j.Plan)

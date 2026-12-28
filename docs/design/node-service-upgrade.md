@@ -1183,7 +1183,7 @@ nor a new release.
 
 | Fact | Evidence |
 |---|---|
-| The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:407-413`; `:552-553` |
+| The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:418-424`, `:563-565` |
 | `identity.json` binds the SHA-256 of the exact `node-ca.pem` bytes. Any other bytes stop the agent with `node state trust mismatch` | `internal/nodeclient/client.go:361` at `52e1c54b`, `:376` at `52e1c54b`, `:391-392` at `52e1c54b` |
 | Enrollment and rotation accept a returned `ca_pem` only if its first PEM block equals the first block of the pin. The leaf then verifies under a pool of **every** certificate in the file | `internal/nodeclient/client.go:714-717` at `52e1c54b`, `:728` at `52e1c54b`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`, `:122-126` at `52e1c54b` |
 | Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:1002-1022`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`; `internal/nodeclient/client.go:484` |
@@ -1467,8 +1467,8 @@ reports unread, the K3 and K4 CP readers and agents can land in either order.
 - **Trust applies are not releases.** Their receipts name the unchanged executable. They
   carry no new `compat.json`, so they leave `node_rollback_floor` (§3.2) unchanged. They
   also leave the REL-05 security floor unchanged
-  (`docs/design/release-anti-rollback.md:135-139`; #745). While a trust apply's pending record
-  lacks `completed`, the REL-05 rule "check, do not raise" applies. It is harmless, because the
+  ([node floor](release-anti-rollback.md#summary), originally #745). While a trust apply's pending record
+  lacks a valid terminal report, the REL-05 rule "check, do not raise" applies. It is harmless, because the
   epoch is the same.
 - **A release downgrade must still read the trust files.** A class (ii) downgrade plan
   (§2.2) gains a third check after the data floor and the security floor. The target's
@@ -1593,7 +1593,7 @@ boundaries within U3. Each row describes what would allow the next step.
 |---|---|---|---|
 | U0 | Installed → constraints established | Source and unit tests pin the shared agent/helper executable, cgroup ownership and generation constraints. Real process and systemd observations remain. | Keep services unchanged if ownership or a compatible generation cannot be established. |
 | U1 | Candidate → authenticated target | Format 4 signs `share/shapebox/compat.json` through the manifest. The strict v1/v2 reader, builder and epoch checks exist. The [CI fixture](../ci.md#linux-amd64-archive-test) exercises a tracked test declaration. Require the actual candidate declaration and [installed startup observations](upgrade-interruption-review.md#helper-startup-observations) before qualification. | Absence can pass standalone verification but cannot qualify a target. Correct the input and repeat read-only verification. |
-| U2 | Cordoned, drained node → authorized attempt | The [internal class (ii) issuer](upgrade-issuer-storage.md) verifies a signed release, maintenance, policy and schema, signs and audits one durable grant, and supports replay, invalidation and bounded expiry. Authenticated transport, independent witness provisioning, refusal auditing, completion and CP floor recording remain open. | Matching retries require a current head and return the original bytes. Changed inputs conflict. A completion after voiding must preserve both records. |
+| U2 | Cordoned, drained node → authorized attempt | The [internal class (ii) issuer](upgrade-issuer-storage.md) verifies a signed release, maintenance, policy and schema, signs and audits one durable grant, and supports replay, invalidation and bounded expiry. A private session adapter records target-policy conflicts. Authenticated transport, independent witness provisioning, broader refusal auditing, completion and CP floor recording remain open. | Matching retries require a current head and return the original bytes. Changed inputs conflict. A completion after voiding must preserve both records. |
 | U3 | Authorized attempt → reviewed plan → intent → closed admission → verified helper → reopen intent → verified node → receipt | Offline checks cover class (ii) proposal authority, release compatibility and replay against both witnessed histories. S08 owns the plan builder, chain verification, locked apply, post-stop drain, exclusive ownership checks, ack and recovery. | Before intent repeat validation. Once intent exists use recovery only. See the outcomes below. |
 | U4 | Rehearsed candidate → supported procedure | No accepted procedure. Require reviewed interruption and rollback evidence, actual release-key custody and a candidate-specific installed rehearsal before publishing support. | Keep the current operator warning. Keep old releases until explicit prune. |
 | U5 | Declared stack change → verified baseline | The existing [stack guard and sanction](../runbooks/host-stack-upgrades.md) remain separate. Class (iv) authorization, declared-field comparison, re-observation and reboot rehearsal remain. | Refuse undeclared drift or any checkpoint dependency. A reboot needs its own owner-approved window. |

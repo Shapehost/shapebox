@@ -87,7 +87,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 |---|---|---|---|
 | S | Forged or stolen session token | M | 256-bit tokens, only hashes stored, 12 h absolute expiry, revocation, disabled users fail (`internal/auth/README.md`). Matrix: no cookie and a forged token on all 111 non-public routes → 401 (the three browser attach sockets answer 403 `*_denied` for a forged token) |
 | S | Node certificate used as browser identity | M | Browser routes require the cookie; matrix sends a verified node client cert with exact Origin to every browser route → 401 |
-| T | CSRF / login CSRF | M | Mutations require exact `Origin`, reject `Sec-Fetch-Site: cross-site`, require `application/json`, then `X-CSRF-Token` = HMAC(session) (`server.go` mutation gate and CSRF compare). Matrix: missing/wrong/foreign/raw-token CSRF, missing Origin, 5 hostile Origins, cross-site metadata and `text/plain` on every mutation (including `/v1/login`, `/v1/bootstrap`) |
+| T | CSRF / login CSRF | M | Mutations require exact `Origin`, reject `Sec-Fetch-Site: cross-site`, require `application/json`, then `X-CSRF-Token` = HMAC(session) (`server.go` mutation gate and CSRF compare). Matrix: missing/wrong/foreign/raw-token CSRF, missing Origin, 5 hostile Origins, cross-site metadata and `text/plain` on every mutation (including `/v1/login`, `/v1/bootstrap`). A [terminal metadata read](../architecture/terminal-sessions.md#browser-metadata-reads) without Origin requires secure host, browser fetch metadata, authenticated cookie and session CSRF checks. Socket attachment still requires exact Origin. |
 | T | Cross-project mutation (IDOR) | M | Store methods recheck membership in SQL (`internal/machines/store.go` `member`, `admin`). Matrix: foreign owner and non-member platform admin refused on all 87 project routes; DB digest unchanged across all refusal phases |
 | T | Viewer mutation | M | `member(..., write=true)` requires owner/admin/operator. Matrix: viewer refused with 403 on 61 of 64 project mutations; the other 3 refuse at structural input validation before authorization, byte-identically to the owner (see §5 item 12) |
 | T | Platform admin bypassing membership | M | Matrix: admin with no membership in project A refused on every project route; 20 recovery/transition routes additionally require admin **and** write membership and refuse a non-admin owner |
@@ -135,7 +135,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 
 | STRIDE | Threat | Status | Mitigation / evidence |
 |---|---|---|---|
-| E | VMM escape amplified by host privileges | P | Jailer, per-VM UID/GID, seccomp mode 2, cgroup limits and netns are recorded as runtime evidence (`hostruntime.Evidence`). Verification runs in lab qualification, not continuously in production |
+| E | VMM escape amplified by host privileges | P | Jailer, per-VM UID/GID, seccomp mode 2, cgroup limits and netns are recorded as runtime evidence (`hostruntime.Evidence`). [Active Linux session lookup](#linux-isolation-rechecks) repeats these checks when reconciliation reaches the session. The interval per VM is unbounded |
 | D | Guest exhausts host CPU/memory/disk/pids | P | cgroup `memory.max`, `cpu.max`, `pids.max`; node memory policy (`docs/node-memory-policy.md`). Disk/IO bandwidth and inode exhaustion untested under adversarial load |
 
 ### B6 Host ↔ guest vsock (guest untrusted)
@@ -201,7 +201,29 @@ Source and local-test evidence from PR #322 (M7-04).
 1. **Hostile-guest IPv6 on real hosts**: rule-level and container-kernel tests now cover RA/NDP/MLD, link-local, multicast, metadata and global IPv6 for the smoke and pool profiles. Still open: a real Firecracker guest on a lab host, future dual-stack images (which would require new allow rules and new tests), and host-originated IPv6 into the TAP.
 2. **Hostile-guest IPv4 completeness**: changed in SEC-06 (source and local tests only): guest ARP is limited to the guest's own address and MAC by an `arp`-family guard, and unreassembled fragments and IPv4 options are dropped (B7 row). Still open, as product/security decisions for a human: DNS tunnelling via the allowed resolver (1.1.1.1 is reachable on UDP/TCP 53 with any query) and TCP 80/443 egress to arbitrary Internet hosts (data exfiltration and abuse); see the SEC-06 register row for the options. Also open: the ARP kernel check has run only in a privileged container, and nothing is exercised with a real Firecracker guest on a lab host. Owner 2026-12-05 (N1): DNS and 80/443 stay open under the per-guest limits for a capped beta, handled by the [guest egress abuse procedure](../operator/guest-egress-abuse-procedure.md); an allowlist proxy before an open beta.
 3. **Resource exhaustion**: still open: guest bandwidth/connection limits are enforced in source and in the container kernel test but have no lab-host evidence and untuned defaults (B7 row; [guest network limits](../operator/guest-network-limits.md)); disk/IO/inode exhaustion untested; no lab-host or production-shaped load test; request-limit defaults untuned; limits are per control-plane process; a browser at an unknown address during a flood of the login page itself, and new previews during a forged preview flood, are refused. Changed in the M7-03 request-limits slice (source and local tests only): general request limits per address, per user and per node with global ceilings for browser API, asset and stream routes, bounded keyed sets that never refund a drained key (overflow debt included since the F1/refund follow-up), typed 429 + `Retry-After`, trusted-proxy `X-Forwarded-For` resolution (default: direct TCP peer, forwarding headers refused), per-node relay shares, a recognized-client login reserve, and a local load/abuse harness (B1 request-flood row; [local measurements](../reports/m7-03-request-limits-2026-11-18.md)). Residual of that slice: unrecognized clients (first login from an address, first request after a restart) can still be refused during a distributed flood. Changed in the M7-03 principal-limits slice (source and local tests only): login/bootstrap/password/OIDC-start throttling is keyed per client address and per account under a global ceiling, with node redeem on its own buckets (F5 fixed; a distributed client set can still exhaust the global ceiling); SSE, terminal, desktop, file-stream and preview-gateway browser pools cap one user and one project (default 25 % / 50 %, configurable); the preview gateway no longer holds slots for unauthenticated requests (F7). Request bodies are proven bounded per route, and unauthenticated requests do not hold SSE slots (F6). Changed in the M7-03 preview/login-page slice (source and local tests only): the preview gateway has request-rate limits per address, per preview session, per user and global ceilings (recognized and anonymous classes), charged before any authority or relay work (B8 request-flood row); the login page and its assets have their own ceiling plus a known-address reserve, so an anonymous API flood no longer keeps a browser from the login form; OIDC start and callback have a known-address/started-flow reserve without account enumeration (B1 rows; load harness phase 4).
-4. **Execution-signer key rotation and compromise**: helper multi-key trust (`retired_public_keys`, selected by grant `key_id`) and a documented cut-over procedure exist in source since [PR #368](https://github.com/Shapehost/shapebox/pull/368) (`15f485d3`), with local tests only. Still open: the rotation drill has not run on an installed node, no product command performs the rotation, staging needs one helper restart, mixed-key retained records fail closed, and compromise response is limited to removing the key. Node CA rotation (changed, 30 Nov refresh): designed in [authority key rotation](../design/authority-key-rotation.md) (Proposed), with partial source slices: a fresh CA and execution key on a fenced restore (K1, [#698](https://github.com/Shapehost/shapebox/pull/698)), one verify-only CA beside the issuer (K2a, [#700](https://github.com/Shapehost/shapebox/pull/700)), a durable rotation state without `cutover` (K2b, [#725](https://github.com/Shapehost/shapebox/pull/725)), and, since the 28 Nov sync, a public custody identity for exported key bundles that the scheduled backup checks (K6, [#804](https://github.com/Shapehost/shapebox/pull/804)). There is no rolling CA rotation. The interim [node CA replacement runbook](../runbooks/node-ca-replacement.md) is written but has not been drilled ([OPS-05](findings-register.md#ops-05), [OPS-36](findings-register.md#ops-36)).
+4. **Execution-signer key rotation and compromise** ([SEC-27](findings-register.md#sec-27)).
+   The helper selects a trusted key by grant `key_id`. The
+   [manual rotation drill](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation)
+   stages verification-only keys with one helper restart before cutover.
+   Mixed-key histories can still block operations that recheck embedded
+   grants under the current request's key. No command rotates the signer.
+   A compromised key must never enter the retired set. [Fenced recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes)
+   creates fresh authorities and requires an explicit source signer
+   disposition. Takeover preserves the source keys. In either mode the
+   receipt pins the restored signer. [Disposable recovery tests](../reports/scheduled-fenced-2026-12-16.md#source-signer-disposition-on-26-december)
+   exercised both dispositions. Installed rotation, independent custody
+   and recovery with a working guest remain open.
+
+   **Node CA rotation** ([OPS-05](findings-register.md#ops-05)).
+   [Rolling rotation](../operator/nodes.md#node-ca-rotation) uses node-local
+   trust staging. Cutover requires every non-revoked node to report the
+   successor or appear in the administrator's recorded exclusions.
+   Older agents need upgrade, exclusion, revocation or
+   [replacement and re-enrollment](../runbooks/node-ca-replacement.md). On a
+   [restored installation](../runbooks/node-ca-replacement.md#7-restored-installations)
+   the receipt CA must stay loaded. With that CA in the single verify-only
+   slot, the next replacement loses overlap for the outgoing issuer.
+   Installed drills remain open ([OPS-36](findings-register.md#ops-36)).
 5. **Preview public DNS**: wildcard DNS, certificate issuance and rotation, subdomain takeover and Public Suffix List registration (cross-tenant cookie tossing and cookie-jar eviction until then) are unqualified; the source-side host, SNI, cookie and certificate-scope rules are in `docs/runbooks/preview-domain.md` (SEC-08, partial).
 6. **Snapshot confidentiality at rest**: no encryption of published snapshot objects; RAM checkpoints are as sensitive as disks. For beta the [snapshot storage trust statement](../operator/snapshot-storage-trust-statement.md) replaces encryption (owner, S1, 2026-12-05); encryption before GA.
 7. **Compromised node lateral movement**: cross-node authorization of node routes (node A completing node B's operation) is enumerated by `TestAuthorizationMatrixCrossNode` since SEC-05. Since [SEC-63](findings-register.md#sec-63) the matrix reaches the node-bound lookup of every node route that names a victim record (138 of 156), so dropping a node binding there changes another node's answer.
@@ -365,10 +387,10 @@ rows, the B6 console row, §5 item 9, and F1 and F4 in §6. The statuses use the
 | I | RAM checkpoints and checkpoint copies hold application secrets on node disks | P (by design) | The host operator is trusted (§2; plan §14 is not confidential computing). Published snapshots are not encrypted ([SEC-03](findings-register.md#sec-03), §5 item 6) |
 | T/E | Replay of long-lived checkpoint preparation and execution grants | P | Grants bind scope, command hash, node, generation and operation (B4). Replay across a modelled helper restart is tested for every family except suspend, resume, discovery and the probes, and a real reboot ([SEC-15](findings-register.md#sec-15), §5 item 9). A stale but still valid resume grant after the abort fence is untested on an installed node ([CKP-35](findings-register.md#ckp-35)) |
 | E | A compromised node completes another node's checkpoint, cleanup or reboot work | M (source + local tests) | The cross-node matrix reaches the node-bound lookup of every node route that names a victim record (B3 T row; [SEC-63](findings-register.md#sec-63), [SEC-66](findings-register.md#sec-66), [SEC-67](findings-register.md#sec-67)) |
-| T | A path that mutates a fenced machine during reboot retirement | M (source + local tests) | The reboot fence covers the post-15-Nov owner-lock and grant paths and the tables after migration 0048 ([CKP-45](findings-register.md#ckp-45), [CKP-58](findings-register.md#ckp-58)). A guard proves that `checkpoint.Store` callers hold the owner lock ([CKP-16](findings-register.md#ckp-16)). Re-signing a transition grant for a fenced machine is refused: `LookupCheckpointTransitionAuthorization` goes through `checkpointNode` (`internal/machines/checkpoint_transition_selection.go:59`), which checks the fence with `rebootUnfenced` (`internal/machines/checkpoint_delivery.go:46`) |
+| T | A path that mutates a fenced machine during reboot retirement | M (source + local tests) | The reboot fence covers the post-15-Nov owner-lock and grant paths and the tables after migration 0048 ([CKP-45](findings-register.md#ckp-45), [CKP-58](findings-register.md#ckp-58)). A guard proves that `checkpoint.Store` callers hold the owner lock ([CKP-16](findings-register.md#ckp-16)). Re-signing a transition grant for a fenced machine is refused: `LookupCheckpointTransitionAuthorization` goes through `checkpointNode` (`internal/machines/checkpoint_transition_selection.go:59`), which checks the fence with `rebootUnfenced` (`internal/machines/checkpoint_delivery.go:47`) |
 | T/S | Forged, replayed or partial host records presented to reboot registration | P (source + local tests) | The reboot inventory accepts only each writer's closed form, bound to its control-plane row, and refuses anything else with a typed refusal. Since the 28 Nov sync this covers paired snapshots, export references and import aborts (#806), restore and import records (#813), the `checkpoint-network` journal (#817) and completed deletes (#821, [CKP-99](findings-register.md#ckp-99) fixed) ([CKP-06](findings-register.md#ckp-06), partial). A partial `checkpoint-network` journal of a closed restricted resume is not yet bound to its closing receipt and stays refused ([CKP-106](findings-register.md#ckp-106)). Retirement of roots after a reboot has no installed acceptance ([CKP-07](findings-register.md#ckp-07)). The multi-generation reboot contract lists its own threats (`docs/design/multi-generation-reboot-contract.md:874`). Its steps 3 and later wait for the reviewer's answers to Q1–Q11 (`:1112`) |
 | T/I | Network isolation of a resumed checkpoint | P | Proven only with faked kernel observations ([CKP-34](findings-register.md#ckp-34), needs lab evidence). A failed checkpoint run once left IPv4 forwarding on until maintenance ([CKP-11](findings-register.md#ckp-11), open; the refusal is fail-closed) |
-| T/R | Damaged or substituted checkpoint bytes and who may destroy the evidence | U (decided, not built) | Same-inode damage is held fail-closed. Beyond that there is no recovery path yet ([CKP-10](findings-register.md#ckp-10)): the design is accepted and only slices S0, S1 (the read-only damage diagnosis, #988) and S2 (the damage fence, the `checkpoint_damaged`, `checkpoint_lost` and `awaiting_operator_disposal` states, the Q5 incident with its node cordon, and the Q7 platform attribution of held storage, #995) are built. The owner decided its security questions (`docs/design/checkpoint-damaged-recovery.md:522-603`; decisions brief S5). Q6 (old-boot cold recovery), 2026-12-05: no old-boot recovery (S6b) until the reboot contract review. Q3, Q5 and Q8, 2026-12-06, "Accept all three (Recommended)": Q3, a second, distinct platform administrator must confirm the destructive D4 and D7 disposals (D6 needs one); Q5, a D4 or D7 tamper signal opens a security incident and puts the node into maintenance mode, but a cold restart from the source owner's pair stays allowed; Q8, a content match against the manifest is enough to authenticate existing checkpoints (the source owner's pair and a D6 checkpoint copy), and a disk-seal digest recorded at source exit is a later slice for new ones. Only Q10 (a damaged `.ownership.json`) is open. S2 built the incident and maintenance steps; the two-person rule and the disposal arrive with slice S5 |
+| T/R | Damaged or substituted checkpoint bytes and who may destroy the evidence | U (decided, not built) | Same-inode damage is held fail-closed. Beyond that there is no recovery path yet ([CKP-10](findings-register.md#ckp-10)): the design is accepted and only slices S0, S1 (the read-only damage diagnosis, #988) and S2 (the damage fence, the `checkpoint_damaged`, `checkpoint_lost` and `awaiting_operator_disposal` states, the Q5 incident with its node cordon, and the Q7 platform attribution of held storage, #995) are built. The owner decided its security questions (`docs/design/checkpoint-damaged-recovery.md:522-625`; decisions brief S5). Q6 (old-boot cold recovery), 2026-12-05: no old-boot recovery (S6b) until the reboot contract review. Q3, Q5 and Q8, 2026-12-06, "Accept all three (Recommended)": Q3, a second, distinct platform administrator must confirm the destructive D4 and D7 disposals (D6 needs one); Q5, a D4 or D7 tamper signal opens a security incident and puts the node into maintenance mode, but a cold restart from the source owner's pair stays allowed; Q8, a content match against the manifest is enough to authenticate existing checkpoints (the source owner's pair and a D6 checkpoint copy), and a disk-seal digest recorded at source exit is a later slice for new ones. On 2026-12-27 the owner chose a separate operator-only hold for a damaged `.ownership.json` (Q10). No automated disposal, record deletion or storage release is authorized. S2 built the incident and maintenance steps; the two-person rule and the disposal arrive with slice S5 |
 | E | Recovery and transition routes need platform admin **and** write membership (F4) | P (design) | Accepted-risk proposal [SEC-37](findings-register.md#sec-37). The audit chain records an admission event for every checkpoint operator route family (§5 item 11) |
 | D | RAM checkpoints do not survive a host reboot; no BMC fencing or old-boot recovery | U | [CKP-05](findings-register.md#ckp-05), a conditional beta blocker |
 | D | Unbounded bodies on the new storage-collection and reboot routes | M (source + local tests) | [CKP-80](findings-register.md#ckp-80), [CKP-85](findings-register.md#ckp-85); `TestEveryRequestBodyReadIsBounded` (B1 D row) |
@@ -427,7 +449,7 @@ surfaces. They do not change a threat row.
 | Actor list and trust assumptions | §2; the matrix shows that a platform admin without membership is refused on every project route (B1 T row) | The reviewer's confirmation |
 | F1 convention (403, 404, `*_denied`) | §6 F1, asserted per route by the matrix ([SEC-18](findings-register.md#sec-18) fixed) | Confirmation |
 | §5 items 1–6 as M7-03 exit criteria | Items 1 and 2: rule-level and container-kernel tests (B7). Item 3: source and local load tests. Item 4: §5 item 4. Item 5: source rules only. Item 6: none | Items 1, 3 (guest limits) and 4 need lab runs: LW6 ([SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02)), LW10 ([SEC-27](findings-register.md#sec-27)) and, for item 4's node CA replacement drill, LW12 ([OPS-36](findings-register.md#ops-36)). Item 2 needs the N1 decision. Items 5 and 6 need D-04 and D-05 (decisions brief N4, S1) |
-| Matrix guard in local validation for every dispatcher change | `TestAuthzMatrixCoversEveryDispatcherRoute`, `TestAuthzNodeMatrixCoversEveryNodeRoute`, `methods-match-dispatcher` (B1 E row, §5 items 7 and 13) | No hosted CI or branch protection ([GOV-01](findings-register.md#gov-01), PR #697) |
+| Matrix guard in local validation for every dispatcher change | `TestAuthzMatrixCoversEveryDispatcherRoute`, `TestAuthzNodeMatrixCoversEveryNodeRoute`, `methods-match-dispatcher` (B1 E row, §5 items 7 and 13) | Verify the [hosted coverage step](../plans/completion/human-review.md#start-here) on the candidate and check branch protection separately ([GOV-01](findings-register.md#gov-01)). The November snapshot predates this workflow. |
 | Default stream shares and login bucket sizes | B1 D and B2 D rows; [local measurements](../reports/m7-03-request-limits-2026-11-18.md) | No installed-host load data ([SEC-28](findings-register.md#sec-28); LW3 and LW7) |
 | Request-limit defaults, the 50 % node relay share, refusing untrusted forwarding headers | [Request limits](../operator/request-limits.md); B1 request-flood row | Confirmation; untuned defaults |
 | Preview gateway defaults, the direct-peer key, the anonymous burst of 120, the reserve disclosure | B8 D row; B1 throttling row | Confirmation; previews only if they are in beta scope ([SEC-08](findings-register.md#sec-08)) |
@@ -436,7 +458,7 @@ The reviewer is also asked to look again at the 51 `accepted-risk` rows (49
 of the former 51 `accepted-risk-proposed` rows plus SEC-87 and SEC-88, which
 the owner accepted on 2026-12-05; §9.6) and at the security-design questions
 that wait on a review: the reboot contract Q1–Q11 and the audit-log questions
-(decisions brief G3 and K8). The owner decided CKP-10 Q3, Q5, Q6 and Q8 (brief
+(decisions brief G3 and K8). The owner decided CKP-10 Q3, Q5, Q6, Q8 and Q10 (brief
 S5, §9.6); the reviewer is asked to confirm or reopen those answers, as for the
 accepted risks. The [reviewer packet](reviewer-packet.md) lists them.
 
@@ -468,11 +490,44 @@ on 2026-12-05. For this document:
   destructive D4 and D7 disposals. Q5: a D4 or D7 opens a security incident
   and puts the node into maintenance mode; a cold restart from the source
   owner's pair stays allowed. Q8: a content match authenticates existing
-  checkpoints; a disk-seal digest for new ones is a later slice. Only Q10 is
-  open ([design §6](../design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner)).
+  checkpoints; a disk-seal digest for new ones is a later slice. On 27 December the owner chose a separate operator-only hold
+  for damaged ownership journals with no automated disposal (Q10, [design §6](../design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner)).
 - **Published the same day.** The [snapshot storage trust statement](../operator/snapshot-storage-trust-statement.md)
   (S1), the [guest egress abuse procedure](../operator/guest-egress-abuse-procedure.md) (N1),
   the [limitations for tenants](../tenant-limitations.md) page (batch B residuals),
   `SECURITY.md` with the G5 policy, and `LICENSE`/`NOTICE` (G4). None of them is a
   review. The G5 channel is live since 2026-12-10 (public, private reporting enabled).
 
+
+## Linux isolation rechecks
+
+[SEC-13](findings-register.md#sec-13) remains open. After an accepted
+heartbeat the [agent](../../cmd/node-agent/main.go) runs lifecycle or runtime
+reconciliation if configured. The [lifecycle worker](../../internal/nodeclient/lifecycle.go)
+rotates through a bounded ordinary batch. Retries, contention and missed
+heartbeats can extend the gap for a particular assignment.
+
+For an active session the [lookup handler](../../internal/localhelper/runtime.go)
+uses [manager inspection](../../internal/hostruntime/persistent.go).
+The [Linux session](../../internal/hostruntime/persistent_linux.go) checks the
+pidfd before and after inspection and requires the expected running VMM.
+The [isolation verifier](../../internal/hostruntime/runner_support_linux.go)
+rereads seccomp mode 2 and all four UID and GID fields of each enumerated
+thread, compares jail and network namespace identities, excludes the host
+network namespace and checks CPU, memory and PID limits and cgroup membership.
+A boundary mismatch prevents a fresh successful live lookup. A heartbeat,
+a replayed report or a historical record cannot demonstrate a new inspection.
+
+The [fixture](../../internal/hostruntime/runtime_isolation_linux_test.go)
+changes ordinary files between verifier calls. It cannot prove the identity
+of a loaded filter, continuous coverage or automatic quarantine.
+For L06, correlate two fresh successful lookups of the same installed
+assignment with host observations of the boot, VMM start, tasks and boundaries.
+Record the elapsed gap and reconciliation settings. Count only complete
+observations. Treat a missing lookup or uncertain ownership as inconclusive
+and follow the [window stop conditions](../runbooks/lw6-hostile-guest-network.md#stop-conditions).
+Do not weaken isolation on a running guest to induce a failure.
+
+The security review still needs to decide whether these conditional checks
+suffice or whether a maximum observation age and a response to stale
+evidence are required. No such bound or response is assumed here.
