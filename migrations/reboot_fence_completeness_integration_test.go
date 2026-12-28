@@ -96,6 +96,8 @@ var rebootFenceExemptTables = map[string]string{
 	// function (reject_reboot_fenced_machine_write) on every write; DELETE is
 	// refused by their retention guard first.
 	"checkpoint_damage_fences": "damage fence of a machine's pre-claim resume; own reboot fence trigger",
+	// Direct-delete inspection (0117) retains its hold across expiry.
+	"checkpoint_cleanup_inspections": "direct-delete hold with its own reboot fence trigger",
 	// Dead-VMM observations (0077, INS-40) are a node's typed exit class of
 	// its own machine's current incarnation. The only writer calls
 	// rebootUnfenced, which refuses a reboot-fenced machine.

@@ -2,6 +2,8 @@ package hostruntime
 
 import (
 	"go/ast"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -12,6 +14,10 @@ import (
 //
 // The S3 candidate read holds the same owner lock and checks the exact
 // durable fence before reading both disks. It never writes a claim.
+// Evidence inspection and candidate verification share one locked reader.
+// Inspection requires the exact durable fence and absence of any claim.
+// The separate claim writer reads the same pinned journal under the
+// owner lock and can only append a hold for the completed fence.
 // CKP-10 S2 review: the damage fence and its lookup are listed. The fence
 // truly needs the tolerance: a manifest, missing-entry, foreign-name or
 // substituted-directory checkpoint (D2, D3, D4) cannot pass the strict
@@ -22,14 +28,49 @@ import (
 // reads under checkpoint.ReadOnlyContext; and the fence additionally requires
 // an intact ownership journal in the pre-claim phase.
 func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
+	const fixture = "checkpoint_damage_exchange_integration.go"
+	source, err := os.ReadFile(fixture)
+	if err != nil || !strings.HasPrefix(string(source), "//go:build integration\n\n") {
+		t.Fatal("inspection fixture must be integration-only", err)
+	}
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
-		"checkpointDamageProbeManager":     {{"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}},
-		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"verifyDamageCandidate", "PersistentFleet"}},
-		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
-		"checkpointDamageTolerance":        {{"readCheckpointDamageProjectionIn", ""}},
+		"readDamagePublicationIn":          {{"readCheckpointDamageProjectionIn", ""}, {"cleanupDamageCurrent", ""}},
+		"InspectCleanupDamage":             {{"readCleanupDamageLocked", ""}},
+		"readCleanupDamageLocked":          {{"inspectCleanupDamage", "PersistentFleet"}, {"inspectGrantedCleanupDamage", "PersistentFleet"}},
+		"inspectCleanupDamage":             {},
+		"borrowCheckpointSourceLocked":     {{"checkpointPrelaunchManagerWith", "PersistentFleet"}, {"withCleanupDamageTarget", "PersistentFleet"}},
+		"withCleanupDamageTarget":          {{"withKnownCleanupDamageTarget", "PersistentFleet"}, {"reopenCleanupHold", "PersistentFleet"}, {"reopenCleanupReport", "PersistentFleet"}},
+		"withKnownCleanupDamageTarget":     {{"inspectCleanupDamage", "PersistentFleet"}, {"requestCleanupInspection", "PersistentFleet"}},
+		"reopenCleanupHold":                {{"recoverCleanupProgress", "PersistentFleet"}},
+		"recoverPendingCleanupReport":      {},
+		"recoverCleanupProgress":           {{"recoverCleanupContinuation", "PersistentFleet"}, {"recoverPendingCleanupReport", "PersistentFleet"}},
+		"recoverCleanupContinuation":       {},
+		"reopenCleanupReport":              {{"recoverPendingCleanupReport", "PersistentFleet"}},
+		"receiveCleanupProgress":           {{"recoverCleanupProgress", "PersistentFleet"}, {"ReceiveCleanupProgressFixture", ""}},
+		"ReceiveCleanupProgressFixture":    {},
+		"requestCleanupInspection":         {{"inspectGrantedCleanupDamage", "PersistentFleet"}},
+		"inspectGrantedCleanupDamage":      {{"prepareCleanupReport", "PersistentFleet"}},
+		"prepareCleanupReport":             {},
+		"cleanupGrantRequest":              {{"prepareCleanupReport", "PersistentFleet"}, {"CleanupGrantRequestFixture", ""}},
+		"cleanupReportMessage":             {{"prepareCleanupReport", "PersistentFleet"}, {"CleanupReportMessageFixture", ""}, {"decodeCleanupReport", ""}, {"inspectGrantedCleanupDamage", "PersistentFleet"}},
+		"CleanupGrantRequestFixture":       {},
+		"CleanupReportMessageFixture":      {},
+		"InspectDamageEvidence":            {{"inspectDamageEvidence", "PersistentFleet"}},
+		"inspectDamageEvidence":            {{"inspectGrantedDamageEvidence", "PersistentFleet"}},
+		"inspectGrantedDamageEvidence":     {},
+		"requestDamageInspection":          {{"inspectGrantedDamageEvidence", "PersistentFleet"}, {"RequestDamageInspectionFixture", ""}},
+		"receiveCleanupInspection":         {{"inspectGrantedCleanupDamage", "PersistentFleet"}, {"ReceiveCleanupInspectionFixture", ""}},
+		"ReceiveCleanupInspectionFixture":  {},
+		"RequestDamageInspectionFixture":   {},
+		"decodeDamageInspection":           {{"requestDamageInspection", "damageInspectionTarget"}},
+		"checkpointDamageProbeManager":     {{"inspectPreparedDamage", "PersistentFleet"}, {"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
+		"readDamageFenceLocked":            {{"verifyDamageCandidate", "PersistentFleet"}, {"inspectDamageEvidence", "PersistentFleet"}},
+		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"readDamageFenceLocked", "PersistentManager"}},
+		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"inspectPreparedDamage", "PersistentFleet"}, {"checkHeldDamageAt", "PersistentFleet"}, {"fleetCheckpointUsage", "PersistentFleet"}, {"claimDamageSuccessor", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
+		"checkpointDamageTolerance":        {{"readDamagePublicationIn", ""}},
 		"damageTolerated":                  {{"readCheckpointAccountingProjectionIn", ""}},
-		"checkpointDamageProjectionAdmits": {{"readCheckpointDamageProjectionIn", ""}},
+		"checkpointDamageProjectionAdmits": {{"readDamagePublicationIn", ""}},
 	}
 	recv := func(fn *ast.FuncDecl) string {
 		if fn.Recv == nil || len(fn.Recv.List) == 0 {
@@ -46,6 +87,9 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	}
 	seen := map[string]map[site]int{}
 	for _, h := range hostruntimeFuncs(t) {
+		if (h.fn.Name.Name == "RequestDamageInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupInspectionFixture" || h.fn.Name.Name == "ReceiveCleanupProgressFixture" || h.fn.Name.Name == "CleanupGrantRequestFixture" || h.fn.Name.Name == "CleanupReportMessageFixture") && h.file != fixture {
+			t.Fatal("inspection fixture moved outside the guarded file")
+		}
 		ast.Inspect(h.fn.Body, func(n ast.Node) bool {
 			// A selector's name is an *ast.Ident too, so this sees calls,
 			// method values and type names alike, each once.

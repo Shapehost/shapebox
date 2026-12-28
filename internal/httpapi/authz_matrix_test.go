@@ -107,6 +107,7 @@ var authzIdempotentActions = []string{
 	"machine.checkpoint.cold-recover-uncertain",
 	"machine.checkpoint.collect",
 	"machine.checkpoint.damage-fence",
+	"machine.checkpoint.damage-recover",
 	"machine.checkpoint.delete",
 	"machine.checkpoint.ordinary-cleanup-repair",
 	"machine.checkpoint.ordinary-disposal-repair",

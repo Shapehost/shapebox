@@ -562,7 +562,19 @@ same two starts on a newly provisioned VM. It has its own guest and boot
 checks. The hosted runner opt-in stays unset.
 
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
-the existing Linux jobs. The unit job requires the six newest-backup
+the existing Linux jobs. Before starting Go, the script checks that the
+package selector matches the parent of every required test or subtest.
+It still requires an explicit pass for each full name in the test log.
+Run `GOFLAGS=-race bash scripts/ci/interruption-tests.sh nodeclient/cleanupwire`
+separately on Linux for the checkpoint inspection transport. Require the
+parent and all 16 cases to pass. They cover empty and
+oversized chunked replies, cancellation during a partial response,
+a truncated HTTP body containing valid JSON and both 303 and 307 redirects.
+The Linux host runtime job requires a separate pass for process loss
+after saving the inspection report and before delivery. A fresh fleet
+must recover bytes matching the digest from the killed helper. The job
+also checks a truncated report and invalid predecessor chains.
+The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
 replacement refusals and successful cleanup of an incomplete entry.
 The host runtime job requires a parent pass

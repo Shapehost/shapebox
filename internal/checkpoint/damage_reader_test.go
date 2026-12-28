@@ -273,8 +273,12 @@ func TestDamageReaderLeavesOrphanTemporaries(t *testing.T) {
 	if e := os.WriteFile(orphan, []byte("partial"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if d := diagnose(t, s, m); d.Class != DamageIntact {
+	d := diagnose(t, s, m)
+	if d.Class != DamageIntact {
 		t.Fatal("class", d.Class)
+	}
+	if e := s.VerifyDamageSourceExit(t.Context(), m, d, sourceProof(m)); e != nil {
+		t.Fatal("journal recheck", e)
 	}
 	if _, e := os.Lstat(orphan); e != nil {
 		t.Fatal("the diagnosis swept an orphan temporary", e)
@@ -407,5 +411,79 @@ func TestDamageRecoverySourceForManifest(t *testing.T) {
 	}
 	if len(cases) != 0 {
 		t.Fatal("missing corpus cases", cases)
+	}
+}
+
+func TestDamageSourceExitRefusesIdenticalJournalReplacement(t *testing.T) {
+	s, root, m := publishedDamageFixture(t)
+	d := diagnose(t, s, m)
+	name := filepath.Join(root, m.CheckpointID+OwnershipObjectName)
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(name, name+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(name, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.VerifyDamageSourceExit(t.Context(), m, d, sourceProof(m)); err != ErrRecoveryRequired {
+		t.Fatal("replaced journal", err)
+	}
+}
+
+func TestVerifyMissingManifestHold(t *testing.T) {
+	for _, kind := range []string{"missing", "returned", "foreign", "directory", "payload", "ownership", "provenance", "export", "original"} {
+		t.Run(kind, func(t *testing.T) {
+			s, root, m := publishedDamageFixture(t)
+			manifest := objectPath(root, m, manifestFileName)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(os.WriteFile(filepath.Join(root, ".checkpoint-owner-"+strings.Repeat("a", 32)), []byte("partial"), 0600))
+			if kind != "original" {
+				must(os.Remove(manifest))
+			}
+			d := diagnose(t, s, m)
+			dir := filepath.Dir(manifest)
+			want := ErrRecoveryRequired
+			switch kind {
+			case "missing":
+				want = nil
+			case "original":
+				must(os.Remove(manifest))
+				want = ErrInvalid
+			case "returned":
+				must(os.WriteFile(manifest, nil, 0600))
+			case "foreign":
+				must(os.WriteFile(filepath.Join(dir, "extra"), nil, 0600))
+			case "directory":
+				must(os.Rename(dir, dir+".held"))
+				must(os.Mkdir(dir, 0700))
+				for _, name := range collectionNames[:4] {
+					must(os.Rename(filepath.Join(dir+".held", name), filepath.Join(dir, name)))
+				}
+			case "payload":
+				replaceInode(DataFileName)(t, root, m)
+			case "ownership":
+				replaceInode(OwnershipObjectName)(t, root, m)
+			case "provenance":
+				replaceInode(ProvenanceObjectName)(t, root, m)
+			case "export":
+				must(os.WriteFile(filepath.Join(root, exportName(m.CheckpointID)), nil, 0600))
+				want = ErrBusy
+			}
+			before := storeTree(t, root)
+			if err := s.VerifyMissingManifestHold(t.Context(), m, d, sourceProof(m)); err != want {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+			if !equalTrees(before, storeTree(t, root)) {
+				t.Fatal("accounting changed the store")
+			}
+		})
 	}
 }

@@ -458,6 +458,9 @@ qualification. Today that holds by construction, not by check:
 - cold recovery reads `reported_generation` directly (`internal/machines/checkpoint_cold.go:149`),
   but its eligibility check requires the node to be Ready on it (`checkpointLaunchEligible`,
   `internal/machines/checkpoint_resume.go:34`);
+- [damage recovery](../../internal/machines/checkpoint_damage_apply.go)
+  checks the reported generation against the accepted qualification and
+  the stored private successor on the same Ready node.
 - an ordinary resume inherits the old generation (so does the probe-only attempt after a
   same-boot generation change, `internal/machines/checkpoint_resume_generation.go`, which
   adds no generation);
@@ -467,7 +470,7 @@ The v3 rule therefore makes this a checked invariant. Take every machine with an
 reservation on the node. If any of its incarnations on the node names a generation with no
 accepted `node_qualifications` row on that node, the registration refuses
 (`generation_unqualified`). A source-scan guard over `INSERT INTO machine_incarnations`
-(7 sites today) keeps every new site behind an accepted-qualification predicate.
+(8 sites today) keeps every new site behind an accepted-qualification predicate.
 
 Without this rule, an incarnation on an unqualified old-boot generation would be outside
 both the set and the held scope. Host membership checks (§4.6) would still refuse its
