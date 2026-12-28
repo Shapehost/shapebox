@@ -9428,3 +9428,19 @@ deadline returned no observation. Linux vet passed with integration tags.
 The [Linux reader and process comparison](../../design/upgrade-report.md#journal-evidence-at-node-startup)
 still await hosted tests. Installed systemd execution, independent proof
 of heartbeat acceptance and recovery after interruption remain open.
+
+### Hosted verification and first heartbeat on 25 December
+
+The [hosted Python job](https://github.com/Shapehost/shapebox/actions/runs/51792501412/job/160116930472)
+at `b00ae67` passed all 60 LW12 disaster recovery tests and three pin
+checks without skips. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51793562493/job/160120282787)
+at `5e7967a` passed TestNodeHealthJournalReader, TestUpgradeHealthStage
+and TestUpgradeHealthWindow. These verify fixtures and process comparisons.
+They do not establish an installed recovery or upgrade.
+
+For the [first heartbeat](../../design/upgrade-report.md#first-heartbeat-during-node-startup),
+local race tests passed the record, echo, heartbeat timing, journal and
+generation checks. Linux vet passed with integration tags. The client
+fixture needs Linux openat2 and could not run on macOS. Hosted client and
+root-owned filesystem tests for this change remain pending. The installed
+caller, independent acceptance evidence and interruption recovery remain open.
