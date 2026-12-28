@@ -77,8 +77,8 @@ var (
 	// ErrHeadBusy is the chain head lock timing out. It is retryable; the
 	// action's transaction is rolled back (fail closed, design §4.1 and Q11).
 	ErrHeadBusy = errors.New("audit: chain head busy")
-	// ErrCommitWindow rolls back an action whose validity window no longer
-	// covers the final database observation before commit.
+	// ErrCommitWindow rolls back an action if the event timestamp or final
+	// database observation falls outside the validity window.
 	ErrCommitWindow = errors.New("audit: outside action validity window")
 )
 
@@ -120,8 +120,14 @@ func (e Event) WithExpectedHead(schema string, seq int64, hash [32]byte) Event {
 
 type commitWindow struct{ start, end time.Time }
 
-// WithCommitWindow requires the database time at the final chain update to
-// be in [start, end). This is a transaction guard, never part of the row.
+func (w commitWindow) permits(occurred, checked time.Time) bool {
+	return !occurred.Before(w.start) && occurred.Before(w.end) &&
+		!checked.Before(w.start) && checked.Before(w.end)
+}
+
+// WithCommitWindow requires both the recorded event time and the database
+// time at the final chain update to be in [start, end). The window itself
+// is a transaction guard and is never part of the row.
 func (e Event) WithCommitWindow(start, end time.Time) Event {
 	e.window = &commitWindow{start, end}
 	return e

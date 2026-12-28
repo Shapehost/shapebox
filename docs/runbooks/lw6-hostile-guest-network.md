@@ -517,7 +517,7 @@ it is sent.
 | File | SHA-256 |
 | --- | --- |
 | `scripts/lab/lw_lab02/lw6-net-observe.sh` (read-only) | `e0c103e28a6b356b5557deb63deafc78e35e39fe9320933aff89d869373b0479` |
-| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `d2510431cc9c25d189baee4e3cf29d7f3306b80b2efd93e763a348e4327aed26` |
+| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `a1611828f92061b0f6fcb36a1eeb13b9f94072474337310797a90151f02ecb93` |
 
 ## Validation of this page
 

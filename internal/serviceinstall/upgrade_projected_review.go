@@ -27,7 +27,7 @@ func (w upgradeIssuerWitness) verifyProjectedNext(ctx context.Context, s upgrade
 	// evidence. Only a fresh clock and both witness checks can validate them
 	// for the present. The first real clock read happens inside verifyNext
 	// after it has copied the caller's mutable keys and history.
-	rebuilt, err := w.projectNext(ctx, s, pin, string(grant), next.Observation, ack, func() time.Time { return doc.CreatedAt })
+	rebuilt, err := w.buildUpgradeProjection(ctx, s, pin, string(grant), next.Observation, ack, nil, doc.CreatedAt)
 	if err != nil || rebuilt.Plan != next.Plan || rebuilt.Review != next.Review {
 		return zero, ErrRecoveryRequired
 	}

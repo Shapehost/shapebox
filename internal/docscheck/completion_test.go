@@ -211,7 +211,7 @@ func TestCompletionFindingSummary(t *testing.T) {
 		t.Fatal(problems)
 	}
 	all, action := tally{}, tally{}
-	var blockers, accepted []string
+	var blockers, accepted, acceptedIDs []string
 	for _, row := range rows {
 		all.add(row)
 		switch row.status {
@@ -221,6 +221,7 @@ func TestCompletionFindingSummary(t *testing.T) {
 				blockers = append(blockers, row.id)
 			}
 		case "accepted-risk":
+			acceptedIDs = append(acceptedIDs, row.id)
 			accepted = append(accepted, fmt.Sprintf("[%s](findings-register.md#%s)", row.id, strings.ToLower(row.id)))
 		}
 	}
@@ -243,13 +244,23 @@ func TestCompletionFindingSummary(t *testing.T) {
 	if !ok {
 		t.Fatal("missing reviewer packet")
 	}
+	beyond, ok := readRepoFile("docs/plans/completion/beyond-beta.md")
+	if !ok {
+		t.Fatal("missing docs/plans/completion/beyond-beta.md")
+	}
+	const riskHeader = "| Findings | Scope or trigger |"
+	if strings.Count(beyond, "\n"+riskHeader) != 1 {
+		t.Fatal("beyond-beta.md: expected exactly one S43 accepted risk table headed by " + riskHeader)
+	}
 	for _, index := range []struct {
 		text, header string
 		column       int
 		want         []string
+		report       func(string, ...any)
 	}{
-		{plan, "| Proposed blockers still requiring action |", 0, blockers},
-		{packet, "| Group (brief) | Rows |", 1, accepted},
+		{plan, "| Proposed blockers still requiring action |", 0, blockers, report},
+		{packet, "| Group (brief) | Rows |", 1, accepted, report},
+		{beyond, riskHeader, 0, acceptedIDs, t.Errorf},
 	} {
 		pending := map[string]bool{}
 		for _, id := range index.want {
@@ -257,12 +268,12 @@ func TestCompletionFindingSummary(t *testing.T) {
 		}
 		for _, id := range completionIndex(index.text, index.header, index.column) {
 			if !pending[id] {
-				report("%q: duplicate or unexpected entry %s", index.header, id)
+				index.report("%q: duplicate or unexpected entry %s", index.header, id)
 			}
 			delete(pending, id)
 		}
 		for id := range pending {
-			report("%q: missing %s", index.header, id)
+			index.report("%q: missing %s", index.header, id)
 		}
 	}
 }

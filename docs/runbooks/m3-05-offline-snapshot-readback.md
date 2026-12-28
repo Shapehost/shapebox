@@ -111,10 +111,15 @@ steps are:
    `ready`. The manifest must be `offline` / `local_ready` and must name the
    same project, snapshot, source machine, node, generation and stop
    operation. The driver records these manifest fields in `manifest_source`
-   before requesting a restore.
+   before requesting a restore. The admission and manifest commands must
+   agree with the source assignment, current start, command hash and stop.
+   Each disk must have a positive byte count.
 4. **Fork.** `vmctl user snapshot-restore` admits a new machine
    (`internal/machines/snapshot_restore.go:17`). The driver waits until it
    runs and checks placement in the original project on the source node.
+   Require a fresh first generation with a distinct assignment and the
+   original template. This drill requires the same node generation throughout.
+   Recheck the running fork identity after reading its files.
 5. **Read back.** One exec on the fork prints every hash, both markers and
    the fork's boot ID. It repeats the same device checks on that boot.
 6. **Record.** `receipt.json` holds every expected and fork hash with
@@ -170,7 +175,10 @@ Wait for `deleted`, then run `observe-settled.sh`.
 
 ## Pins
 
-Source merge: `c7d17fc83f9d50cd6c2dce5be01371d0ba34d20d` (PR #1123).
+**Awaiting merge and new pins.** Do not send this revision to a lab
+host. Compute both hashes from the merged files before enabling use.
+
+Previous source merge: `c7d17fc83f9d50cd6c2dce5be01371d0ba34d20d` (PR #1123).
 
 The earlier
 [December receipts](../reports/s22-snapshot-browser-2026-12-14.md#historical-durability-and-local-availability)
@@ -181,8 +189,8 @@ rule as the [P1/S1/V1/N1 pins](m3-fault-drivers-p1-s1-v1-n1.md#pins).
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m3_05_snapshot_readback.py` (M3-05) | `d814d796e117be83df360f111aa64f2f7ca0eca4aebd3dc449e57bb5454b3c79` |
-| `scripts/lab/test_m3_05_snapshot_readback.py` (tests) | `76dfdbb7e2f46971ec5252a419cf40e5a33ed50b120ebb8fef4a0d3f8db987ba` |
+| `scripts/lab/m3_05_snapshot_readback.py` (M3-05) | `<pinned at merge>` |
+| `scripts/lab/test_m3_05_snapshot_readback.py` (tests) | `<pinned at merge>` |
 
 ## What this page does not establish
 

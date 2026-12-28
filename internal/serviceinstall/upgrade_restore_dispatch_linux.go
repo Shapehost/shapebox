@@ -86,7 +86,7 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 		return ErrRecoveryRequired
 	}
 	defer listener.Close()
-	if d.stopped(step) != nil || d.protected(step) != nil || upgradeReviewExpired(step) {
+	if d.stopped(step) != nil || d.protected(step) != nil || !witness.intact(step) {
 		return ErrRecoveryRequired
 	}
 	selector, err := d.publish(reg)
@@ -104,13 +104,16 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 			return ErrRecoveryRequired
 		}
 		_, _, err := checkStartPrefix(in.stage.data, r.journal, proof, plan, len(in.prior), true)
-		return err
+		if err != nil || !witness.intact(current) {
+			return ErrRecoveryRequired
+		}
+		return nil
 	}
 	if prefix(step) != nil || d.stopped(step) != nil || prefix(step) != nil || upgradeReviewExpired(step) || d.unlock(step) != nil || prefix(step) != nil || d.identity(step, false) != nil {
 		return ErrRecoveryRequired
 	}
 	from, err := d.reader.clock()
-	if err != nil || b.remaining(from) == 0 || !witness.beforeStart(step, from) || prefix(step) != nil || d.identity(step, false) != nil || upgradeReviewExpired(step) {
+	if err != nil || b.remaining(from) == 0 || !witness.beforeStart(step, from) || prefix(step) != nil || d.identity(step, false) != nil || !witness.intact(step) {
 		return ErrRecoveryRequired
 	}
 	// Keep from for witness ordering. Only an invocation that began during
@@ -140,7 +143,7 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 	var invocation string
 	posted := false
 	running := func(current context.Context) error {
-		if check(current) != nil || d.identity(current, true) != nil {
+		if check(current) != nil || d.identity(current, true) != nil || !witness.intact(current) {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -177,6 +180,9 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 			return c, nil
 		},
 		release: func(ctx context.Context, c upgradegrant.RollbackHeartbeatConfirmation) error {
+			if !witness.intact(ctx) {
+				return ErrRecoveryRequired
+			}
 			if err := peer.Release(ctx, c); err != nil {
 				return err
 			}

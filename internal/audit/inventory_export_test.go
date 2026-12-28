@@ -49,3 +49,18 @@ func TestInventoryExportEvent(t *testing.T) {
 	changed.window = nil
 	reject(changed)
 }
+
+func TestApprovalWindowSamples(t *testing.T) {
+	start := time.Unix(100, 0)
+	end := start.Add(time.Minute)
+	w := commitWindow{start, end}
+	for _, occurred := range []time.Time{start.Add(-time.Microsecond), start, end.Add(-time.Microsecond), end} {
+		for _, checked := range []time.Time{start.Add(-time.Microsecond), start, end.Add(-time.Microsecond), end} {
+			want := (occurred.Equal(start) || occurred.Equal(end.Add(-time.Microsecond))) &&
+				(checked.Equal(start) || checked.Equal(end.Add(-time.Microsecond)))
+			if w.permits(occurred, checked) != want {
+				t.Fatalf("unexpected approval for event %v and chain update %v", occurred, checked)
+			}
+		}
+	}
+}

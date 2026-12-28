@@ -221,6 +221,11 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 		}
 		return nil, nil, out
 	}
+	// Logout is synchronous. A queued or unrelated JSON response must
+	// not erase the only local credential needed to finish revocation.
+	if path == "/v1/logout" && response.StatusCode != http.StatusNoContent {
+		return nil, nil, errors.New("logout confirmation missing")
+	}
 	if response.StatusCode == 204 {
 		data = []byte(`{}`)
 	}

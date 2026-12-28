@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/release"
@@ -139,6 +140,67 @@ func TestUpgradePlanProjection(t *testing.T) {
 					t.Fatal("final clock not reached")
 				}
 			}
+		})
+	}
+}
+
+func TestUpgradePlanProjectionElapsed(t *testing.T) {
+	f, catalog := archivedUpgradeFixture(t)
+	key := func() ed25519.PublicKey {
+		k, _, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	s := upgradeCurrentSource{Initial: f.initial, NodeID: f.a.NodeID, Releases: catalog, Witness: key()}
+	w := upgradeIssuerWitness{Key: key()}
+	pin := upgradeReleasePin{f.b.ManifestSHA256, f.e.Manifest.Version, f.e.Manifest.KeyID}
+	for _, tc := range []struct {
+		name                   string
+		grant, margin, elapsed time.Duration
+		want                   error
+	}{
+		{"before expiry", time.Second, time.Minute, time.Second - time.Nanosecond, nil},
+		{"at expiry", time.Second, time.Minute, time.Second, ErrRecoveryRequired},
+		{"at certificate margin", time.Minute, time.Second, time.Second, nil},
+		{"below certificate margin", time.Minute, time.Second, time.Second + time.Nanosecond, ErrRecoveryRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := *f
+			fixture.a.ExpiresAt = fixture.a.IssuedAt.Add(tc.grant)
+			fixture.e.CertificateExpires = fixture.now.Add(30*time.Minute + tc.margin)
+			raw := string(fixture.sign(t))
+			observation := string(upgradeJSON(t, fixture.e))
+			// Replay uses only the recorded instant, even for an attempt
+			// whose live deadline would expire during construction.
+			rebuilt, err := w.buildUpgradeProjection(t.Context(), s, pin, raw, observation, upgradeAcknowledgements{}, nil, fixture.now)
+			if err != nil || rebuilt.Clock != nil || rebuilt.Plan == "" || rebuilt.Review == "" {
+				t.Fatal("historical projection", err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				clock := func() time.Time {
+					calls++
+					if calls == 2 {
+						time.Sleep(tc.elapsed)
+					}
+					return fixture.now
+				}
+				got, err := w.projectNext(t.Context(), s, pin, raw, observation, upgradeAcknowledgements{}, clock)
+				if err != tc.want || calls != 2 {
+					t.Fatalf("got %v after %d samples, want %v after two", err, calls, tc.want)
+				}
+				if err != nil {
+					if got.Clock != nil || got.Plan != "" || got.Review != "" || got.Observation != "" {
+						t.Fatal("expired projection returned evidence")
+					}
+					return
+				}
+				if got.Clock == nil || got.Plan != rebuilt.Plan || got.Review != rebuilt.Review || got.Observation != observation {
+					t.Fatal("live projection changed the recorded review")
+				}
+			})
 		})
 	}
 }

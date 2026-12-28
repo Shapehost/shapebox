@@ -61,27 +61,37 @@ type Measurement struct {
 	Values     []float64 `json:"values,omitempty"`
 }
 
+// GraphicsWindow measures consecutive complete RFB reads after one solo
+// swipe. ElapsedSeconds spans the first read through the confirming read.
+type GraphicsWindow struct {
+	Swipe          int     `json:"swipe"`
+	Frames         int     `json:"frames"`
+	ElapsedSeconds float64 `json:"elapsed_seconds"`
+	ViewerFPS      float64 `json:"viewer_fps"`
+}
+
 // Report is the complete machine-readable run record. It contains identifiers
 // and hashes only: no credentials, cookies, tickets or access-bearing URLs.
 type Report struct {
-	Version        int                  `json:"version"`
-	Kind           string               `json:"kind"`
-	RunID          string               `json:"run_id"`
-	TrackerTasks   []string             `json:"tracker_tasks"`
-	StartedAt      time.Time            `json:"started_at"`
-	FinishedAt     time.Time            `json:"finished_at"`
-	Passed         bool                 `json:"passed"`
-	Identity       map[string]string    `json:"identity"`
-	RequestedCycle int                  `json:"requested_cycles"`
-	Stages         []StageTiming        `json:"stages"`
-	Assertions     []Assertion          `json:"assertions"`
-	Cycles         []Cycle              `json:"cycles"`
-	Measurements   []Measurement        `json:"measurements"`
-	Screenshots    map[string]string    `json:"screenshots_sha256,omitempty"`
-	Skipped        []string             `json:"skipped,omitempty"`
-	Failures       []string             `json:"failures"`
-	Teardown       map[string]any       `json:"teardown"`
-	samples        map[string][]float64 `json:"-"`
+	Version         int                  `json:"version"`
+	Kind            string               `json:"kind"`
+	RunID           string               `json:"run_id"`
+	TrackerTasks    []string             `json:"tracker_tasks"`
+	StartedAt       time.Time            `json:"started_at"`
+	FinishedAt      time.Time            `json:"finished_at"`
+	Passed          bool                 `json:"passed"`
+	Identity        map[string]string    `json:"identity"`
+	RequestedCycle  int                  `json:"requested_cycles"`
+	Stages          []StageTiming        `json:"stages"`
+	Assertions      []Assertion          `json:"assertions"`
+	Cycles          []Cycle              `json:"cycles"`
+	Measurements    []Measurement        `json:"measurements"`
+	GraphicsWindows []GraphicsWindow     `json:"graphics_windows,omitempty"`
+	Screenshots     map[string]string    `json:"screenshots_sha256,omitempty"`
+	Skipped         []string             `json:"skipped,omitempty"`
+	Failures        []string             `json:"failures"`
+	Teardown        map[string]any       `json:"teardown"`
+	samples         map[string][]float64 `json:"-"`
 
 	// Keep the observer's echo separate from the requested operations until
 	// finalization, including any extra runtimes observed while polling.
@@ -239,6 +249,13 @@ func (r *Report) Markdown() string {
 			res += fmt.Sprintf(" / p95 %.3f", *m.P95)
 		}
 		fmt.Fprintf(&b, "| %s | %s; n=%d | %s | `%s` report.json |\n", m.Metric, cell(m.Conditions), m.Samples, res, r.RunID)
+	}
+	if len(r.GraphicsWindows) > 0 {
+		b.WriteString("\n## RFB viewer windows\n\nEach row covers one confirmed solo swipe. Application FPS remains unknown.\n\n")
+		b.WriteString("| Swipe | Complete frames | Elapsed (s) | Viewer frames/s |\n|---|---|---|---|\n")
+		for _, w := range r.GraphicsWindows {
+			fmt.Fprintf(&b, "| %d | %d | %g | %g |\n", w.Swipe, w.Frames, w.ElapsedSeconds, w.ViewerFPS)
+		}
 	}
 	b.WriteString("\n## Failure analysis and cleanup\n\n")
 	if len(r.Failures) == 0 {

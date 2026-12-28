@@ -127,3 +127,50 @@ The final inventory found no temporary servers or project SSH keys.
 Building the tools did not exercise the installed timing tests, issue a
 reservation or register a template. A fresh qualification and review of
 the effective initrd are still required.
+
+## Viewer measurement scope
+
+The retained driver at `24de56d5d` predates the per-swipe
+`graphics_windows` field. Keep it paired with the matching control plane.
+It cannot provide the complete frame count and elapsed time per successful
+solo swipe required by the [current measurement procedure](../runbooks/android-managed-acceptance.md#reading-the-m6-04-measurements).
+Do not combine separate interval samples into a viewer rate. Collect the
+windows with a later matching driver and control plane, recording the
+candidate identity alongside the measurements. The build alone supplies
+no installed cycles or graphics acceptance.
+
+## Candidate identity and collection limits on 27 December
+
+Readback of the candidate receipt matched the full SHA-256 above and
+identified `candidate-hFGtv916`. Both receiver and staging release
+summaries contain that name and have SHA-256
+`1d67d4933fd70a1a869c76785184856adcdb62908052ed15963b0131a5465d80`.
+This identifies the retained pair without rebuilding either disk.
+The [registration pins](../runbooks/release-n-lab02-install-tooling.md#pins-of-the-release-n-android-files-m6-s5)
+still describe a different build. Keep them unchanged until a fresh
+qualification confirms the effective initrd and the plan is reviewed.
+
+Before an installed pilot, review the driver, control plane and observer
+together against the [current procedure](../runbooks/android-managed-acceptance.md).
+The retained driver accepts any dial error for a configured ADB target.
+It cannot distinguish a refusal from an unreachable route. Require
+both address families on both ports, verified routes and ownership,
+and an explicit refusal for each endpoint.
+
+Do not collect host process evidence using the observer from `24de56d5d`.
+It can skip unreadable processes and include command lines in results.
+The [observer](../../scripts/lab/android_acceptance_observer.py) at
+`947a585cb` limited the privilege scan to matching PIDs, but the
+cleanup scan could still expose command lines. Revision `0a0814ac9`
+corrected cleanup but still ignored guest socket warnings. The Python
+observer at `148567300` has SHA-256
+`da18fd0e18b9a76de39fb6294791774d2422e7578a4b37ef26e4173074edc2cf`.
+Both scans now return PID evidence and reject incomplete reads of
+live processes. Capture a successful numeric TCP listener inventory
+without warnings. An explicit empty list represents no listeners.
+Missing or malformed inventory invalidates the observation. Build
+the driver and control plane from the same revision as the observer.
+Verify the effective guest agent independently. A new observer cannot
+supply the guest readiness checks missing from an older image.
+Compatibility and installed checks remain outstanding. A prior build
+or a redacted report cannot establish M6-05.

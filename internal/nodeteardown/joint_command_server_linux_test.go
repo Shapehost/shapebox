@@ -36,6 +36,13 @@ type jointCommandCall struct {
 // the same httptest certificate and require the enrolled peer on every POST.
 func startJointCommandServer(t *testing.T, cfg nodeclient.Config, pin jointtest.ClientPin) <-chan jointCommandCall {
 	t.Helper()
+	calls := make(chan jointCommandCall)
+	startJointListener(t, cfg, pin, nil, calls)
+	return calls
+}
+
+func startJointListener(t *testing.T, cfg nodeclient.Config, pin jointtest.ClientPin, paired http.Handler, calls chan jointCommandCall) *httptest.Server {
+	t.Helper()
 	address, err := netip.ParseAddrPort(strings.TrimPrefix(cfg.ServerURL, "https://"))
 	if err != nil || !address.Addr().IsLoopback() || address.Port() == 0 || cfg.ServerURL != "https://"+address.String() || cfg.ExpectedNodeID != pin.NodeID || pin.Certificate == [32]byte{} {
 		t.Fatal("unexpected joint command endpoint or client")
@@ -50,7 +57,6 @@ func startJointCommandServer(t *testing.T, cfg nodeclient.Config, pin jointtest.
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(issuer)
-	calls := make(chan jointCommandCall)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Host != address.String() || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) != 1 {
 			w.WriteHeader(http.StatusForbidden)
@@ -60,6 +66,10 @@ func startJointCommandServer(t *testing.T, cfg nodeclient.Config, pin jointtest.
 		fingerprint := sha256.Sum256(leaf.Raw)
 		if fingerprint != pin.Certificate || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+pin.NodeID {
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if paired != nil {
+			paired.ServeHTTP(w, r)
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16384))
@@ -96,7 +106,7 @@ func startJointCommandServer(t *testing.T, cfg nodeclient.Config, pin jointtest.
 	if err != nil || server.URL != cfg.ServerURL || !bytes.Equal(installed, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})) {
 		t.Fatal("restarted command endpoint differs from installed server")
 	}
-	return calls
+	return server
 }
 
 // Keep the wire on the test goroutine. Each client invocation closes its

@@ -21,6 +21,12 @@ require inventory. The [four-owner rehearsal](../../reports/joint-inventory-2026
 refused swapped stop or deletion evidence and loss of administrator authority.
 The preview kept both blockers. It issued no request.
 
+The [final callback checks](execution.md#cold-review-after-the-final-callback)
+covered changes to either administrator during local observation.
+[Independent reconstruction](execution.md#independent-online-approval-review-on-27-december)
+also checks the precommitted digest before online collection. These
+fixtures leave installed custody and the final locked check open.
+
 For [INS-46](../../security/findings-register.md#ins-46), review the
 [proposed issuer](../../design/teardown-inventory-issuer.md#decisions-and-release-gates)
 before enabling output.
@@ -65,10 +71,27 @@ after the last successful authentication in that process. S11 still
 needs to verify deployed behavior in [L03](delegation.md#l03).
 The earlier review counts remain tied to their respective revisions.
 
+## G2 selection on 27 December
+
+Between `87927b25b` and `798a26df5`, 75 register rows changed text.
+The 702 IDs and severities stayed the same. Only SEC-22 changed status.
+The [selection rules](../../../scripts/ci/g2_review.py) give 39 mandatory
+fixes, 90 sampled fixes, 347 fixes outside the sample and 226 dispositions
+at `798a26df5`. The selection CSV SHA-256 is
+`53c4cee227e08d8710860fcc999813fb43bf3d401df8b648e6ec08db18a968bd`.
+
+A3 still samples 13 fixes. SEC-22 replaces [SEC-50](../../reports/g2-sample-control-2026-12-15.md)
+in that sample. The [earlier SEC-22 review](../../reports/g2-open-control-2026-12-15.md)
+covered a ten-minute interval. The [limiter](../../../internal/httpapi/request_limits.go#L59)
+and [remote revocation test](../../../internal/httpapi/request_limits_test.go#L214)
+are unchanged since `c6d8bc49d`. The two in-process limiters share a simulated clock. The test checks charging just before
+the one-minute cutoff, refusal to charge at expiry and accounting for
+a fresh session. Installed verification remains due in L03.
+
 ## Evidence still owed to the owner
 
 - **Severity and scope.** Use the [current severity counts](README.md#proposed-blocker-routing) for open findings, pending lab evidence and proposed exceptions. The [working inventory](findings.csv) preserves the baseline status of each finding. Confirm severity, resolve each [outstanding blocker](README.md#proposed-blocker-routing) against candidate evidence and record any changes with reasons. Require signing custody evidence under K1 and measured capacity, retention and recovery targets for [D-06](../../decisions-brief.md#still-open-after-5-december).
-- **Integration review.** The [16 December G1 check](../../ci.md#enforcement-through-pr-1192) covered both protected branches and 58 main merges through #1192. Repeat at release. Only citation line numbers changed in the register between `f95adcde2` and `87927b25b`. The selection at `87927b25b` matched the [LNX-25 register comparison](../../reports/g2-lnx25-2026-12-15.md#register-comparison) byte for byte. For [GOV-01](../../security/findings-register.md#gov-01), verify the recorded tree that entered main through [#1067](../../ci.md#integration-review-still-open), check the [original 225 dispositions](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision) and regression evidence across all eight G2 areas, and document subsequent changes and the owner’s decision. Use the [15 December inventory](../../reports/g2-integration-delta-2026-12-15.md) as a starting point and date any retrospective review explicitly.
+- **Integration review.** The [16 December G1 check](../../ci.md#enforcement-through-pr-1192) covered 58 main merges through #1192. The [26 December check](../../ci.md#enforcement-through-pr-1292) covered both protected branches and the next 82 main merges. Repeat at release. Only citation line numbers changed in the register between `f95adcde2` and `87927b25b`. The selection at `87927b25b` matched the [LNX-25 register comparison](../../reports/g2-lnx25-2026-12-15.md#register-comparison) byte for byte. The [#1067 merge and second parent](../../reports/g2-integration-delta-2026-12-15.md#what-entered-main) share tree `7692ddad0a3eff3c8832c653d0f02a6fe96f2cb6`. For [GOV-01](../../security/findings-register.md#gov-01), reconcile subsequent changes with the [original 225 dispositions](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision) and regression evidence across all eight areas. Match tests to the release revision, explain failures and repeat the [four scans](../../reports/g2-integration-delta-2026-12-15.md#follow-up-secrets-scan) at freeze. Date the retrospective review and record the owner’s decision and the limits of self-review.
 - **Accepted risks.** Reassess all 55 `accepted-risk` rows with [S43](delegation.md#s43). Record confirmations or reopenings by ID, including any exceptions to group decisions. Revisit [SEC-87](../../security/findings-register.md#sec-87) and [SEC-88](../../security/findings-register.md#sec-88) before running multiple control-plane processes. The [beta limitations](../../operator/known-gaps.md#accepted-beta-limitations) require an egress allowlist proxy before open beta and client-side snapshot publication encryption before GA.
 - **[CKP-37](../../security/findings-register.md#ckp-37)** is the sole remaining `accepted-risk-proposed` row. The [5 December decision](../../decisions-brief.md#accepted-risk-proposals-awaiting-acceptance) requires a fresh installed transition for [G5](delegation.md#g5). Keep [13345](../../reports/retained-13345-transition-gate-2026-11-16.md) ineligible. A fresh qualification must prove root and lane resource envelopes, protected provenance, upgrade continuity of RAM and processes, cleanup and accounting. Owner approval cannot supply missing history.
 

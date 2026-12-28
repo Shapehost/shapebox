@@ -32,15 +32,16 @@ const (
 )
 
 // Sample is one scrape of one target. Values are keyed by metrics.SeriesKey.
-// Nonfinite accounting and incident values invalidate the scrape. Other
+// Nonfinite filesystem, accounting and incident values invalidate the scrape. Other
 // nonfinite values are dropped because JSON cannot carry them.
 type Sample struct {
-	Time   time.Time          `json:"t"`
-	Target string             `json:"target"`
-	Phase  string             `json:"phase"`
-	OK     bool               `json:"ok"`
-	Error  string             `json:"error,omitempty"`
-	Values map[string]float64 `json:"values,omitempty"`
+	InvalidFilesystem bool               `json:"invalid_filesystem,omitempty"`
+	Time              time.Time          `json:"t"`
+	Target            string             `json:"target"`
+	Phase             string             `json:"phase"`
+	OK                bool               `json:"ok"`
+	Error             string             `json:"error,omitempty"`
+	Values            map[string]float64 `json:"values,omitempty"`
 }
 
 // Event is one completed workload action.
@@ -172,8 +173,9 @@ func (d recordDigest) summary() RecordSummary {
 // A duplicate or nonfinite accounting observation is invalid evidence even
 // when the scrape failure ratio remains within tolerance.
 const (
-	invalidCapacity = "invalid_capacity"
-	invalidHolds    = "invalid_holds"
+	invalidFilesystem = "invalid_filesystem"
+	invalidCapacity   = "invalid_capacity"
+	invalidHolds      = "invalid_holds"
 )
 
 // Keep the scraper's fixed error categories paired with the report checks.
@@ -242,24 +244,37 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 			}
 			for _, counter := range incidentCounters {
 				if v.Name == counter.metric {
-					out.Error = "invalid_" + counter.name
-					return out
+					if out.Error == "" {
+						out.Error = "invalid_" + counter.name
+					}
 				}
 			}
 			switch v.Name {
+			case "shapebox_node_filesystem_free_inodes", "shapebox_node_filesystem_free_bytes", "shapebox_node_filesystem_readable", "shapebox_node_filesystem_size_bytes":
+				out.InvalidFilesystem = true
 			case "shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
-				out.Error = invalidHolds
-				return out
+				if out.Error == "" {
+					out.Error = invalidHolds
+				}
 			case "shapebox_machines", "shapebox_capacity_reserved", "shapebox_capacity_allocatable",
 				"shapebox_capacity_reserved_machines", "shapebox_observability_snapshot_timestamp_seconds":
-				out.Error = invalidCapacity
-				return out
+				if out.Error == "" {
+					out.Error = invalidCapacity
+				}
 			}
 		}
 		if nonfinite {
 			continue
 		}
 		values[key] = v.Value
+	}
+	// Keep the first accounting or incident error, but finish scanning so
+	// an incident outside the reporting window cannot hide a bad filesystem.
+	if out.InvalidFilesystem && out.Error == "" {
+		out.Error = invalidFilesystem
+	}
+	if out.Error != "" {
+		return out
 	}
 	for i, invalid := range invalidProcess {
 		if invalid {

@@ -17,6 +17,10 @@ import (
 // authority. On any error the caller rolls back. The caller pins the original
 // execution key and installation and independently establishes head freshness.
 func (l upgradeMaintenanceLock) replayUpgrade(ctx context.Context, requestKey, requestSHA256, installSHA256, publicKey string) ([]byte, bool, error) {
+	return l.replayReviewedUpgrade(ctx, requestKey, requestSHA256, installSHA256, publicKey, nil)
+}
+
+func (l upgradeMaintenanceLock) replayReviewedUpgrade(ctx context.Context, requestKey, requestSHA256, installSHA256, publicKey string, session *upgradeSessionAttempt) ([]byte, bool, error) {
 	keyID := executiongrant.KeyIDFor(publicKey)
 	if l.tx == nil || !commandID.MatchString(l.actor) || !commandID.MatchString(l.node) || !text(requestKey, 256) || !commandHash.MatchString(requestSHA256) || !commandHash.MatchString(installSHA256) || keyID == "" {
 		return nil, false, ErrInvalid
@@ -79,6 +83,11 @@ func (l upgradeMaintenanceLock) replayUpgrade(ctx context.Context, requestKey, r
 			return nil, false, ErrConflict
 		}
 		result = entry.Authorization
+	}
+	if session != nil {
+		if _, err := heartbeatOperator(ctx, l.tx, session.principal, session.maxAge); err != nil {
+			return nil, false, err
+		}
 	}
 	if err := l.tx.Commit(); err != nil {
 		return nil, false, err

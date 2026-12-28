@@ -28,6 +28,36 @@ func (c stageWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
+func TestStageRetirement(t *testing.T) {
+	for _, name := range []string{"forward", "not_waiting", "failed", "canceled", "lost_reply"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			o := &stageObserver{done: make(chan struct{}), reviewed: hash(nil)}
+			if o.forwardDone(ctx, true) {
+				t.Fatal("retired before acknowledgement")
+			}
+			if name == "lost_reply" {
+				o.fail()
+			} else {
+				o.retire()
+			}
+			if name == "failed" {
+				o.fail()
+			}
+			if name == "canceled" {
+				cancel()
+			}
+			if o.forwardDone(ctx, name != "not_waiting") != (name == "forward") {
+				t.Fatal("wrong listener outcome")
+			}
+			if r, err := o.wait(ctx, o.reviewed); err != ErrRecoveryRequired || !reflect.ValueOf(r).IsZero() {
+				t.Fatal("retired reader obtained evidence")
+			}
+		})
+	}
+}
+
 func TestStageSourceReady(t *testing.T) {
 	for _, name := range []string{"live", "wrong_plan", "wrong_install", "wrong_generation", "wrong_boot", "wrong_digest", "closed", "failed", "terminal", "canceled", "missing_clock", "missing_channel"} {
 		t.Run(name, func(t *testing.T) {

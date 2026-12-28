@@ -21,10 +21,9 @@ run of a commit pushed while an earlier run was still going.
 
 ## Where it runs
 
-Every regular job runs on a GitHub-hosted `ubuntu-24.04` runner. The repository
-is public (since 2026-12-10), so these runners cost no Actions minutes, and
-the fourteen jobs of a run start in parallel; a run takes about 25 minutes,
-set by its two longest jobs.
+Regular jobs currently run on GitHub-hosted `ubuntu-24.04` runners.
+The repository has been public since 10 December 2026. Job start times
+depend on runner availability and queue depth.
 
 The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
 regular job is routed to the self-hosted [lab-first pilot](ci-lab-hetzner.md).
@@ -577,6 +576,19 @@ The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
 
+Run [the isolated stage transport tests](../scripts/ci/stage-transport.sh)
+separately on a disposable Linux host with Docker. Set
+`GITHUB_WORKSPACE` to the clean checkout. The probe container uses a
+read-only root, private process namespace, temporary installed
+directories and no network. Check each required parent and child case.
+
+For Android observer qualification, use simulated command replies
+and check how the Go driver handles the Python observer's output.
+Require a complete capture and the expected refusals for a host ADB
+listener, a wildcard guest binding, automatic publication, incomplete
+tables and a guest warning. Both inspection paths must refuse ambiguous
+Docker publication data. These tests run without an Android installation.
+
 For separate Linux upgrade qualification, run `TestInheritedUpgradeObserver`
 in `./cmd/control-plane`. Require the inherited stream socket pair to work
 and named, abstract, unconnected and sequenced-packet sockets to fail.
@@ -1032,6 +1044,28 @@ git log --first-parent --format='%H %P' f3b7566ea..87927b25b
 These observations cover the recorded updates only. They do not test
 a rejected push or resolve the [earlier integration review](#integration-review-still-open).
 
+### Enforcement through PR 1292
+
+On 26 December 2026 at 22:33 UTC both branches reported protection.
+The effective rules and parameters matched active ruleset
+[29519131](https://github.com/Shapehost/shapebox/rules/29519131).
+The five required checks still used Actions app 15368 with strict
+updates. Administrator bypass was limited to pull requests.
+The integration branch remained at `338161069` with no suites in the
+preceding week.
+
+Using the month filter on the same rule suites endpoint, the review
+matched all 82 subsequent first-parent merges from `87927b25b`
+exclusive through [#1292](https://github.com/Shapehost/shapebox/pull/1292)
+at `5840dc0618a33cb554c3b9dcf515222c0e845f3e`. Each suite matched
+the first parent and the resulting merge. All 328 evaluations reported
+`pass` under the same ruleset. Each merge had exactly two parents and
+the same tree as the second parent. The first and last suite IDs were
+`5865826340` and `6092394315`.
+
+This review covers recorded main updates only. It leaves the earlier
+integration review open. Repeat the check at release.
+
 ### Earlier observations
 
 A read-only API check on 13 December 2026 at 22:28 UTC found that
@@ -1116,3 +1150,6 @@ The [LNX-24](reports/g2-lnx24-2026-12-15.md) and
 to 702 findings. The [16 December comparison](reports/g2-integration-delta-2026-12-16.md)
 checks 31 changed register entries and records further regression runs.
 It leaves the owner decision open.
+The [27 December comparison](reports/g2-integration-delta-2026-12-27.md)
+separates citation updates from eight changed descriptions and reconciles
+the A3 sample change.

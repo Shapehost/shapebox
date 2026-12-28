@@ -97,7 +97,7 @@ func validContainer(c container) bool {
 func inspect(ctx context.Context, r Runner) (container, error) {
 	var list []container
 	b, e := r.Run(ctx, "/usr/bin/docker", "inspect", "--type", "container", Container)
-	if e != nil || json.Unmarshal(b, &list) != nil || len(list) != 1 || !validContainer(list[0]) {
+	if e != nil || !InspectPublicationDisabled(b) || json.Unmarshal(b, &list) != nil || len(list) != 1 || !validContainer(list[0]) {
 		return container{}, ErrUnconfirmed
 	}
 	return list[0], nil

@@ -71,10 +71,10 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 	u.cgroupDevice, u.cgroupInode = g.CgroupDevice, g.CgroupInode
 	want := restoredFleetSource{
 		installation: installed.Digest, reviewed: f.reg.Binding.PlanSHA256, generation: g.SHA256(), boot: g.BootID,
-		capacity: installed.Config.Runtime.Capacity, process: u.process,
+		units: u.stageUnitsDigest(), capacity: installed.Config.Runtime.Capacity, process: u.process,
 		invocation: u.helper.invocation, captured: u.node.changed + 1,
 	}
-	for _, name := range []string{"success", "wrong_generation", "drift", "first_owner", "second_owner", "stale_clock", "canceled"} {
+	for _, name := range []string{"success", "wrong_generation", "drift", "node_drift", "node_missing", "node_clock", "forwarding_clock", "first_owner", "second_owner", "stale_clock", "canceled"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -88,6 +88,15 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 					}
 					reads++
 					sample := u
+					if name == "forwarding_clock" {
+						sample.forwarding.changed = want.captured + 1
+					}
+					if name == "node_drift" && reads == 2 {
+						sample.nodeProcess.start++
+					}
+					if name == "node_missing" {
+						sample.nodeProcess.pid = 0
+					}
 					if name == "drift" && reads == 2 {
 						sample.process.start++
 					}
@@ -120,6 +129,9 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 			}
 			clock := func() (uint64, error) {
 				steps = append(steps, "clock")
+				if name == "node_clock" {
+					return u.node.changed - 1, nil
+				}
 				if name == "stale_clock" {
 					return u.helper.changed - 1, nil
 				}
@@ -139,9 +151,9 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 	}
 }
 
-func TestRestoredFleetStageDigest(t *testing.T) {
-	source := restoredFleetSource{
-		installation: hash([]byte("installation")), reviewed: hash([]byte("plan")),
+func testStageSource() restoredFleetSource {
+	return restoredFleetSource{
+		units: hash([]byte("units")), installation: hash([]byte("installation")), reviewed: hash([]byte("plan")),
 		generation: hash([]byte("generation")), boot: hiBootA,
 		capacity: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 131072, VCPUs: 2, MemoryMiB: 2048, DiskMiB: 4096},
 		process: upgradeHelperProcess{
@@ -150,6 +162,35 @@ func TestRestoredFleetStageDigest(t *testing.T) {
 		},
 		invocation: strings.Repeat("a", 32), captured: 97,
 	}
+}
+
+func TestRestoredFleetStageDigest(t *testing.T) {
+	source := testStageSource()
+	t.Run("observation", func(t *testing.T) {
+		f := newUpgradeFixture(t)
+		raw := string(upgradeJSON(t, f.e))
+		original := source.observationDigest(raw)
+		trust := hash([]byte("trust"))
+		bound := source.boundDigest(raw, trust)
+		if !validHash(bound) || bound == source.boundDigest(raw, hash(nil)) || source.boundDigest(raw, "") != "" {
+			t.Fatal("ignored trust pins")
+		}
+		observer := &stageObserver{done: make(chan struct{}), evidence: f.e, reviewed: source.reviewed}
+		if observer.bindSource(t.Context(), source, trust, func(context.Context) bool { return true }) != nil || observer.readySource.Load().digest != bound {
+			t.Fatal("independent source binding")
+		}
+		other := source
+		other.captured++
+		f.e.Host.ObservedAt = f.e.Host.ObservedAt.Add(time.Microsecond)
+		if !validHash(original) || other.observationDigest(raw) != original || source.observationDigest(string(upgradeJSON(t, f.e))) == original ||
+			source.observationDigest("") != "" || source.observationDigest(strings.Repeat("x", 128<<10+1)) != "" {
+			t.Fatal("wrong observation binding")
+		}
+		other.invocation = ""
+		if other.observationDigest(raw) != "" {
+			t.Fatal("missing source identity")
+		}
+	})
 	want := source.stageDigest()
 	if !validHash(want) || source.stageDigest() != want {
 		t.Fatal("missing or unstable source digest")
@@ -169,6 +210,7 @@ func TestRestoredFleetStageDigest(t *testing.T) {
 		{"plan", func(s *restoredFleetSource) { s.reviewed = hash([]byte("other")) }},
 		{"generation", func(s *restoredFleetSource) { s.generation = hash([]byte("other")) }},
 		{"boot", func(s *restoredFleetSource) { s.boot = hiBootB }},
+		{"units", func(s *restoredFleetSource) { s.units = hash(nil) }},
 		{"uid", func(s *restoredFleetSource) { s.capacity.UIDBase++ }},
 		{"gid", func(s *restoredFleetSource) { s.capacity.GIDBase++ }},
 		{"vcpus", func(s *restoredFleetSource) { s.capacity.VCPUs++ }},
@@ -197,6 +239,7 @@ func TestRestoredFleetStageDigest(t *testing.T) {
 		name   string
 		change func(*restoredFleetSource)
 	}{
+		{"missing_units", func(s *restoredFleetSource) { s.units = "" }},
 		{"bad_installation", func(s *restoredFleetSource) { s.installation = "" }},
 		{"bad_plan", func(s *restoredFleetSource) { s.reviewed = strings.Repeat("x", 64) }},
 		{"bad_generation", func(s *restoredFleetSource) { s.generation = s.generation[:63] }},

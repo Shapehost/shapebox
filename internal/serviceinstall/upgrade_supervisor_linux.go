@@ -15,6 +15,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const upgradeCleanupGrace = 30 * time.Second
+
 // This channel witnesses the continued presence of the direct launcher.
 // It neither inhibits service starts nor supplies authority to mutate a host.
 // Only the child endpoint goes through ExtraFiles. The launcher closes its
@@ -142,10 +144,11 @@ func acceptUpgradeSupervisor(ctx context.Context, child *os.File, reviewed, boot
 	until, ok := readSupervisorPacket(fd, peer, reviewed, boot)
 	// The freezer cleanup has its own thirty-second budget even when
 	// the entire forward deadline has already been consumed.
-	if !ok || deadline.Add(30*time.Second).After(until) {
+	// Even a longer owner lease cannot extend the child process lifetime.
+	s.until = deadline.Add(upgradeCleanupGrace)
+	if !ok || s.until.After(until) {
 		return nil, ErrRecoveryRequired
 	}
-	s.until = until
 	if s.check(ctx) != nil {
 		return nil, ErrRecoveryRequired
 	}
@@ -196,6 +199,15 @@ func (s *upgradeSupervisor) checkThaw(ctx context.Context) error {
 	return s.checkChannel(ctx, true)
 }
 
+func supervisorPoll(fds []unix.PollFd, poll func([]unix.PollFd, int) (int, error)) (int, error) {
+	n, err := poll(fds, 0)
+	// Async preemption can interrupt a zero-timeout poll.
+	for retry := 0; err == unix.EINTR && retry < 8; retry++ {
+		n, err = poll(fds, 0)
+	}
+	return n, err
+}
+
 func (s *upgradeSupervisor) checkChannel(ctx context.Context, thaw bool) error {
 	if s == nil {
 		return ErrRecoveryRequired
@@ -211,11 +223,7 @@ func (s *upgradeSupervisor) checkChannel(ctx context.Context, thaw bool) error {
 		{Fd: int32(s.socket.Fd()), Events: unix.POLLIN | unix.POLLPRI | unix.POLLRDHUP},
 		{Fd: int32(s.process.Fd()), Events: unix.POLLIN},
 	}
-	n, err := unix.Poll(fds, 0)
-	// Async preemption can interrupt a zero-timeout poll.
-	for retry := 0; err == unix.EINTR && retry < 8; retry++ {
-		n, err = unix.Poll(fds, 0)
-	}
+	n, err := supervisorPoll(fds, unix.Poll)
 	// A pidfd survives exec. Once the launcher image is bound, require
 	// both processes to keep it even while unwinding a freezer request.
 	if s.image != (upgradeJournalStamp{}) {

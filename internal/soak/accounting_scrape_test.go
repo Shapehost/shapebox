@@ -17,11 +17,16 @@ func TestAccountingScrapeEvidence(t *testing.T) {
 	valid["shapebox_node_host_oom_kills_total"] = 0
 	valid["shapebox_node_helper_cgroup_oom_kills_total"] = 0
 	valid["shapebox_metrics_series_refused_total"] = 0
+	valid[fsFreeKey], valid[fsReadableKey], valid[fsInodesKey] = 100, 1, 7
 	var body strings.Builder
 	for k, v := range valid {
 		fmt.Fprintf(&body, "%s %g\n", k, v)
 	}
 	for _, tc := range []struct{ name, extra, category, failed string }{
+		{"duplicate inodes", fsInodesKey + " 3", invalidFilesystem, "filesystem_inode_evidence"},
+		{"nonfinite inodes", fsInodesKey + " NaN", invalidFilesystem, "filesystem_inode_evidence"},
+		{"duplicate health", fsReadableKey + " 0", invalidFilesystem, "filesystem_inode_evidence"},
+		{"nonfinite bytes", fsFreeKey + " +Inf", invalidFilesystem, "filesystem_inode_evidence"},
 		{"unrelated NaN", "unrelated NaN", "", ""},
 		{"hidden host kill", "shapebox_node_host_oom_kills_total 1", "invalid_host_oom_kills", "host_oom_kills"},
 		{"hidden helper kill", "shapebox_node_helper_cgroup_oom_kills_total 1", "invalid_helper_oom_kills", "helper_oom_kills"},
@@ -146,5 +151,50 @@ func TestIncidentScrapeWindow(t *testing.T) {
 				t.Fatalf("expected %s to fail: %+v", tc.failed, rep.Checks)
 			}
 		})
+	}
+}
+
+func TestFilesystemFaultBeforeIncidentWindow(t *testing.T) {
+	const oom = "shapebox_node_host_oom_kills_total"
+	for _, first := range []bool{false, true} {
+		a, b := oom, fsInodesKey
+		if first {
+			a, b = b, a
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, "%s 0\n%s 1\n%s 1\n%s 2\n", a, a, b, b)
+		}))
+		sample := NewScraper(nil).Scrape(t.Context(), Target{Name: "cp", URL: server.URL}, PhaseBaseline)
+		server.Close()
+		if sample.OK || sample.Error != "invalid_host_oom_kills" || !sample.InvalidFilesystem {
+			t.Fatal(sample)
+		}
+		sample.Time = at(0)
+		dir := t.TempDir()
+		rec, err := OpenRecorder(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = rec.Sample(sample); err != nil {
+			t.Fatal(err)
+		}
+		if err = rec.Close(); err != nil {
+			t.Fatal(err)
+		}
+		samples, err := ReadSamples(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values := withProcessGauges(map[string]float64{oom: 0, fsFreeKey: 100, fsReadableKey: 1, fsInodesKey: 7, "shapebox_capacity_reserved_machines": 1})
+		for i, p := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
+			samples = append(samples, Sample{Time: at(i + 1), Target: "cp", Phase: p, OK: true, Values: values})
+		}
+		rep := Evaluate(RunInfo{Tolerances: Tolerances{ScrapeFailure: 0.5}}, samples, []Event{{Phase: PhaseSteady, Action: "create", Outcome: "success"}})
+		if c := check(rep, "filesystem_inode_evidence"); c == nil || c.Status != "fail" || rep.Pass || len(rep.Capacity.MinFilesystemInodes) != 0 {
+			t.Fatal(rep.Checks)
+		}
+		if c := check(rep, "host_oom_kills"); c == nil || c.Status != "pass" {
+			t.Fatal(rep.Checks)
+		}
 	}
 }

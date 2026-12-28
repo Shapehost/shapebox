@@ -85,7 +85,7 @@ func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader 
 	if assignmentReviewExpired(ctx) {
 		return nil, ErrConflict
 	}
-	releaseCtx, signatures, err := collectTeardownApprovals(ctx, p, statement, approve)
+	releaseCtx, signatures, err := collectTeardownApprovals(ctx, p, statement, candidate.inventory, approve)
 	if err != nil || assignmentReviewExpired(ctx) {
 		return nil, ErrConflict
 	}
@@ -108,20 +108,28 @@ func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader 
 	if _, err = current(ctx); err != nil {
 		return nil, err
 	}
-	released, err := s.releaseTeardownExport(releaseCtx, p, *candidate, signatures)
+	released, window, err := s.releaseTeardownExportWindow(releaseCtx, p, *candidate, signatures)
 	if err != nil {
 		return nil, err
 	}
 	// From here on a refusal consumes the approvals without a handoff.
+	step, stop := context.WithDeadline(ctx, window.end)
+	defer stop()
+	if !window.liveAt(step, time.Now()) {
+		return nil, ErrConflict
+	}
 	authority.Retained = tip
-	head, err := reader.reviewTeardownExportSuccessor(ctx, authority, p, *candidate, signatures, current)
+	head, err := reader.reviewTeardownExportSuccessor(step, authority, p, *candidate, signatures, current)
 	if err != nil {
 		return nil, err
 	}
+	if !window.liveAt(step, time.Now()) {
+		return nil, ErrConflict
+	}
 	// The assignment reader cannot see all inventory holds. Reconstruct the
 	// original bytes after the last external callback and SQL assignment read.
-	body, err := s.teardownInventoryBody(ctx, p.Scope, head, checked.issued, checked.expires, checked)
-	if err != nil || !bytes.Equal(body, released.Body) || !teardownExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
+	body, err := s.teardownInventoryBody(step, p.Scope, head, checked.issued, checked.expires, checked)
+	if err != nil || !bytes.Equal(body, released.Body) || !window.liveAt(step, time.Now()) {
 		return nil, ErrConflict
 	}
 	return &teardownAssignmentHandoff{inventory: *released, successor: head, revalidation: teardownRevalidation{

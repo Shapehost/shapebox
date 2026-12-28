@@ -53,11 +53,29 @@ type OrdinaryChallenge struct {
 	Plan  teardownproof.AssignmentPlan
 }
 type Challenge struct {
+	Purpose   teardownproof.QualifiedPurpose `json:",omitempty"`
 	Qualified *teardownproof.QualifiedClient `json:",omitempty"`
 	Plan      *teardownproof.PairedPlan      `json:",omitempty"`
 	Nonce     [32]byte
 	Refresh   bool
 }
+
+// MatchesPurpose checks the issuer's independently selected step. Plain
+// history walks and unqualified plans carry no qualified purpose.
+func (c Challenge) MatchesPurpose(want teardownproof.QualifiedPurpose) bool {
+	if c.Purpose != want {
+		return false
+	}
+	switch want {
+	case "":
+		return c.Qualified == nil
+	case teardownproof.QualifiedReview, teardownproof.QualifiedPreApply:
+		return c.Refresh && c.Plan != nil && c.Qualified != nil
+	default:
+		return false
+	}
+}
+
 type RefreshResponse struct {
 	Observation teardownproof.Revalidation
 	Signature   []byte

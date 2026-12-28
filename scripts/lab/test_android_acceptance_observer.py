@@ -114,11 +114,36 @@ class ObserverTests(unittest.TestCase):
             for raw in ('', 'null', '0', '1', '"false"', '{}', '[]', 'invalid'):
                 with self.subTest(raw=raw), self.assertRaisesRegex(RuntimeError, 'PublishAllPorts'):
                     observer.exposure(FakeRuntime({**outputs, field: raw}), {'prepared': {}})
+        with patch.object(observer, 'host_listeners', return_value='LISTEN 0 1 *:22'):
+            with self.assertRaisesRegex(RuntimeError, 'Invalid host listener'):
+                observer.exposure(FakeRuntime(outputs), {'prepared': {}})
+        guest_ss = ('/usr/bin/ss', '-H', '-ltn')
+        self.assertEqual(body['guest_listeners'], outputs[guest_ss])
+        with patch.object(observer, 'host_listeners', return_value=''):
+            with self.assertRaisesRegex(RuntimeError, 'Invalid guest listener'):
+                observer.exposure(FakeRuntime({**outputs, guest_ss: outputs[guest_ss] + 'LISTEN 0 1 *:5555'}),
+                                  {'prepared': {}})
         self.assertEqual(body['container_ports'], ports)
         self.assertEqual(body['network_mode'], 'bridge')
         self.assertIs(body['publish_all_ports'], False)
         self.assertEqual(body['guest_interfaces'], ['docker0', 'lo'])
         self.assertEqual(body['runtime_network_mode'], 'isolated_no_nic')
+
+    def test_guest_listeners_reject_partial_output_without_disclosing_diagnostics(self):
+        rt = FakeRuntime({})
+        valid = 'LISTEN 0 1 127.0.0.1:5555 0.0.0.0:*\nLISTEN 0 1 127.0.0.1:5037 0.0.0.0:*\n'
+        result = dict(exit_code=0, timed_out=False, stdout=valid, stderr='private diagnostic')
+        with patch.object(rt, 'command', return_value=result) as command:
+            with self.assertRaisesRegex(RuntimeError, '^Incomplete guest listener scan$'):
+                observer.guest_listeners(rt)
+            command.assert_called_once_with('/usr/bin/ss', '-H', '-ltn')
+        with patch.object(rt, 'command', side_effect=RuntimeError('private diagnostic')):
+            with self.assertRaisesRegex(RuntimeError, '^Incomplete guest listener scan$'):
+                observer.guest_listeners(rt)
+        for raw in ('', valid, 'LISTEN 0 1 *:5555 *:*\n'):
+            with self.subTest(raw=raw):
+                # The driver judges whether the observed sockets satisfy the ADB policy.
+                self.assertEqual(observer.guest_listeners(FakeRuntime({('/usr/bin/ss', '-H', '-ltn'): raw})), raw)
 
     def identity_runtime(self, android_id):
         outputs = {('/usr/bin/cat', '/etc/machine-id'): 'machine\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',
@@ -255,6 +280,37 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(body['guest_unix_s'], 1800000000)
         self.assertLessEqual(body['host_before_unix_ms'], body['host_after_unix_ms'])
 
+    def test_host_listener_warning_refuses_partial_evidence(self):
+        for result in ('', 'LISTEN 0 1 *:22 *:*'):
+            probe = subprocess.CompletedProcess(['ss'], 0, stdout=result, stderr='private diagnostics')
+            with patch.object(observer.subprocess, 'run', return_value=probe):
+                with self.assertRaisesRegex(RuntimeError, '^Incomplete host listener scan$'):
+                    observer.host_listeners()
+
+    def test_listener_scan_requires_complete_numeric_rows(self):
+        self.assertEqual(observer.adb_listeners(''), [])
+        good = 'LISTEN 0 128 127.0.0.1%lo:22 0.0.0.0:*'
+        for local in ('*:5037', '[::]:5555', '[fe80::1%eth0]:5037', '[::]%lo:5555', '0.0.0.0:5555'):
+            with self.subTest(local=local):
+                self.assertEqual(observer.adb_listeners(good + '\nLISTEN 0 1 ' + local + ' *:*'), [local])
+        for bad in (' ', '\n', 'LISTEN 0', 'LISTEN 0 1 *:22\u00a0*:*', 'ESTAB 0 1 *:22 *:*', 'LISTEN -1 0 *:22 *:*',
+                    'LISTEN 0 ? *:22 *:*', 'LISTEN 0 1 *:5555', 'LISTEN 0 1 *:22 [::]:* extra',
+                    'LISTEN 0 1 *:22 broken', 'LISTEN 0 1 *:22 *:0',
+                    *('LISTEN 0 1 ' + local + ' *:*' for local in (
+                        '*:*', '*:0', '*:65536', '*:+22', '*:５５５５', '[::]:', '::1:22',
+                        '[::%]:22', '127.0.0.1%?:22', 'invalid:22', '999.0.0.1:22'))):
+            with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, 'Invalid host listener'):
+                observer.adb_listeners(good + '\n' + bad)
+
+    def test_leaks_refuse_incomplete_live_process_evidence(self):
+        for field in ('cmdline', 'exe', 'cgroup'):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as root:
+                proc, cg = self.privilege_world(Path(root))
+                (proc / '80' / field).unlink()
+                with patch.object(observer.os, 'getpid', return_value=53), \
+                        self.assertRaisesRegex(RuntimeError, 'Incomplete host process'):
+                    observer.leaks(root, [OP], proc=proc, cgroups=cg, netns=Path(root), listeners='')
+
     def test_leaks_finds_owned_leftovers_only(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
@@ -263,10 +319,13 @@ class ObserverTests(unittest.TestCase):
                 p.mkdir(parents=True)
             (proc / '10' / 'cmdline').write_bytes(b'firecracker\0--id\0' + OP.encode())
             (proc / '11' / 'cmdline').write_bytes(b'unrelated\0')
+            for pid, binary in [('10', 'firecracker'), ('11', 'unrelated')]:
+                (proc / pid / 'cgroup').write_text('0::/user.slice\n')
+                (proc / pid / 'exe').symlink_to('/bin/' + binary)
             (ns / ('ac-persistent-' + OP)).touch()
             found = observer.leaks(str(ws), [OP, 'b' * 32], proc=proc, cgroups=cg, netns=ns,
                                    listeners='LISTEN 0 1 [::]:5037 [::]:*\nLISTEN 0 1 0.0.0.0:22 0.0.0.0:*')
-        self.assertEqual(len(found['live_processes']), 1)
+        self.assertEqual(found['live_processes'], ['10'])
         self.assertEqual(len(found['work_paths']), 1)
         self.assertEqual(len(found['cgroups']), 1)
         self.assertEqual(len(found['namespaces']), 1)
@@ -288,11 +347,12 @@ class ObserverTests(unittest.TestCase):
             def scan(ops, pid):
                 with patch.object(observer.os, 'getpid', return_value=pid):
                     found = observer.leaks(str(root / 'ws'), ops, proc=proc, cgroups=empty, netns=empty, listeners='')
-                return sorted(entry.split(' ', 1)[0] for entry in found['live_processes'])
+                return found['live_processes']
 
             def process(pid, ppid, argv, cgroup='0::/user.slice/session-1.scope'):
                 (proc / str(pid)).mkdir(parents=True)
                 (proc / str(pid) / 'cmdline').write_bytes(b'\0'.join(a.encode() for a in argv) + b'\0')
+                (proc / str(pid) / 'exe').symlink_to(argv[0])
                 (proc / str(pid) / 'stat').write_text(f'{pid} ({argv[0][-15:]}) S {ppid} 1 1 0 -1')
                 (proc / str(pid) / 'cgroup').write_text(cgroup + '\n')
             process(1, 0, ['/sbin/init'])
@@ -389,9 +449,53 @@ class ObserverTests(unittest.TestCase):
             proc, cg = self.privilege_world(Path(root), extra=extra)
             (cg / OP / 'cgroup.procs').write_text('70\n96\n')
             body = self.privilege_body(proc, cg)
-        self.assertEqual([line.split(' ', 1)[0] for line in body['host_container_runtimes']], ['90', '91', '92'])
-        self.assertEqual([line.split(' ', 1)[0] for line in body['host_android_processes']], ['92', '93', '94', '95'])
+        self.assertEqual(body['host_container_runtimes'], ['90', '91', '92'])
+        self.assertEqual(body['host_android_processes'], ['92', '93', '94', '95'])
         self.assertEqual(body['helper_cgroup_members'], [{'pid': 70, 'exe': 'firecracker'}, {'pid': 96, 'exe': 'socat'}])
+
+    def test_deleted_images_do_not_hide_runtimes_or_validate_vmm(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            for pid, name in [('70', 'firecracker'), ('80', 'dockerd')]:
+                link = proc / pid / 'exe'
+                link.unlink()
+                link.symlink_to('/bin/' + name + ' (deleted)')
+            body = self.privilege_body(proc, cg)
+            self.assertEqual(body['host_container_runtimes'], ['80'])
+            self.assertEqual(body['vmm_exe'], 'firecracker (deleted)')
+            self.assertEqual(body['helper_cgroup_members'][0]['exe'], 'firecracker (deleted)')
+
+    def test_privilege_refuses_incomplete_host_process_scan(self):
+        for field in ('cmdline', 'exe', 'cgroup'):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as root:
+                proc, cg = self.privilege_world(Path(root))
+                (proc / '80' / field).unlink()
+                with self.assertRaisesRegex(RuntimeError, 'Incomplete host process'):
+                    self.privilege_body(proc, cg)
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            with patch.object(Path, 'read_bytes', side_effect=PermissionError('private')):
+                with self.assertRaisesRegex(RuntimeError, 'Unreadable host process'):
+                    self.privilege_body(proc, cg)
+            (proc / '80/cgroup').write_text('1:cpu:/legacy\n')
+            with self.assertRaisesRegex(RuntimeError, 'unified cgroup'):
+                self.privilege_body(proc, cg)
+
+    def test_privilege_distinguishes_exit_and_threads_without_executables(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            self.assertIsNone(observer.host_process(proc / '999'))
+            (proc / '80/exe').unlink()
+            (proc / '80/cmdline').write_bytes(b'')
+            status = proc / '80/status'
+            status.write_text('State:\tS (sleeping)\n')
+            with self.assertRaisesRegex(RuntimeError, 'Incomplete host process'):
+                self.privilege_body(proc, cg)
+            for raw in ('Kthread:\t1\n', 'State:\tZ (zombie)\n'):
+                status.write_text(raw)
+                body = self.privilege_body(proc, cg)
+                self.assertEqual(body['host_container_runtimes'], [])
+                self.assertEqual(body['host_android_processes'], [])
 
     def test_privilege_reports_unprivileged_container_and_unverified_ownership(self):
         with tempfile.TemporaryDirectory() as root:
@@ -418,7 +522,7 @@ class ObserverTests(unittest.TestCase):
                        ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): '"true"\n'}
             with patch.object(observer, 'MAX_THREADS', 2):
                 body = self.privilege_body(proc, cg, outputs)
-        self.assertEqual([line.split(' ', 1)[0] for line in body['host_container_runtimes']], ['97'])
+        self.assertEqual(body['host_container_runtimes'], ['97'])
         self.assertIs(body['guest_container_privileged'], False)
         self.assertEqual(len(body['vmm_threads']), 2)
 

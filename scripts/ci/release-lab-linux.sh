@@ -6,6 +6,18 @@ umask 077
 [[ $(uname -sm) == 'Linux x86_64' && $(git rev-parse HEAD) == "$REV" ]]
 [[ -z $(git status --porcelain --ignored) ]]
 root=$(mktemp -d "$HOME/shapebox-release.XXXXXXXX")
+# Compare an exact checkout copy against the reviewed Git objects.
+# Keep the node observer separate from the 19-file release package.
+observer="$root/observer"
+mkdir "$observer"
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" >"$root/observer-inventory.json"
+observer_pin=$(sha256sum "$root/observer-inventory.json" | cut -d' ' -f1)
+for module in android_acceptance_observer runtime_ownership_fixture android_persistent_acceptance android_smoke boot_smoke checkpoint_smoke lab_identity network; do
+  install -m 0400 "scripts/lab/$module.py" "$observer/"
+done
+chmod 0500 "$observer"
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" --stage "$observer" --inventory-sha256 "$observer_pin"
+printf 'Verified eight Android observer files for %s inventory %s\n' "$REV" "$observer_pin"
 image=mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
 docker pull "$image"
 docker tag "$image" golang:1.27.3
@@ -158,3 +170,37 @@ fi
 test ! -s "$root/rejected"
 rm "$disk"
 echo 'Verified release agent in offline ext4 fixture and rejected wrong agent digest'
+
+# Exercise a real stamped driver without a target, password or client state.
+CGO_ENABLED=0 go build -mod=readonly -buildvcs=true -trimpath -o "$root/driver" ./cmd/android-acceptance
+python3 -IB - "$root" "$REV" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+root, rev = Path(sys.argv[1]), sys.argv[2]
+probe = root / 'fixture-probe'
+probe.write_bytes(b'probe')
+pin = hashlib.sha256(probe.read_bytes()).hexdigest()
+cfg = root / 'driver-config'
+cfg.write_text(json.dumps(dict(origin='https://cp.invalid', project='p1', template_id='t1',
+    apk=str(probe), apk_sha256=pin, observer=str(probe), observer_sha256=pin, cycles=2,
+    operator_email='op@example.test', foreign_email='foreign@example.test',
+    external_adb_targets=['192.0.2.10:5555','192.0.2.10:5037','[2001:db8::10]:5555','[2001:db8::10]:5037'])))
+receipt = root / 'driver-receipt'
+for source in (rev, ('1' if rev[0] == '0' else '0') + rev[1:]):
+    doc = dict(version=1, rev=source, cycles=2, qualified=False, control_plane_sha256=pin,
+               data_disk_sha256=pin, guest_agent_sha256=pin, root_sha256=pin, review_sha256=pin)
+    receipt.write_text(json.dumps(doc, sort_keys=True, separators=(',', ':')) + '\n')
+    state, out = root / 'driver-state', root / 'driver-output'
+    p = subprocess.run([root / 'driver', '--config', cfg, '--state-dir', state, '--output', out,
+                        '--release-readback', receipt, '--review-sha256', pin, '--release-readback-sha256',
+                        hashlib.sha256(receipt.read_bytes()).hexdigest()], stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=15)
+    expected = b'standard input must hold exactly two lines' if source == rev else b'Android release readback does not match'
+    if p.returncode != 1 or expected not in p.stderr or p.stdout or state.exists() or out.exists():
+        sys.exit('unexpected release binding result: ' + repr(p.stderr[:256]))
+print('Verified clean driver revision and rejected foreign release before login')
+PYTHON

@@ -31,6 +31,16 @@ type inventoryReview struct {
 	witness       *inventoryWitness
 	revalidation  *inventoryRevalidation
 	pairedRefresh *pairedInventoryRevalidation
+	// Direct paired observations need only independently pinned qualification.
+	// An external authority reader and this mode are mutually exclusive.
+	pairedQualification func(context.Context) (inventoryQualification, error)
+}
+
+func (r inventoryReview) hasSource() bool {
+	if r.pairedQualification != nil {
+		return r.observe == nil && r.pairedRefresh != nil && r.witness == nil && r.revalidation == nil
+	}
+	return r.observe != nil
 }
 
 // Keep the verified bytes themselves. Re-encoding the preview would lose
@@ -39,6 +49,7 @@ type inventoryReview struct {
 type verifiedInventory struct {
 	assignmentAuthority teardownproof.Revalidation
 	pairedAuthority     teardownproof.PairedRevalidation
+	pairedObservation   inventoryAuthority
 	responseKey         [ed25519.PublicKeySize]byte
 	paired              bool
 	preview             inventoryPreview
@@ -51,7 +62,7 @@ func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, loc
 }
 
 func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExport, local inventoryObservation, walk inventoryWalk, recheck func() bool) (verifiedInventory, error) {
-	if ctx == nil || r.observe == nil || (walk.paired == nil) == (walk.ordinary == nil) || recheck == nil || len(signed.Body) > 4<<20 || len(signed.Signature) != ed25519.SignatureSize {
+	if ctx == nil || !r.hasSource() || (walk.paired == nil) == (walk.ordinary == nil) || recheck == nil || len(signed.Body) > 4<<20 || len(signed.Signature) != ed25519.SignatureSize {
 		return verifiedInventory{}, errInventoryPreview
 	}
 	// Pin the input across authority callbacks that may reuse buffers.
@@ -99,11 +110,28 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 		walk.pairedRefreshKey = base64.RawURLEncoding.EncodeToString(v.key)
 		observe := source
 		source = func() (inventoryAuthority, error) {
-			current, err := observe()
+			var current inventoryAuthority
+			var err error
+			if r.pairedQualification != nil {
+				if expired() {
+					return inventoryAuthority{}, errInventoryPreview
+				}
+				q, readErr := r.pairedQualification(ctx)
+				if readErr != nil {
+					return inventoryAuthority{}, errInventoryPreview
+				}
+				current, err = v.observe(ctx, q, nil)
+			} else {
+				current, err = observe()
+				if err == nil {
+					current, err = v.refresh(ctx, current)
+				}
+			}
 			if err != nil {
 				return inventoryAuthority{}, errInventoryPreview
 			}
-			return v.refresh(ctx, current)
+			result.pairedObservation = current
+			return current, nil
 		}
 	}
 	var checkpointSHA256 string

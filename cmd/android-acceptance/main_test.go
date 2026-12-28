@@ -21,7 +21,7 @@ func fixture(t *testing.T, mutate func(map[string]any)) string {
 	os.WriteFile(filepath.Join(dir, "observer"), observer, 0700)
 	cfg := map[string]any{"origin": "https://cp.lab.test", "project": "p1", "template_id": "t1", "apk": filepath.Join(dir, "probe.apk"), "apk_sha256": sum(apk),
 		"cycles": 2, "observer": filepath.Join(dir, "observer"), "observer_sha256": sum(observer), "operator_email": "op@example.test", "foreign_email": "foreign@example.test",
-		"external_adb_targets": []string{"192.0.2.10:1"}}
+		"external_adb_targets": []string{"192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"}}
 	if mutate != nil {
 		mutate(cfg)
 	}
@@ -208,6 +208,21 @@ func TestReviewClockRejectsInvalidInputsOffline(t *testing.T) {
 		err := reviewClock(copyArgs, in, &out)
 		if err == nil || out.Len() != 0 || strings.Contains(err.Error(), raw) || (i != 1 && in.Len() != len(raw)) {
 			t.Fatalf("bad flag at %d: %v", i, err)
+		}
+	}
+}
+
+func TestIncompleteReleaseReadbackBeforeLogin(t *testing.T) {
+	cfg := fixture(t, nil)
+	state, out := filepath.Join(filepath.Dir(cfg), "state"), filepath.Join(filepath.Dir(cfg), "out")
+	for _, arg := range []string{"--release-readback=", "--release-readback=" + cfg, "--release-readback-sha256=" + sum(nil), "--review-sha256=" + sum(nil)} {
+		if err := run([]string{"--config", cfg, "--state-dir", state, "--output", out, arg}, nil, nil); err != errReleaseReadback {
+			t.Fatal(arg, err)
+		}
+		for _, dir := range []string{state, out} {
+			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+				t.Fatal(dir, err)
+			}
 		}
 	}
 }

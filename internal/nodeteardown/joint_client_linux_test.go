@@ -141,5 +141,8 @@ func (server jointEnrollmentServer) enroll(t *testing.T, ctx context.Context, f 
 	if !bytes.Equal(original, after) {
 		t.Fatal("ticketless restart changed the enrolled identity")
 	}
+	// Include the service lock in the original inventory. The later
+	// read-only client must never create it or replace a missing identity.
+	f.write(f.ip.Config.Installer.DataDir+"/service-agent/lock", nil, 0600, int(serviceinstall.UID), int(serviceinstall.GID))
 	f.write(f.ip.Config.Installer.DataDir+"/service-agent/identity.json", original, 0600, int(serviceinstall.UID), int(serviceinstall.GID))
 }

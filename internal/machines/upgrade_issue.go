@@ -17,7 +17,8 @@ import (
 // authenticate the installation, issuer prefix and current head, execution
 // key and release catalog. No API accepts these pins from a request.
 type upgradeIssueEvidence struct {
-	Head upgradeAppendHead
+	Head    upgradeAppendHead
+	session *upgradeSessionAttempt
 	// VerifyGenesis runs outside SQL locks before any first grant.
 	VerifyGenesis func(context.Context) (upgradegrant.GenesisLease, error)
 	// Refresh verifies extension of Head using independent witness evidence
@@ -123,6 +124,13 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 	if err := migrations.LockUpgradeSchema(ctx, tx); err != nil {
 		return nil, err
 	}
+	var sessionEnd time.Time
+	if e.session != nil {
+		sessionEnd, err = heartbeatOperator(ctx, tx, e.session.principal, e.session.maxAge)
+		if err != nil {
+			return nil, err
+		}
+	}
 	l, err := lockUpgradeMaintenance(ctx, tx, actor, req.NodeID)
 	if err != nil {
 		return nil, err
@@ -159,7 +167,7 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 			}
 		}
 	}
-	if raw, hit, err := l.replayUpgrade(ctx, key, digest, req.InstallSHA256, e.Head.PublicKey); err != nil || hit {
+	if raw, hit, err := l.replayReviewedUpgrade(ctx, key, digest, req.InstallSHA256, e.Head.PublicKey, e.session); err != nil || hit {
 		return raw, err
 	}
 	if target == nil {
@@ -176,6 +184,25 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 		return nil, ErrConflict
 	}
 	plan, artifacts, err := l.assessBinaryUpgrade(ctx, e.Source, req.PolicyID, target.HelperSHA256)
+	if err == errUpgradeTargetPolicy {
+		if e.session != nil {
+			now, err := l.issueTime(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if genesis != nil && !genesis.current(ctx, now) {
+				return nil, ErrConflict
+			}
+			if _, err := heartbeatOperator(ctx, tx, e.session.principal, e.session.maxAge); err != nil {
+				return nil, err
+			}
+			if err := tx.Rollback(); err != nil {
+				return nil, err
+			}
+			e.session.policyRefused = ctx.Err() == nil && (genesis == nil || genesis.live(ctx))
+		}
+		return nil, ErrConflict
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +220,11 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 	if genesis != nil && !genesis.current(ctx, now) {
 		return nil, ErrConflict
 	}
+	if e.session != nil {
+		if _, err := heartbeatOperator(ctx, tx, e.session.principal, e.session.maxAge); err != nil {
+			return nil, err
+		}
+	}
 	signed, err := s.signer.SignUpgrade(upgradegrant.Payload{
 		Version: 1, ID: grant, KeyID: e.Head.KeyID, Class: "ii", NodeID: req.NodeID, GenerationSHA256: req.GenerationSHA256,
 		ManifestSHA256: req.ManifestSHA256, PolicyID: req.PolicyID, Artifacts: artifacts, MaintenanceMode: plan.MaintenanceMode,
@@ -205,6 +237,9 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 	until := signed.Payload.ExpiresAt
 	if genesis != nil {
 		until = genesis.reviewUntil()
+	}
+	if e.session != nil && sessionEnd.Before(until) {
+		until = sessionEnd
 	}
 	return l.appendUpgrade(ctx, e.Head, key, digest, signed, until)
 }

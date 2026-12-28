@@ -1748,3 +1748,82 @@ issuer and pre-apply checks, including a heartbeat during signing. The
 full cold runs still perform the service identity and restoration checks.
 A fixture supervisor creates the disclosures. Independent operator
 custody and installed teardown remain open.
+
+### Original DATA lock during inventory comparison on 27 December
+
+The [read-only comparison](../../internal/nodeteardown/inventory_apply_review_linux.go)
+copies the chosen record, signed bytes, witness keys, generation and
+decision before the lock callback. Host observations receive independent
+copies of the install plan. The signed deadline remains bounded by the
+original selection. The issuer and witnesses must still answer live.
+
+Immediately after preflight the comparison duplicates the installer
+descriptor with close-on-exec. Both descriptors must show the exclusive
+flock at the installation checks. A new exclusive opener on the same
+inode can reuse a descriptor number, but cannot restore the lock on the
+private duplicate. This catches replacement at the sampled checks. It
+cannot rule out unlock and reacquisition through the same open file
+description between observations.
+
+The ordinary fixture attempts to supply a missing record pin during
+lock acquisition and to substitute a newly locked descriptor in the
+first host callback. Neither case may reach authority. The paired
+fixture checks the original descriptor through the pre-apply request,
+reply and final host observations, then requires release. These cases
+do not enable version 1 teardown or permit reuse after the lock closes.
+
+### Paired request and issuer selection on 27 December
+
+The [request](../../internal/teardownproof/paired_challenge.go) uses the
+existing signed message for history, qualified review or pre-apply. The
+recipient reconstructs the entire message from its own pins. Only a
+matching request supplies a nonce. The qualified issuer also checks its
+retained anchor and response key before recovery. The original supervisor
+deadline covers both opening and signing. The restart fixture carries the
+qualified selection over the supervisor pipe separately from the request.
+
+The [node adapter](../../internal/nodeteardown/inventory_exchange.go)
+requires a single 64-byte signature against the pinned response key and
+its own message copy. The outer walk still verifies freshness. A matching
+request alone establishes neither custody nor authorization. The exchange
+callback needs independent transport authentication and bounded reads.
+No installed endpoint or removal command is enabled.
+
+### Private qualified HTTPS exchange
+
+The [node transport](../../internal/nodeclient/paired_challenge.go)
+uses the installed TLS identity on one bounded HTTP/1.1 POST. The server
+must request the client certificate during TLS 1.3 negotiation. The
+client checks its state root, held lock, canonical identity bytes and
+revocation marker before and after the request. An in-flight identity
+change invalidates the response. The caller must still check the
+settled client, deadline and signature against independent pins.
+
+The [qualified handler](../../internal/machines/teardown_inventory_paired_http.go)
+requires a verified chain, the selected node URI and exact leaf digest.
+It accepts a single matching qualified request, reconstructs the issuer
+from held custody and verifies the detached signature before replying.
+The handler has no registered route. The node must never receive the
+administrator sessions or issuer files. The separate history
+handler binds the verified peer to the supervisor's enrollment, settled
+client and response key. It checks qualification in the issuer snapshots
+before and after signing. No plan, client or key travels in the history
+request. The supervisor must choose the handler before reading the body.
+Keep the installation blocked until transport,
+supervisor provisioning and recovery evidence are verified together.
+
+The Linux interoperability fixture uses a real test certificate and a
+precomputed answer for one nonce. The separate restart fixture exercises
+the database and custody checks. Neither proves an installed exchange,
+continuous exclusion or authority to change the retained records.
+
+The [joint Linux worker](../../internal/nodeteardown/joint_paired_worker_linux_test.go)
+opens the service-written identity at its installed inode in an isolated
+fixture. The parent holds DATA. A separate service process opens the
+existing lock without creation or trust rebinding. It uses the original
+loopback endpoint and certificate for one request. The relay checks the
+independently selected domain, peer, bytes and signature. Only the
+canonical request and detached reply cross the supervisor pipe during
+each challenge. The SQL process retains the enrollment and custody
+checks. Reap the worker before restoring the original state, including
+after a failed exchange. This test arrangement grants no installed route.

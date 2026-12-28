@@ -62,3 +62,26 @@ output redaction.
 ```sh
 python3 -IB scripts/lab/test_reboot_inventory_compare.py
 ```
+
+## Descriptor capture on 27 December
+
+The [capture library](../../scripts/lab/reboot_inventory_capture.py)
+accepts a pinned Linux parent directory descriptor, one workspace
+basename and a reviewed identity. The caller must independently verify
+the workspace, revision, machine hash, boot and stable fleet digest,
+maintain exclusion through both walks and protect the returned bytes.
+The library has no host selector, publication path or power controls.
+
+Use separate before manifests for R.0 and R.1. Supply the exact R.1
+bytes and their independent SHA-256 for the after manifest. The reader
+streams regular files and checks mount, inode and metadata stability,
+then repeats the tree walk. It refuses special files, links through
+symlinks, nested mounts, excessive depth or more than 131,072 entries.
+The aggregate read limit is one TiB counting hard links separately.
+The 16 MiB manifest and path budgets and 65,536-file ceiling also apply.
+A refusal leaves no partial manifest. A changing guest disk or live
+socket can prevent capture. Do not omit an entry to force success.
+
+The [tests](../../scripts/lab/test_reboot_inventory_capture.py) use
+disposable files and supplied boot identities. They cannot establish
+a stable live fleet, prove coverage through R.3 or authorize a reboot.

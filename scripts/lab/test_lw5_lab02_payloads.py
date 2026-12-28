@@ -922,7 +922,7 @@ class StaleGrant(unittest.TestCase):
 
 
 # ============================================================ K4: lw5_helper_busy.py
-FAKE_CLIENT = shebang(r'''import json, os, sys, time
+FAKE_CLIENT = shebang(r'''import hashlib, json, os, sys, time
 fake = os.environ['FAKE']
 a = sys.argv[1:]
 with open(os.path.join(fake, 'client.log'), 'a') as f:
@@ -931,14 +931,35 @@ mode = a[a.index('-mode') + 1]
 behave = os.environ.get('FAKE_CLIENT', 'normal')
 def emit(d):
     sys.stdout.write(json.dumps(d) + '\n'); sys.stdout.flush()
+data = {'action': 'put', 'name': 'lw5-busy-' + os.environ['LW5_RUN'], 'size': 1 << 20, 'max_bytes': 0,
+        'content_sha256': hashlib.sha256(b'A' * (1 << 20)).hexdigest()}
+def release(tid):
+    receipt = {'state': 'released', 'transfer_id': tid}
+    transfer = {'id': tid, 'input': data, 'phase': 'released', 'receipt': receipt}
+    if behave == 'badreceipt':
+        receipt['transfer_id'] = 'e' * 32
+    if behave == 'descriptor':
+        transfer['descriptor'] = {'secret': 'x'}
+    emit({'event': 'released', 'transfer': transfer, 'secret': 'x'})
+    sys.exit(1 if behave == 'badexit' else 0)
+print('private diagnostic', file=sys.stderr)
 if mode == 'release':
     tid = a[a.index('-transfer-id') + 1]
-    emit({'event': 'released', 'transfer': {'id': tid, 'phase': 'released', 'receipt': {'state': 'released'}}}); sys.exit(0)
-t = {'id': 'f' * 32, 'phase': 'admitted', 'name': a[a.index('-name') + 1], 'descriptor': {'secret': 'x'}}
+    release(tid)
+data['name'] = a[a.index('-name') + 1]
+if behave == 'wrongname':
+    data['name'] += '-other'
+t = {'id': 'f' * 32, 'phase': 'pending_discovery', 'input': data}
 emit({'event': 'admitted', 'transfer': t})
 if behave == 'noopen':
     time.sleep(120); sys.exit(1)
-emit({'event': 'partial_sent', 'transfer': dict(t, phase='allocated'), 'bytes': 65536})
+if behave == 'duplicate':
+    emit({'event': 'admitted', 'transfer': dict(t, id='e' * 32)})
+partial = dict(t, phase='allocated', descriptor={'secret': 'x'})
+if behave == 'wrongpartial':
+    partial['id'] = 'e' * 32
+emit({'event': 'partial_sent', 'transfer': partial, 'bytes': 1 if behave == 'short' else 65536,
+      'sha256': '0' * 64 if behave == 'wronghash' else hashlib.sha256(b'A' * 65536).hexdigest()})
 if behave == 'close':
     time.sleep(0.3)
     emit({'event': 'stream_closed', 'transfer_id': t['id']}); sys.exit(0)
@@ -946,7 +967,7 @@ line = sys.stdin.readline().strip()
 with open(os.path.join(fake, 'client.log'), 'a') as f:
     f.write(json.dumps({'stdin': line}) + '\n')
 if line == 'cancel' and behave != 'norelease':
-    emit({'event': 'released', 'transfer': {'id': ('e' * 32) if behave == 'otherid' else t['id'], 'phase': 'released', 'receipt': {'state': 'released'}}}); sys.exit(0)
+    release('e' * 32 if behave == 'otherid' else t['id'])
 sys.exit(1)
 ''')
 
@@ -973,8 +994,18 @@ class HelperBusy(unittest.TestCase):
         e.update(extra)
         return {k: v for k, v in e.items() if v is not None}
 
-    def go(self, code, hold_scale=True, **extra):
+    def go(self, code, hold_scale=True, interrupt_at_admission=False, late=False, **extra):
         src = text('lw5_helper_busy.py')
+        if late:
+            # Leave every line queued for the bounded cleanup path.
+            line = "e = c.event(max(0.1, OPEN_WAIT_S - (time.monotonic() - t0)))"
+            self.assertEqual(src.count(line), 1)
+            src = src.replace(line, "e = None")
+        if interrupt_at_admission:
+            # Signal this disposable script at the exact admission boundary.
+            line = "\n                doc['transfer_id'] = tid"
+            self.assertEqual(src.count(line), 1)
+            src = src.replace(line, line + "; signal.raise_signal(signal.SIGTERM)")
         if hold_scale:
             src = src.replace("while time.monotonic() - t1 < v['hold_s']:", "while time.monotonic() - t1 < v['hold_s'] / 20.0:")
         script = self.d / 'busy.py'
@@ -1024,7 +1055,31 @@ class HelperBusy(unittest.TestCase):
         rel = [a for a in self.client_log() if isinstance(a, list) and a[a.index('-mode') + 1] == 'release']
         self.assertEqual(len(rel), 1)
         self.assertEqual(rel[0][rel[0].index('-transfer-id') + 1], 'f' * 32)
-        self.assertEqual(d['release_after_stop']['exit'], 0)
+        self.assertEqual(d['release_after_stop'], {'exit': 0, 'verified': True})
+        self.assertNotIn('secret', json.dumps(d))
+        self.assertNotIn('private diagnostic', json.dumps(d))
+
+    def test_partial_frame_must_match_one_admission(self):
+        for mode in ('wrongpartial', 'duplicate', 'short', 'wronghash', 'wrongname'):
+            with self.subTest(mode=mode):
+                out = self.go(4, FAKE_CLIENT=mode)
+                self.assertEqual(len(out), 1)
+                self.assertEqual(out[0]['verdict'], 'STOP')
+                for args in self.client_log():
+                    if isinstance(args, list) and '-transfer-id' in args:
+                        self.assertNotEqual(mode, 'wrongname')
+                        self.assertEqual(args[args.index('-transfer-id') + 1], 'f' * 32)
+                shutil.rmtree(str(self.ev / 'k4'))
+                (self.fake / 'client.log').unlink()
+
+    def test_receipt_identity_and_client_success_are_required(self):
+        for mode in ('badreceipt', 'descriptor', 'badexit'):
+            with self.subTest(mode=mode):
+                out = self.go(4, FAKE_CLIENT=mode)
+                self.assertEqual([o.get('event') for o in out[:-1]], ['busy_held'])
+                self.assertFalse(out[-1]['release_after_stop']['verified'])
+                self.assertNotIn('secret', json.dumps(out))
+                shutil.rmtree(str(self.ev / 'k4'))
 
     def test_a_failed_release_is_a_stop(self):
         d = self.go(4, FAKE_CLIENT='norelease')[-1]
@@ -1033,12 +1088,31 @@ class HelperBusy(unittest.TestCase):
         d = self.go(4, FAKE_CLIENT='otherid')[-1]
         self.assertIn('not released', d['stop'])
 
-    def test_a_signal_while_holding_cancels_and_stops(self):
+    def test_interruption_before_partial_drains_the_release(self):
+        out = self.go(4, interrupt_at_admission=True)
+        self.assertEqual(len(out), 1)
+        self.assertIn('interrupted SIGTERM', out[0]['stop'])
+        self.assertTrue(out[0]['released_on_stop'])
+        self.assertNotIn('release_after_stop', out[0])
+        self.assertEqual([e['event'] for e in out[0]['events']], ['admitted', 'partial_sent', 'released'])
+
+    def test_timeout_before_admission_never_claims_a_hold(self):
+        for mode in ('normal', 'wrongname'):
+            with self.subTest(mode=mode):
+                out = self.go(4, late=True, FAKE_CLIENT=mode)
+                self.assertEqual(len(out), 1)
+                self.assertEqual(out[0]['verdict'], 'STOP')
+                self.assertEqual('transfer_id' in out[0], mode == 'normal')
+                self.assertEqual(out[0].get('released_on_stop', False), mode == 'normal')
+                self.assertNotIn('release_after_stop', out[0])
+                shutil.rmtree(str(self.ev / 'k4'))
+
+    def interrupt_hold(self, mode):
         src = text('lw5_helper_busy.py')
         script = self.d / 'busy.py'
         script.write_text(src)
         p = subprocess.Popen([PY, '-I', str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             env=self.env(LW5_HOLD_S='60'))
+                             env=self.env(LW5_HOLD_S='60', FAKE_CLIENT=mode))
         first = p.stdout.readline()
         self.assertEqual(json.loads(first)['event'], 'busy_held')
         p.send_signal(signal.SIGTERM)
@@ -1046,7 +1120,17 @@ class HelperBusy(unittest.TestCase):
         d = json.loads(out.strip().splitlines()[-1])
         self.assertEqual(p.returncode, 4)
         self.assertIn('interrupted SIGTERM', d['stop'])
-        self.assertTrue(d['released_on_stop'])
+        return d
+
+    def test_a_signal_while_holding_cancels_and_stops(self):
+        self.assertTrue(self.interrupt_hold('normal')['released_on_stop'])
+
+    def test_signal_with_wrong_release_falls_back_to_original_id(self):
+        d = self.interrupt_hold('otherid')
+        self.assertNotIn('released_on_stop', d)
+        self.assertEqual(d['release_after_stop'], {'exit': 0, 'verified': True})
+        rel = [a for a in self.client_log() if isinstance(a, list) and '-transfer-id' in a]
+        self.assertEqual([a[a.index('-transfer-id') + 1] for a in rel], ['f' * 32])
 
 
 # ============================================================ CKP-03: lw5-dm-fsync.sh

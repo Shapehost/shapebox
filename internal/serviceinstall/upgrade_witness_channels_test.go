@@ -16,23 +16,23 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
-func TestWitnessChannels(t *testing.T) {
-	exchange := func() (UpgradeEndpoint, UpgradeListener) {
-		t.Helper()
-		client, server := custodyTLSFixture(t)
-		l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { l.Close() })
-		return UpgradeEndpoint{
-			Address: l.Addr().String(), ServerName: client.ServerName, Roots: client.RootCAs.Clone(),
-			Identity: client.Certificates[0], Peer: sha256.Sum256(server.Certificates[0].Certificate[0]),
-		}, UpgradeListener{
-			Listener: l, Identity: server.Certificates[0], Roots: server.ClientCAs,
-			Peer: sha256.Sum256(client.Certificates[0].Certificate[0]),
-		}
+func witnessExchangeFixture(t *testing.T) (UpgradeEndpoint, UpgradeListener) {
+	t.Helper()
+	client, server := custodyTLSFixture(t)
+	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { l.Close() })
+	return UpgradeEndpoint{
+		Address: l.Addr().String(), ServerName: client.ServerName, Roots: client.RootCAs.Clone(),
+		Identity: client.Certificates[0], Peer: sha256.Sum256(server.Certificates[0].Certificate[0]),
+	}, UpgradeListener{
+		Listener: l, Identity: server.Certificates[0], Roots: server.ClientCAs,
+		Peer: sha256.Sum256(client.Certificates[0].Certificate[0]),
+	}
+}
+func TestWitnessChannels(t *testing.T) {
 	private := func() *os.File {
 		t.Helper()
 		root := t.TempDir()
@@ -46,9 +46,9 @@ func TestWitnessChannels(t *testing.T) {
 		t.Cleanup(func() { dir.Close() })
 		return dir
 	}
-	_, listener := exchange()
-	confirmation, operator := exchange()
-	custody, custodian := exchange()
+	_, listener := witnessExchangeFixture(t)
+	confirmation, operator := witnessExchangeFixture(t)
+	custody, custodian := witnessExchangeFixture(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	r := upgradegrant.RollbackHeartbeatRegistration{
 		Node: strings.Repeat("a", 32), Certificate: [32]byte{1}, Expires: now.Add(time.Hour), Sequence: 3,
@@ -164,6 +164,10 @@ func TestWitnessChannels(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
+	frozen, _, err := base.freeze(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	archive, bind, err := base.prepare(ctx)
 	if err != nil || bind == nil || !archive.ready(ctx) || archive.dir != base.dir || archive.node != base.node || archive.plan != base.plan {
 		t.Fatal("failed to prepare independent channels", err)
@@ -194,6 +198,14 @@ func TestWitnessChannels(t *testing.T) {
 	for _, e := range []*UpgradeEndpoint{&base.confirmation, &base.custody} {
 		e.Identity.Certificate[0][0] ^= 1
 		*e.Roots = *x509.NewCertPool()
+	}
+	base.listener.Identity.Certificate[0][0] ^= 1
+	*base.listener.Roots = *x509.NewCertPool()
+	if _, _, err := base.freeze(ctx); err == nil {
+		t.Fatal("accepted changed listener trust")
+	}
+	if _, _, err := frozen.freeze(ctx); err != nil {
+		t.Fatal("retained mutable channel trust", err)
 	}
 	read, err := bind(r)
 	if err != nil || read == nil {

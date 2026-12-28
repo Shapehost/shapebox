@@ -1493,8 +1493,9 @@ release checks those identities again.
 
 The [reader](../../internal/serviceinstall/upgrade_restore_input_linux.go)
 waits for the reviewed plan under a deadline. Terminal failure wakes
-waiters without exposing a partial journal. On forward success the
-supervisor must cancel the attempt context. Each reader receives a
+waiters without exposing a partial journal. After sending the forward reply the
+supervisor retires the waiting listener without publishing a rollback.
+A failed send still requires recovery. Each reader receives a
 private copy of the timeline and journal and uses its own directory
 descriptors to reopen backups, hash both executables and compare
 restored files. It repeats the identity checks after deriving the
@@ -1529,3 +1530,34 @@ The exec test exercises the transport with a fixture handler. Installed
 launch, independent operator and listener access to the observed files,
 continuous service exclusion, trust provisioning and the interruption
 drill remain open. Keep the installed restrictions in place.
+
+## Parent supervision on 27 December
+
+The private [launch scope](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+binds the signed proposal and canonical host observation to the node,
+installation, generation, DATA identity, ordered services and deadlines.
+It checks rollback eligibility even if the candidate could have started
+before its journal entry. The independently supplied grant must match
+this scope. A matching proposal alone cannot prevent service starts.
+
+The [parent](../../internal/serviceinstall/upgrade_parent_linux.go)
+retains its executable and supervision socket through child exit. A
+failed stage exchange closes the stage socket. The child can still
+ask for bounded thaw while ownership remains intact. Loss of ownership
+cancels the child lifetime even during a blocked exchange. Retirement
+requires the child to have been reaped. A clean child exit cannot turn
+a refused exchange into successful admission.
+
+The Linux tests use synthetic grants. Actual exclusion must come from
+an independent owner that can prevent competing starts and notify the
+launcher immediately if its authority is lost. No installed command
+or external enforcement mechanism is enabled by these changes.
+
+For forward completion the parent retains the journal observed through
+`helper_verified` and the eight times it issued through `helper_started`.
+After child exit it compares the installation, prior attempts, directory
+identity, immutable records and timestamp prefix against the published
+receipt. It checks the marker, acknowledgement absence and linked records,
+then repeats the scan after the owner callback. Any mismatch requires
+recovery. The parent leaves all evidence in place. Later stage times,
+service health and control-plane settlement still need independent proof.

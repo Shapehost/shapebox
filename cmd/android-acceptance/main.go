@@ -133,7 +133,7 @@ func privateRead(path string, limit int64) ([]byte, error) {
 	if !cleanAbs(path) {
 		return nil, errors.New(path + ": absolute clean path required")
 	}
-	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, fmt.Errorf("%s: %w", path, e)
 	}
@@ -178,8 +178,8 @@ func loadConfig(path string) (Config, []byte, error) {
 		return c, nil, fmt.Errorf("config: cycles must be 1..%d (2 for M6 two-cycle, 100 for M0-10)", maxCycles)
 	case c.OperatorEmail == "" || c.ForeignEmail == "" || c.OperatorEmail == c.ForeignEmail:
 		return c, nil, errors.New("config: distinct operator_email and foreign_email required")
-	case len(c.ExternalADBTargets) == 0:
-		return c, nil, errors.New("config: at least one external_adb_targets host:port required")
+	case !androidacceptance.ValidADBTargets(c.ExternalADBTargets):
+		return c, nil, errors.New("config: external_adb_targets must pair the server and device ports on IPv4 and IPv6 literals")
 	}
 	apk, e := privateRead(c.APK, 64<<20)
 	if e != nil {
@@ -267,7 +267,43 @@ func revision() string {
 	return "unknown"
 }
 
-func run(args []string, stdin *os.File, stdout io.Writer) error {
+type acceptanceSession struct {
+	role   string
+	client *userclient.Client
+}
+
+// Each acquired session gets one independent cleanup budget, even if the
+// run was canceled or login failed after receiving a valid session.
+func endSessions(ctx context.Context, sessions []acceptanceSession, report *androidacceptance.Report) error {
+	var result error
+	for _, s := range sessions {
+		logout, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		err := s.client.Logout(logout)
+		cancel()
+		s.client.Close()
+		observed := "logout acknowledged and local session cleared"
+		id := "logout_" + s.role
+		if err != nil {
+			observed = "session cleanup unconfirmed"
+			failure := id + ": " + observed
+			result = errors.Join(result, errors.New(failure))
+			if report != nil {
+				report.Passed = false
+				report.Failures = append(report.Failures, failure)
+			}
+		}
+		if report != nil {
+			report.FinishedAt = time.Now()
+			report.Assertions = append(report.Assertions, androidacceptance.Assertion{
+				ID: id, Scenario: "session cleanup", Expected: "server logout and local invalidation", Passed: err == nil, Observed: observed,
+				AtSecond: report.FinishedAt.Sub(report.StartedAt).Seconds(),
+			})
+		}
+	}
+	return result
+}
+
+func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 	if len(args) > 0 && args[0] == "review-clock" {
 		return reviewClock(args[1:], stdin, stdout)
 	}
@@ -276,6 +312,9 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	stateDir := flags.String("state-dir", "", "new absolute private directory for client sessions")
 	outDir := flags.String("output", "", "new absolute directory for report.json, report.md and screenshots")
 	keep := flags.Bool("keep-on-failure", false, "skip teardown after a failed step to retain state for investigation")
+	readbackPath := flags.String("release-readback", "", "private offline Android release receipt")
+	readbackPin := flags.String("release-readback-sha256", "", "independently retained release receipt digest")
+	reviewPin := flags.String("review-sha256", "", "independent format 4 review digest")
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
@@ -289,6 +328,28 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	for _, d := range []string{*stateDir, *outDir} {
 		if _, e = os.Lstat(d); !errors.Is(e, os.ErrNotExist) {
 			return errors.New(d + ": must not exist; every run uses fresh state and output")
+		}
+	}
+	var release releaseReadback
+	bound := false
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "release-readback", "release-readback-sha256", "review-sha256":
+			bound = true
+		}
+	})
+	if bound {
+		info, ok := debug.ReadBuildInfo()
+		if !ok || !cleanAbs(*readbackPath) || !hex64.MatchString(*readbackPin) || !hex64.MatchString(*reviewPin) {
+			return errReleaseReadback
+		}
+		raw, err := privateRead(*readbackPath, 4096)
+		if err != nil {
+			return errReleaseReadback
+		}
+		release, err = verifyReleaseReadback(raw, *readbackPin, *reviewPin, cfg.Cycles, info)
+		if err != nil {
+			return err
 		}
 	}
 	operatorPassword, foreignPassword, e := readPasswords(stdin)
@@ -309,6 +370,12 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var sessions []acceptanceSession
+	defer func() {
+		if len(sessions) > 0 {
+			result = errors.Join(result, endSessions(ctx, sessions, nil))
+		}
+	}()
 	open := func(sub, email, password string) (*userclient.Client, error) {
 		c, e := userclient.Open(userclient.Config{Origin: cfg.Origin, StateDirectory: filepath.Join(*stateDir, sub), CAFile: cfg.CAFile})
 		if e != nil {
@@ -316,8 +383,13 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 		}
 		login, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if e = c.Login(login, email, password); e != nil {
+		e = c.Login(login, email, password)
+		if e == nil || !c.LoginExpiresAt().IsZero() {
+			sessions = append(sessions, acceptanceSession{sub, c})
+		} else {
 			c.Close()
+		}
+		if e != nil {
 			return nil, fmt.Errorf("%s login: %w", sub, e)
 		}
 		return c, nil
@@ -326,16 +398,22 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	if e != nil {
 		return e
 	}
-	defer operator.Close()
 	foreign, e := open("foreign", cfg.ForeignEmail, foreignPassword)
 	if e != nil {
 		return e
 	}
-	defer foreign.Close()
 	var id [16]byte
 	rand.Read(id[:])
 	runID := "android-accept-" + hex.EncodeToString(id[:6])
 	identity := map[string]string{"origin": cfg.Origin, "project": cfg.Project, "template_id": cfg.TemplateID, "apk_sha256": cfg.APKSHA256, "observer_sha256": cfg.ObserverSHA256, "driver_revision": revision()}
+	if release.Version == 1 {
+		identity["release_readback_sha256"] = *readbackPin
+		identity["release_review_sha256"] = release.Review
+		identity["reviewed_control_plane_sha256"] = release.ControlPlane
+		identity["reviewed_root_sha256"] = release.Root
+		identity["reviewed_data_disk_sha256"] = release.Data
+		identity["reviewed_guest_agent_sha256"] = release.Agent
+	}
 	d := androidacceptance.Driver{
 		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project},
 		Foreign:  androidacceptance.ClientForeign{C: foreign},
@@ -353,20 +431,21 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 		},
 	}
 	report := d.Run(ctx)
-	encoded, _ := json.MarshalIndent(report, "", "  ")
+	acquired := sessions
+	sessions = nil
+	cleanup := endSessions(ctx, acquired, report)
+	if cleanup != nil {
+		defer func() { result = errors.Join(result, cleanup) }()
+	}
+	encoded, e := json.MarshalIndent(report, "", "  ")
+	if e != nil {
+		return e
+	}
 	if e = os.WriteFile(filepath.Join(*outDir, "report.json"), append(encoded, '\n'), 0600); e != nil {
 		return e
 	}
 	if e = os.WriteFile(filepath.Join(*outDir, "report.md"), []byte(report.Markdown()), 0600); e != nil {
 		return e
-	}
-	// Invalidate both sessions server-side; the state directory then holds no live credential.
-	for _, c := range []*userclient.Client{operator, foreign} {
-		logout, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		if e := c.Logout(logout); e != nil {
-			fmt.Fprintln(os.Stderr, "android-acceptance: logout failed; remove the state directory after review:", e)
-		}
-		cancel()
 	}
 	fmt.Fprintf(stdout, "run %s passed=%t assertions=%d failures=%d cycles=%d report=%s\n", report.RunID, report.Passed, len(report.Assertions), len(report.Failures), len(report.Cycles), filepath.Join(*outDir, "report.json"))
 	if !report.Passed {

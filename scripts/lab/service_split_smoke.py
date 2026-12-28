@@ -193,6 +193,24 @@ GENERATION_METRICS_CONNECT = """def connect_metrics(wait_initial):
             if remaining<=0:
                 raise TimeoutError('helper initial connect deadline') from None
             time.sleep(min(.05,remaining))
+
+def read_metrics(connection, expected_pid):
+    # The helper itself listens as root. Verify the connected peer before
+    # sending any HTTP bytes. A refused peer is never a startup retry.
+    try:
+        connection.auto_open = False
+        raw = connection.sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        pid, uid, _ = struct.unpack('=iII', raw)
+        if pid != expected_pid or uid != 0:
+            sys.exit(2)
+        connection.request('GET','/v1/linux-smoke/generation-metrics')
+        response = connection.getresponse()
+        body = response.read(65537)
+        if response.status != 200 or len(body) > 65536 or response.getheader('Cache-Control') != 'no-store':
+            sys.exit(2)
+        return body
+    finally:
+        connection.close()
 """
 
 
@@ -209,17 +227,14 @@ def capture_generation_metrics(expected_sha256, baseline=None):
     identity = generation_helper_identity(expected_sha256)
     if baseline is not None:
         require(identity == baseline['helper_identity'], 'Helper changed during generation measurement')
-    script = "import http.client,socket,sys,errno,time\n" + GENERATION_METRICS_CONNECT + "\nconnection=http.client.HTTPConnection('helper',timeout=10)\nconnection.sock=connect_metrics(" + str(baseline is None) + ")\n" + """connection.request('GET','/v1/linux-smoke/generation-metrics')
-response=connection.getresponse()
-body=response.read(65537)
-if response.status!=200 or len(body)>65536 or response.getheader('Cache-Control')!='no-store':sys.exit(2)
-sys.stdout.buffer.write(body)
-connection.close()
-"""
+    script = ("import http.client,socket,sys,errno,time,struct\n" + GENERATION_METRICS_CONNECT +
+              "\nconnection=http.client.HTTPConnection('helper',timeout=10)\n"
+              "connection.sock=connect_metrics(" + str(baseline is None) + ")\n"
+              "sys.stdout.buffer.write(read_metrics(connection, int(sys.argv[1])))\n")
     def demote():
         os.setgroups([61002]); os.setgid(61002); os.setuid(61002)
     started = time.monotonic_ns()
-    response = subprocess.run(['/usr/bin/python3', '-c', script], capture_output=True, timeout=25 if baseline is None else 15, preexec_fn=demote, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'})
+    response = subprocess.run(['/usr/bin/python3', '-c', script, str(identity['pid'])], capture_output=True, timeout=25 if baseline is None else 15, preexec_fn=demote, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'})
     require(response.returncode == 0, 'Allowed node UID could not read generation metrics')
     metrics = validate_generation_metrics(response.stdout)
     require(generation_helper_identity(expected_sha256) == identity, 'Helper changed while reading generation metrics')

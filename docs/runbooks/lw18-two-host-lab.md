@@ -442,8 +442,79 @@ delivery estimate.
 
 ## §8 Two-host cases
 
-Each case has, or needs, its own procedure. This page gives the order and the
-inputs, not the steps.
+Run the M2 placement matrix below first. The remaining cases follow
+their own procedures in the order listed after the matrix.
+
+### M2 placement and contention (LNX-05)
+
+**Pending installed evidence.** Apply §§0–4 and §9. This procedure grants
+no access or allocation. Run only on an approved disposable pair with
+workloads, configuration changes and read-only accounting in scope.
+It involves no fault injection, power change or rescheduling.
+
+1. Record the signed release, both installed identities, boots, node
+   generations and qualification deadlines. Require exactly two eligible
+   Ready nodes in the isolated pool. Both must accept the same approved
+   Linux template. Record their order from the control plane's
+   `ORDER BY n.id` as first and second, independently of labels A and B.
+   Require a quiet baseline with no competing tenants or outstanding holds.
+2. Save the original budgets. Use the [Linux workflow](linux-user-workflow.md)
+   with separate administrator and operator sessions. Set each node to one
+   slot with `shapebox user node-capacity-set`. A slot costs the template's
+   vCPUs, memory plus overhead and disk plus snapshot allowance, in MiB
+   for both byte budgets. Verify physical headroom separately, including
+   the qualification reserve. Defer if either host cannot support the slot.
+   Use `shapebox user project-quota-set` for two fixture projects P and Q
+   in that pool. Allow P three slots and Q two, including machine counts,
+   unless a row specifies less. Read back the effective limits.
+3. For each request use `shapebox user create` with the operator's
+   connection flags, `--project`, `--template` and a fresh `--request`.
+   Use separate authenticated state directories for concurrent callers.
+   For a race, release both callers from one barrier. Record monotonic
+   send and response times on the same coordinator and corroborate
+   overlapping requests with CP timing. Mark unproven overlap pending.
+   Keep the same caller and state directory for the explicit replay only.
+4. Start each row empty. Reconcile each sequential step and both sides of
+   a race before cleanup. For every admission use `shapebox user watch`
+   with `--project`, `--operation` and a bounded `--timeout`. Verify
+   `shapebox user machines --project` with the same connection flags shows
+   the admitted identity, `observed_state=running` and `runtime_current=true`.
+   Check the assigned host's VMM and network ownership and absence on
+   the other host using the [LW4 read set](lw4-create-family-kills.md#b-names-and-reads).
+
+| Case | Requests | Required observations |
+|---|---|---|
+| Sequential spill | Create in P three times, waiting for each result | One node, then the remaining node, then HTTP 409 `no_capacity`. Both slots remain occupied. |
+| Last node slot | Admit one in P on either node. Race P against Q for the other slot | Exactly one new admission on the remaining node and one HTTP 409 `no_capacity`. Replay the winner's identical create while full. Require the original operation, machine, generation and assignment with no additional charge or launch. |
+| Last project slot | Limit P to one machine with two slots of resource quota. Race two distinct creates in P | One admission and one HTTP 409 `quota_exceeded`. A subsequent Q create must occupy the other node. |
+
+The [scheduler](../../internal/machines/admission.go) can skip locked
+candidates and can return `no_capacity` on retry exhaustion. A refusal
+alone cannot establish saturation. Record any departure from ID order
+and leave the order check pending if a skipped lock cannot be ruled out.
+Confirm HTTP status in correlated control-plane evidence. The CLI shows
+the refusal code. Check only resources applicable to the network mode. For every observation use one
+read-only repeatable-read snapshot. Reconcile [usage](../../internal/machines/store.go)
+by node and project against the recorded ceilings. Check the
+[admission invariants](../../internal/machines/scheduling_capacity_integration_test.go)
+for this run before deletion. Each winner needs one create operation,
+one matching incarnation, one unreleased reservation and one
+`operation.requested` outbox event. Match the watch history to that
+operation. Refused requests must leave no new admission rows or events.
+
+After each row, use `shapebox user stop` then `shapebox user delete`
+with the connection flags, project, machine and distinct request names.
+Watch each operation to completion. Verify compute release after stop,
+disk release after delete and return to baseline on both hosts including
+disks, VMMs, cgroups, TAPs, namespaces and network claims. Preserve
+required journals. Restore and verify saved budgets before leaving the
+case. On uncertainty, unexpected results or lost observation stop under
+§9, preserve evidence and reconcile before any further mutation.
+Report each row separately with times, identities, request outcomes,
+charge deltas, cleanup and evidence digests under §9. This leaves
+LNX-04 pressure, LNX-17 interruption and LNX-03 isolation separate.
+
+### Two-host case order
 
 1. **M2 (LNX-05, LNX-17, LNX-03 part).** Placement races and spill across the
    two Ready nodes. Rescheduling of an interrupted create after a host fault on

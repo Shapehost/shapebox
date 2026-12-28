@@ -7,12 +7,15 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"io"
 	"os"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 	"golang.org/x/sys/unix"
@@ -36,6 +39,7 @@ type jointFreshReview struct {
 	unlocked      func()
 	lockCount     func() int
 	send, receive func(any)
+	replies       *os.File
 }
 
 // Keep the actual service-written inode installed from the first blocked
@@ -104,35 +108,52 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		restore()
 	}()
 
-	reads, checks, walks, answers := 0, 0, 0, 0
-	exchange := func(c jointtest.Challenge) (teardownproof.PairedRevalidation, []byte, error) {
+	installed := pinJointState(t, host.DataDir+"/service-agent")
+	defer installed.close()
+	installed.named(t, saved)
+	var want teardownproof.PairedPlan
+	reads, checks, walks, answers, exchanges := 0, 0, 0, 0, 0
+	review, sendPlan, err := newPairedExchange(r.refresh.expected, r.refresh.key, func(context.Context) (inventoryQualification, error) {
 		r.locked()
-		r.send(c)
-		var response jointtest.PairedRefreshResponse
-		r.receive(&response)
+		reads++
+		return r.authority.Qualification, nil
+	}, func(step context.Context, raw []byte) ([]byte, error) {
 		r.locked()
-		return response.Observation, response.Signature, nil
-	}
-	r.refresh.fetch = func(step context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
+		if step.Err() != nil {
+			t.Fatal("expired service exchange")
+		}
+		// Select the expected domain before the listener sees the request.
+		exchanges++
+		local := teardownproof.PairedChallenge{Expected: r.refresh.expected}
+		switch exchanges {
+		case 1, 2, 3, 4, 5, 6, 8, 9, 10:
+		case 7, 11:
+			local.Plan, local.Client = want, r.client
+			local.Purpose = teardownproof.QualifiedReview
+			if exchanges == 11 {
+				local.Purpose = teardownproof.QualifiedPreApply
+			}
+		default:
+			t.Fatal("extra service exchange")
+		}
+		return r.pairedTLS(t, step, installed, local, raw), nil
+	})
+	must(err)
+	sendHistory := review.pairedRefresh.fetch
+	review.pairedRefresh.fetch = func(step context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
 		walks++
 		if walks > 9 || step.Err() != nil {
 			t.Fatal("unexpected service identity refresh")
 		}
-		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true})
+		return sendHistory(step, nonce)
 	}
-	review := inventoryReview{pairedRefresh: &r.refresh, observe: func(context.Context) (inventoryAuthority, error) {
-		r.locked()
-		reads++
-		return r.authority, nil
-	}}
 	var record retainedPairedRecord
-	var want teardownproof.PairedPlan
-	fetch := func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+	fetch := func(step context.Context, purpose teardownproof.QualifiedPurpose, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
 		answers++
 		if step.Err() != nil || binding != want || client != r.client || answers > 2 || reads != 3+3*answers || walks != reads {
 			t.Fatal("unexpected fresh plan challenge")
 		}
-		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
+		return sendPlan(step, purpose, nonce, binding, client)
 	}
 	// Reusing DATA and the install plan does not transfer a prior review.
 	// Change only one independently supplied journal digest at a time.
@@ -202,7 +223,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		path := r.dir + "/record/qualified"
 		must(WritePlanFile(path, raw, ForbiddenOutputRoots(h.DataDir)))
 		confirm := func(record string, digest [32]byte, installation teardownproof.Installation) error {
-			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, r.refresh, r.authority, fetch)
+			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, *review.pairedRefresh, result.pairedObservation, fetch)
 		}
 		if confirm(r.dir+"/record/review", r.oldPin, r.original) != errInventoryPreview || confirm(path, r.oldPin, r.original) != errInventoryPreview || answers != 0 || checks != 1 {
 			t.Fatal("stale review reached fresh plan challenge")
@@ -310,10 +331,10 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	// later comparison fall back to the last available authority.
 	unavailable := review
 	attempts := 0
-	unavailable.observe = func(context.Context) (inventoryAuthority, error) {
+	unavailable.pairedQualification = func(context.Context) (inventoryQualification, error) {
 		r.locked()
 		attempts++
-		return r.authority, context.DeadlineExceeded
+		return r.authority.Qualification, context.DeadlineExceeded
 	}
 	if err := reopen(record, unavailable, 1); err != errInventoryPreview || attempts != 1 || walks != 6 || answers != 1 || ctx.Err() != nil {
 		t.Fatal("retained review reused authority", err, attempts, walks, answers)
@@ -383,10 +404,83 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	release()
 	r.unlocked()
 	paired := pairedApplyReview{record: record, signed: r.signed, review: review, fetch: fetch}
-	must(compareInventoryBeforeApply(ctx, r.env, request, nil, &paired))
+	// A competing open proves contention but cannot identify the owner.
+	// Track the exact file returned by this preflight, including through
+	// the three history walks and both sides of the issuer exchange.
+	func() {
+		original, contended := r.env, r.locked
+		var held *os.File
+		var fd uintptr
+		defer func() {
+			r.env, r.locked = original, contended
+			// A failed assertion must not block the restoration lock.
+			if held != nil && held.Fd() != ^uintptr(0) {
+				held.Close()
+			}
+		}()
+		r.locked = func() {
+			t.Helper()
+			var st unix.Stat_t
+			if held == nil || held.Fd() != fd || unix.Fstat(int(fd), &st) != nil ||
+				uint64(st.Dev) != host.DataDevice || st.Ino != host.DataInode || !fsidentity.ExclusiveFlockHeld(int(fd), host.DataInode) {
+				t.Fatal("lost original pre-apply DATA descriptor or exclusive lock")
+			}
+			contended()
+		}
+		r.env.Lock = func(path string) (io.Closer, error) {
+			if held != nil || path != host.DataDir {
+				t.Fatal("repeated or misdirected pre-apply lock")
+			}
+			owner, err := original.Lock(path)
+			must(err)
+			held = owner.(*os.File)
+			fd = held.Fd()
+			r.locked()
+			return held, nil
+		}
+		var replied, beforeHost, afterHost, beforeUUID, afterUUID bool
+		r.env.Facts = func(step context.Context, plan serviceinstall.Plan) (HostFacts, error) {
+			r.locked()
+			facts, err := original.Facts(step, plan)
+			r.locked()
+			if replied {
+				afterHost = true
+			} else {
+				beforeHost = true
+			}
+			return facts, err
+		}
+		r.env.FilesystemUUID = func(data int) (string, error) {
+			r.locked()
+			uuid, err := original.FilesystemUUID(data)
+			r.locked()
+			if replied && afterHost {
+				afterUUID = true
+			} else if !replied && beforeHost {
+				beforeUUID = true
+			}
+			return uuid, err
+		}
+		paired.fetch = func(step context.Context, purpose teardownproof.QualifiedPurpose, nonce [32]byte, plan teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+			if purpose != teardownproof.QualifiedPreApply || !beforeUUID || replied {
+				t.Fatal("unexpected pre-apply challenge order")
+			}
+			r.locked()
+			observation, signature, err := fetch(step, purpose, nonce, plan, client)
+			r.locked()
+			replied = true
+			return observation, signature, err
+		}
+		must(compareInventoryBeforeApply(ctx, r.env, request, nil, &paired))
+		if !replied || !afterUUID || held == nil || held.Fd() != ^uintptr(0) {
+			t.Fatal("missing final host comparison or DATA descriptor release")
+		}
+	}()
+	t.Log("original pre-apply DATA descriptor held through issuer exchange and final host observations")
 	r.unlocked()
-	if r.lockCount() != before+2 || reads != 9 || walks != 9 || answers != 2 || ctx.Err() != nil {
+	if r.lockCount() != before+2 || reads != 9 || walks != 9 || answers != 2 || exchanges != 11 || ctx.Err() != nil {
 		t.Fatal("incomplete pre-apply comparison", reads, walks, answers)
 	}
+	t.Log("eleven service UID mutual TLS exchanges preserved the installed identity under DATA")
 	t.Log("qualified pre-apply check repeated the retained review under the caller's DATA lock")
 }

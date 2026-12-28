@@ -259,9 +259,17 @@ which history is current.
 A production caller still needs authenticated administrator transport,
 protected installation observations, a trusted release catalog, independent
 witness publication and retention, signing-key rotation and completion
-reconciliation. Connect the [refusal recorder](audit-log.md#42-refusals-and-failures)
-after the administrator's policy decision and rollback. Export its failure
-counter and coordinate suppression across issuers. A restored database may contain an older
+reconciliation.
+
+The [private adapter](../../internal/machines/upgrade_session.go)
+binds one administrator to a shared refusal window across sessions and
+nodes. It checks the session under lock and limits the commit window to
+the earlier of expiry and the configured authentication age limit.
+A missing matching target policy after witness verification triggers the
+[refusal recorder](audit-log.md#42-refusals-and-failures) after rollback
+and lease release. A failed witness, invalid session or replay cannot
+consume this window. Other policy decisions still need review. Export
+the failure counter and coordinate suppression across issuers. A restored database may contain an older
 consistent history. Reconcile outstanding grants and node intents against
 independent checkpoints before any issuance after restore. A database
 change cannot recall signed bytes already delivered. Installed interruption

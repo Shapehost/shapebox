@@ -1,17 +1,15 @@
 # Release anti-rollback (design, REL-05)
 
-Status: **Proposed.** Decisions that belong to the human owner are in §6, and every
-section that depends on one is marked **HUMAN**.
+The owner [decided K7](../decisions-brief.md#keys-and-custody) on
+5 December. The questions in §6 describe the original proposals.
+Beta fleet policy remains report only. REL-05 stays partial.
 
-Implementation: slices A0–A3 (§4), which need no decision, are implemented in
-[#751](https://github.com/Shapehost/shapebox/pull/751), report only. `compat.json` version
-2, `internal/securityepoch`, the build epoch check and `--min-security-epoch` (A1); the node
-`security-floor.json` and the `security_epoch` heartbeat report (A2); migration 0083, the
-start raise, the gauges and the diagnostics field (A3). No start refuses yet: that is A4,
-which needs Q2. The `path:line` citations below still refer to the base commit named here.
+[#751](https://github.com/Shapehost/shapebox/pull/751) implemented A0–A3.
+An explicit minimum epoch can block archive verification and extraction.
+Node and control-plane startup report a low epoch and continue.
 
-Base: `codex/network-retention-integration` at `1b00d1c1` (after #734). Every `path:line`
-citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `1b00d1c1` (after #734).
+Unpinned citations refer to current lines. Citations marked with a commit refer to that revision.
 
 Finding: [REL-05](../security/findings-register.md#rel-05) (medium), "Release verification
 has no freshness or anti-rollback check". Sources: `docs/operator/known-gaps.md:18`,
@@ -22,19 +20,22 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 
 ## Summary
 
-- **Today.** A validly signed older release verifies, extracts and installs whenever the
-  operator names its version. Nothing on a node or on the control plane (CP) records that a
-  newer, fixed release has run. The only downgrade guard is the CP's refusal of a database
-  with a migration it does not know, and that guard exists only when the fix shipped a
-  migration.
-- **Proposal.** Each release declares an integer **security epoch** in its signed
-  `compat.json` (record version 2), and every binary carries the same number compiled in.
-  The epoch rises only when a release fixes a flaw that makes older releases unsafe to run.
-  Node and CP each keep a durable, monotonic **security floor**: the highest epoch that has
-  run there. A node floor rises only once an upgrade completes (stage 14, after health
-  stage 2), so INS-01's automatic rollback never meets it. A release below the floor is
-  refused at the node-agent start, the CP start and the upgrade tools. Lowering the floor is an explicit, typed, audited override. The data
-  floor of INS-01 (`node_rollback_floor`) is unchanged and never overridable.
+- **Archive verification.** An explicitly named older signed release can
+  still verify. Operators can set `--min-security-epoch` on `release verify`
+  and `release extract`. The [upgrade planner](../../internal/serviceinstall/upgrade_plan_authority.go#L243)
+  also refuses a target below the supplied security floor.
+- **Node.** The [agent](../../internal/nodeclient/security_floor.go#L124)
+  records the floor in `security-floor.json`. A pending marker defers a
+  raise unless its file checks and complete terminal report pass. The
+  agent rechecks after syncing the temporary floor. The service owner must
+  exclude concurrent marker changes through rename.
+- **Control plane (CP).** Without a database role split, startup and
+  `shapebox bootstrap` can raise the floor in the migration transaction.
+  With [split roles](../operator/upgrade.md#control-plane), the owner runs
+  `shapebox db migrate` to raise it. [Startup](../../cmd/control-plane/database_role.go#L59)
+  reads the floor under the runtime role.
+- **Proposed enforcement.** A4 would block starts below the floor.
+  The typed override would leave the INS-01 data floor unchanged.
 - **Not covered.** Freshness: telling an operator that a newer release exists needs a signed,
   time-stamped statement and a distribution channel (Q6). Node or CP host root bypasses any
   tool check, as INS-01 already states for its floor.
@@ -45,20 +46,20 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | --- | --- | --- |
 | F1 | The signature authenticates bytes to a pinned key. It does not establish that a release is current. | `docs/signed-release-archives.md:7` |
 | F2 | The verifier requires the operator's expected version, OS and arch, and refuses a manifest that names another. A mirror cannot swap v1.2 in for a requested v1.4. It also cannot relabel a manifest as an older format under the same signature. | `internal/release/manifest.go:96`, `internal/release/archive.go:52`, `internal/release/format4_test.go:140` |
-| F3 | An older signed release verifies when it is named explicitly. There is no freshness or anti-rollback guarantee. | `docs/signed-release-archives.md:19`, `docs/supported-versions.md:27` |
-| F4 | `compat.json` version 1 is a signed manifest entry with no epoch field. The strict reader accepts only version 1 and the canonical bytes, and refuses any unknown field. | `internal/release/compat.go:43-57`, `:54`, `:126-140` |
+| F3 | An older signed release can verify if explicitly selected and compatible with the operator's minimum epoch. Verification does not establish freshness. | `docs/signed-release-archives.md:19`, `docs/supported-versions.md:27` |
+| F4 | The strict `compat.json` reader accepts canonical versions 1 and 2. Version 2 requires `security_epoch`. Version 1 and a missing record imply epoch 0. | `internal/release/compat.go:34-42`, `:65-87` |
 | F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:91-95`, `docs/design/node-service-upgrade.md:704-709` |
 | F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:422-428`, `:704-709` |
 | F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:721-726` |
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/shapebox/release.go:95-103`, `docs/design/node-service-upgrade.md:717-718` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:770-776` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
-| F11 | The control plane applies migrations at startup or checks the migrated schema when roles are split. Unknown migrations block startup. The database security floor at startup is report-only. | `cmd/control-plane/main.go:107-111`, `cmd/control-plane/database_role.go:38-50`, `migrations/migrate.go:528`, `docs/operator/upgrade.md:214-219` |
-| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:251-256` |
+| F11 | The control plane applies migrations at startup or checks the migrated schema when roles are split. Unknown migrations block startup. The database security floor at startup is report-only. | `cmd/control-plane/main.go:107-111`, `cmd/control-plane/database_role.go:38-50`, `migrations/migrate.go:528`, `docs/operator/upgrade.md:237-251`, `docs/operator/upgrade.md:267-276` |
+| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:314-318` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:62-72`, `:291` |
 | F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:440`, `internal/nodeclient/revocation.go:35-39`, `internal/nodeclient/client.go:393` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/runtimeartifacts/artifacts.go:14`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:152-158` |
-| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | [INS-01](../security/findings-register.md#ins-01) |
+| F16 | Upgrade planning checks the supplied floor. The history checks do not encode a floor override. Installed upgrade supervision still needs qualification. | [INS-01](../security/findings-register.md#ins-01), `internal/serviceinstall/upgrade_plan_authority.go:243-245`, `internal/serviceinstall/upgrade_plan_source.go:138` |
 
 ## 2. Threat and constraints
 
@@ -135,7 +136,9 @@ The floor is the highest epoch that has run.
 - If its epoch is higher, the agent raises the file. It never lowers it. **When:** while
   `service-upgrade-pending.json` (INS-01 §3.7) exists without the outcome `completed`, the
   agent checks but does not raise. It raises on the first heartbeat cycle that finds no
-  pending record, or one with outcome `completed` (stage 14, after health stage 2). With no
+  pending record, or a valid terminal record (stage 14, after health stage 2).
+  An outcome alone cannot close the window. The node rechecks the marker file properties
+  and the format of all three digests before publication if the marker is present. With no
   pending record, for a fresh install or a binary swapped by hand, that is the first start.
 - The node agent and helper are one executable, but only the node agent reads the file. The
   helper still starts. A helper without a running node agent gets no grants.
@@ -156,19 +159,19 @@ The floor is the highest epoch that has run.
 
 **CP.**
 
-- A single-row table (`security_floor`, `raised_at`), added by a migration that takes the next
-  free number at implementation time. A trigger lets it only rise, except through the
-  lowering function (§3.3).
-- In the `migrations.Apply` transaction, after the schema check, the CP refuses to start if
-  its compiled epoch is below the row (`below_security_floor`). If its epoch is higher, it
-  raises the row. `shapebox bootstrap` applies migrations too (`cmd/shapebox/main.go:136`), so it
-  makes the same check.
+- [Migration 0083](../../migrations/0083_release_security_floor.sql) creates
+  the single-row `release_security_floor` table. Its trigger blocks decreases.
+  The migration provides no lowering function.
+- A4 proposes refusing startup below the recorded floor. Today a lower
+  start logs `below_security_floor` and continues. The migration owner
+  raises the floor as described in the [summary](#summary).
 - Every CP binary older than this migration already refuses the database by F11. That covers
   C4 for pre-mechanism releases.
 
 ### 3.3 Lowering the floor (**HUMAN**, Q2)
 
-Nothing lowers the floor implicitly. The proposed override:
+K7 selects a typed host-local override by node root for beta. The following
+options describe the original proposal. The override remains unimplemented.
 
 - **Node.** A downgrade plan (`--downgrade`, INS-01) whose target is below the security
   floor also needs `--lower-security-floor`. The operator must type the exact confirmation
@@ -214,7 +217,7 @@ Nothing lowers the floor implicitly. The proposed override:
   (#682, #726). The floor row is ordinary data in the backup, so a restore brings back the
   floor at backup time. A `pg_dump` archive loads table data before it creates
   triggers, so the "only rises" trigger does not block the restore. A backup taken with the
-  current release before an upgrade (`docs/operator/upgrade.md:251-255`) therefore holds
+  current release before an upgrade (`docs/operator/upgrade.md:314-318`) therefore holds
   the lower floor, and a DR restore of it runs the older CP, as today. Starting a newer CP on the
   restored database raises the row again. A fenced restore also revokes every node and
   writes fresh authority keys (K1, #698), so every node re-enrolls and starts at floor 0
@@ -265,15 +268,20 @@ changes.
 
 ## 4. Slices
 
-Each slice is its own reviewed PR. A0–A3 need no human decision.
+At `1ae9daaf3` the [hosted node client job](https://github.com/Shapehost/shapebox/actions/runs/52029240058/job/160871421707)
+passed the 20 cases in `TestSecurityFloorPendingUpgradeDefersRaise` and
+the separate `TestSecurityFloorLateUpgrade`. The [tests](../../internal/nodeclient/security_floor_test.go#L88)
+cover malformed terminal reports, writable and multiply linked markers
+and a pending record appearing before rename. Installed upgrade supervision
+and release approval remain open.
 
 | Slice | Content | Tests |
 | --- | --- | --- |
 | **A0** facts | Test-only. Pin F2 and F3: a wrong expected version, OS or arch refuses (the version case exists, `internal/release/release_test.go:104-109`), an older release named explicitly verifies | each refusal fails on a mutation of its comparison at `internal/release/archive.go:52` |
 | **A1** record and constant | compat version 2, compiled constant, epoch history and its test, build check, `--min-security-epoch` on verify and extract | golden bytes for both versions; version 1 and absent records give byte-identical receipts; an epoch mismatch refuses the build; fuzz the reader |
-| **A2** node floor, report only | node agent writes and raises `security-floor.json` with the §3.2 pending-record rule, logs a refusal it would make, sends the heartbeat capability; CP stores and shows it. The gauge needs the CP floor, so it lands with A3 | crash between check and raise; no raise while a pending record lacks `completed`; capability skew both ways |
-| **A3** CP floor, report only | migration, raise at start, status read, `shapebox diagnostics` shows both epochs | PG: monotonic trigger; concurrent starts under the advisory lock |
-| **A4** enforcing start | turns the A2 and A3 refusals on, with the §3.3 override and its audit events | needs Q2 |
+| **A2** node floor, report only | node agent writes and raises `security-floor.json` with the §3.2 pending-record rule, logs a refusal it would make, sends the heartbeat capability; CP stores and shows it. The gauge needs the CP floor, so it lands with A3 | crash between check and raise; defer on an invalid pending marker; capability skew both ways |
+| **A3** CP floor, report only | migration 0083, raise in the migration transaction, startup read, `shapebox diagnostics` shows both epochs | PG: monotonic trigger; concurrent starts under the advisory lock |
+| **A4** enforcing start | turns the A2 and A3 refusals on, with the §3.3 override and its audit events | Verify the K7 host-local override and audit record before enabling enforcement |
 | **A5** upgrade tools | §3.6 rows for `upgrade-plan` and apply stage 1, receipt epoch | lands with U3; INS-01's R1 → R2 → R3 example extended with epochs; an override resets the chain security floor and leaves the data floor unchanged |
 | **A6** fresh install pin | optional `release` pin and `--min-security-epoch` on `service-apply` | plan without the pin is byte-identical |
 | **A7** fleet enforcement | per the Q3 and Q4 answers | — |
@@ -287,7 +295,7 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 - **Older verifiers.** They refuse a version 2 record, which is acceptable (§3.1). The pinned
   `scripts/release/verify-bootstrap.py` and its successors `verify-bootstrap-v3.py` and `verify-bootstrap-v4.py` do not parse `compat.json`, so they are unaffected.
 - **Fresh install.** Byte-identical without the new pin (F13).
-- **Migrations.** Next free number at implementation time. Nothing is reserved here.
+- **Migrations.** Migration 0083 adds the CP floor.
 
 ## 6. Human questions
 

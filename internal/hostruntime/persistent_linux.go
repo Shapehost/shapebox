@@ -49,15 +49,7 @@ func persistentAdmission(p Profile, retained int, inodes uint64) error {
 	if e != nil {
 		return e
 	}
-	available := uint64(0)
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(line, "MemAvailable:") {
-			if _, e = fmt.Sscanf(line, "MemAvailable: %d kB", &available); e != nil {
-				return e
-			}
-		}
-	}
-	if available < uint64(p.RuntimeShape().MemoryMiB+p.RuntimeShape().OverheadMiB+256)*1024 {
+	if !hostMemoryAvailable(b, p.RuntimeShape().MemoryBudgetMiB()) {
 		return fmt.Errorf("persistent runtime requires %dMiB available memory", p.RuntimeShape().MemoryBudgetMiB()+256)
 	}
 	var diskBytes int64
@@ -269,6 +261,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		return nil, e
 	}
 	launch.artifact(artifactSetup, itemWorkspace)
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
 	s.jailfd, e = unix.Open(s.jail, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, e

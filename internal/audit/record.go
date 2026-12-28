@@ -167,7 +167,7 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 			return err
 		}
 		for _, event := range events {
-			if w := event.window; w != nil && (checked.Before(w.start) || !checked.Before(w.end)) {
+			if w := event.window; w != nil && !w.permits(now, checked) {
 				return ErrCommitWindow
 			}
 		}

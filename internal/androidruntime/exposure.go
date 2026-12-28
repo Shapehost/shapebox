@@ -1,6 +1,10 @@
 package androidruntime
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -16,6 +20,49 @@ const (
 	ADBServerPort    = 5037
 	ADBDevicePort    = 5555
 )
+
+// Keep the startup command bound aligned with guestprotocol.MaxFrame.
+const maxCommandOutput = 64 << 10
+
+// InspectPublicationDisabled checks the raw one-container Docker inspect
+// response before typed decoding can conflate absent or null with false,
+// or merge repeated HostConfig objects. Unrelated Docker fields may vary.
+func InspectPublicationDisabled(raw []byte) bool {
+	var list []json.RawMessage
+	if len(raw) > maxCommandOutput || json.Unmarshal(raw, &list) != nil || len(list) != 1 {
+		return false
+	}
+	host := inspectField(list[0], "HostConfig")
+	return string(inspectField(host, "PublishAllPorts")) == "false"
+}
+
+// inspectField accepts exactly one canonical occurrence. Reject alternate
+// casing too because encoding/json also maps it onto the typed field.
+// Each input is a complete JSON value from the enclosing decoder.
+func inspectField(object json.RawMessage, name string) json.RawMessage {
+	d := json.NewDecoder(bytes.NewReader(object))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	var found json.RawMessage
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return nil
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return nil
+		}
+		if k, ok := key.(string); ok && strings.EqualFold(k, name) {
+			if k != name || found != nil {
+				return nil
+			}
+			found = value
+		}
+	}
+	return found
+}
 
 // PortBinding mirrors one Docker inspect HostConfig.PortBindings or
 // NetworkSettings.Ports entry.
@@ -57,18 +104,70 @@ func ValidRuntimePorts(ports map[string][]PortBinding, requireADB bool) bool {
 	return seen || !requireADB
 }
 
-// splitListener splits an `ss -H -ltn` local address such as 127.0.0.1:5555,
-// [::]:5555, *:5037 or 127.0.0.1%lo:5555 at its final colon.
-func splitListener(addr string) (string, int, bool) {
-	i := strings.LastIndexByte(addr, ':')
-	if i <= 0 || i == len(addr)-1 {
-		return "", 0, false
+var (
+	listenerLine   = regexp.MustCompile("^[ -~\\t]+$")
+	listenerNumber = regexp.MustCompile("^[0-9]+$")
+	listenerZone   = regexp.MustCompile("^[a-zA-Z0-9_.-]+$")
+)
+
+// ss can print a bound interface inside or just after IPv6 brackets.
+func listenerPort(endpoint string, peer bool) (int, bool) {
+	i := strings.LastIndexByte(endpoint, ':')
+	if i <= 0 {
+		return 0, false
 	}
-	port, e := strconv.Atoi(addr[i+1:])
-	if e != nil || port < 0 || port > 65535 {
-		return "", 0, false
+	host, port := endpoint[:i], endpoint[i+1:]
+	if host != "*" {
+		bracketed := strings.HasPrefix(host, "[")
+		if bracketed {
+			base, suffix, ok := strings.Cut(host[1:], "]")
+			if !ok || (suffix != "" && !strings.HasPrefix(suffix, "%")) {
+				return 0, false
+			}
+			host = base + suffix
+		}
+		addr, zone, scoped := strings.Cut(host, "%")
+		if scoped && !listenerZone.MatchString(zone) {
+			return 0, false
+		}
+		ip, err := netip.ParseAddr(addr)
+		if err != nil || bracketed != ip.Is6() {
+			return 0, false
+		}
 	}
-	return addr[:i], port, true
+	if peer && port == "*" {
+		return 0, true
+	}
+	if !listenerNumber.MatchString(port) {
+		return 0, false
+	}
+	p, err := strconv.ParseUint(port, 10, 16)
+	return int(p), err == nil && p != 0
+}
+
+// ADBListenerAddresses returns all local ADB endpoints from numeric ss -H -ltn
+// output. An empty table is valid on a host. A malformed row invalidates
+// the entire observation, including previously parsed endpoints.
+func ADBListenerAddresses(raw string) ([]string, bool) {
+	if raw == "" {
+		return nil, true
+	}
+	var found []string
+	for line := range strings.SplitSeq(strings.TrimSuffix(raw, "\n"), "\n") {
+		f := strings.Fields(line)
+		if !listenerLine.MatchString(line) || len(f) != 5 || f[0] != "LISTEN" ||
+			!listenerNumber.MatchString(f[1]) || !listenerNumber.MatchString(f[2]) {
+			return nil, false
+		}
+		port, localOK := listenerPort(f[3], false)
+		if _, peerOK := listenerPort(f[4], true); !localOK || !peerOK {
+			return nil, false
+		}
+		if port == ADBDevicePort || port == ADBServerPort {
+			found = append(found, f[3])
+		}
+	}
+	return found, true
 }
 
 // ADBListeners inspects `ss -H -ltn` output, which observes actual listening
@@ -79,18 +178,15 @@ func splitListener(addr string) (string, int, bool) {
 // the whole table satisfied the policy; device and server report the loopback
 // adbd publication and loopback ADB server respectively.
 func ADBListeners(raw []byte) (device, server, ok bool) {
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
-			return false, false, false
-		}
-		host, port, parsed := splitListener(f[3])
-		if !parsed {
-			return false, false, false
-		}
-		if port != ADBDevicePort && port != ADBServerPort {
-			continue
-		}
+	endpoints, valid := ADBListenerAddresses(string(raw))
+	if !valid || len(raw) == 0 {
+		return false, false, false
+	}
+	for _, endpoint := range endpoints {
+		// The parser validated the numeric port and retained the exact address.
+		i := strings.LastIndexByte(endpoint, ':')
+		host := endpoint[:i]
+		port, _ := strconv.ParseUint(endpoint[i+1:], 10, 16)
 		if host != ADBHostIP {
 			return false, false, false
 		}

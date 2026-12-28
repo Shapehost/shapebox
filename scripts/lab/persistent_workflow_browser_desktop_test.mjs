@@ -6,6 +6,9 @@
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
+import https from 'node:https';
+import {observeA1Denials} from './m3_fm_a1_observer.mjs';
+import {observeMembershipRemoval} from './m3_fm_a2_browser.mjs';
 import {spawn,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {createHash,randomBytes} from 'node:crypto';
@@ -583,3 +586,219 @@ for(const engine of process.env.SHAPEBOX_DESKTOP_LIFECYCLE==='1'?['chromium','fi
   }finally{await owner.close();await viewer.close();await f.close();await rm(dir,{recursive:true});}
  });
 }
+
+// The memory probe server is pinned. Keep its dashboard, terminal and RFB
+// traffic intact and add A2 semantics on a disposable loopback TLS listener.
+// This exercises native Chromium WebSockets, including the actual close frame.
+async function membershipFixture(f,surface,role){
+ const cert=await readFile(join(f.dir,'cert.pem')),key=await readFile(join(f.dir,'key.pem'));
+ const base='/v1/projects/'+f.project+'/machines/'+f.machine+'/'+surface+'s';
+ const upstream=req=>https.request(f.origin,{
+  ca:cert,path:req.url,headers:req.headers,method:req.method,agent:false
+ });
+ const tickets=[];
+ let sessionPath,stream,removed=false;
+ const server=https.createServer({cert,key},(req,res)=>{
+  function reply(status,body){
+   res.writeHead(status,{'content-type':'application/json'});
+   res.end(JSON.stringify(body));
+  }
+  if(removed&&req.url==='/v1/projects')return reply(200,{projects:[]});
+  if(sessionPath&&req.url===sessionPath+'/tickets'&&req.method==='POST'){
+   tickets.push({removed,csrf:req.headers['x-csrf-token']});
+   if(removed){
+    const expected=surface==='terminal'?'{"mode":"control"}':'{}';
+    let body='';
+    req.on('data',chunk=>{body+=chunk;if(body.length>128)req.destroy();});
+    req.on('end',()=>{
+     if(req.headers.cookie!=='__Host-shapebox='+role||req.headers['x-csrf-token']!=='csrf-'+role||
+        req.headers.origin!=='https://127.0.0.1:'+server.address().port||body!==expected){
+      reply(400,{error:'invalid_request'});return;
+     }
+     reply(403,{error:'unauthorized'});
+    });
+    return;
+   }
+  }
+  const proxy=upstream(req);
+  proxy.on('error',()=>res.destroy());
+  proxy.on('response',async response=>{
+   if(req.method!=='POST'||req.url!==base||![201,202].includes(response.statusCode)){
+    res.writeHead(response.statusCode,response.headers);response.pipe(res);return;
+   }
+   // The memory probe only needs a terminal id and answers 201. Model the
+   // product's fresh 202 envelope and bind the actual session id in both cases.
+   let body='';
+   for await(const chunk of response)body+=chunk;
+   const admission=JSON.parse(body),session=admission[surface];
+   sessionPath=base+'/'+session.id;
+   session.user_id=f.users[role];
+   if(surface==='terminal')Object.assign(session,{project_id:f.project,machine_id:f.machine,machine_generation:1});
+   else session.discovery.machine_generation=1;
+   reply(202,{...admission,replayed:false});
+  });
+  req.pipe(proxy);
+ });
+ server.on('upgrade',(req,client,head)=>{
+  client.on('error',()=>{});
+  if(removed||stream||!sessionPath||req.url!==sessionPath+'/attach')return client.destroy();
+  const proxy=upstream(req);
+  proxy.on('error',()=>client.destroy());
+  proxy.on('response',response=>{response.resume();client.destroy();});
+  proxy.on('upgrade',(response,peer,first)=>{
+   const headers=Object.entries(response.headers).map(([k,v])=>k+': '+v);
+   client.write(['HTTP/1.1 101 Switching Protocols',...headers,'',''].join('\r\n'));
+   peer.on('error',()=>client.destroy());
+   client.on('close',()=>peer.destroy());
+   if(head.length)peer.write(head);
+   client.pipe(peer);
+   // Only forward complete, unmasked server frames so a synthetic close
+   // cannot interrupt a multi-packet framebuffer update.
+   const pending=Buffer.alloc(5*1024*1024); // 1280x800 RGBA plus framing
+   let used=0;
+   function forward(chunk){
+    if(removed)return;
+    if(used+chunk.length>pending.length)return client.destroy();
+    used+=chunk.copy(pending,used);
+    while(used>=2){
+     const n=pending[1]&127,header=n===127?10:n===126?4:2;
+     if(used<header)return;
+     const size=header+(n===127?Number(pending.readBigUInt64BE(2)):n===126?pending.readUInt16BE(2):n);
+     if(used<size)return;
+     client.write(Buffer.from(pending.subarray(0,size)));
+     pending.copyWithin(0,size,used);used-=size;
+    }
+   }
+   forward(first);peer.on('data',forward);
+   stream=client;
+  });
+  proxy.end();
+ });
+ await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+ return {
+  origin:'https://127.0.0.1:'+server.address().port,tickets,
+  remove(target){
+   assert.deepEqual(target,{project_id:f.project,user_id:f.users[role],expected_role:role});
+   assert(stream&&!stream.destroyed&&!removed);
+   removed=true;
+   const created_at=new Date().toISOString();
+   const reason=Buffer.from('unauthorized');
+   const header=Buffer.from([0x88,2+reason.length,0,0]);header.writeUInt16BE(4401,2);
+   stream.end(Buffer.concat([header,reason]));
+   return {id:hex(),project_id:f.project,user_id:f.users[role],action:'member.remove',created_at};
+  },
+  async close(){
+   stream?.destroy();
+   await new Promise(done=>{server.close(done);server.closeAllConnections();});
+  }
+ };
+}
+
+for(const [surface,role,button] of [['terminal','operator','Terminal'],['desktop','viewer','View desktop']]){
+ test('Chromium A2 membership removal on the dashboard '+surface,{timeout:90000},async()=>{
+  const f=await fake({}),dir=await privateDir('a2-browser-'),adapter=adapterFor();
+  let fixture;
+  try{
+   fixture=await membershipFixture(f,surface,role);
+   const {q}=await request(dir,{...f,origin:fixture.origin});
+   await adapter.setup(q);
+   const page=adapter.pages[role];
+   await adapter.select(page,q);
+   await adapter.row(page,q).getByRole('button',{name:button,exact:true}).click();
+   const proof=await observeMembershipRemoval(page,{
+    origin:q.origin,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,
+    user_id:f.users[role],surface,receipt_id:q.receipt_id,clock_error_ms:1
+   },fixture.remove);
+   assert.equal(proof.surface,surface);
+   assert.equal(proof.mode,surface==='terminal'?'control':'view');
+   assert.equal(proof.same_login,true);
+   assert.equal(proof.close_code,4401);
+   assert.equal(proof.reason,'unauthorized');
+   assert.equal(proof.ticket_status,403);
+   assert.equal(proof.clock_error_ms,1);
+   assert.equal(Date.parse(proof.started_at)+proof.invocation_to_close_ms,
+    Date.parse(proof.receipt_at)+proof.receipt_to_close_ms);
+   assert.deepEqual(fixture.tickets,[false,true].map(removed=>({removed,csrf:'csrf-'+role})));
+   assert.equal(adapter.crashes,0);
+  }finally{await adapter.close();await fixture?.close();await f.close();await rm(dir,{recursive:true});}
+ });
+}
+
+// Exercise the document-bound login checks in Chromium. HTTP replies come
+// from the loopback fake. Upgrade rows are synthetic inputs to the comparator.
+// This does not qualify installed resources or WebSocket denials.
+test('Chromium A1 binds foreign captures to the same login and document',{timeout:90000},async()=>{
+ const f=await fake({}),dir=await privateDir('a1-browser-'),adapter=adapterFor();
+ try{
+  const {q}=await request(dir,f);
+  await adapter.setup(q);
+  const page=adapter.pages.foreign;
+  const resources=machine=>({machine,terminal:hex(),desktop:hex(),file:hex(),preview:hex(),exec:hex(),job:hex()});
+  const scope={origin:f.origin,receipt_id:q.receipt_id,generation:q.generation,
+   project_id:f.project,foreign_project_id:f.foreign,user_id:f.users.operator,
+   foreign_user_id:f.users.foreign,known:resources(f.machine),unknown:resources(hex())};
+  const errors={'shapebox-terminal-v1':'terminal_denied','shapebox-desktop-v1':'desktop_denied',
+   'shapebox-file-stream-v2':'file_transfer_denied'};
+  let captures=0;
+  async function capture(current,route){
+   assert.equal(current,page);
+   const {path,method,protocol}=route;
+   const reply=protocol?{status:403,content_type:'application/json',body:JSON.stringify({error:errors[protocol]})}:
+    await current.evaluate(async({path,method})=>{
+     const options={method,credentials:'same-origin',redirect:'error'};
+     if(method==='POST'){
+      const {csrf}=await (await fetch('/v1/session')).json();
+      options.headers={'Content-Type':'application/json','X-CSRF-Token':csrf};
+      options.body=JSON.stringify(path.includes('/terminals/')?{mode:'control'}:{});
+     }
+     const response=await fetch(path,options);
+     return {status:response.status,content_type:response.headers.get('content-type'),body:await response.text()};
+    },route);
+   captures++;
+   return {...route,...reply,origin:f.origin,receipt_id:q.receipt_id,generation:q.generation,
+    foreign_project_id:f.foreign,user_id:f.users.foreign,opened:false};
+  }
+  const proof=await observeA1Denials(page,scope,capture);
+  assert.equal(captures,28);
+  assert.equal(Object.keys(proof.statuses).length,14);
+  assert.deepEqual(proof.statuses.machine,{foreign:403,unknown:403});
+  assert(!JSON.stringify(proof).includes('csrf-foreign'));
+
+  const refused={message:'A1 denial comparison failed'};
+  captures=0;
+  await assert.rejects(observeA1Denials(adapter.pages.operator,scope,()=>{captures++;}),refused);
+  assert.equal(captures,0);
+  // Replace only the named endpoint after a real foreign response. Keep
+  // the user ID stable when rotating CSRF to exercise session continuity.
+  for(const [path,json] of [
+   ['/v1/session',{user:{id:f.users.foreign,platform_admin:false},csrf:'rotated'}],
+   ['/v1/projects',{projects:[]}],
+   ['/v1/projects',{projects:[{id:f.foreign},{id:f.project}]}]
+  ]){
+   let served=false;
+   captures=0;
+   const url=f.origin+path;
+   const handler=async route=>{served=true;await route.fulfill({json});};
+   try{
+    await assert.rejects(observeA1Denials(page,scope,async(current,route)=>{
+     const row=await capture(current,route);
+     await current.route(url,handler);
+     return row;
+    }),refused);
+    assert.equal(served,true);
+    assert.equal(captures,1);
+   }finally{await page.unroute(url,handler);}
+  }
+  captures=0;
+  let reloaded=false;
+  await assert.rejects(observeA1Denials(page,scope,async(current,route)=>{
+   const row=await capture(current,route);
+   await current.reload();
+   reloaded=true;
+   return row;
+  }),refused);
+  assert.equal(reloaded,true);
+  assert.equal(captures,1);
+  assert.equal(adapter.crashes,0);
+ }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+});

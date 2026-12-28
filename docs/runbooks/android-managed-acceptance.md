@@ -42,10 +42,18 @@ always runs, unless `--keep-on-failure` is given.
 | APK | `M6-02.apk_upload` (committed transfer matching the machine, transfer ID, filename, length and pinned hash, also required for every M6-04 upload), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
 | Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` (720×1280 with an epoch distinct from both the original portrait and landscape epochs) |
 | Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
-| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
+| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (require an explicit TCP refusal on every configured target) |
 | Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `M6-02.apk_uninstall` (remove only the fork's probe), `M6-02.apk_removed` (new list confirms absence), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must return to the initial swipe colour and button image, then reproduce the first launch’s single-tap image. |
 | N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same guest boot, agent epoch, profile digest, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed by ordered host readings. All three readings must be positive and guest seconds must fit in milliseconds), `M0-10.display`, `M0-10.app_state` (same button-region digest and recognized swipe colour), `M0-10.input_after_resume` (swipe flips colour for the next cycle without changing the tap count), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
 | Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
+
+For M6-05, require one complete `ss -H -ltn` table from each of the host
+and guest. Each row needs the LISTEN state, both queues and both numeric
+or wildcard endpoints. The host may report an empty table. The guest
+must show both ADB ports on IPv4 loopback. Treat warnings, malformed rows,
+duplicate tables and oversized captures as failed evidence. Record the
+observer hash and effective guest agent revision before the run. Keep
+process command lines and raw diagnostics out of the report.
 
 With an `m6_04` block, the M6-04 steps below are added to this sequence.
 
@@ -234,9 +242,9 @@ Known limits of the M6-04 evidence:
    private file. Do not rebuild it: each build has its own signing identity.
 7. **Node observer.** The reviewed `scripts/lab/android_acceptance_observer.py`, with
    its imports `runtime_ownership_fixture.py`, `android_persistent_acceptance.py`,
-   `android_smoke.py`, `boot_smoke.py`, `checkpoint_smoke.py`, `lab_identity.py` and
-   their dependencies, staged read-only on the node from the same revision as the
-   driver. It runs as root (it reads the 0600 helper ownership records and the
+   `android_smoke.py`, `boot_smoke.py`, `checkpoint_smoke.py`, `lab_identity.py`
+   and `network.py` must be [verified on the node](#verify-the-observer-stage)
+   against the same revision as the driver. It runs as root (it reads the 0600 helper ownership records and the
    jailer vsock). `--workspace` is the installed helper's runtime-profile
    `workspace`: the directory that holds `fleet/<operation>/persistent-ownership`.
    Record `sha256sum` of the staged observer script. Its `cpu` verb (used only
@@ -253,10 +261,24 @@ Known limits of the M6-04 evidence:
    For M6-05, Docker must return an explicit boolean for
    `PublishAllPorts`. An enabled flag fails the exposure check. A missing
    or malformed value cannot establish that publication is disabled.
+   In the guest startup and readiness paths, require one `HostConfig`
+   with one explicit `PublishAllPorts: false` in the Docker inspection.
+   Duplicate or case-variant keys invalidate this observation. Verify
+   both binaries in the effective guest before crediting these checks.
+   The retained 26 December candidate predates this change.
+   Record the full Docker container inspection byte counts before
+   and after startup in the disposable run. Include trailing whitespace.
+   Startup and guest readiness each allow at most 65,536 bytes.
+   Treat overflow as an incomplete inspection. Retain the byte counts
+   only and keep raw container configuration out of the report.
    The observer compares the VMM thread IDs before and after reading
    their status. A changed set, more than 512 threads or more than 64
    helper cgroup members invalidates the sample. Matching snapshots
    cannot exclude short-lived threads between the two observations.
+   The privilege check also refuses incomplete reads of a host process
+   that still exists. Host process matches contain PIDs only. Keep command
+   lines out of evidence. A deleted VMM executable cannot satisfy the
+   Firecracker name check.
    For M6-03, require a hexadecimal Android ID on both observations.
    A missing settings value cannot establish a copy. Optional SSH host
    public keys and ADB authorization files count as absent only when a
@@ -268,6 +290,10 @@ Known limits of the M6-04 evidence:
    reach the CP origin and the node's addresses. Configure `external_adb_targets`
    with the node's IPv4 and IPv6 addresses on both ADB ports, for example
    `["192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"]`.
+   Supply each literal address once per port. Verify both routes and
+   ownership independently. A timeout, local routing error or canceled
+   check is inconclusive and cannot pass. An explicit refusal alone
+   cannot establish which device on the path rejected the connection.
 9. **Toolchain.** Pinned Go 1.27.3 (`GOTOOLCHAIN=local`), per `docs/development.md`.
    The driver host needs no Docker.
 10. **M6-04 only.** Obtain the owner-approved [sample app set](../android-sample-apps.md).
@@ -279,16 +305,87 @@ Known limits of the M6-04 evidence:
     new pins. Record the installed `stream_shares` and the
     `concurrent_viewers` value derived from it.
 
+## Release readback before credentials
+
+For installed credit use one clean, approved revision for the control
+plane, guest build, driver and observer. Keep the prior candidate
+read-only. A new review cannot change its revision. On the authorized
+Linux verification host use separate private scratch and the full
+[format 4 service review](release-n-lab02-install-tooling.md).
+Keep the root copy unmounted with no writers and complete visibility
+of loop devices. Supply independent revision, approval and replay pins.
+If the review uses an external archive, repeat its
+`--android-archive` and `--android-archive-sha256` options here.
+
+```sh
+umask 077
+python3 -IB scripts/lab/android_release_readback.py \
+  --rev "$REV" --fixture "$FIXTURE" --root "$ROOT_COPY" \
+  --approval-sha256 "$APPROVAL_SHA" --replay-sha256 "$REVIEW_SHA" \
+  --tools "$TOOLS" --plan-verifier "$VERIFIER" --linux-go "$LINUX_GO" \
+  > "$PRIVATE/release-readback.json" &&
+sha256sum "$PRIVATE/release-readback.json"
+```
+
+Stop on failure. Transfer the exact receipt privately to the vantage host.
+Retain its digest independently as READBACK_SHA and the original replay
+digest as REVIEW_SHA. The receipt carries `qualified=false`. Verify
+the running control plane, effective guest boot, observer, target,
+qualification and registration separately. Build metadata alone cannot
+authenticate an executable. Compare the driver and wrapper hashes against
+independent build records. A report without both release digests and
+the four reviewed artifact hashes has no release credit. The legacy
+invocation without any release flags remains available for development.
+Repeat the review and readback for the 100-cycle budget only after the
+successful two-cycle trial and separate window approval.
+
 ## Commands
 
-From the reviewed checkout, on the vantage host:
+From the clean reviewed checkout on the Linux amd64 vantage host:
 
 ```sh
 export GOTOOLCHAIN=local
 go test ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
-go build -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
+CGO_ENABLED=0 go build -buildvcs=true -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
 sha256sum /ABS/PRIVATE/bin/android-acceptance scripts/lab/android_acceptance_observer.py
 ```
+
+### Verify the observer stage
+
+From the same clean checkout use the approved full commit ID as `REV`.
+The [inventory tool](../../scripts/lab/android_observer_inventory.py) reads
+the eight committed Python blobs. It includes `network.py` because
+`boot_smoke.py` imports it even for a networkless guest. Use a fresh
+private output directory outside the checkout.
+
+```sh
+umask 077
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" \
+  > "$PRIVATE/observer-inventory.json" &&
+sha256sum "$PRIVATE/observer-inventory.json" scripts/lab/android_observer_inventory.py
+```
+
+Retain both hashes independently of the transfer. Stage exactly the eight
+listed files in a fresh root-owned directory on the node. Use 0400 for
+the files and 0500 for the directory. Keep the verifier outside that
+directory at a trusted root-owned path. Independently compare its hash
+before using it. Exclude other writers and protect all ancestors through
+the final observer call. Verify the stage as root before the run. Success
+is silent. A mismatch, extra file or cache directory stops the run.
+
+```sh
+/usr/bin/python3 -IB /ABS/TRUSTED/android_observer_inventory.py \
+  --rev "$REV" --stage /ABS/STAGED/scripts/lab \
+  --inventory-sha256 "$OBSERVER_INVENTORY_SHA"
+```
+
+Obtain the node SSH host public key through the independent provisioning
+channel. Verify its fingerprint and put only the approved host entry in
+`/ABS/PRIVATE/node-known-hosts`. Replace the host, paths, full commit
+and inventory digest literals below before hashing the wrapper. Keep the
+SSH identity and host key file private and stable. The wrapper repeats
+the inventory check on each connection. This checks file contents and
+permissions on a trusted node. It cannot attest to a compromised host.
 
 Create the observer wrapper. The driver runs it as `WRAPPER <verb> <args>`, with
 only `PATH` and `LC_ALL` in its environment, a 60-second limit and a 512 KiB output
@@ -301,13 +398,27 @@ files relative to `$0`. Use an explicit key, because no SSH agent is passed thro
 ```sh
 cat > /ABS/PRIVATE/android-observer <<'EOF'
 #!/bin/sh
-exec /usr/bin/ssh -o BatchMode=yes -o IdentitiesOnly=yes -i /ABS/PRIVATE/lab-node-key \
-  LAB_NODE sudo -n /usr/bin/python3 -I /ABS/STAGED/scripts/lab/android_acceptance_observer.py \
+# SSH passes the command through the remote shell. Only simple observer
+# arguments (verbs, flags and IDs) may cross this boundary.
+for arg; do
+  case "$arg" in ''|*[!A-Za-z0-9_-]*) exit 2 ;; esac
+done
+exec /usr/bin/ssh -F /dev/null -nT -o BatchMode=yes -o IdentitiesOnly=yes \
+  -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+  -o UserKnownHostsFile=/ABS/PRIVATE/node-known-hosts -o GlobalKnownHostsFile=/dev/null \
+  -i /ABS/PRIVATE/lab-node-key LAB_NODE \
+  sudo -n /usr/bin/python3 -IB /ABS/TRUSTED/android_observer_inventory.py \
+  --rev FULL_COMMIT --stage /ABS/STAGED/scripts/lab --inventory-sha256 INVENTORY_SHA256 \
+  '&&' sudo -n /usr/bin/python3 -IB /ABS/STAGED/scripts/lab/android_acceptance_observer.py \
   --workspace /ABS/HELPER/WORKSPACE "$@"
 EOF
 chmod 0700 /ABS/PRIVATE/android-observer
 sha256sum /ABS/PRIVATE/android-observer
 ```
+
+Retain the inventory hash and verifier hash with the run evidence.
+The config's `observer_sha256` authenticates the wrapper, including the
+embedded inventory hash. Keep the two hashes distinct.
 
 Write the config. It holds no credentials. Unknown fields are refused:
 
@@ -341,6 +452,8 @@ terminal is refused:
 ```sh
 cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
   /ABS/PRIVATE/bin/android-acceptance \
+    --release-readback /ABS/PRIVATE/release-readback.json \
+    --release-readback-sha256 "$READBACK_SHA" --review-sha256 "$REVIEW_SHA" \
     --config /ABS/PRIVATE/android-acceptance-2.json \
     --state-dir /ABS/PRIVATE/runs/android-2-state \
     --output /ABS/PRIVATE/runs/android-2-out
@@ -364,6 +477,8 @@ in place of the pilot command when combining them.
 ```sh
 cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
   /ABS/PRIVATE/bin/android-acceptance \
+    --release-readback /ABS/PRIVATE/release-readback.json \
+    --release-readback-sha256 "$READBACK_SHA" --review-sha256 "$REVIEW_SHA" \
     --config /ABS/PRIVATE/android-acceptance-m604.json \
     --state-dir /ABS/PRIVATE/runs/android-m604-state \
     --output /ABS/PRIVATE/runs/android-m604-out
@@ -431,7 +546,13 @@ their nearest-rank convention. Older reports lack the cycle totals.
 
 - Swipe latency starts before the paced drag and ends at the first of two
   matching frames. Frame intervals cover only consecutive reads after the
-  same drag. They describe the viewer path. Application FPS remains unknown.
+  same drag. Each row of `graphics_windows` in the JSON report and the
+  RFB viewer windows table covers one successful solo drag. It counts
+  complete reads from the first frame after the drag through the second
+  consecutive matching frame. Divide `frames - 1` by `elapsed_seconds`
+  to reproduce `viewer_fps`. Failed drags can contribute raw intervals
+  but have no completed window. Concurrent viewers have separate metrics.
+  Application FPS remains unknown.
 - The CPU window opens after the initial probe state settles and closes
   after the final swipe. The node observer samples the runtime cgroup on
   either side of the script, so observer communication can add overhead.
@@ -477,9 +598,14 @@ separate when comparing results. No performance threshold has been set.
   compatibility fingerprint (exact revisions, binary/observer/APK hashes, kernel and
   image pins, host facts) and the reviewer's gate decision. Commit
   `report.json`/screenshots under `docs/reports/evidence/` only after review.
-- The state directory holds the client session files. The driver logs out both
-  identities at the end. Remove the state directory after the run anyway, and
-  never commit or share it.
+- The state directory holds private client sessions. The driver attempts
+  logout for each acquired session before writing reports, including when
+  cancellation interrupts a run. Require both `logout_operator` and
+  `logout_foreign` to pass. Each needs HTTP 204 and local invalidation.
+  On setup failure there may be no report. If login or cleanup is uncertain,
+  preserve the private state, reconcile both sessions with the administrator
+  and confirm revocation or expiry before removing the state directory.
+  Never commit or share it. Deleting a file cannot revoke a remote session.
 - Record every failed run with its report. Do not report only the last passing run
   (template: "do not hide initial failures").
 - Tracker updates (M6-01 to M6-05, M0-10, M0-11) are made by the coordinator from
@@ -491,7 +617,7 @@ separate when comparing results. No performance threshold has been set.
 export GOTOOLCHAIN=local
 go test -race ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
 go test ./internal/androidruntime -run TestADBReferencesAreGuestSideOnly
-(cd scripts/lab && python3 -m unittest -v test_android_acceptance_observer.py test_build_android_sample_apks.py)
+(cd scripts/lab && python3 -m unittest -v test_android_acceptance_observer.py test_android_observer_inventory.py test_build_android_sample_apks.py)
 ```
 
 The driver tests run the full sequence against fakes.

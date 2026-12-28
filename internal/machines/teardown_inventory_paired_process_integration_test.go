@@ -48,14 +48,15 @@ type restartInput struct {
 // The supervisor locates the file. The custodian or operator writes its expected
 // digest to the separate pipe. Legacy reviews still use inline trust.
 type restartSelector struct {
-	Purpose string
-	Trust   restartTrust
-	Path    string
+	Qualified *teardownproof.PairedChallenge
+	Purpose   string
+	Trust     restartTrust
+	Path      string
 }
 
 // The request supplies neither the trust selector nor the retained digest.
 type restartWire struct {
-	Qualified                                    *teardownproof.QualifiedClient
+	QualifiedRequest                             []byte
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 	RecordPath, Reference, Envelope, AnchorPath  string
 	Challenge                                    [32]byte
@@ -508,13 +509,20 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 	selection := restartSelector{Path: input.SelectorPath, Purpose: purpose}
 	if !input.custodian.qualified {
 		selection.Trust = input.custodian.trust
+	} else if input.Qualified != nil {
+		selection.Qualified = &teardownproof.PairedChallenge{Expected: input.Expected, Purpose: teardownproof.QualifiedPurpose(purpose), Plan: input.Plan, Client: *input.Qualified}
 	}
 	if json.NewEncoder(provision).Encode(selection) != nil || provision.Close() != nil {
 		t.Fatal("provisioning reviewer")
 	}
 	send := json.NewEncoder(in)
 	receive := json.NewDecoder(io.LimitReader(out, 1<<20))
-	wire := restartWire{OwnerURL: input.OwnerURL, ReaderURL: input.ReaderURL, Owner: input.Owner, Reader: input.Reader, Database: input.Database, RecordPath: input.RecordPath, Reference: input.Custody.Reference, Envelope: input.Custody.Path, AnchorPath: input.AnchorPath, Challenge: input.Challenge, Plan: input.Plan, Qualified: input.Qualified}
+	wire := restartWire{OwnerURL: input.OwnerURL, ReaderURL: input.ReaderURL, Owner: input.Owner, Reader: input.Reader, Database: input.Database, RecordPath: input.RecordPath, Reference: input.Custody.Reference, Envelope: input.Custody.Path, AnchorPath: input.AnchorPath}
+	if input.Qualified != nil {
+		wire.QualifiedRequest = message
+	} else {
+		wire.Challenge, wire.Plan = input.Challenge, input.Plan
+	}
 	if send.Encode(wire) != nil {
 		t.Fatal("reviewer setup")
 	}
@@ -723,25 +731,26 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 
 func runPairedResponder(t *testing.T) {
 	receive := json.NewDecoder(io.LimitReader(os.Stdin, 8<<20))
-	var in restartWire
-	if receive.Decode(&in) != nil {
-		t.Fatal("missing fixture input")
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), pairedExchangeLimit)
 	defer cancel()
 	send := json.NewEncoder(os.Stdout)
 	var selection restartSelector
 	selector := os.NewFile(3, "custodian-selector")
-	frame, err := io.ReadAll(io.LimitReader(selector, 4097))
-	if selector.Close() != nil || err != nil || len(frame) > 4096 || json.Unmarshal(frame, &selection) != nil {
+	// This local supervisor pipe now includes the retained plan and client.
+	// Drain it before reading stdin even when the OS pipe holds only one page.
+	frame, err := io.ReadAll(io.LimitReader(selector, 8193))
+	if selector.Close() != nil || err != nil || len(frame) > 8192 || json.Unmarshal(frame, &selection) != nil {
 		t.Fatal("invalid selector frame")
 	}
 	canonical, err := json.Marshal(selection)
 	if err != nil || !bytes.Equal(frame, append(canonical, '\n')) {
 		t.Fatal("noncanonical selector frame")
 	}
+	var in restartWire
+	if receive.Decode(&in) != nil {
+		t.Fatal("missing fixture input")
+	}
 	trust := selection.Trust
-	var retained *qualifiedSelectorFile
 	qualified := trust == (restartTrust{})
 	var pin [32]byte
 	if qualified {
@@ -751,23 +760,11 @@ func runPairedResponder(t *testing.T) {
 			t.Fatal("closing digest pipe")
 		}
 	}
-	// Only the independently provisioned selector can request pre-apply.
-	validPurpose := selection.Purpose == restartReview || qualified && selection.Purpose == restartPreApply
-	if !validPurpose || err != nil || qualified != (in.Qualified != nil) || !qualified && selection.Path != "" {
+	if err != nil {
 		if send.Encode(restartFrame{Kind: "selector refused"}) != nil {
 			t.Fatal("sending selector refusal")
 		}
 		return
-	}
-	if qualified {
-		retained, err = openQualifiedSelector(ctx, selection.Path, pin)
-		if err != nil {
-			if send.Encode(restartFrame{Kind: "selector refused"}) != nil {
-				t.Fatal("sending selector refusal")
-			}
-			return
-		}
-		defer retained.close()
 	}
 	var owner, reader *sql.DB
 	call := func(m restartFrame) restartFrame {
@@ -784,25 +781,52 @@ func runPairedResponder(t *testing.T) {
 		}
 		return reply.Proof, reply.Data, nil
 	}
-	var held *pairedAnchorFile
-	var source teardownReviewSource
+	setup := pairedIssuerSelection{
+		purpose: teardownproof.QualifiedPurpose(selection.Purpose), selector: selection.Path, selectorPin: pin,
+		anchor: in.AnchorPath, record: in.RecordPath, reference: in.Reference, envelope: in.Envelope,
+	}
 	if qualified {
-		held, source, err = retained.openIssuerAnchor(ctx, in.AnchorPath, fetch)
+		setup.fetch = fetch
 	} else {
-		external := pairedCustodyAuthority{Key: trust.Key, Installation: trust.Installation, Challenge: trust.Challenge, Fetch: fetch}
-		held, err = external.openCurrentAnchor(ctx, in.AnchorPath)
-		if err == nil {
-			source = external.source(held.pins)
+		setup.legacy = &pairedCustodyAuthority{Key: trust.Key, Installation: trust.Installation, Challenge: trust.Challenge, Fetch: fetch}
+	}
+	var responder *pairedPlanIssuer
+	switch {
+	case qualified && selection.Qualified != nil && in.Challenge == [32]byte{} && in.Plan == (teardownproof.PairedPlan{}):
+		local := *selection.Qualified
+		for _, bad := range [][]byte{nil, append(bytes.Clone(in.QualifiedRequest), 0)} {
+			if got, e := setup.openQualifiedChallenge(ctx, local, bad); got != nil || e != errPairedSelector {
+				t.Fatal("invalid challenge reached custody")
+			}
 		}
+		other := local
+		other.Client.Sequence++
+		if got, e := setup.openQualifiedChallenge(ctx, other, in.QualifiedRequest); got != nil || e != errPairedSelector {
+			t.Fatal("another settlement reached custody")
+		}
+		other = local
+		other.Purpose = teardownproof.QualifiedReview
+		if local.Purpose == teardownproof.QualifiedReview {
+			other.Purpose = teardownproof.QualifiedPreApply
+		}
+		if got, e := setup.openQualifiedChallenge(ctx, other, in.QualifiedRequest); got != nil || e != errPairedSelector {
+			t.Fatal("another purpose reached custody")
+		}
+		responder, err = setup.openQualifiedChallenge(ctx, local, in.QualifiedRequest)
+	case !qualified && selection.Qualified == nil && in.QualifiedRequest == nil:
+		responder, err = setup.open(ctx, pairedPlanChallenge{purpose: setup.purpose, nonce: in.Challenge, plan: in.Plan})
+	default:
+		err = errPairedSelector
 	}
 	if err != nil {
-		if send.Encode(restartFrame{Kind: "anchor refused"}) != nil {
-			t.Fatal("sending anchor refusal")
+		kind := map[error]string{errPairedSelector: "selector refused", errPairedAnchor: "anchor refused", errPairedRecord: "record refused"}[err]
+		if kind == "" || responder != nil || send.Encode(restartFrame{Kind: kind}) != nil {
+			t.Fatal("unexpected issuer opening result", err)
 		}
 		return
 	}
-	defer held.close()
-	a := held.pins
+	defer responder.close()
+	a := responder.files.anchor.pins
 
 	open := func(url, role string) *sql.DB {
 		cfg, err := pgx.ParseConfig(url)
@@ -831,52 +855,25 @@ func runPairedResponder(t *testing.T) {
 	}
 	authority := restartWitnessAuthority(t, a.Pins.Tip, a.Witness, firstFD, 10, owner, reader)
 	issuer, restricted := NewStore(owner), NewStore(reader)
-	record, err := openPairedRecord(ctx, in.RecordPath, a.RecordPin, a.Expected)
-	files := &pairedChallengeFiles{selector: retained, record: record, source: pairedCustodyFiles{Path: in.Envelope, Reference: in.Reference, Pin: a.ReferencePin, Observation: a.Expected}, anchor: held}
-	var inventory teardownSignedReview
-	var approvals [2][]byte
-	if err == nil {
-		defer files.close()
-		inventory, approvals, err = record.read(ctx)
-	}
-	if err != nil {
-		if send.Encode(restartFrame{Kind: "record refused"}) != nil {
-			t.Fatal("sending record refusal")
-		}
-		return
-	}
-	state, err := issuer.recoverPairedRevalidation(ctx, restricted, authority, source, a.Pins, a.Witness, a.Expected, inventory, approvals)
-	if errors.Is(err, ErrConflict) && state == nil {
-		if send.Encode(restartFrame{Kind: "refused"}) != nil {
-			t.Fatal("sending refusal")
-		}
-		return
-	}
-	if err != nil || state == nil {
-		t.Fatal("reconstructing reviewer")
-	}
 	sign := func(_ context.Context, raw []byte) ([]byte, error) {
 		return call(restartFrame{Kind: "sign", Data: raw}).Data, nil
 	}
-	custody := restartCustody{files, t, func() bool {
+	responder.custody = restartCustody{&responder.files, t, func() bool {
 		reply := call(restartFrame{Kind: "custody"})
 		if (reply.Kind != "read" && reply.Kind != "alter result") || len(reply.Data) != 0 {
 			t.Fatal("invalid custody synchronization")
 		}
 		return reply.Kind == "alter result"
 	}}
-	var got teardownproof.PairedRevalidation
-	var sig []byte
-	if selection.Purpose == restartPreApply {
-		got, sig, err = state.answerHeldQualifiedPreApply(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody, *in.Qualified)
-	} else if in.Qualified != nil {
-		got, sig, err = state.answerHeldQualifiedPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody, *in.Qualified)
-	} else {
-		got, sig, err = state.answerHeldPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody)
+	got, sig, err := responder.answer(issuer, restricted, authority, sign)
+	again, duplicate, retryErr := responder.answer(issuer, restricted, authority, sign)
+	if retryErr != ErrConflict || again != (teardownproof.PairedRevalidation{}) || duplicate != nil {
+		t.Fatal("reused an issuer after its first response attempt")
 	}
-	if errors.Is(err, ErrConflict) && got == (teardownproof.PairedRevalidation{}) && len(sig) == 0 {
-		if send.Encode(restartFrame{Kind: "plan refused"}) != nil {
-			t.Fatal("sending plan refusal")
+	if errors.Is(err, ErrConflict) && got == (teardownproof.PairedRevalidation{}) && sig == nil {
+		kind := map[error]string{errPairedRecord: "record refused", errPairedRecovery: "refused", ErrConflict: "plan refused"}[err]
+		if kind == "" || send.Encode(restartFrame{Kind: kind}) != nil {
+			t.Fatal("unexpected issuer refusal", err)
 		}
 		return
 	}

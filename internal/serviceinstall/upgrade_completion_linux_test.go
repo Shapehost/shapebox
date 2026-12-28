@@ -22,6 +22,11 @@ func completionFixture(t *testing.T) (*nodeStartRecord, upgradeCompletionEvidenc
 
 func completionFixtureAt(t *testing.T, stages int) (*nodeStartRecord, upgradeCompletionEvidence) {
 	t.Helper()
+	return completionFixtureWithWitness(t, stages, nil)
+}
+
+func completionFixtureWithWitness(t *testing.T, stages int, witness *forwardWitness) (*nodeStartRecord, upgradeCompletionEvidence) {
+	t.Helper()
 	if stages != 10 && stages != 11 && stages != 13 {
 		t.Fatal("unsupported fixture stage count", stages)
 	}
@@ -42,12 +47,23 @@ func completionFixtureAt(t *testing.T, stages int) (*nodeStartRecord, upgradeCom
 	dir := filepath.Join(data.Name(), "service-upgrade", "0001-"+pair.Plan)
 	journalOK(t, os.MkdirAll(dir, 0700))
 	journalOK(t, exclusive(dir+"/plan.json", []byte(records["plan.json"]), 0600))
+	var observe func(string)
+	if witness != nil {
+		observe = observeForwardFixture(t, data, pair.Plan, proof, witness)
+		observe("plan")
+	}
 	for _, stage := range upgradegrant.CompletedStages() {
 		if stage == "node_started" {
 			break
 		}
 		file := stage + ".json"
 		journalOK(t, exclusive(dir+"/"+file, []byte(records[file]), 0600))
+		if observe != nil {
+			observe(stage)
+			if stage == "helper_verified" {
+				observe = nil
+			}
+		}
 	}
 	journalOK(t, exclusive(c.j.pending, upgradeJSON(t, pair), 0400))
 	journalOK(t, os.Chown(c.j.pending, int(UID), int(GID)))

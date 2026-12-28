@@ -122,7 +122,7 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	if err = s.checkTeardownApprovers(ctx, p); err != nil || !live() {
 		return nil, nil, ErrConflict
 	}
-	releaseCtx, sigs, err := collectTeardownApprovals(ctx, p, statement, approve)
+	releaseCtx, sigs, err := collectTeardownApprovals(ctx, p, statement, inv, approve)
 	if err != nil || !live() {
 		return nil, nil, ErrConflict
 	}
@@ -140,20 +140,22 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	if err != nil || tip != p.Tip || !refresh() {
 		return nil, nil, ErrConflict
 	}
-	released, err := s.releaseTeardownExport(releaseCtx, p, review, sigs)
+	released, window, err := s.releaseTeardownExportWindow(releaseCtx, p, review, sigs)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	// Only a confirmed append can cross into the disclosure phase. A
 	// failed handoff withholds the export and leaves the event consumed.
+	step, stop := context.WithDeadline(ctx, window.end)
+	defer stop()
+	if !window.liveAt(step, time.Now()) {
+		return nil, nil, ErrConflict
+	}
 	var retained teardownAssignmentAnchor
 	if handoff != nil {
-		if !live() {
-			return nil, nil, ErrConflict
-		}
-		retained, err = handoff.custody.resolve(ctx, approved, witness)
-		if err != nil || !live() || !exactColdSuccessor(p.Tip, retained) {
+		retained, err = handoff.custody.resolve(step, approved, witness)
+		if err != nil || !window.liveAt(step, time.Now()) || !exactColdSuccessor(p.Tip, retained) {
 			return nil, nil, ErrConflict
 		}
 		// Keep the issuer's predecessor pin for the independent prefix check.
@@ -161,16 +163,16 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 		after.Retained = retained
 		source = handoff.pin.coldInstallationSource(handoff.nodes, handoff.want, p.Scope, handoff.revision, s, reader.db, after, approved, handoff.locked)
 	}
-	successor, err := s.checkPairedHandoff(ctx, reader, authority, source, approved, released.Body)
-	if handoff != nil && (err != nil || successor != retained || !live()) {
+	successor, err := s.checkPairedHandoff(step, reader, authority, source, approved, released.Body)
+	if !window.liveAt(step, time.Now()) || handoff != nil && (err != nil || successor != retained) {
 		return nil, nil, ErrConflict
 	}
 	if err != nil {
 		return nil, nil, err
 	}
 	if handoff != nil {
-		final, err := handoff.custody.resolve(ctx, approved, witness)
-		if err != nil || final != retained || !live() {
+		final, err := handoff.custody.resolve(step, approved, witness)
+		if err != nil || final != retained || !window.liveAt(step, time.Now()) {
 			return nil, nil, ErrConflict
 		}
 	}

@@ -62,7 +62,7 @@ func TestUpgradeSupervisor(t *testing.T) {
 			t.Fatal("created an unbounded supervisor")
 		}
 	})
-	for _, name := range []string{"live", "eof", "launcher_cancel", "unexpected_data", "canceled", "wrong_plan", "wrong_boot", "expired", "non_parent", "extended_deadline", "short_margin", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "late_cleanup"} {
+	for _, name := range []string{"live", "eof", "launcher_cancel", "unexpected_data", "canceled", "wrong_plan", "wrong_boot", "expired", "non_parent", "extended_deadline", "short_margin", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "owner_loss", "owner_loss_at_cancel", "owner_canceled", "owner_cancel_after_success", "cleanup_limit", "late_cleanup"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
@@ -74,9 +74,9 @@ func TestUpgradeSupervisor(t *testing.T) {
 			defer child.Close()
 			exe, err := os.Executable()
 			journalOK(t, err)
-			forward := time.Now().Add(25 * time.Second)
+			forward := time.Now().Add(10 * time.Second)
 			if name == "late_cleanup" {
-				forward = time.Now().Add(100 * time.Millisecond)
+				forward = time.Now().Add(2 * time.Second)
 			}
 			lifetime, finish := upgradeChildLifetime(ctx, forward)
 			defer finish()
@@ -84,7 +84,7 @@ func TestUpgradeSupervisor(t *testing.T) {
 				t.Fatal("missing reserved cleanup interval")
 			}
 			cmd := exec.CommandContext(lifetime, exe, "-test.run=^TestUpgradeSupervisor$")
-			cmd.Env = []string{upgradeSupervisorChild + "=" + name}
+			cmd.Env = []string{upgradeSupervisorChild + "=" + name, "TEST_UPGRADE_FORWARD=" + forward.UTC().Format(time.RFC3339Nano)}
 			cmd.ExtraFiles = []*os.File{child}
 			var log bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &log, &log
@@ -113,7 +113,7 @@ func TestUpgradeSupervisor(t *testing.T) {
 			journalOK(t, signal.Close())
 			journalOK(t, resume.Close())
 			switch name {
-			case "live", "eof", "launcher_cancel", "unexpected_data", "canceled", "expired", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "late_cleanup":
+			case "live", "eof", "launcher_cancel", "unexpected_data", "canceled", "expired", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "owner_loss", "owner_loss_at_cancel", "owner_canceled", "owner_cancel_after_success", "cleanup_limit", "late_cleanup":
 				var b [1]byte
 				if _, err := io.ReadFull(ready, b[:]); err != nil || b[0] != 'R' {
 					t.Fatal("child did not accept supervisor", err)
@@ -160,25 +160,26 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestUpgradeSupervisor$")
-		cmd.Env = []string{upgradeSupervisorChild + "=grandchild"}
+		cmd.Env = []string{upgradeSupervisorChild + "=grandchild", "TEST_UPGRADE_FORWARD=" + os.Getenv("TEST_UPGRADE_FORWARD")}
 		cmd.ExtraFiles = []*os.File{child}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("non-parent refusal: %v\n%s", err, out)
 		}
 		return
 	}
-	budget := 10 * time.Second
+	forward, err := time.Parse(time.RFC3339Nano, os.Getenv("TEST_UPGRADE_FORWARD"))
+	journalOK(t, err)
 	switch mode {
 	case "wrong_plan":
 		reviewed = strings.Repeat("b", 64)
 	case "wrong_boot":
 		boot = "11111111-2222-4333-8444-555555555555"
 	case "extended_deadline":
-		budget = 2 * time.Minute
+		forward = time.Now().Add(2 * time.Minute)
 	case "short_margin":
-		budget = 40 * time.Second
+		forward = time.Now().Add(40 * time.Second)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	ctx, cancel := context.WithDeadline(t.Context(), forward)
 	defer cancel()
 	supervisor, err := acceptUpgradeSupervisor(ctx, child, reviewed, boot)
 	switch mode {
@@ -223,7 +224,20 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 		return
 	case "canceled":
 		cancel()
-	case "expired", "late_cleanup":
+	case "cleanup_limit":
+		atLimit, stop := context.WithDeadline(t.Context(), forward.Add(30*time.Second))
+		defer stop()
+		journalOK(t, supervisor.checkThaw(atLimit))
+		beyond, end := context.WithDeadline(t.Context(), forward.Add(31*time.Second))
+		defer end()
+		if supervisor.checkThaw(beyond) == nil {
+			t.Fatal("cleanup exceeded child lifetime inside owner lease")
+		}
+		journalOK(t, supervisor.Close())
+		return
+	case "late_cleanup":
+		<-ctx.Done()
+	case "expired":
 		expired, done := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 		defer done()
 		ctx = expired
@@ -231,6 +245,38 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 	fresh, done := context.WithTimeout(t.Context(), time.Second)
 	defer done()
 	switch mode {
+	case "owner_loss", "owner_loss_at_cancel", "owner_canceled", "owner_cancel_after_success":
+		calls := 0
+		a := installedUpgradeAttempt{exclusive: func(step context.Context) error {
+			calls++
+			if calls == 1 {
+				switch mode {
+				case "owner_loss":
+					return ErrRecoveryRequired
+				case "owner_loss_at_cancel":
+					cancel()
+					return errors.Join(step.Err(), ErrRecoveryRequired)
+				case "owner_canceled":
+					cancel()
+					return step.Err()
+				case "owner_cancel_after_success":
+					cancel()
+				}
+			}
+			return nil
+		}}
+		if a.checkOwner(ctx, supervisor) == nil || calls != 1 {
+			t.Fatal("continued after owner check failed or expired")
+		}
+		cleanup := context.WithValue(fresh, upgradeThawOnly{}, true)
+		err := a.checkOwner(cleanup, supervisor)
+		if mode == "owner_loss" || mode == "owner_loss_at_cancel" {
+			if err == nil || calls != 1 || supervisor.checkThaw(cleanup) == nil {
+				t.Fatal("reacquired ownership revived a lost attempt")
+			}
+		} else if err != nil || calls != 2 {
+			t.Fatal("forward cancellation prevented bounded owner recheck")
+		}
 	case "image_drift", "thaw_image_drift":
 		check := supervisor.check
 		if mode == "thaw_image_drift" {
@@ -426,6 +472,87 @@ func TestStagePacketIO(t *testing.T) {
 			until, _ := ctx.Deadline()
 			if name == "cancel_wait" && ctx.Err() != context.Canceled || name == "deadline" && time.Now().Before(until) {
 				t.Fatal("returned before cancellation or deadline")
+			}
+		})
+	}
+}
+
+func TestStageDescriptors(t *testing.T) {
+	for _, name := range []string{"cloexec", "same_file", "duplicate_socket", "reopened_image", "closed", "nil"} {
+		t.Run(name, func(t *testing.T) {
+			image, err := os.Open("/proc/self/exe")
+			journalOK(t, err)
+			defer image.Close()
+			control, stage, err := newStageSocketPair()
+			journalOK(t, err)
+			defer control.Close()
+			defer stage.Close()
+			files := []*os.File{image, control, stage}
+			switch name {
+			case "cloexec":
+				// Model inherited descriptors using private fixture files only.
+				for _, file := range files {
+					_, err := unix.FcntlInt(file.Fd(), unix.F_SETFD, 0)
+					journalOK(t, err)
+					flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFD, 0)
+					if err != nil || flags&unix.FD_CLOEXEC != 0 {
+						t.Fatal("expected an inherited descriptor", err)
+					}
+				}
+			case "same_file":
+				files[2] = control
+			case "duplicate_socket":
+				fd, err := unix.FcntlInt(control.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+				journalOK(t, err)
+				files[2] = os.NewFile(uintptr(fd), "duplicated control")
+				defer files[2].Close()
+			case "reopened_image":
+				files[2], err = os.Open("/proc/self/exe")
+				journalOK(t, err)
+				defer files[2].Close()
+			case "closed":
+				journalOK(t, stage.Close())
+			case "nil":
+				files[2] = nil
+			}
+			if separateStageFiles(files...) != (name == "cloexec") {
+				t.Fatal("incorrect descriptor separation")
+			}
+			if name == "cloexec" {
+				for _, file := range files {
+					flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFD, 0)
+					if err != nil || flags&unix.FD_CLOEXEC == 0 {
+						t.Fatal("missing close-on-exec protection", err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestSupervisorPoll(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		interrupts, events int
+		err                error
+	}{
+		{"immediate", 0, 0, nil}, {"last_retry", 8, 0, nil}, {"readable", 2, 1, nil}, {"persistent", 9, 0, unix.EINTR}, {"other_error", 0, 0, unix.EBADF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			fds := []unix.PollFd{{Fd: 42, Events: unix.POLLIN}}
+			n, err := supervisorPoll(fds, func(got []unix.PollFd, timeout int) (int, error) {
+				calls++
+				if calls > 9 || timeout != 0 || len(got) != 1 || got[0] != fds[0] {
+					t.Fatal("changed poll scope or retry bound")
+				}
+				if calls <= tc.interrupts {
+					return 0, unix.EINTR
+				}
+				return tc.events, tc.err
+			})
+			if calls != min(tc.interrupts+1, 9) || n != tc.events || err != tc.err {
+				t.Fatal("wrong poll result", calls, n, err)
 			}
 		})
 	}

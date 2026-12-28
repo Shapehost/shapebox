@@ -16,6 +16,7 @@ Usage (all identities are the control plane's machine row fields):
 """
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -110,7 +111,23 @@ def inspect_json(rt, template):
 
 
 def host_listeners():
-    return subprocess.run(['ss', '-H', '-ltn'], check=True, capture_output=True, text=True, timeout=10).stdout
+    result = subprocess.run(['ss', '-H', '-ltn'], check=True, capture_output=True, text=True, timeout=10)
+    if result.stderr:
+        raise RuntimeError('Incomplete host listener scan')
+    return result.stdout
+
+
+def guest_listeners(rt):
+    # The runtime rejects failed, timed-out, canceled and truncated commands.
+    # Even successful ss can warn about a partial dump.
+    try:
+        result = rt.command('/usr/bin/ss', '-H', '-ltn')
+    except RuntimeError:
+        raise RuntimeError('Incomplete guest listener scan') from None
+    if result['stderr']:
+        raise RuntimeError('Incomplete guest listener scan')
+    adb_listeners(result['stdout'], source='guest')
+    return result['stdout']
 
 
 def exposure(rt, proof):
@@ -120,8 +137,10 @@ def exposure(rt, proof):
         raise RuntimeError('Invalid PublishAllPorts observation') from exc
     if type(publish_all) is not bool:
         raise RuntimeError('Missing or non-boolean PublishAllPorts observation')
+    listeners = host_listeners()
+    adb_listeners(listeners)  # Reject incomplete host evidence before handing it to the driver.
     return {
-        'guest_listeners': out(rt, '/usr/bin/ss', '-H', '-ltn'),
+        'guest_listeners': guest_listeners(rt),
         'container_ports': inspect_json(rt, '{{json .NetworkSettings.Ports}}') or {},
         'port_bindings': inspect_json(rt, '{{json .HostConfig.PortBindings}}') or {},
         'publish_all_ports': publish_all,
@@ -131,7 +150,7 @@ def exposure(rt, proof):
         'firewall_docker_user': out(rt, '/usr/sbin/iptables', '-S', 'DOCKER-USER'),
         'guest_interfaces': sorted(out(rt, '/usr/bin/ls', '/sys/class/net').split()),
         'runtime_network_mode': proof['prepared'].get('network_mode', ''),
-        'host_listeners': host_listeners(),
+        'host_listeners': listeners,
     }
 
 
@@ -278,14 +297,47 @@ def cpu(current, *, cgroups=HELPER_CGROUP, monotonic_ns=time.monotonic_ns):
     return {'cgroup': HELPER_CGROUP_REL + '/' + current, 'usage_usec': usage, 'host_monotonic_ns': monotonic_ns()}
 
 
-def adb_listeners(raw):
+def listener_port(endpoint, *, peer=False):
+    """Parse numeric ss endpoints, including device bindings and wildcard peers."""
+    host, _, port = endpoint.rpartition(':')
+    if host != '*':
+        if host.startswith('['):
+            match = re.fullmatch(r'\[([^\]]+)\](%[a-zA-Z0-9_.-]+)?', host)
+            if not match:
+                raise ValueError
+            host = match[1] + (match[2] or '')
+            family = ipaddress.IPv6Address
+        else:
+            family = ipaddress.IPv4Address
+        address, marker, zone = host.partition('%')
+        if marker and not re.fullmatch(r'[a-zA-Z0-9_.-]+', zone):
+            raise ValueError
+        family(address)
+    if peer and port == '*':
+        return None
+    if not re.fullmatch(r'[0-9]+', port) or not 1 <= int(port) <= 65535:
+        raise ValueError
+    return int(port)
+
+
+def adb_listeners(raw, *, source='host'):
     found = []
-    for line in raw.splitlines():
+    if raw == '':
+        return found
+    for line in raw.removesuffix('\n').split('\n'):
+        if not re.fullmatch(r'[ -~\t]+', line):
+            raise RuntimeError(f'Invalid {source} listener observation')
         fields = line.split()
-        if len(fields) >= 4 and ':' in fields[3]:
-            port = fields[3].rsplit(':', 1)[1]
-            if port.isdigit() and int(port) in ADB_PORTS:
-                found.append(fields[3])
+        try:
+            if len(fields) != 5 or fields[0] != 'LISTEN' or not all(
+                    re.fullmatch(r'[0-9]+', queue) for queue in fields[1:3]):
+                raise ValueError
+            port = listener_port(fields[3])
+            listener_port(fields[4], peer=True)
+        except ValueError:
+            raise RuntimeError(f'Invalid {source} listener observation') from None
+        if port in ADB_PORTS:
+            found.append(fields[3])
     return found
 
 
@@ -303,23 +355,18 @@ def lineage(proc, pid):
     return {str(p) for p in seen}
 
 
-def owned_process(entry, argv, operations):
+def owned_process(name, argv, cgroup, operations):
     """The operation a runtime process belongs to, or None.
 
     A process is owned when it sits in the operation's helper cgroup, or when a
     runtime binary (jailer, firecracker) names the operation as a whole argument
     or path component. Any other process merely mentioning the ID (an operator's
     grep, this observer) is not a runtime process."""
-    try:
-        for line in (entry / 'cgroup').read_text().splitlines():
-            path = line.split(':', 2)[-1]
-            if path.startswith(HELPER_CGROUP_REL + '/'):
-                op = path[len(HELPER_CGROUP_REL) + 1:].split('/', 1)[0]
-                if op in operations:
-                    return op
-    except OSError:
-        pass
-    if not argv or os.path.basename(argv[0]) not in RUNTIME_BINARIES:
+    if cgroup.startswith(HELPER_CGROUP_REL + '/'):
+        op = cgroup[len(HELPER_CGROUP_REL) + 1:].split('/', 1)[0]
+        if op in operations:
+            return op
+    if name not in RUNTIME_BINARIES and (not argv or os.path.basename(argv[0]) not in RUNTIME_BINARIES):
         return None
     for arg in argv[1:]:
         for part in [arg, *arg.split('/'), *arg.split('=', 1)[1:]]:
@@ -336,12 +383,9 @@ def leaks(workspace, operations, *, proc=Path('/proc'), cgroups=HELPER_CGROUP, n
     for entry in proc.iterdir():
         if not entry.name.isdigit() or entry.name in exclude:
             continue
-        try:
-            argv = [a.decode(errors='replace') for a in (entry / 'cmdline').read_bytes().split(b'\0') if a]
-        except OSError:
-            continue
-        if owned_process(entry, argv, ops):
-            live.append(entry.name + ' ' + ' '.join(argv)[:200])
+        process = host_process(entry)
+        if process is not None and owned_process(*process, ops):
+            live.append(entry.name)
     fleet = Path(workspace) / 'fleet'
     owners = [p for p in fleet.iterdir()] if fleet.is_dir() else []
     for op in operations:
@@ -370,20 +414,42 @@ def status_fields(raw):
 
 
 def executable(entry):
-    try:
-        return os.path.basename(os.readlink(entry / 'exe'))
-    except OSError:
-        return ''
+    return os.path.basename(os.readlink(entry / 'exe'))
 
 
 def unified_cgroup(entry):
+    paths = [line[3:] for line in (entry / 'cgroup').read_text().splitlines() if line.startswith('0::')]
+    if len(paths) != 1 or not paths[0].startswith('/'):
+        raise RuntimeError('Missing or ambiguous unified cgroup')
+    return paths[0]
+
+
+def host_process(entry):
+    """Only a confirmed exit may remove an unreadable PID from the scan."""
     try:
-        for line in (entry / 'cgroup').read_text().splitlines():
-            if line.startswith('0::'):
-                return line[3:]
+        argv = [a.decode(errors='replace') for a in (entry / 'cmdline').read_bytes().split(b'\0') if a]
+        cgroup = unified_cgroup(entry)
+        try:
+            name = executable(entry).removesuffix(' (deleted)')
+        except FileNotFoundError:
+            # Kernel threads and zombies have no executable link. An empty
+            # command line alone cannot establish either condition.
+            fields = {}
+            for line in (entry / 'status').read_text().splitlines():
+                key, _, value = line.partition(':')
+                fields[key] = value.strip()
+            if argv or not (fields.get('Kthread') == '1' or fields.get('State', '').split()[:1] == ['Z']):
+                raise
+            name = ''
+        return name, argv, cgroup
+    except (FileNotFoundError, ProcessLookupError):
+        try:
+            entry.stat()
+        except (FileNotFoundError, ProcessLookupError):
+            return None
+        raise RuntimeError('Incomplete host process observation') from None
     except OSError:
-        pass
-    return ''
+        raise RuntimeError('Unreadable host process observation') from None
 
 
 def vmm_tasks(vmm):
@@ -441,17 +507,15 @@ def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER
     for entry in proc.iterdir():
         if not entry.name.isdigit() or entry.name in exclude or entry.name == str(pid):
             continue
-        try:
-            argv = [a.decode(errors='replace') for a in (entry / 'cmdline').read_bytes().split(b'\0') if a]
-        except OSError:
+        process = host_process(entry)
+        if process is None:
             continue
-        name = executable(entry) or (os.path.basename(argv[0]) if argv else '')
-        line = entry.name + ' ' + ' '.join(argv)[:200]
+        name, argv, cgroup = process
+        # The driver records these lists on failure. Keep command lines local.
         if name in CONTAINER_RUNTIMES or name.startswith('containerd-shim'):
-            runtimes.append(line)
-        cgroup = unified_cgroup(entry)
+            runtimes.append(entry.name)
         if any(n in a for n in needles for a in argv) or (container and container in cgroup):
-            android.append(line)
+            android.append(entry.name)
     return {
         'owner_operation': owner,
         'current_operation': operation,
