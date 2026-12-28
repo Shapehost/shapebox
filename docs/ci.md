@@ -567,6 +567,10 @@ The unit job runs the checkpoint inspection transport under the race
 detector and requires the parent and all 16 cases to pass. They cover empty and
 oversized chunked replies, cancellation during a partial response,
 a truncated HTTP body containing valid JSON and both 303 and 307 redirects.
+The Linux host runtime job requires a separate pass for process loss
+after saving the inspection report and before delivery. A fresh fleet
+must recover bytes matching the digest from the killed helper. The job
+also checks a truncated report and invalid predecessor chains.
 The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
 replacement refusals and successful cleanup of an incomplete entry.

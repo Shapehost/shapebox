@@ -48,7 +48,7 @@ func readCleanupDamageLocked(call context.Context, p Profile, j *checkpointJourn
 	if err != nil {
 		return checkpoint.DamageDiagnosis{}, err
 	}
-	if err = cleanupDamageCurrent(call, p, j, t, hold); err != nil {
+	if err = cleanupDamageCurrent(call, p, j, t, hold, nil); err != nil {
 		return checkpoint.DamageDiagnosis{}, err
 	}
 	if err = call.Err(); err != nil {
@@ -59,7 +59,7 @@ func readCleanupDamageLocked(call context.Context, p Profile, j *checkpointJourn
 
 func (f *PersistentFleet) withKnownCleanupDamageTarget(ctx context.Context, t CleanupDamageTarget, held *cleanupHold, visit func(context.Context, Profile, *checkpointJournal) error) error {
 	return f.withCleanupDamageTarget(ctx, t, func(call context.Context, p Profile, j *checkpointJournal) error {
-		if err := cleanupDamageCurrent(call, p, j, t, held); err != nil {
+		if err := cleanupDamageCurrent(call, p, j, t, held, nil); err != nil {
 			return err
 		}
 		return visit(call, p, j)
@@ -122,7 +122,7 @@ func (f *PersistentFleet) withCleanupDamageTarget(ctx context.Context, t Cleanup
 	return visit(call, m.p, j)
 }
 
-func cleanupDamageCurrent(ctx context.Context, p Profile, j *checkpointJournal, t CleanupDamageTarget, hold *cleanupHold) error {
+func cleanupDamageCurrent(ctx context.Context, p Profile, j *checkpointJournal, t CleanupDamageTarget, hold *cleanupHold, want *cleanupReportRecord) error {
 	root, err := j.root.Stat()
 	current, statErr := os.Lstat(p.Workspace)
 	if err != nil || statErr != nil || !os.SameFile(root, current) || j.dir == nil || sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
@@ -150,21 +150,38 @@ func cleanupDamageCurrent(ctx context.Context, p Profile, j *checkpointJournal, 
 		return ErrRecoveryRequired
 	}
 	dir, err := openPrivateJournalBeneath(j.root, "checkpoint-deletions")
-	if os.IsNotExist(err) && hold == nil {
+	if os.IsNotExist(err) && hold == nil && want == nil {
 		return nil
 	}
 	if err != nil {
 		return ErrRecoveryRequired
 	}
 	defer dir.Close()
-	names, err = listJournalAt(dir, 3)
-	if err != nil || len(names) == 0 || len(names) > 2 {
+	before, err := journalStat(dir)
+	if err != nil {
 		return ErrRecoveryRequired
 	}
+	names, err = listJournalAt(dir, cleanupReportLimit+3)
+	if err != nil || len(names) == 0 || len(names) > cleanupReportLimit+2 {
+		return ErrRecoveryRequired
+	}
+	next := make(map[string]string)
+	samples := make(map[string]cleanupSample)
 	held := false
 	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		st, err := lstatJournalAt(dir, name)
+		if err != nil || st.Mode&07777 != 0600 {
+			return ErrRecoveryRequired
+		}
 		raw, err := readCheckpointCleanupDataAt(dir, name)
 		if err != nil {
+			return ErrRecoveryRequired
+		}
+		after, err := lstatJournalAt(dir, name)
+		if err != nil || st.Dev != after.Dev || st.Ino != after.Ino || st.Ctim != after.Ctim || st.Mtim != after.Mtim {
 			return ErrRecoveryRequired
 		}
 		switch name {
@@ -180,11 +197,37 @@ func cleanupDamageCurrent(ctx context.Context, p Profile, j *checkpointJournal, 
 			}
 			held = true
 		default:
-			return ErrRecoveryRequired
+			if hold == nil || addCleanupReport(next, samples, name, raw, t, want) != nil {
+				return ErrRecoveryRequired
+			}
 		}
 	}
 	if held != (hold != nil) {
 		return ErrRecoveryRequired
 	}
-	return syncJournalDir(dir)
+	if hold != nil {
+		for _, sample := range samples {
+			if prev := sample.PreviousChallenge; prev != "" && !samples[prev].allows(sample.IssuedAt) {
+				return ErrRecoveryRequired
+			}
+		}
+		tip, err := cleanupReportTip(hold.Challenge, next)
+		if err != nil || want != nil && (tip != want.challenge || want.raw == nil) {
+			return ErrRecoveryRequired
+		}
+	}
+	if want != nil && want.continuing {
+		last := samples[want.challenge]
+		if len(next) >= cleanupReportLimit || !last.retryable || !want.issued.IsZero() && !last.allows(want.issued) {
+			return ErrRecoveryRequired
+		}
+	}
+	if err = syncJournalDir(dir); err != nil {
+		return err
+	}
+	end, err := journalStat(dir)
+	if err != nil || before.Ctim != end.Ctim || before.Mtim != end.Mtim || sameJournalEntry(j.root, "checkpoint-deletions", dir) != nil {
+		return ErrRecoveryRequired
+	}
+	return ctx.Err()
 }

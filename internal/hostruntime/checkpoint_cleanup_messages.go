@@ -1,6 +1,7 @@
 package hostruntime
 
 import (
+	"bytes"
 	"encoding/json"
 	"time"
 
@@ -63,11 +64,88 @@ func cleanupReportMessage(q CleanupInspection, d checkpoint.DamageDiagnosis) ([]
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(struct {
-		cleanupRequestPins
-		InspectionSHA256 string          `json:"inspection_sha256"`
-		IssuedAt         time.Time       `json:"issued_at"`
-		ExpiresAt        time.Time       `json:"expires_at"`
-		Diagnosis        json.RawMessage `json:"diagnosis"`
-	}{cleanupPins(q.Target, q.Challenge, q.PreviousChallenge), q.SHA256(), q.IssuedAt, q.ExpiresAt, raw})
+	return json.Marshal(cleanupReportWire{cleanupPins(q.Target, q.Challenge, q.PreviousChallenge), q.SHA256(), q.IssuedAt, q.ExpiresAt, raw})
+}
+
+type cleanupReportWire struct {
+	cleanupRequestPins
+	InspectionSHA256 string          `json:"inspection_sha256"`
+	IssuedAt         time.Time       `json:"issued_at"`
+	ExpiresAt        time.Time       `json:"expires_at"`
+	Diagnosis        json.RawMessage `json:"diagnosis"`
+}
+
+// A report is historical evidence. Reconstruct the original inspection
+// without interpreting its time window as permission for another read.
+func decodeCleanupReport(raw []byte, target CleanupDamageTarget, challenge string) (cleanupSample, error) {
+	var zero cleanupSample
+	var msg cleanupReportWire
+	if len(raw) > checkpoint.MaxDamageDiagnosisBytes+1024 || json.Unmarshal(raw, &msg) != nil || msg.Challenge != challenge {
+		return zero, ErrInvalid
+	}
+	q := CleanupInspection{target, challenge, msg.IssuedAt, msg.ExpiresAt, msg.PreviousChallenge}
+	d, err := checkpoint.DecodeDamageDiagnosis(msg.Diagnosis)
+	if err != nil {
+		return zero, ErrInvalid
+	}
+	canonical, err := cleanupReportMessage(q, d)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return zero, ErrInvalid
+	}
+	return cleanupSample{q, d.Class == checkpoint.DamageD5, d.ObservedAt}, nil
+}
+
+const cleanupReportLimit = 64
+
+// Walk from the immutable marker, independently of directory order.
+// Reject forks, gaps, cycles and disconnected records.
+func cleanupReportTip(first string, next map[string]string) (string, error) {
+	if len(next) == 0 {
+		return "", nil
+	}
+	if len(next) > cleanupReportLimit || next[""] != first || !operationPattern.MatchString(first) {
+		return "", ErrRecoveryRequired
+	}
+	var tip string
+	for range len(next) {
+		tip = next[tip]
+		if !operationPattern.MatchString(tip) {
+			return "", ErrRecoveryRequired
+		}
+	}
+	if _, more := next[tip]; more {
+		return "", ErrRecoveryRequired
+	}
+	return tip, nil
+}
+
+type cleanupSample struct {
+	CleanupInspection
+	retryable bool
+	observed  time.Time
+}
+
+func (prior cleanupSample) allows(issued time.Time) bool {
+	return prior.retryable && issued.Sub(prior.observed) >= checkpoint.DefaultDamagePolicy().D5Spacing()
+}
+
+type retainedCleanupReport struct {
+	Report json.RawMessage `json:"report"`
+	SHA256 string          `json:"sha256"`
+}
+
+func retainCleanupReport(raw json.RawMessage) retainedCleanupReport {
+	return retainedCleanupReport{raw, snapshotHash(raw)}
+}
+
+func openCleanupReport(raw []byte) ([]byte, error) {
+	var stored retainedCleanupReport
+	if len(raw) > checkpoint.MaxDamageDiagnosisBytes+2048 || json.Unmarshal(raw, &stored) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	canonical, err := json.Marshal(retainCleanupReport(stored.Report))
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return nil, ErrRecoveryRequired
+	}
+	return stored.Report, nil
 }

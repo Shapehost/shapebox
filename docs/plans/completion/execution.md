@@ -17122,3 +17122,15 @@ HTTP length failed. The 303 and 307 cases each reached the server once.
 The 303 exercises redirect refusal even when Go can switch the POST to
 a GET. These checks cover transport behavior only. Durable recovery
 after helper process loss remains open.
+
+### 28 December · CKP-10 retained report recovery
+
+The private helper records checksummed report bytes before releasing
+the workspace lock. Recovery uses the authenticated pending challenge
+and the original marker. The portable decoder, chain, marker, grant,
+progress and caller checks passed locally. Coverage includes altered
+diagnosis bytes, a one-nanosecond spacing violation and 64 versus 65
+reports. The Linux AMD64 test binary compiled. CI must still execute the
+SIGKILL and restart fixtures, including loss before report delivery.
+Production routing, installed recovery and unresolved grants without
+reports remain open. No inspection permits release.

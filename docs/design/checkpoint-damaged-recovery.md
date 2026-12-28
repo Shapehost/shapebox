@@ -1923,8 +1923,21 @@ and diagnosis. The control plane looks up the suspension and delete
 from retained records and checks them again under lock before recording
 or acknowledging a retry. The node cannot supply replacement commands.
 
-The helper prepares a report after releasing the workspace lock. The
-node can submit those same bytes again if it loses the acknowledgement.
+Under the workspace lock the helper exclusively creates
+`checkpoint-deletions/report-<challenge>.json` with the canonical report
+and a checksum for accidental corruption. It syncs the file and directory,
+reopens the chain and compares the saved bytes before returning. It
+retains no executable grant. The node can retry the same bytes after
+the helper releases the lock.
+
+After restart the helper fetches status outside the lock. Only a pending
+challenge matching the latest local report permits recovery for delivery.
+The helper rechecks the marker and chain under lock. A missing report,
+broken chain or mismatched status leaves the hold in place. Each local
+predecessor must record D5 and the next grant must start at least ten
+minutes after that observation. The database enforces policy against
+recording time and refuses an expired first delivery. Older markers
+without reports cannot start a continuation through this path.
 The node keeps the TLS identity and restricts requests to the configured
 HTTPS origin and three inspection paths. It refuses redirects and encoded
 responses. It buffers at most one byte beyond the 4 KiB grant or 1 KiB

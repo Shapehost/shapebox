@@ -39,7 +39,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 		}
 	})
 
-	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "process_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wire", "wrong_challenge", "duplicate_reply", "changed_hold"} {
+	for _, kind := range []string{"before", "intent", "journal", "manifest", "alias", "retired_alias", "claim", "wrong_intent", "wrong_pin", "wrong_exit", "busy", "canceled", "lost_reply", "process_loss", "report_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wire", "wire_corrupt", "wrong_challenge", "duplicate_reply", "changed_hold"} {
 		t.Run(kind, func(t *testing.T) {
 			q, s, r, _, _ := inventoryCheckpointFixtureClaim(t, nil, false, kind == "claim")
 			root := q.FleetProfile.Workspace
@@ -61,7 +61,7 @@ func TestCheckpointCleanupDiagnosis(t *testing.T) {
 			}
 			base := filepath.Join(workspace, "checkpoint-artifacts", s.Manifest.CheckpointID)
 			switch kind {
-			case "lost_reply", "process_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wire", "wrong_challenge", "duplicate_reply", "changed_hold":
+			case "lost_reply", "process_loss", "report_loss", "held_intent", "corrupt_hold", "duplicate_hold", "occupied_hold", "granted", "wire", "wire_corrupt", "wrong_challenge", "duplicate_reply", "changed_hold":
 				testCleanupInspectionHold(t, f, workspace, target, kind)
 				return
 			}
@@ -144,8 +144,9 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 	}
 	lost := errors.New("lost inspection reply")
 	calls := 0
-	signedReply := kind == "granted" || kind == "wire" || kind == "wrong_challenge" || kind == "changed_hold" || kind == "duplicate_reply"
-	if signedReply {
+	wire := kind == "wire" || kind == "wire_corrupt"
+	signedReply := kind == "granted" || wire || kind == "wrong_challenge" || kind == "changed_hold" || kind == "duplicate_reply"
+	if signedReply || kind == "report_loss" {
 		changeIntegrityByte(t, filepath.Join(workspace, "checkpoint-artifacts", target.Suspended.Manifest.CheckpointID, checkpoint.MemoryFileName))
 	}
 	request := func(ctx context.Context, challenge string) (io.ReadCloser, error) {
@@ -194,9 +195,9 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 		observations++
 		return target.Suspended.Manifest.Compatibility, nil
 	}
-	if kind == "process_loss" {
-		crashAfterCleanupHold(t, f, target, signer.PublicKey(), path)
-	} else if kind == "wire" {
+	if kind == "process_loss" || kind == "report_loss" {
+		crashAfterCleanupHold(t, f, target, signer.PublicKey(), path, kind == "report_loss")
+	} else if wire {
 		var sent cleanupRequestPins
 		raw, err := f.prepareCleanupReport(t.Context(), target, signer.PublicKey(), nil, func(call context.Context, body []byte) (io.ReadCloser, error) {
 			if json.Unmarshal(body, &sent) != nil || sent != cleanupPins(target, sent.Challenge, "") {
@@ -212,14 +213,83 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 		if err != nil || calls != 1 || observations != 1 || json.Unmarshal(raw, &report) != nil || report.cleanupRequestPins != sent || report.Diagnosis.Class != checkpoint.DamageD1 || !digestPattern.MatchString(report.Digest) {
 			t.Fatal("inspection report", err)
 		}
+		restarted := &PersistentFleet{ctx: t.Context(), p: f.p, dir: f.dir, limits: f.limits, managers: map[string]*PersistentManager{}}
+		first := sent.Challenge
+		before := strictDamageTree(t, workspace)
+		recoverReport := func(state, latest string) ([]byte, error) {
+			return restarted.recoverPendingCleanupReport(t.Context(), target, func(context.Context, []byte) (io.ReadCloser, error) {
+				lock, err := persistentLock(workspace)
+				if err != nil {
+					t.Fatal("status request held workspace lock", err)
+				}
+				lock.Close()
+				msg, err := json.Marshal(cleanupProgress{first, latest, state, false})
+				if err != nil {
+					return nil, err
+				}
+				return io.NopCloser(bytes.NewReader(msg)), nil
+			})
+		}
+		replayed, err := recoverReport("pending", first)
+		if err != nil || !bytes.Equal(replayed, raw) {
+			t.Fatal("reopened report differs from original", err)
+		}
+		reject := func(marker, latest string) {
+			t.Helper()
+			if got, err := restarted.reopenCleanupReport(t.Context(), target, marker, latest); err == nil || len(got) != 0 {
+				t.Fatal("reopened mismatched or damaged report", err)
+			}
+		}
+		other := strings.Repeat("a", 32)
+		if first == other {
+			other = strings.Repeat("b", 32)
+		}
+		for _, state := range []string{"expired", "recorded", "journal_hold"} {
+			if got, err := recoverReport(state, first); !errors.Is(err, ErrRecoveryRequired) || got != nil {
+				t.Fatal("unexpected report for", state, err)
+			}
+		}
+		if got, err := recoverReport("pending", other); !errors.Is(err, ErrRecoveryRequired) || got != nil {
+			t.Fatal("wrong pending challenge", err)
+		}
+		reject(other, first)
+		reject(first, other)
+		rejectContinuation := func(previous string) {
+			t.Helper()
+			_, _, err := restarted.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), &cleanupContinuation{first, previous}, func(context.Context, string) (io.ReadCloser, error) {
+				t.Fatal("invalid predecessor reached issuer")
+				return nil, lost
+			}, observe)
+			if !errors.Is(err, ErrRecoveryRequired) || observations != 1 {
+				t.Fatal("continued without the exact previous report", err)
+			}
+		}
+		rejectContinuation(other)
+		if !slices.Equal(before, strictDamageTree(t, workspace)) {
+			t.Fatal("report lookup mutated workspace")
+		}
+		if kind == "wire_corrupt" {
+			reportPath := filepath.Join(workspace, "checkpoint-deletions", "report-"+first+".json")
+			if err := os.Truncate(reportPath, 1); err != nil {
+				t.Fatal(err)
+			}
+			before = strictDamageTree(t, workspace)
+			reject(first, first)
+			rejectContinuation(first)
+			if !slices.Equal(before, strictDamageTree(t, workspace)) {
+				t.Fatal("repaired or removed damaged report")
+			}
+		}
+		if len(restarted.checkpointActivities) != 0 || len(restarted.managers) != 0 {
+			t.Fatal("reopened report leaked activity")
+		}
 	} else {
 		q, d, err := f.inspectGrantedCleanupDamage(t.Context(), target, signer.PublicKey(), nil, request, observe)
 		if kind == "granted" {
 			if err != nil || calls != 1 || observations != 1 || q.SHA256() == "" || d.Class != checkpoint.DamageD1 {
 				t.Fatal("granted read", err, d.Class)
 			}
-			// A continuation may only request a new nonce under the
-			// original marker. The database separately decides if D5 is due.
+			// A D1 diagnosis closes the local chain before issuer contact.
 			before := strictDamageTree(t, workspace)
 			retry := cleanupContinuation{q.Challenge, q.Challenge}
 			sent := false
@@ -230,7 +300,7 @@ func testCleanupInspectionHold(t *testing.T, f *PersistentFleet, workspace strin
 				}
 				return nil, lost
 			}, observe)
-			if !sent || !errors.Is(retryErr, lost) || !slices.Equal(before, strictDamageTree(t, workspace)) {
+			if sent || !errors.Is(retryErr, ErrRecoveryRequired) || !slices.Equal(before, strictDamageTree(t, workspace)) {
 				t.Fatal("continuation changed hold", retryErr)
 			}
 			retry.First = strings.Repeat("c", 32)

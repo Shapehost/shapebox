@@ -26,7 +26,7 @@ func (f *PersistentFleet) reopenCleanupHold(ctx context.Context, t CleanupDamage
 		if err != nil {
 			return err
 		}
-		if err = cleanupDamageCurrent(call, p, j, t, &hold); err != nil {
+		if err = cleanupDamageCurrent(call, p, j, t, &hold, nil); err != nil {
 			return err
 		}
 		if sameJournalEntry(j.root, family, dir) != nil {
@@ -43,17 +43,34 @@ func (f *PersistentFleet) reopenCleanupHold(ctx context.Context, t CleanupDamage
 
 // Release the owner lock before fetching status. The next inspection
 // reopens the exact original marker under lock before requesting a grant.
-func (f *PersistentFleet) recoverCleanupContinuation(ctx context.Context, t CleanupDamageTarget, fetch func(context.Context, []byte) (io.ReadCloser, error)) (*cleanupContinuation, error) {
+func (f *PersistentFleet) recoverCleanupProgress(ctx context.Context, t CleanupDamageTarget, fetch func(context.Context, []byte) (io.ReadCloser, error)) (cleanupProgress, error) {
 	first, err := f.reopenCleanupHold(ctx, t)
+	if err != nil {
+		return cleanupProgress{}, err
+	}
+	return receiveCleanupProgress(ctx, t, first, fetch)
+}
+
+// A pending row permits delivery of existing bytes only. The store
+// checks expiry again under lock even if status changed in transit.
+func (f *PersistentFleet) recoverPendingCleanupReport(ctx context.Context, t CleanupDamageTarget, fetch func(context.Context, []byte) (io.ReadCloser, error)) ([]byte, error) {
+	p, err := f.recoverCleanupProgress(ctx, t, fetch)
 	if err != nil {
 		return nil, err
 	}
-	p, err := receiveCleanupProgress(ctx, t, first, fetch)
+	if p.State != "pending" {
+		return nil, ErrRecoveryRequired
+	}
+	return f.reopenCleanupReport(ctx, t, p.FirstChallenge, p.LatestChallenge)
+}
+
+func (f *PersistentFleet) recoverCleanupContinuation(ctx context.Context, t CleanupDamageTarget, fetch func(context.Context, []byte) (io.ReadCloser, error)) (*cleanupContinuation, error) {
+	p, err := f.recoverCleanupProgress(ctx, t, fetch)
 	if err != nil {
 		return nil, err
 	}
 	if !p.D5Due {
 		return nil, ErrRecoveryRequired
 	}
-	return &cleanupContinuation{First: first, Previous: p.LatestChallenge}, nil
+	return &cleanupContinuation{First: p.FirstChallenge, Previous: p.LatestChallenge}, nil
 }

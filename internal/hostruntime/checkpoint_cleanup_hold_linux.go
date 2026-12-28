@@ -44,6 +44,10 @@ func (f *PersistentFleet) requestCleanupInspection(ctx context.Context, t Cleanu
 			return err
 		}
 		if held != nil {
+			prior := cleanupReportRecord{challenge: continuation.Previous, continuing: true}
+			if err := cleanupDamageCurrent(call, p, j, t, held, &prior); err != nil {
+				return err
+			}
 			return request(call, p, j, *held, hold.Challenge)
 		}
 		const family = "checkpoint-deletions"
@@ -64,7 +68,7 @@ func (f *PersistentFleet) requestCleanupInspection(ctx context.Context, t Cleanu
 		if err = sameJournalEntry(j.root, family, dir); err != nil {
 			return err
 		}
-		if err = cleanupDamageCurrent(call, p, j, t, &hold); err != nil {
+		if err = cleanupDamageCurrent(call, p, j, t, &hold, nil); err != nil {
 			return err
 		}
 		if err = call.Err(); err != nil {
@@ -94,7 +98,11 @@ func (f *PersistentFleet) inspectGrantedCleanupDamage(ctx context.Context, t Cle
 		}
 		read, cancel := context.WithDeadline(call, q.ExpiresAt)
 		defer cancel()
-		if err = cleanupDamageCurrent(read, p, j, t, &hold); err != nil {
+		var prior *cleanupReportRecord
+		if previous != "" {
+			prior = &cleanupReportRecord{challenge: previous, continuing: true, issued: q.IssuedAt}
+		}
+		if err = cleanupDamageCurrent(read, p, j, t, &hold, prior); err != nil {
 			return err
 		}
 		d, err := readCleanupDamageLocked(read, p, j, t, &hold, observe)
@@ -105,6 +113,13 @@ func (f *PersistentFleet) inspectGrantedCleanupDamage(ctx context.Context, t Cle
 			return ErrRecoveryRequired
 		}
 		if err = read.Err(); err != nil {
+			return err
+		}
+		raw, err := cleanupReportMessage(q, d)
+		if err != nil {
+			return err
+		}
+		if err = persistCleanupReport(read, p, j, t, hold, challenge, raw); err != nil {
 			return err
 		}
 		inspection, diagnosis = q, d
