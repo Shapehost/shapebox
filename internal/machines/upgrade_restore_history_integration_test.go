@@ -56,6 +56,10 @@ func TestUpgradeReconcileFencedBackups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sourceCA, err := nodepki.ParseCA(ca)
+	if err != nil {
+		t.Fatal(err)
+	}
 	key, err := executiongrant.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -120,10 +124,31 @@ func TestUpgradeReconcileFencedBackups(t *testing.T) {
 		}
 		return path, v.ManifestSHA256
 	}
+	// Compare the entire rows independently of the reconciliation reader.
+	// These tables use built-in types. The PostgreSQL wire representation
+	// preserves the exact envelope, outcome bytes, NULLs and timestamps.
+	// Each scalar subquery must return exactly one row for this installation.
+	history := func(t *testing.T, conn *sql.DB) [3]string {
+		t.Helper()
+		var rows [3]string
+		err := conn.QueryRowContext(ctx, `SELECT
+ (SELECT encode(record_send(h),'hex') FROM node_upgrade_heads h WHERE node_id=$1),
+ (SELECT encode(record_send(u),'hex') FROM node_service_upgrades u WHERE node_id=$1),
+ (SELECT encode(record_send(o),'hex') FROM node_upgrade_outcomes o WHERE node_id=$1)`, p.NodeID).Scan(&rows[0], &rows[1], &rows[2])
+		if err != nil {
+			t.Fatal("snapshot upgrade history", err)
+		}
+		return rows
+	}
+	pendingRows := history(t, db)
 	pending, pendingDigest := backup()
 	// Synthetic completion observation. Delivery authentication is separate.
 	if _, err := db.ExecContext(ctx, `UPDATE node_upgrade_outcomes SET reported_at=clock_timestamp(),receipt='terminal',report_sha256=sha256('terminal'),authorization_state='open' WHERE sequence=1`); err != nil {
 		t.Fatal(err)
+	}
+	completeRows := history(t, db)
+	if pendingRows[0] != completeRows[0] || pendingRows[1] != completeRows[1] || pendingRows[2] == completeRows[2] {
+		t.Fatal("expected only the outcome to change")
 	}
 	complete, completeDigest := backup()
 	if completeDigest == pendingDigest {
@@ -132,20 +157,36 @@ func TestUpgradeReconcileFencedBackups(t *testing.T) {
 	p.ID = strings.Repeat("f", 32)
 	newer, _ := issue(pin, "second")
 	for _, tc := range []struct {
-		name, path, digest, other string
-		want                      upgradeRestoreCounts
+		name, path, digest, other, disposition string
+		rows                                   [3]string
+		want                                   upgradeRestoreCounts
+		wantErr                                error
 	}{
-		{"before-report", pending, pendingDigest, completeDigest, upgradeRestoreCounts{Unreported: 1, ConsumedUnreported: 1}},
-		{"after-report", complete, completeDigest, pendingDigest, upgradeRestoreCounts{Reported: 1}},
+		{"before-report", pending, pendingDigest, completeDigest, cprecovery.SourceExecutionKeyRetained, pendingRows, upgradeRestoreCounts{Unreported: 1, ConsumedUnreported: 1}, nil},
+		{"after-report", complete, completeDigest, pendingDigest, cprecovery.SourceExecutionKeyRetained, completeRows, upgradeRestoreCounts{Reported: 1}, nil},
+		{"compromised-before-report", pending, pendingDigest, completeDigest, cprecovery.SourceExecutionKeyCompromised, pendingRows, upgradeRestoreCounts{}, ErrConflict},
+		{"compromised-after-report", complete, completeDigest, pendingDigest, cprecovery.SourceExecutionKeyCompromised, completeRows, upgradeRestoreCounts{}, ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			target := newTarget(t, admin, restoreURL, schema, "https://target.example")
 			r, err := cprecovery.Restore(ctx, cprecovery.RestoreOptions{
-				Backup: tc.path, TargetConfigPath: target.configPath, PostgresBin: bin,
-				Mode: cprecovery.ModeFenced, SourceExecutionKey: cprecovery.SourceExecutionKeyRetained,
+				Backup: tc.path, BackupManifestSHA256: tc.digest, TargetConfigPath: target.configPath, PostgresBin: bin,
+				Mode: cprecovery.ModeFenced, SourceExecutionKey: tc.disposition,
 			})
-			if err != nil || !r.Completed || r.Fencing == nil || r.Fencing.RevokedNodes == 0 {
+			if err != nil || !r.Completed || r.CleanupSyncUnconfirmed || r.Fencing == nil || r.Fencing.RevokedNodes == 0 {
 				t.Fatal("fenced restore", err)
+			}
+			expected, err := json.MarshalIndent(r, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target.cfg.RecoveryReceiptSHA256 = upgradeHistoryHash(append(expected, '\n'))
+			r, err = cprecovery.LoadConfiguredReceipt(target.cfg)
+			if err != nil || r.Mode != cprecovery.ModeFenced || r.BackupManifestSHA256 != tc.digest || r.SourceExecutionKey != tc.disposition ||
+				r.SourceKeys == nil || r.SourceKeys.ExecutionSigningPublicKey != signer.PublicKey() ||
+				r.SourceKeys.NodeCACertSHA256 != upgradeHistoryHash(sourceCA.Raw) || r.SourceKeys.NodeCASPKISHA256 != upgradeHistoryHash(sourceCA.RawSubjectPublicKeyInfo) ||
+				r.Keys.NodeCASPKISHA256 == "" || r.Keys.NodeCASPKISHA256 == r.SourceKeys.NodeCASPKISHA256 {
+				t.Fatal("unexpected persisted recovery receipt", err)
 			}
 			active, err := executiongrant.LoadSigner(target.cfg.ExecutionSigningKeyFile)
 			if err != nil || active.KeyID() == pin.KeyID {
@@ -155,11 +196,25 @@ func TestUpgradeReconcileFencedBackups(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			retired, err := r.ExecutionRetiredKeys(nil)
+			privateCA, err := os.ReadFile(target.cfg.NodeCAKeyFile)
 			if err != nil {
 				t.Fatal(err)
 			}
+			if _, err := nodepki.LoadIssuer(cert, privateCA); err != nil {
+				t.Fatal("fresh target node issuer", err)
+			}
+			if r.CheckKeys(cert, active.PublicKey()) != nil {
+				t.Fatal("installed authorities do not match the pinned receipt")
+			}
+			retired, err := r.ExecutionRetiredKeys(target.cfg.ExecutionRetiredPublicKeys)
+			if err != nil || (tc.disposition == cprecovery.SourceExecutionKeyRetained && (len(retired) != 1 || retired[0] != signer.PublicKey())) ||
+				(tc.disposition == cprecovery.SourceExecutionKeyCompromised && len(retired) != 0) {
+				t.Fatal("incorrect source verification key set", err)
+			}
 			dst := openTarget(t, target.dsn)
+			if r.CheckDatabase(ctx, dst) != nil || history(t, dst) != tc.rows {
+				t.Fatal("restored database or history differs from the selected point")
+			}
 			var revoked bool
 			if err := dst.QueryRowContext(ctx, `SELECT state='Revoked' AND revoked_at IS NOT NULL FROM nodes WHERE id=$1`, p.NodeID).Scan(&revoked); err != nil || !revoked {
 				t.Fatal("issuer history node was not fenced", err)
@@ -177,10 +232,10 @@ func TestUpgradeReconcileFencedBackups(t *testing.T) {
 					t.Fatalf("got %+v %v, want %+v %v", got, err, want, wantErr)
 				}
 			}
-			check(tc.digest, pin, journal, tc.want, nil)
+			check(tc.digest, pin, journal, tc.want, tc.wantErr)
 			check(tc.other, pin, journal, upgradeRestoreCounts{}, ErrConflict)
 			check(tc.digest, newer, journal, upgradeRestoreCounts{}, ErrConflict)
-			if tc.want.Reported == 1 {
+			if tc.digest == completeDigest {
 				// A structurally consistent terminal chain must match the restored report.
 				swapped := journal
 				swapped.HeadSHA256 = upgradeHistoryHash([]byte("other"))
@@ -192,8 +247,11 @@ func TestUpgradeReconcileFencedBackups(t *testing.T) {
 			unresolved := journal
 			unresolved.PendingResolved = false
 			check(tc.digest, pin, unresolved, upgradeRestoreCounts{}, ErrConflict)
-			check(tc.digest, pin, journal, tc.want, nil)
+			check(tc.digest, pin, journal, tc.want, tc.wantErr)
 			unchanged(t, ctx, dst, before, "fenced backup reconciliation")
+			if history(t, dst) != tc.rows {
+				t.Fatal("reconciliation changed the restored upgrade history")
+			}
 		})
 	}
 }

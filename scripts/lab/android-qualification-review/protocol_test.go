@@ -35,7 +35,7 @@ data=json.load(sys.stdin)
 expected=data['expected']
 verifier=Path(sys.argv[1])
 fixture=verifier.parent/'fixture'
-fixture.mkdir(mode=0o700)
+fixture.mkdir(mode=0o700,exist_ok=True)
 def write(path,doc):
     path.write_text(json.dumps(doc))
     path.chmod(0o600)
@@ -46,13 +46,21 @@ artifacts=expected['artifacts']
 helper=artifacts.pop('helper')
 del artifacts['architecture']
 snapshot=fixture/'preflight-snapshot.json'
-preflight=dict(snapshot_sha256=write(snapshot,dict(kernel=expected['host_kernel_release'])))
+resources=expected.get('resources')
+host=dict(kernel=expected['host_kernel_release'])
+services={}
+if resources:
+    host['memory_total_bytes']=resources['host_total_bytes']
+    services=dict(resource_envelope=True,resource_policy=resources['policy'],
+                  runtime=dict(capacity=resources['fleet'],qualification_reserve=resources['qualification_reserve']))
+preflight=dict(snapshot_sha256=write(snapshot,host))
 plan=dict(preflight=preflight,review_sha256='1'*64,restore=True,service_plan={},
           android=dict(cycles=2, candidate_manifest_sha256='b'*64, guest_profile_sha256=expected['profile']['android_boot']['guest_profile_sha256']),
           node=dict(expected_node_id=expected['node'],artifact=dict(sha256=helper),data_dir=tool.v4.DATA),
           artifacts={k:dict(sha256=v,path=tool.v4.DATA+'/inputs/'+k) for k,v in artifacts.items()})
 profile=tool.v4.smoke_profile(plan)
-plan['service_inputs']=dict(smoke_profile_sha256=write(fixture/'smoke-profile.json',profile))
+plan['service_inputs']=dict(smoke_profile_sha256=write(fixture/'smoke-profile.json',profile),
+                            services_sha256=write(fixture/'services.json',services))
 # Feed the Go fixture through the real collector checks before review.
 raw=(json.dumps(data['capture'])+'\n').encode()
 cfg=dict(node=expected['node'],schema='public',socket='/unused',port=5432,database='db',user='reader')
@@ -71,14 +79,31 @@ with patch.object(tool.v4,'review',return_value=plan):
         raise AssertionError('unexpected review')
     # A different approved preflight on its own cannot change the
     # host kernel in the captured generation.
-    preflight['snapshot_sha256']=write(snapshot,dict(kernel='6.8.0-156-generic'))
+    preflight['snapshot_sha256']=write(snapshot,dict(host,kernel='6.8.0-156-generic'))
     try:
         tool.review(args,None)
     except tool.Refused:
         pass
     else:
         raise AssertionError('foreign host kernel accepted')
-    preflight['snapshot_sha256']=write(snapshot,dict(kernel=expected['host_kernel_release']))
+    preflight['snapshot_sha256']=write(snapshot,host)
+    if resources:
+        preflight['snapshot_sha256']=write(snapshot,dict(host,memory_total_bytes=host['memory_total_bytes']+1))
+        try:
+            tool.review(args,None)
+        except tool.Refused:
+            pass
+        else:
+            raise AssertionError('foreign host memory accepted')
+        preflight['snapshot_sha256']=write(snapshot,host)
+        plan['service_inputs']['services_sha256']=write(fixture/'services.json',dict(services,resource_envelope=False))
+        try:
+            tool.review(args,None)
+        except tool.Refused:
+            pass
+        else:
+            raise AssertionError('unexpected envelope accepted')
+        plan['service_inputs']['services_sha256']=write(fixture/'services.json',services)
     # Explicit false and absence have the same Go encoding.
     pin=plan['service_inputs']
     for retry in (False, True):
@@ -102,9 +127,11 @@ with patch.object(tool.v4,'review',return_value=plan):
     else:
         raise AssertionError('changed initrd accepted')
 `
-	cmd := exec.Command(python, "-IB", "-c", script, verifier)
-	cmd.Stdin = bytes.NewReader(payload(t, fixture(t)))
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("receipt protocol: %v\n%s", err, output)
+	for _, in := range []request{fixture(t), resourceFixture(t)} {
+		cmd := exec.Command(python, "-IB", "-c", script, verifier)
+		cmd.Stdin = bytes.NewReader(payload(t, in))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("receipt protocol: %v\n%s", err, output)
+		}
 	}
 }

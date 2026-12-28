@@ -45,12 +45,12 @@ func startHealthPins(ctx context.Context, data *os.File, proof upgradeHistorical
 	return pins, nil
 }
 
-func captureNodeHealth(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte) (nodeHealthAttempt, error) {
+func captureNodeHealth(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte, lock *upgradeAgentLock) (nodeHealthAttempt, error) {
 	pins, err := startHealthPins(ctx, data, proof, plan, nodeConfig, nodeCA, certificate)
 	if err != nil {
 		return nodeHealthAttempt{}, ErrRecoveryRequired
 	}
-	return captureUpgradeStart(ctx, data, pins, func(step context.Context) (nodeHealthBaseline, error) {
+	return captureLockedUpgradeStart(ctx, data, pins, lock, func(step context.Context) (nodeHealthBaseline, error) {
 		boot, err := smallText("/proc/sys/kernel/random/boot_id")
 		if err != nil || boot != proof.Generation.BootID {
 			return nodeHealthBaseline{}, ErrRecoveryRequired

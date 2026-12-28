@@ -2,6 +2,10 @@
 # Run in the package's existing Linux job with its normal temporary directory.
 set -euo pipefail
 case "${1:-}" in
+  devcompose)
+    pattern='^TestInitializationCanceledWithRealOwnership$'
+    required=(TestInitializationCanceledWithRealOwnership{,/database,/config})
+    ;;
   cprecovery)
     pattern='^Test(RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
     newest=TestRetentionNeverDeletesNewestVerified
@@ -16,6 +20,10 @@ case "${1:-}" in
       TestPruneRefusesReplacementDuringDeletion{,/payload_after_record,/directory_before_rmdir}
       TestPruneIncompleteEntryWithMultipleFiles
     )
+    ;;
+  localhelper)
+    pattern='^TestPublicationImportUnixWriterMatchesFramedServer$'
+    required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   upgradegrant)
     pattern='^Test(Publication|StartChannel)$'
@@ -32,11 +40,12 @@ case "${1:-}" in
     required=(TestRecoveryProcessInterruptedPut{,/before_publish,/before_receipt,/receipt_renamed} TestRecoveryProcessRefusedPut{,/before_refusal,/before_unlink,/before_release})
     ;;
   nodeclient)
-    pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|PublicationCollectionStopsFetchingAtFirstGap|PublicationImportExportContention|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
+    pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|PublicationDecoderEvidenceContract|PublicationCollectionStopsFetchingAtFirstGap|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     pattern+='|^Test(UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
+      TestPublicationDecoderEvidenceContract{,/portable,/worker}
       TestReviewUpgradeIdentity{,/single,/trust_set,/zero,/last_usable,/progress}
       TestReviewUpgradeIdentity/{negative,exhausted,overflow,pending,bad_progress,recovery_only,wrong_ca}
       TestReviewUpgradeIdentity/{ca_hash,node_id,leaf_node,server_url,server_ca,wrong_key,wrong_csr}
@@ -63,6 +72,7 @@ case "${1:-}" in
       TestAuthorizedStopRequiresAssignmentBeforeSavingProof{,/network,/explicit_profile}
       TestCheckpointRuntimeObservationBinding{,/ordinary,/transition}
       TestPublicationCollectionStopsFetchingAtFirstGap
+      TestPublicationObjectStoreOutageNeverMarksDurableAndResumes{,/before_first_put,/mid_upload,/at_manifest}
       TestPublicationImportExportContention{,/backoff,/cancellation}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements{,/damaged_gzip_v2}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements/{manifest,complete,lost_journal,release_reply,released}{,_v2}

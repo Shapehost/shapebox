@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/metrics"
-	"github.com/shapehost/shapebox/migrations"
 )
 
 var day0 = time.Date(2026, 11, 2, 3, 0, 0, 0, time.UTC) // a Monday
@@ -391,6 +390,59 @@ func TestDamagedRecordIsNotVerified(t *testing.T) {
 	}
 }
 
+func TestRetentionRequiresExplicitZeroEvidence(t *testing.T) {
+	root := privateDir(t)
+	entry := fakeEntry(t, root, day0, day0, true, 1024)
+	dir := filepath.Join(root, entry.Name)
+	record := inspectEntry(dir).Record
+	record.Inventory.Rows, record.RestoreCheck.Rows = 0, 0
+	record.Encrypted, record.EncryptionKeyID = false, ""
+	if err := os.Remove(filepath.Join(dir, sealedFile)); err != nil {
+		t.Fatal(err)
+	}
+	record.Files = make(map[string]FileDigest)
+	for _, name := range sealOrder {
+		writeSecret(t, filepath.Join(dir, name), []byte("x"))
+		record.Files[name] = FileDigest{SHA256: sha256Hex([]byte("x")), Bytes: 1}
+	}
+	record.ManifestSHA256 = record.Files[manifestFile].SHA256
+	path := filepath.Join(dir, recordFile)
+	raw, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeOver(t, path, raw)
+	if got := inspectEntry(dir); !got.Verified || got.Foreign {
+		t.Fatal("explicit zero counts and plaintext declaration refused")
+	}
+	for _, field := range []string{"inventory.rows", "inventory.sequences", "restore_check.rows", "restore_check.duration_ms", "encrypted"} {
+		t.Run(field, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			obj, key := doc, field
+			if section, member, ok := strings.Cut(field, "."); ok {
+				obj, key = doc[section].(map[string]any), member
+			}
+			delete(obj, key)
+			for _, variant := range []string{"missing", "null"} {
+				if variant == "null" {
+					obj[key] = nil
+				}
+				edited, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeOver(t, path, edited)
+				if got := inspectEntry(dir); got.Verified || !got.Foreign {
+					t.Errorf("%s field must exclude record from ranking and deletion", variant)
+				}
+			}
+		})
+	}
+}
+
 func TestRecordMustDescribeItsEntry(t *testing.T) {
 	cases := map[string]func(*BackupRecord){
 		"other entry's record":     func(r *BackupRecord) { r.Name = "cp-20000101T000000Z" },
@@ -529,22 +581,8 @@ func bigBackup(t *testing.T, dumpBytes int) (string, []byte) {
 	dir := sealedBackup(t, "https://original.example", KeyIdentity{}, nil)
 	dump := make([]byte, dumpBytes)
 	rand.Read(dump)
-	for _, n := range []string{dumpFile, manifestFile} {
-		os.Remove(filepath.Join(dir, n))
-	}
-	writeSecret(t, filepath.Join(dir, dumpFile), dump)
-	m := BackupManifest{Format: backupFormat, CreatedAt: time.Now().UTC(), SnapshotAt: time.Now().UTC(), Source: SourceIdentity{Schema: "cp", Database: "agents", ExternalOrigin: "https://original.example"},
-		Migrations: migrationState(migrations.Embedded()), Files: map[string]FileDigest{}}
-	for _, name := range []string{dumpFile, inventoryFile, artifactsFile} {
-		sum, n, err := hashProtected(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		m.Files[name] = FileDigest{sum, n}
-	}
-	if err := createPrivateJSON(filepath.Join(dir, manifestFile), m); err != nil {
-		t.Fatal(err)
-	}
+	writeOver(t, filepath.Join(dir, dumpFile), dump)
+	resealManifest(t, dir, ArtifactSummary{})
 	if _, err := VerifyBackup(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -1381,5 +1419,127 @@ func TestSealRejectsAnotherValidSealOfSameBackup(t *testing.T) {
 	}
 	if _, _, err := SealBackup(dir, key, v.ManifestSHA256); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "sealed bytes changed") {
 		t.Fatal("accepted a different seal", err)
+	}
+}
+
+func TestRecheckSealAfterHook(t *testing.T) {
+	for _, mode := range []string{"modified", "replaced", "canceled", "absent"} {
+		t.Run(mode, func(t *testing.T) {
+			root := privateDir(t)
+			now := time.Now().UTC()
+			entry := fakeEntry(t, root, now, now, true, 32)
+			dir := filepath.Join(root, entry.Name)
+			before := inspectEntry(dir)
+			if !before.Verified {
+				t.Fatal("missing initial verification")
+			}
+			seal := filepath.Join(dir, sealedFile)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch mode {
+			case "modified":
+				if err := os.WriteFile(seal, bytes.Repeat([]byte{1}, 32), 0600); err != nil {
+					t.Fatal(err)
+				}
+				later := now.Add(time.Hour)
+				if err := os.Chtimes(seal, later, later); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced":
+				if err := os.Rename(seal, filepath.Join(root, "original")); err != nil {
+					t.Fatal(err)
+				}
+				writeSecret(t, seal, make([]byte, 32))
+			case "canceled":
+				cancel()
+			case "absent":
+				if err := os.Remove(seal); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := before.recheckSeal(ctx, before.Record.Files[sealedFile]); err == nil {
+				t.Fatal("trusted changed or unconfirmed seal")
+			}
+			_, err := os.Lstat(filepath.Join(dir, "seal-mismatch"))
+			if mode == "modified" {
+				if err != nil || !inspectEntry(dir).Foreign {
+					t.Fatal("confirmed damage must remain excluded", err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatal("marked an unconfirmed mismatch", err)
+			}
+		})
+	}
+}
+
+func TestOffsitePendingMarker(t *testing.T) {
+	for _, mode := range []string{"success", "failed", "occupied", "replaced", "edited", "late"} {
+		t.Run(mode, func(t *testing.T) {
+			root := privateDir(t)
+			name := fakeEntry(t, root, day0, day0, true, 32).Name
+			dir := filepath.Join(root, name)
+			record := inspectEntry(dir).Record
+			want := FileDigest{SHA256: sha256Hex(make([]byte, 32)), Bytes: 32}
+			record.Files[sealedFile] = want
+			raw, err := privateJSON(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeSecret(t, filepath.Join(dir, recordFile), raw)
+			e := inspectEntry(dir)
+			marker := copyPendingPath(dir)
+			if mode == "late" {
+				if err := os.Symlink("missing", marker); err != nil {
+					t.Fatal(err)
+				}
+				if deleteEntry(e) == nil || !inspectEntry(dir).Foreign || !inspectEntryFiles(dir).Verified {
+					t.Fatal("late marker failed to protect entry")
+				}
+				return
+			}
+			hook := filepath.Join(privateDir(t), "hook")
+			script := `#!/bin/sh
+set -eu
+umask 077
+marker="${1%/*}/.$SHAPEBOX_BACKUP_NAME.copy-pending"
+test -f "$marker"
+`
+			switch mode {
+			case "failed":
+				script += "exit 17\n"
+			case "occupied":
+				writeSecret(t, marker, []byte("existing"))
+			case "replaced":
+				script += `mv "$marker" "$marker.old" && cp "$marker.old" "$marker"`
+			case "edited":
+				script += `printf changed > "$marker"`
+			}
+			if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			job := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Offsite: &OffsiteHook{Command: hook, timeout: time.Minute}}}
+			status := OffsiteStatus{Result: "skipped"}
+			err = job.copyAndRecheck(t.Context(), e, want, &status, &stageClock{})
+			switch mode {
+			case "success", "failed":
+				if err != nil || copyPending(dir) || !inspectEntry(dir).Verified {
+					t.Fatal("local verification failed", err)
+				}
+				if mode == "success" && status.Result != "succeeded" || mode == "failed" && status.ExitCode != 17 {
+					t.Fatal(status)
+				}
+			default:
+				if err == nil || !inspectEntry(dir).Foreign || !copyPending(dir) {
+					t.Fatal("unexpected marker removal")
+				}
+				if mode == "occupied" {
+					if data, err := os.ReadFile(marker); err != nil || string(data) != "existing" || status.Result != "skipped" {
+						t.Fatal("reused pending marker")
+					}
+				} else if status.Result != "succeeded" {
+					t.Fatal(status)
+				}
+			}
+		})
 	}
 }

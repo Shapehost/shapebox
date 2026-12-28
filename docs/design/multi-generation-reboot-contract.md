@@ -453,7 +453,7 @@ qualification. Today that holds by construction, not by check:
 
 - create, restore and publication restore take `n.reported_generation` only through a
   Ready `node_inventory` join (`internal/machines/admission.go:201`,
-  `internal/machines/snapshot_restore.go:104`, `internal/machines/publication_restore.go:171`);
+  `internal/machines/snapshot_restore.go:104`, `internal/machines/publication_restore.go:172`);
 - restart needs an accepted qualification on both sides (`internal/machines/restart_generation.go:28`, `:34`);
 - cold recovery reads `reported_generation` directly (`internal/machines/checkpoint_cold.go:149`),
   but its eligibility check requires the node to be Ready on it (`checkpointLaunchEligible`,

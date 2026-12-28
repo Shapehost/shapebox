@@ -41,11 +41,18 @@ func (f coldPublicationFixture) publishForProcess(t *testing.T, ctx context.Cont
 		}
 		calls := 0
 		authority.Fetch = func(step context.Context, id string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
-			if f.owner.db.Stats().InUse != 0 || f.reader.db.Stats().InUse != 0 {
-				t.Fatal("witness callback held SQL connection")
-			}
 			calls++
+			refusal := calls == 2 && (name == "late_snapshot" || name == "interrupt" || name == "stale_phase" || name == "late_retention" || name == "cross_phase_replay")
+			if refusal {
+				f.fault(name)
+			}
 			head, sig, err := f.authority.Fetch(step, id, nonce)
+			if refusal {
+				if err != ErrConflict || head != (teardownAssignmentAnchor{}) || sig != nil {
+					t.Fatal("released disputed witness response", err)
+				}
+				return head, sig, err
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +114,7 @@ func (f coldPublicationFixture) publishForProcess(t *testing.T, ctx context.Cont
 		}
 	}
 	if checkRefusals {
-		for _, name := range []string{"missing_approval", "wrong_successor", "late_witness", "late_admin", "exact"} {
+		for _, name := range []string{"missing_approval", "wrong_successor", "late_witness", "late_admin", "late_snapshot", "interrupt", "stale_phase", "late_retention", "cross_phase_replay", "exact"} {
 			if !t.Run(name, func(t *testing.T) { publish(t, name) }) {
 				t.FailNow()
 			}

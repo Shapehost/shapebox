@@ -95,7 +95,7 @@ func (b *outageBackend) manifestPresent() bool {
 // already stored, and completes exactly once.
 func TestPublicationObjectStoreOutageNeverMarksDurableAndResumes(t *testing.T) {
 	for name, configure := range map[string]func(*outageBackend){
-		"before_first_put": func(b *outageBackend) { b.down = true },
+		"before_first_put": func(b *outageBackend) { b.downAfterPuts = 0 },
 		"mid_upload":       func(b *outageBackend) { b.downAfterPuts = 1 },
 		"at_manifest":      func(b *outageBackend) { b.downAtManifest = true },
 	} {
@@ -216,11 +216,24 @@ func TestPublicationObjectStoreOutageNeverMarksDurableAndResumes(t *testing.T) {
 			}); e != nil {
 				t.Fatal(e)
 			}
-			// The outage persists across several worker passes.
+			// A deferred pass never touches the store. Advance only the retry
+			// clock and require a new refusal at each eligible pass.
+			wantChunks := map[string]int{"before_first_put": 0, "mid_upload": 1, "at_manifest": 2}[name]
+			previousRefusals := 0
 			for pass := 0; pass < 3; pass++ {
+				if pass > 0 {
+					clock = clock.Add(publicationPublishBackoff(pass))
+				}
 				if e = c.ReconcilePublications(context.Background()); e == nil {
 					t.Fatal("publication succeeded during object-store outage", pass)
 				}
+				backend.mu.Lock()
+				refused, chunks := backend.refused, len(backend.objects)
+				backend.mu.Unlock()
+				if refused <= previousRefusals || chunks != wantChunks || errors.Is(e, errPublicationPublishDeferred) {
+					t.Fatalf("pass %d: refusals %d -> %d, stored %d, want %d: %v", pass+1, previousRefusals, refused, chunks, wantChunks, e)
+				}
+				previousRefusals = refused
 				if completeCalls.Load() != 0 || backend.manifestPresent() {
 					t.Fatal("durability reported during outage", pass)
 				}
@@ -230,18 +243,12 @@ func TestPublicationObjectStoreOutageNeverMarksDurableAndResumes(t *testing.T) {
 					t.Fatal("journal must retain intent without a result during outage", pass, e)
 				}
 			}
-			backend.mu.Lock()
-			refused := backend.refused
-			backend.mu.Unlock()
-			if refused == 0 {
-				t.Fatal("outage was not exercised")
-			}
 			backend.restore()
 			// The failed passes deferred the next byte retry (SNP-57).
 			if e = c.ReconcilePublications(context.Background()); !errors.Is(e, errPublicationPublishDeferred) {
 				t.Fatal("retry inside the backoff window", e)
 			}
-			clock = clock.Add(publicationPublishBackoffMax)
+			clock = clock.Add(publicationPublishBackoff(3))
 			if e = c.ReconcilePublications(context.Background()); e != nil {
 				t.Fatal("resume after outage", e)
 			}

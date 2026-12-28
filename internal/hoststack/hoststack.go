@@ -11,10 +11,10 @@
 package hoststack
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -301,16 +301,11 @@ func RemoveBaseline(path string) (bool, error) {
 	return removed, nil
 }
 
+// A baseline or heartbeat must have a single interpretation. Reject
+// duplicate names at every depth, case aliases and malformed UTF-8.
+// The v1 writer and digest encoding stay unchanged.
 func strictDecode(raw []byte, out any) error {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if e := d.Decode(out); e != nil {
-		return e
-	}
-	if d.Decode(&struct{}{}) != io.EOF {
-		return errors.New("trailing JSON")
-	}
-	return nil
+	return jsonv2.Unmarshal(raw, out, jsonv2.RejectUnknownMembers(true))
 }
 
 // Status is the node's guard report, sent as the optional heartbeat

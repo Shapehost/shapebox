@@ -17,32 +17,26 @@ func (u upgradeUnitObservation) validInvocation() bool {
 		u.started > 0 && u.started <= u.changed
 }
 
-// Pin the active helper invocation across stopped-node and running-node
-// observations. A matching PID alone cannot exclude a restart.
-func pinActiveHelper(ctx context.Context, helper *upgradeUnitObservation) error {
-	raw, err := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--all", "--no-pager", "--property="+activeServiceProperties)
+// Recheck the helper after the other units have been read. The final
+// sample must match the invocation seen on both sides of the process hash.
+func pinActiveHelper(ctx context.Context, helper upgradeUnitObservation) error {
+	raw, err := showRunningUpgradeUnit(ctx, helperUnitName)
 	if err != nil || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	return bindActiveHelper(helper, raw)
+	return checkActiveHelper(helper, raw)
 }
 
-func bindActiveHelper(helper *upgradeUnitObservation, raw []byte) error {
+func checkActiveHelper(helper upgradeUnitObservation, raw []byte) error {
 	sample, err := parseUpgradeUnitState(raw, helperUnitName, true)
-	if err != nil || helper == nil || sample.MainPID <= 1 || sample.ActiveState != "active" || sample.SubState != "running" || sample.control != helperMemoryCgroup {
+	if err != nil || sample != helper || sample.MainPID <= 1 || sample.ActiveState != "active" || sample.SubState != "running" || sample.control != helperMemoryCgroup {
 		return ErrRecoveryRequired
 	}
-	prior := sample
-	prior.started, prior.invocation = 0, ""
-	if prior != *helper {
-		return ErrRecoveryRequired
-	}
-	*helper = sample
 	return nil
 }
 
 func showRunningUpgradeUnit(ctx context.Context, unit string) ([]byte, error) {
-	if unit != nodeUnitName {
+	if unit != nodeUnitName && unit != helperUnitName {
 		return showUpgradeUnit(ctx, unit)
 	}
 	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+activeServiceProperties)
@@ -118,7 +112,7 @@ func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
 	confirmed, err := confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
-	if err != nil || pinActiveHelper(ctx, &confirmed.helper) != nil {
+	if err != nil || pinActiveHelper(ctx, confirmed.helper) != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
 	return confirmed, nil
@@ -175,7 +169,7 @@ func readRunningUpgradeUnits(ctx context.Context, installed Plan, boot string, s
 		if err != nil || upgradeReviewExpired(ctx) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
-		got, err := parseUpgradeUnitState(raw, unit.name, unit.name == nodeUnitName)
+		got, err := parseUpgradeUnitState(raw, unit.name, unit.name != networkUnitName)
 		if err != nil {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
@@ -197,7 +191,7 @@ func readRunningUpgradeUnits(ctx context.Context, installed Plan, boot string, s
 }
 
 func confirmRunningUpgrade(ctx context.Context, first runningUpgradeUnits, digest string, health Result, helper, node upgradeHelperProcess, read func() (runningUpgradeUnits, error)) (runningUpgradeUnits, error) {
-	if upgradeReviewExpired(ctx) || read == nil || !first.node.validInvocation() || first.cgroupDevice == 0 || first.cgroupInode == 0 ||
+	if upgradeReviewExpired(ctx) || read == nil || !first.node.validInvocation() || !first.helper.validInvocation() || first.cgroupDevice == 0 || first.cgroupInode == 0 ||
 		health.Node != first.node.ServiceState || health.Helper != first.helper.ServiceState ||
 		!helper.pinned() || !node.pinned() || helper.pid != first.helper.MainPID || node.pid != first.node.MainPID ||
 		helper.digest != digest || node.digest != digest || node.executable != helper.executable {

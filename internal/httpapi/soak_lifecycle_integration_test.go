@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"crypto/x509"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/soak"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 func soakHTTPConfig(t *testing.T, f *eventFixture, seed string) soak.Config {
@@ -127,6 +129,33 @@ func TestSoakLifecycleAdmissions(t *testing.T) {
 		t.Fatal("soak lost the admitted suspend operation")
 	}
 	check("suspended", "running")
+
+	// No worker has claimed discovery. Cancel by checkpoint ID and compare
+	// the returned tenant view with the original machine and operation.
+	var checkpoint string
+	if err := f.db.QueryRowContext(f.ctx, "SELECT id FROM machine_checkpoints WHERE suspend_operation_id=$1", suspend).Scan(&checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	cfg := soakHTTPConfig(t, f, seed)
+	client, err := userclient.Open(userclient.Config{Origin: f.server.URL, StateDirectory: filepath.Join(cfg.StateDirectory, "client"), DevLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Login(f.ctx, cfg.Email, "long HTTP events password"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := client.Mutate(f.ctx, "cancel-discovery", f.project, "checkpoint-cancel", checkpoint)
+	if err != nil {
+		t.Fatal("cancel discovery", err)
+	}
+	var reply struct {
+		Checkpoint machines.CheckpointOperation `json:"checkpoint"`
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil || reply.Checkpoint.ID != checkpoint || reply.Checkpoint.MachineID != id || reply.Checkpoint.State != "retired" || reply.Checkpoint.Discovery.Source.SuspendOperationID != suspend {
+		t.Fatal("wrong cancellation result", err)
+	}
+	check("running", "running")
 }
 
 // Break the connection only after PostgreSQL has committed the create.

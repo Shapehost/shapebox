@@ -400,11 +400,37 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
 - Exit status 0 is success. Its stdout and stderr are discarded so a
   destination or credential cannot reach the journal; log from the hook
   itself (for example with `logger`).
-- A failure or timeout does not fail the backup. It is recorded in
-  `status.json` (`offsite.result`, `exit_code`) and drives
-  `ShapeboxBackupOffsiteStale`.
-- Local retention does not wait for the off-site copy, and the destination's
-  retention is the hook's and the destination's business.
+- A hook failure or timeout alone leaves local backup success intact.
+  The job records the hook result in `status.json` and uses it for
+  `ShapeboxBackupOffsiteStale`. The destination manages its own retention.
+- Before starting the hook the scheduler writes and syncs a private
+  `.cp-<timestamp>.copy-pending` file beside the entry in the backup
+  root. The hook still receives the two-file entry. Leave the marker
+  alone. It records the expected sealed file digest. The scheduler
+  clears its own marker only after rechecking the local seal and file
+  identities. This also applies when the hook reports a failed copy.
+- If the scheduler exits before that check, later retention scans treat
+  the corresponding entry as foreign. They neither rank nor delete it.
+  Stop the timer and confirm no copy or backup process is running.
+  Preserve the entry, marker and independent original pins together
+  for review. Check both copies against those pins and rehearse a
+  restore in isolated storage before relying on either. Keep unresolved
+  entries outside the active backup root before a downgrade. Older
+  schedulers ignore the sibling marker. Never clear a marker to make
+  an entry count as verified.
+- Allow time for one more sequential read of the current sealed file
+  after the hook exits. The job checks the seal against the original
+  digest before pruning, even when the hook failed. If the local check
+  fails or cannot finish within the job deadline, the job reports a
+  local `record` failure and keeps earlier verified entries. A successful
+  hook exit can coexist with this failure.
+- When the original files remain in place and the seal digest differs,
+  the job writes a private `seal-mismatch` marker. Later scans classify
+  the directory as foreign and leave it alone. Preserve the files and
+  investigate both copies. If the marker could not be confirmed or
+  the entry changed identity, stop the timer before another run and
+  review the affected entry separately. Normal inventory scans check
+  metadata and sizes without rehashing historical payloads.
 - The shipped unit allows network access through `RestrictAddressFamilies`;
   any other sandbox change the hook needs is a reviewed drop-in.
 

@@ -65,6 +65,27 @@ func TestHostStackGuardRefusesResumeAndShowsInMaintenancePlan(t *testing.T) {
 			t.Fatal("malformed host_stack accepted", bad, e)
 		}
 	}
+	// Exercise direct store callers as well as the HTTP decoder. JSONB
+	// would otherwise keep only the final value of each repeated key.
+	var seq int64
+	if err := db.QueryRowContext(ctx, `SELECT last_sequence FROM nodes WHERE id='node-a'`).Scan(&seq); err != nil {
+		t.Fatal(err)
+	}
+	for _, caps := range []string{
+		`{"host_stack":` + changed + `,"host_stack":` + sanctioned + `}`,
+		`{"host_stack":` + changed + `,"host_\u0073tack":` + sanctioned + `}`,
+		`{"host_stack":{"version":1,"State":"unbaselined"}}`,
+		`{"host-stack":` + changed + `}`,
+		`{"HOST_STACK":` + changed + `,"host_stack":` + sanctioned + `}`,
+	} {
+		if _, err := enrollment.NewStore(db, nil).Heartbeat(ctx, cert, seq+1, json.RawMessage(caps)); !errors.Is(err, enrollment.ErrInvalid) {
+			t.Fatal("ambiguous capability accepted", err)
+		}
+	}
+	var after int64
+	if err := db.QueryRowContext(ctx, `SELECT last_sequence FROM nodes WHERE id='node-a'`).Scan(&after); err != nil || after != seq {
+		t.Fatal("invalid report advanced heartbeat sequence", err)
+	}
 	var stored string
 	if e := db.QueryRowContext(ctx, `SELECT capabilities->'host_stack'->>'state' FROM nodes WHERE id='node-a'`).Scan(&stored); e != nil || stored != "changed" {
 		t.Fatal("refused heartbeat replaced the report", stored, e)

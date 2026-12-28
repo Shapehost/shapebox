@@ -95,13 +95,20 @@ func TestUpgradeSettlementRefusal(t *testing.T) {
 		f := upgradeSettlementWithValidity(t, 20*time.Minute)
 		caps := settlementCapabilities(t, f.review.Generation, f.review.Report)
 		duplicate := bytes.Replace(caps, []byte(`"outcome":"completed"`), []byte(`"outcome":"failed","outcome":"completed"`), 1)
-		// Ordinary liveness still succeeds and jsonb hides the first outcome.
-		f.postHeartbeat(t, duplicate)
+		before := f.settlementSnapshot(t)
+		n, err := enrollment.NewStore(f.db, nil).Heartbeat(f.ctx, f.leaf, f.review.LastSequence+1, duplicate)
+		if !errors.Is(err, enrollment.ErrInvalid) || n.ID != "" || f.settlementSnapshot(t) != before {
+			t.Fatal("duplicate outcome reached storage", err)
+		}
+		f.postHeartbeat(t, caps)
+		// Independently exercise settlement with ambiguous original bytes
+		// that PostgreSQL would normalize to the accepted report.
 		var normalized bool
-		if err := f.db.QueryRowContext(f.ctx, "SELECT capabilities=$1::jsonb FROM nodes WHERE id=$2", string(caps), f.node).Scan(&normalized); err != nil || !normalized {
+		if err := f.db.QueryRowContext(f.ctx, "SELECT capabilities=$1::jsonb FROM nodes WHERE id=$2", string(duplicate), f.node).Scan(&normalized); err != nil || !normalized {
 			t.Fatal("duplicate did not normalize to the completed report", err)
 		}
-		before := f.settlementSnapshot(t)
+		f.review.Capabilities = duplicate
+		before = f.settlementSnapshot(t)
 		if err := f.settle(); !errors.Is(err, ErrInvalid) {
 			t.Fatal("expected invalid original report", err)
 		}

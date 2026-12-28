@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -222,11 +223,47 @@ func runtimePublicationRestoreWrite(ctx context.Context, socket string, expected
 	if err != nil || len(raw) > 65536 {
 		return errors.New("publication restore acknowledgement exceeds bound")
 	}
-	var ack RuntimePublicationRestoreWriteAck
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&ack) != nil || d.Decode(&struct{}{}) != io.EOF || ack.CommandSHA256 != in.Command.SHA256() || ack.Role != in.Role || ack.Index != in.Index || ack.Bytes != in.Bytes || ack.SHA256 != in.SHA256 {
+	want := RuntimePublicationRestoreWriteAck{
+		CommandSHA256: in.Command.SHA256(), Role: in.Role, Index: in.Index, Bytes: in.Bytes, SHA256: in.SHA256,
+	}
+	if !publicationWriteAckMatches(raw, want) {
 		return errors.New("publication restore acknowledgement differs")
 	}
 	return ctx.Err()
+}
+
+// Match each scalar exactly once. Decoding into a struct would allow a
+// missing or null index to look like the first extent and fold key case.
+func publicationWriteAckMatches(raw []byte, want RuntimePublicationRestoreWriteAck) bool {
+	remaining := map[string]any{
+		"command_sha256": want.CommandSHA256, "role": want.Role,
+		"index":  json.Number(strconv.FormatInt(want.Index, 10)),
+		"bytes":  json.Number(strconv.FormatInt(want.Bytes, 10)),
+		"sha256": want.SHA256,
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		if err != nil || !ok {
+			return false
+		}
+		expected, found := remaining[name]
+		if !found {
+			return false
+		}
+		if value, err := d.Token(); err != nil || value != expected {
+			return false
+		}
+		delete(remaining, name)
+	}
+	if tok, err := d.Token(); err != nil || tok != json.Delim('}') || len(remaining) != 0 {
+		return false
+	}
+	_, err := d.Token()
+	return err == io.EOF
 }

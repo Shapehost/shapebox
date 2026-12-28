@@ -22,7 +22,7 @@ type jointReopenedCustody struct {
 
 func (in *restartInput) retainServiceAnchor(t *testing.T) {
 	t.Helper()
-	if in.Enrollment == nil || in.Source == nil || in.custodian != nil {
+	if in.Enrollment == nil || in.Sources[0] == nil || in.custodian != nil {
 		t.Fatal("missing fresh service review")
 	}
 	a := in.saveAnchor(t)
@@ -50,7 +50,7 @@ func (in *restartInput) retainServiceAnchor(t *testing.T) {
 	}
 	t.Cleanup(func() { writer.Close(); pins.Close() })
 	op := &jointReopenedCustody{proof: proof, digest: digest, writer: writer, seen: make(map[[32]byte]bool)}
-	source := in.Source
+	source := in.Sources[0]
 	op.restart = qualifiedCustodyRestart{
 		SelectorPath: in.SelectorPath, AnchorPath: in.AnchorPath, Key: key, Installation: proof.Installation, Challenge: proof.Challenge,
 		Current: func(context.Context) ([32]byte, error) { return op.digest, nil },

@@ -147,6 +147,45 @@ func coldProcessReview(t *testing.T, name, child string) {
 		t.Fatal("custodian setup failed", err)
 	}
 	fixture := coldRetentionFixture{public: [32]byte(pub)}
+	// Both callers challenge the same witness across the disclosure.
+	// The supervisor supplies snapshots but never loads the signing seed.
+	witness, fetch, provision, fault := newAssignmentChild(t, ctx)
+	var completed [2]int
+	var current teardownAssignmentAnchor
+	phases := 0
+	fixture.assignment = teardownAssignmentAuthority{Witness: witness[:], Fetch: func(step context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+		head, sig, err := fetch(step, node, nonce)
+		if err == nil {
+			if phases < 1 || phases > 2 || head != current || len(sig) != ed25519.SignatureSize {
+				t.Fatal("wrong cold witness phase")
+			}
+			completed[phases-1]++
+		}
+		return head, sig, err
+	}}
+	fixture.fault = fault
+	execution, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(key)
+	fixture.provision = func(step context.Context, reader *Store, scope teardownReviewScope, tip, latest teardownAssignmentAnchor, approved *approvedTeardownExport) {
+		phases++
+		if phases > 2 || (phases == 1) != (approved == nil) {
+			t.Fatal("unexpected witness phase")
+		}
+		rows, err := coldInstallationRows(step, reader.db, scope, latest, approved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := encodeAssignmentSnapshot(step, latest, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(raw)
+		provision(step, tip, latest, scope.Key, [32]byte(execution), raw)
+		current = latest
+	}
 	requests := 0
 	fixture.publish = func(ctx context.Context, f coldPublicationFixture) coldRetentionReply {
 		pin := f.publishForProcess(t, ctx, fixture.public, dir, name == "process_restart")
@@ -201,6 +240,15 @@ func coldProcessReview(t *testing.T, name, child string) {
 		}
 	}
 	checkColdInstallation(t, name, child, &fixture)
+	if phases != 2 {
+		t.Fatal("missing witness snapshot")
+	}
+	if name == "lost_reply" {
+		if completed != [2]int{9, 11} {
+			t.Fatal("missing cold witness processes", completed)
+		}
+		t.Logf("cold witness processes before=%d after=%d joint=%t", completed[0], completed[1], child != "")
+	}
 	want := 4
 	if name == "pin_drift" || name == "seed_drift" {
 		want = 3

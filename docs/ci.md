@@ -310,6 +310,12 @@ so a successful package exit alone cannot establish that it ran.
 The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
 which is integration-tagged and needs no database.
 
+For focused Linux checks, run `bash scripts/ci/interruption-tests.sh devcompose`
+in an isolated test environment to verify cleanup and retry after ownership
+transfer. For bootstrap changes, check the PostgreSQL results for
+`TestDBMigrateCommand` and both the checksum and future-version cases of
+`TestInstallPreflightRefusesIncompatibleBootstrap`.
+
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
 It requires explicit passes for all 13 service root cases, 18 directory
@@ -739,7 +745,11 @@ non-root user for `initdb` and a local Docker socket. This job runs on
 GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
 uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
-network or host mounts. Two additional containers exercise ordinary
+network or host mounts. The [approval container](design/teardown-freshness.md#linux-approval-accounts-on-26-december)
+uses two separate unprivileged accounts. Both swapped roles and an
+extra environment variable must fail before key generation. The SQL
+parent must verify a pair from the expected accounts. Two additional
+containers exercise ordinary
 inventory review with a standalone configuration mount and with the
 installation planner's shared configuration filesystem. For both initial
 and restarted workspaces, the stable review must pass and the reviewer

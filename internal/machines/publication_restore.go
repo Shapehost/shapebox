@@ -146,33 +146,9 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 		return empty, false, ErrSnapshotInitramfsRequired
 	}
 	memory, disk := spec.MemoryMiB+spec.OverheadMiB, spec.DiskMiB+spec.SnapshotMiB
-	u, e := usage(ctx, tx, "project_id", project)
+	candidates, e := publicationRestoreCandidates(ctx, tx, project, quota, spec)
 	if e != nil {
 		return empty, false, e
-	}
-	if u.Machines >= quota.Machines || spec.VCPUs > quota.VCPUs-u.VCPUs || memory > quota.MemoryMiB-u.MemoryMiB || disk+PublicationStagingMiB > quota.DiskMiB-u.DiskMiB {
-		return empty, false, ErrQuotaExceeded
-	}
-	rows, e := tx.QueryContext(ctx, `SELECT n.id FROM nodes n JOIN node_capacities c ON c.node_id=n.id WHERE n.pool=$1 AND NOT c.maintenance ORDER BY n.id LIMIT 1001`, spec.Pool)
-	if e != nil {
-		return empty, false, e
-	}
-	var candidates []string
-	for rows.Next() {
-		var id string
-		if e = rows.Scan(&id); e != nil {
-			rows.Close()
-			return empty, false, e
-		}
-		candidates = append(candidates, id)
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return empty, false, e
-	}
-	if len(candidates) > 1000 {
-		return empty, false, ErrNoCapacity
 	}
 	// fits evaluates one candidate. With locked=true it is authoritative: the
 	// caller holds the node identity and capacity row locks. With locked=false
@@ -335,4 +311,36 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 	}
 	events := append([]audit.Event{audit.User(actor, "publication.restore", audit.OutcomeAccepted).Target(project, publication).Operation(op).With("machine_id", machine)}, voids...)
 	return confirmedAdmission(m, false, audit.RecordAndCommit(ctx, tx, events...))
+}
+
+func publicationRestoreCandidates(ctx context.Context, tx *sql.Tx, project string, quota Quota, spec TemplateSpec) ([]string, error) {
+	u, e := usage(ctx, tx, "project_id", project)
+	if e != nil {
+		return nil, e
+	}
+	if u.Machines >= quota.Machines || spec.VCPUs > quota.VCPUs-u.VCPUs || spec.MemoryMiB+spec.OverheadMiB > quota.MemoryMiB-u.MemoryMiB || spec.DiskMiB+spec.SnapshotMiB+PublicationStagingMiB > quota.DiskMiB-u.DiskMiB {
+		return nil, ErrQuotaExceeded
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT n.id FROM nodes n JOIN node_capacities c ON c.node_id=n.id WHERE n.pool=$1 AND NOT c.maintenance ORDER BY n.id LIMIT 1001`, spec.Pool)
+	if e != nil {
+		return nil, e
+	}
+	var candidates []string
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		candidates = append(candidates, id)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return nil, e
+	}
+	if len(candidates) > 1000 {
+		return nil, ErrNoCapacity
+	}
+	return candidates, nil
 }

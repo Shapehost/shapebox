@@ -197,7 +197,7 @@ tests on a fake tree only; none has run on any host:
 
 - **A6.** Restore admission is a control-plane transaction that never reads
   the store. It inserts a `pending` machine, its reservation and the restore
-  reference (`internal/machines/publication_restore.go:283-304`). The node
+  reference (`internal/machines/publication_restore.go:284-305`). The node
   then authenticates the manifest pin before it creates scratch files, and
   checks every chunk digest while it writes scratch, before the helper seals
   the import (`internal/nodeclient/publication_restore.go:245-291`). A digest

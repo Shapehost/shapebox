@@ -37,11 +37,15 @@ func TestPublicationV2RestoreReadiness(t *testing.T) {
 		}
 	}
 	update(`UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '1 hour' WHERE id='node-a'`)
-	check := func(name string, v publicationV2RestorePins, want error) {
+	fit := func(name, actor string, v publicationV2RestorePins, want error) {
 		t.Helper()
-		if err := s.checkPublicationV2RestoreTarget(ctx, v); !errors.Is(err, want) {
+		if err := s.checkPublicationV2RestoreFit(ctx, actor, v); !errors.Is(err, want) {
 			t.Fatalf("%s: got %v, want %v", name, err, want)
 		}
+	}
+	check := func(name string, v publicationV2RestorePins, want error) {
+		t.Helper()
+		fit(name, "operator", v, want)
 	}
 	check("missing capacity pin", p, ErrNoCapacity)
 	cap := Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096, ResourcePolicySHA256: &p.Target.PolicySHA256}
@@ -61,6 +65,25 @@ func TestPublicationV2RestoreReadiness(t *testing.T) {
 	}
 	before := counts()
 	check("current target with stale source", p, nil)
+	fit("empty actor", "", p, ErrInvalid)
+	for _, actor := range []string{"viewer", "foreign", "admin", "unknown"} {
+		fit("no project write access: "+actor, actor, p, ErrUnauthorized)
+	}
+	unknown := p
+	unknown.PublicationID = strings.Repeat("0", len(id))
+	check("unknown publication", unknown, ErrUnauthorized)
+	foreign := p
+	foreign.ProjectID = "other"
+	check("missing project", foreign, ErrUnauthorized)
+	foreign.ProjectID = "foreign-project"
+	fit("project owner with another project's publication", "foreign", foreign, ErrUnauthorized)
+	update(`UPDATE auth_users SET disabled_at=clock_timestamp() WHERE id='operator'`)
+	fit("disabled operator", "operator", p, ErrUnauthorized)
+	update(`UPDATE auth_users SET disabled_at=NULL WHERE id='operator'`)
+	for _, role := range []string{"owner", "admin", "operator"} {
+		update(`UPDATE project_memberships SET role=$1 WHERE project_id='project' AND user_id='operator'`, role)
+		fit("project "+role, "operator", p, nil)
+	}
 	// The target can run the legacy shape, but an explicit template
 	// binding cannot replace the omitted profile in the snapshot command.
 	if snap.Command.RuntimeProfileSHA256 != "" {
@@ -82,11 +105,9 @@ func TestPublicationV2RestoreReadiness(t *testing.T) {
 	}
 	wrong := strings.Repeat("f", 64)
 	for name, change := range map[string]func(*publicationV2RestorePins){
-		"unknown publication":   func(v *publicationV2RestorePins) { v.PublicationID = strings.Repeat("0", len(id)) },
 		"source node":           func(v *publicationV2RestorePins) { v.Target.NodeID = snap.Command.SourceNodeID },
 		"backend":               func(v *publicationV2RestorePins) { v.Backend.ID = backend.ID },
 		"backend configuration": func(v *publicationV2RestorePins) { v.Backend.ConfigSHA256 = backend.ConfigSHA256 },
-		"project":               func(v *publicationV2RestorePins) { v.ProjectID = "other" },
 		"legacy selector":       func(v *publicationV2RestorePins) { v.PublicationID = legacy.ID; v.Backend = backend },
 		"scope":                 func(v *publicationV2RestorePins) { v.Backend.Scope = "local" },
 		"disabled":              func(v *publicationV2RestorePins) { v.Backend.Enabled = false },
@@ -130,12 +151,51 @@ func TestPublicationV2RestoreReadiness(t *testing.T) {
 	update(`UPDATE node_capacities SET vcpus=2 WHERE node_id='node-b'`)
 	check("one CPU available", p, nil)
 	update(`UPDATE node_capacities SET vcpus=4 WHERE node_id='node-b'`)
-	// A real legacy placement acquires the only import slot. There is still
-	// room for a second machine and its staging allocation.
+	before = counts()
+	reserved := cancelUsage(t, ctx, db, p.ProjectID, p.Target.NodeID)
+	used := reserved[0]
+	// The legacy shape needs one CPU, 256 MiB plus 512 MiB overhead,
+	// 256 MiB disk plus 512 MiB snapshot and a separate staging reservation.
+	exact := Quota{Pool: "lab", Machines: used.Machines + 1, VCPUs: used.VCPUs + 1,
+		MemoryMiB: used.MemoryMiB + 256 + 512, DiskMiB: used.DiskMiB + 256 + 512 + PublicationStagingMiB}
+	setQuota := func(q Quota) {
+		t.Helper()
+		update(`UPDATE project_quotas SET pool=$1,machines=$2,vcpus=$3,memory_mib=$4,disk_mib=$5 WHERE project_id='project'`,
+			q.Pool, q.Machines, q.VCPUs, q.MemoryMiB, q.DiskMiB)
+	}
+	update(`DELETE FROM project_quotas WHERE project_id='project'`)
+	check("missing quota", p, ErrUnauthorized)
+	update(`INSERT INTO project_quotas(project_id,pool,machines,vcpus,memory_mib,disk_mib) VALUES('project',$1,$2,$3,$4,$5)`, exact.Pool, exact.Machines, exact.VCPUs, exact.MemoryMiB, exact.DiskMiB)
+	fit("exact project fit", "operator", p, nil)
+	for name, reduce := range map[string]func(*Quota){
+		"machine count": func(q *Quota) { q.Machines-- },
+		"CPU":           func(q *Quota) { q.VCPUs-- },
+		"memory":        func(q *Quota) { q.MemoryMiB-- },
+		"disk":          func(q *Quota) { q.DiskMiB-- },
+		"no staging":    func(q *Quota) { q.DiskMiB -= PublicationStagingMiB },
+	} {
+		short := exact
+		reduce(&short)
+		setQuota(short)
+		fit("project short on "+name, "operator", p, ErrQuotaExceeded)
+	}
+	differentPool := exact
+	differentPool.Pool = "other"
+	setQuota(differentPool)
+	fit("wrong project pool", "operator", p, ErrNoCapacity)
+	setQuota(exact)
+	fit("restored project fit", "operator", p, nil)
+	if counts() != before || cancelUsage(t, ctx, db, p.ProjectID, p.Target.NodeID) != reserved {
+		t.Fatal("fit comparison changed admission rows or reservations")
+	}
+	// A real legacy placement fits the same exact quota and acquires the
+	// only import slot. The node still has room for a second import.
 	m, replay, err := s.RestorePublication(ctx, "operator", "project", legacy.ID, "compressed-restore", backend)
 	if err != nil || replay || m.NodeID != p.Target.NodeID {
 		t.Fatal("legacy restore", err, replay, m.NodeID)
 	}
+	check("project quota consumed", p, ErrQuotaExceeded)
+	setQuota(Quota{Pool: "lab", Machines: exact.Machines + 1, VCPUs: exact.VCPUs + 1, MemoryMiB: exact.MemoryMiB + 768, DiskMiB: exact.DiskMiB + 768 + PublicationStagingMiB})
 	before = counts()
 	check("active import", p, ErrNoCapacity)
 	if after := counts(); after != before {

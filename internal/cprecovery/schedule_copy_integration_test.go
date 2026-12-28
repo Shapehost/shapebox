@@ -18,26 +18,8 @@ func TestScheduledCopyAfterLocalRetention(t *testing.T) {
 	if err := GenerateWrappingKey(key); err != nil {
 		t.Fatal(err)
 	}
-	hook := filepath.Join(destination, "copy")
-	const script = `#!/bin/sh
-set -eu
-umask 077
-cd "${0%/*}"
-test "$#" = 1 && test "$1" = "$SHAPEBOX_BACKUP_ENTRY" || exit 13
-mkdir "$SHAPEBOX_BACKUP_NAME"
-cd "$SHAPEBOX_BACKUP_NAME"
-if test -f ../interrupt; then
-    head -c 100 "$SHAPEBOX_BACKUP_SEALED" > backup.sealed
-    exit 14
-fi
-cp "$SHAPEBOX_BACKUP_SEALED" backup.sealed
-cp "$SHAPEBOX_BACKUP_RECORD" verification.json
-`
-	if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
 	cfg := ScheduleConfig{Version: 1, ServerConfig: server, BackupRoot: root, PostgresBin: os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"), VerifyDatabaseURLFile: verify,
-		EncryptionKeyFile: key, Offsite: &OffsiteHook{Command: hook, Timeout: "1m"}, Timeout: "10m", Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30}}
+		EncryptionKeyFile: key, Offsite: scheduledCopyHook(t, destination), Timeout: "10m", Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30}}
 	before := scratchDatabases(t, admin)
 	now := time.Now().UTC().Truncate(time.Second)
 	run := func() ScheduleStatus {
@@ -87,4 +69,27 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		t.Fatal("copied restore", err, rc)
 	}
 	t.Logf("verified %d tables and %d rows from the retained copy after local pruning", rc.Tables, rc.Rows)
+}
+
+func scheduledCopyHook(t *testing.T, destination string) *OffsiteHook {
+	t.Helper()
+	hook := filepath.Join(destination, "copy")
+	const script = `#!/bin/sh
+set -eu
+umask 077
+cd "${0%/*}"
+test "$#" = 1 && test "$1" = "$SHAPEBOX_BACKUP_ENTRY" || exit 13
+mkdir "$SHAPEBOX_BACKUP_NAME"
+cd "$SHAPEBOX_BACKUP_NAME"
+if test -f ../interrupt; then
+    head -c 100 "$SHAPEBOX_BACKUP_SEALED" > backup.sealed
+    exit 14
+fi
+cp "$SHAPEBOX_BACKUP_SEALED" backup.sealed
+cp "$SHAPEBOX_BACKUP_RECORD" verification.json
+`
+	if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return &OffsiteHook{Command: hook, Timeout: "1m"}
 }

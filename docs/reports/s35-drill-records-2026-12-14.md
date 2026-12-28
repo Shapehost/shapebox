@@ -41,3 +41,42 @@ passed on macOS, as did vet for both drill packages. The
 [short soak checks](s35-soak-evidence-2026-12-14.md) and this replay
 provide no installed drill verdict or elapsed soak time. The 72-hour
 run remains on hold.
+
+## Network partition timing on 25 December
+
+The earlier validator allowed a network partition pass with identical
+injection and removal timestamps. A nonempty `fault_window` observation
+could describe either variant without identifying the transition.
+
+The [record cases](../../internal/resiliencedrill/record_test.go) cover
+the five-minute blackhole boundary, the 30-second RST boundary, absent
+and out-of-window transitions and removal at the instant partial access
+starts. They retain short failed or aborted attempts and reject a network
+variant attached to another drill. The [CLI cases](../../cmd/lab-resilience-drill/main_test.go)
+use both variants in the generated template. Race tests and vet passed
+locally for the validator and CLI. These synthetic timestamps
+cannot establish actual isolation, guest continuity or cleanup. Installed
+execution remains pending.
+
+## Object store outage timing on 25 December
+
+The [record validator](../../internal/resiliencedrill/record.go) requires
+a named injection point, an explicit stored chunk count and three distinct,
+ordered publication worker passes inside the outage for a passing record.
+The local drill library and CLI race tests passed. They check the structure
+of the record. Independent review must still compare the object listing,
+request trace and publication journal with the stated injection point.
+
+The [node fixture](../../internal/nodeclient/publication_outage_test.go)
+previously allowed two backoff deferrals after the first rejection. It now
+advances the retry clock and checks for a new backend refusal on each pass,
+with zero, one or two stored chunks as appropriate. The Linux CI step
+requires all three named variants. Local execution stopped at the Linux
+journal prerequisite before injection. Linux vet passed. Real S3 timeout,
+staging pressure and cross-node restore results remain open.
+
+The [hosted Linux node job](https://github.com/Shapehost/shapebox/actions/runs/51852631477/job/160308814095)
+at `b3bf35aa2` passed the named `before_first_put`, `mid_upload` and
+`at_manifest` cases. Each reached three new backend refusals, preserved
+the pending journal and recovered with one completion. The backend and
+retry clock were simulated.

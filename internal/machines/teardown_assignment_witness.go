@@ -13,7 +13,7 @@ import (
 // node ID and nonce come from the requester. The retained point and the source
 // of authenticated, append-only snapshots must be provisioned independently
 // of the database under review. Never derive the current tip from the rows.
-// There is no live signer, storage adapter or automatic checkpoint advance.
+// There is no live signer or automatic checkpoint advance.
 type teardownAssignmentWitness struct {
 	retained                      teardownAssignmentAnchor
 	witness, inventory, execution [ed25519.PublicKeySize]byte
@@ -33,6 +33,11 @@ func (w teardownAssignmentWitness) checkedTip(ctx context.Context) (teardownAssi
 		!bytes.Equal(rows[pin.Seq-1].RowHash, pin.Hash[:]) {
 		return zero, ErrConflict
 	}
+	return verifyAssignmentHistory(ctx, tip, rows)
+}
+
+func verifyAssignmentHistory(ctx context.Context, tip teardownAssignmentAnchor, rows []audit.Row) (teardownAssignmentAnchor, error) {
+	var zero teardownAssignmentAnchor
 	v := audit.NewVerifier(1)
 	for _, row := range rows {
 		if assignmentReviewExpired(ctx) {

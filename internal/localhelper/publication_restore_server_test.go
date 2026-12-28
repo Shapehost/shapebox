@@ -21,6 +21,7 @@ import (
 	"github.com/shapehost/shapebox/internal/guestbootstrap"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/snapshotexport"
 )
 
 type publicationImportFake struct {
@@ -174,11 +175,53 @@ func TestPublicationImportLookupWireDoesNotRequireExecutionGrant(t *testing.T) {
 	}
 }
 
+type publicationAckTee struct {
+	http.ResponseWriter
+	raw []byte
+}
+
+// Preserve the server's read deadline through http.ResponseController.
+func (w *publicationAckTee) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *publicationAckTee) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.raw = append(w.raw, p[:min(n, 65537-len(w.raw))]...)
+	return n, err
+}
+
 func TestPublicationImportUnixWriterMatchesFramedServer(t *testing.T) {
+	for _, version := range []string{"legacy", "v2"} {
+		t.Run(version, func(t *testing.T) { testPublicationImportUnixWriter(t, version) })
+	}
+}
+
+func testPublicationImportUnixWriter(t *testing.T, version string) {
+	c, g := publicationImportFixture(t)
+	if version == "v2" {
+		c.PublicationRestore.PublicationFormat = &hostruntime.PublicationFormat{Version: 2, Format: snapshotexport.FormatV2, EncoderProfile: snapshotexport.EncoderProfileV2}
+	}
+	disks := []struct {
+		role    string
+		payload []byte
+		hash    string
+	}{
+		{role: "root", payload: bytes.Repeat([]byte{7}, 4096)},
+		{role: "data", payload: bytes.Repeat([]byte{8}, 4096)},
+	}
+	for i := range disks {
+		sum := sha256.Sum256(disks[i].payload)
+		disks[i].hash = hex.EncodeToString(sum[:])
+	}
+	c.PublicationRestore.Snapshot.Root.SHA256 = disks[0].hash
+	c.PublicationRestore.Snapshot.Data.SHA256 = disks[1].hash
+	c.SnapshotManifestSHA256 = c.PublicationRestore.Snapshot.SHA256()
+	spec, err := c.PublicationRestoreSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if os.Geteuid() != 0 {
 		t.Skip("root-authenticated Unix peer fixture")
 	}
-	c, g := publicationImportFixture(t)
 	key, err := executiongrant.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -199,27 +242,73 @@ func TestPublicationImportUnixWriterMatchesFramedServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &http.Server{Handler: handler, MaxHeaderBytes: 4096, ReadHeaderTimeout: time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 30 * time.Second}
+	acks := make(chan []byte, len(disks))
+	capture := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != publicationRestorePrefix+"write" {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		tee := &publicationAckTee{ResponseWriter: w}
+		handler.ServeHTTP(tee, r)
+		acks <- tee.raw
+	})
+	server := &http.Server{Handler: capture, MaxHeaderBytes: 4096, ReadHeaderTimeout: time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 30 * time.Second}
 	defer server.Close()
 	go server.Serve(listener)
+	sign := func(scope string) (executiongrant.Grant, error) {
+		return signer.SignPublicationRestore(scope, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC())
+	}
+	request := func(scope string) RuntimePublicationRestoreRequest {
+		t.Helper()
+		grant, err := sign(scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return RuntimePublicationRestoreRequest{Command: c, Grant: grant}
+	}
+	ctx := t.Context()
+	status, err := RuntimePublicationRestoreBegin(ctx, socket, request(executiongrant.PublicationRestoreBeginScope))
+	if err != nil || !status.ValidFor(spec) || status.State != "receiving" {
+		t.Fatal("Unix import begin", err)
+	}
 	refresh := func(context.Context) (executiongrant.Grant, error) {
-		return signer.SignPublicationRestore(executiongrant.PublicationRestoreWriteScope, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC())
+		return sign(executiongrant.PublicationRestoreWriteScope)
 	}
-	writer, err := NewPublicationRestoreWriter(context.Background(), socket, c, "root", refresh)
-	if err != nil {
-		t.Fatal(err)
+	for i, disk := range disks {
+		writer, err := NewPublicationRestoreWriter(ctx, socket, c, disk.role, refresh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := writer.WriteAt(disk.payload, 0); err != nil || n != len(disk.payload) || f.writes.Load() != int64(i+1) {
+			t.Fatal("Unix import", disk.role, n, err, f.writes.Load())
+		}
+		// Check the actual encoding so a missing zero-valued index cannot pass decoding.
+		want, err := json.Marshal(map[string]any{
+			"command_sha256": c.SHA256(), "role": disk.role, "index": 0,
+			"bytes": len(disk.payload), "sha256": disk.hash,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-acks:
+			if !bytes.Equal(got, append(want, '\n')) {
+				t.Fatal("unexpected Unix import acknowledgment", disk.role)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing Unix import acknowledgment", disk.role)
+		}
+		if _, err = writer.WriteAt(disk.payload, 1); err == nil || f.writes.Load() != int64(i+1) {
+			t.Fatal("unaligned Unix write accepted", disk.role)
+		}
 	}
-	payload := bytes.Repeat([]byte{7}, 4096)
-	if n, err := writer.WriteAt(payload, 0); err != nil || n != len(payload) || f.writes.Load() != 1 {
-		t.Fatal("Unix import", n, err, f.writes.Load())
-	}
-	if _, err = writer.WriteAt(payload, 1); err == nil || f.writes.Load() != 1 {
-		t.Fatal("unaligned Unix write accepted")
-	}
-	status, found, err := RuntimePublicationRestoreLookup(context.Background(), socket, c)
-	spec, _ := c.PublicationRestoreSpec()
-	if err != nil || !found || !status.ValidFor(spec) {
+	status, found, err := RuntimePublicationRestoreLookup(ctx, socket, c)
+	if err != nil || !found || !status.ValidFor(spec) || status.State != "receiving" {
 		t.Fatal("Unix import lookup", found, err)
+	}
+	status, err = RuntimePublicationRestoreSeal(ctx, socket, request(executiongrant.PublicationRestoreSealScope))
+	if err != nil || !status.ValidFor(spec) || status.State != "prepared" {
+		t.Fatal("Unix import seal", err)
 	}
 }
 

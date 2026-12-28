@@ -1324,3 +1324,323 @@ after signing prevented the recovery process from releasing a response.
 The committed successor and approval count stayed unchanged. The fixture
 uses one account and a simulated independent observation. Installed key
 custody, independent provisioning and L14 review remain open.
+
+### Detached assignment history on 25 December
+
+The private Unix [witness reader](../../internal/machines/teardown_assignment_snapshot.go)
+requires a retained checkpoint, a separate current head and the digest
+of a complete snapshot. The snapshot contains cross-project data and
+must stay with the custodian. A version line precedes the canonical JSON
+head and one JSON line per audit row. The reader rejects histories above
+16,384 rows or 4 MiB. Never trim older rows to fit.
+
+For each publisher challenge the witness holds the file and its parent
+open. Before and after signing it verifies the digest, replays the chain
+from genesis, checks the retained row and compares the final position
+with the supplied head. File replacement invalidates the response even
+when the bytes match. No checkpoint advances automatically.
+
+### Witness process restart on 25 December
+
+The [process fixture](../../internal/machines/teardown_cold_process_integration_test.go)
+takes two complete snapshots through the restricted PostgreSQL reader.
+The first pins the history before disclosure. The second keeps that
+checkpoint and adds the single committed export as its current head.
+The supervisor supplies the second snapshot only after checking both
+original approvals and the committed event.
+
+A [fresh witness process](../../internal/machines/teardown_assignment_child_integration_test.go)
+answers each issuer and publisher challenge. Its setup process creates
+the ephemeral key and returns only the public key. The request contains
+the nonce and node ID. The child receives no database settings and reads
+its seed, pins and snapshot from private files. Both callers share a
+nonce check in the test supervisor. The witness also checks its own
+[reservation directory](#reserving-witness-challenges-across-restarts).
+
+The supervisor and children share one account. The same database still
+supplies the history and both positions. Independent provisioning, key
+custody and a current operator observation remain necessary.
+
+### Restoring a witness directory on 25 December
+
+A consistent snapshot and its matching pins can both be old. The private
+[assignment reader](../../internal/machines/teardown_assignment_inputs.go)
+requires a separate current digest over the canonical pins. These bind
+the retained checkpoint, latest head, snapshot digest and distinct
+inventory, execution and witness public keys. The reader keeps the pins
+file and parent open and verifies the bytes before reading history,
+immediately before signing and again before returning the response.
+
+The fixture supervisor reopens the retained digest and sends
+exactly 32 bytes over a dedicated pipe to each new witness. Restoring
+the entire earlier directory cannot select that digest. The request
+still contains only a nonce and node ID. This protects the fixture
+against directory rollback while the supervisor remains current.
+A restarted supervisor needs independently authenticated current state.
+The fixture does not establish that custody or review all installed
+execution keys.
+
+### Retaining witness digests after writer exit
+
+A separate fixture writer [retains the reviewed digest](../../internal/machines/teardown_assignment_retention.go)
+in a private directory for one disclosure. It creates the predecessor
+exclusively and syncs the file and directory. Once the approved export
+commits, a second writer checks the predecessor against the original pin
+and creates a distinct successor the same way. Either failure requires
+review of any occupied destination. Never retry by overwriting it.
+
+The supervisor chooses the phase independently of the snapshot directory.
+It waits for the writer to exit, opens the required files for each new
+challenge and holds their descriptors through witness exit. It compares
+the identities and bytes again before releasing a buffered response. Any
+occupied successor blocks the earlier phase. The later phase requires
+both files. Missing evidence cannot select a different phase.
+
+The separately checked audit chain and approvals establish the connection
+between the two observations. The stored digests alone cannot prove it.
+The fixture still trusts the supervisor for the current phase and uses
+one account. It cannot detect a coordinated rollback of all storage and
+the supervisor. Independent custody and installed review remain open.
+
+### Reserving witness challenges across restarts
+
+The private [one-use responder](../../internal/machines/teardown_assignment_replay.go)
+requires one protected directory per witness key across both disclosure
+phases. Setup binds the empty directory to that key. The responder
+verifies the supplied key against the reviewed pins, checks the snapshot
+and exclusively creates a record named by the SHA-256 digest of the nonce.
+It syncs the record and directory before signing and checks the record,
+key and directory again after signing. Cancellation, signer failure and
+lost responses consume the nonce. Recovery needs a fresh challenge.
+
+The offline fixture limits reservations to 256 per key to bound storage.
+A full directory stops signing. Never remove individual entries or reuse
+a key with a fresh directory. The fixture assumes exclusive custody and
+intact storage. An operator who can delete or roll back the directory
+can defeat this check. Independent retention and installed recovery
+remain open.
+
+### Separate Linux witness accounts
+
+The [isolated comparison](../../internal/machines/teardown_assignment_isolation_linux_test.go)
+runs before the fixture database starts. The container has no network
+and uses a private temporary filesystem. Three unprivileged user IDs
+represent the issuer, witness and digest custodian. The [access checks](../../internal/machines/teardown_assignment_roles_linux_test.go)
+require each role to open its own evidence and receive permission errors
+when opening the other roles' files for reading or writing. The checks
+also verify group membership, capabilities and the child environment.
+
+The issuer chooses a fresh challenge. The custodian holds its predecessor
+record open and sends the digest directly to the witness through a pipe.
+The witness generates its own key during setup and reopens its private
+seed and reservation directory for each challenge. The coordinator waits
+for the custodian's final check before forwarding the signed reply. A
+second exchange starts all three processes again with the same files.
+
+The [successor fixture](../../internal/machines/teardown_assignment_successor_integration_test.go)
+extends the accepted machine deletion with its completion receipt.
+The custodian retains the second digest against the first. The Linux
+comparison repeats the three account checks with both snapshots and
+both custody records present. The witness must refuse the old snapshot
+without reserving the fresh challenge and refuse a previously signed
+challenge under the new digest. Both refusals require an empty response
+before signing. The current snapshot must answer the fresh challenge
+and another one after all three processes restart.
+
+The privileged test coordinator provisions a synthetic history and can
+access every directory. The PostgreSQL handoff still runs under one account.
+Independent operators, installed keys and live approval checks remain open.
+
+### Private assignment witness stream
+
+The [one-shot Unix adapter](../../internal/machines/teardown_assignment_stream.go)
+consumes a preconnected stream. The operator supplies the snapshot path,
+pins, replay directory, witness public key, signer and current digest.
+The request carries only a 32-byte nonce followed by a validated node ID
+of up to 128 bytes. The sender closes its write side. Both directions
+require EOF and honor the earlier of the caller deadline and two seconds.
+
+The witness verifies the history and reserves the nonce before signing.
+The reply contains a 64-byte signature followed by the canonical JSON
+head, with a combined limit of 1,024 bytes. The client verifies the
+signature against the requested nonce and pinned key. The issuer still
+checks the installation scope and current position. The process fixtures
+keep the digest on a separate pipe and wait for custody to succeed before
+releasing the response. No listener or apply authority is enabled.
+
+### Ordinary issuer restart for both purposes
+
+The [PostgreSQL fixture](../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+runs nine fresh issuer processes for review and another nine for pre-apply.
+The supervisor supplies the purpose through descriptor 3, separately from
+the challenge. The issuer rejects unknown purposes. The supervisor checks
+the signing request and verifies that the reply fails verification for
+the other purpose with the same nonce and plan.
+
+Both runs passed locally under the race detector on 25 December. Each
+withheld replies on administrator demotion, reservation drift, original
+or restart command changes and custody substitution. The initial run used a supervisor
+for witness replies. This exercise neither authorizes an
+installed issuer nor applies a teardown.
+
+### Private streams across SQL issuer restart
+
+The [stream authority](../../internal/machines/teardown_assignment_stream.go)
+takes the retained installation anchor and witness public key from the
+issuer. The operator must synchronously supply exactly one fresh Unix
+connection per challenge and return only after peer completion and
+any custody checks. It has two seconds or the remaining review time,
+whichever is shorter. A failed exchange discards even a verified reply.
+
+The [restart fixture](../../internal/machines/teardown_restart_stream_integration_test.go)
+passes eight single-use connections to an ordinary issuer and ten to a
+paired issuer. The qualified selector digest keeps its own descriptor.
+Only node ID and nonce travel to the witness. Neither SQL pool can have
+a checked-out connection at that point. The paired fixture still replaces
+files during challenges six and ten, before and after signing.
+
+### Detached witness signing across SQL issuer restart
+
+In the two standalone restart tests the [fixture coordinator](../../internal/machines/teardown_restart_witness_integration_test.go)
+reads the initial audit history through the restricted reader. It checks
+both approval signatures against the inventory and allows one transition
+to the exact approved export row. It publishes a detached snapshot for
+each phase. A separate writer retains the corresponding digest and exits.
+
+Each challenge starts a witness process with no SQL login. The coordinator
+waits for exit and checks the retained digest before relaying the signed
+reply to the issuer. The witness seed stays out of the coordinator's
+memory. The two ordinary purposes use separate exports. Paired custody
+and signing cases each start with a fresh database and key to stay within
+the 256-challenge replay limit. Each database must contain exactly one
+disclosure.
+
+These processes share an account. The coordinator still selects SQL
+snapshots and controls both approval keys. The joint comparator fixtures
+and the account isolation tests exercise separate boundaries. Independent
+installed retention and approval remain open.
+
+### Detached signing for ordinary and mixed inventory comparisons
+
+The [ordinary and mixed assignment comparisons](../../internal/machines/teardown_inventory_joint_integration_test.go)
+use a fresh process for every assignment witness challenge. The restricted
+reader supplies a detached snapshot. Both SQL pools must be idle at the
+challenge boundary. The coordinator accepts a reply only after checking
+the process exit and retained digest. Unix tests with synthetic planner
+inputs exercise the same signer through the
+[review bridge](../../internal/machines/teardown_inventory_bridge_integration_test.go).
+
+The Linux comparison requires these cumulative counts at each commitment.
+
+| Stage | Additional challenges | Total |
+| --- | --- | --- |
+| Approved release | Seven for one disclosure | 7 |
+| Initial comparison | Three walks with four issuer and one direct challenge each | 22 |
+| Reopened plan | Three walks with eight issuer and one direct challenge each | 49 |
+| Pre-apply under caller-held DATA | Three more walks with the same counts | 76 |
+
+The [cold lost-reply fixture](../../internal/machines/teardown_cold_process_integration_test.go)
+counts verified replies separately on each side of disclosure. It requires
+nine before and eleven after, including publication and recovery. The
+existing checks still require one approval round and one committed event.
+
+The paired-only Linux comparator still uses a simulated assignment
+authority. Separate witness processes share the fixture account and the
+coordinator controls the snapshot selection and approval keys. Independent
+retention, administrator approval and installed review remain open.
+
+### Paired comparison witnesses on 26 December
+
+The [joint fixture](../../internal/machines/teardown_inventory_joint_integration_test.go)
+now requests detached signatures for the paired Linux comparisons. Each
+export has a fresh database and approval pair. The existing ceiling of
+256 reserved challenges per witness stays in force. No run replaces its
+witness on exhaustion.
+
+| Comparison | Required issuer witness processes | Scope |
+| --- | --- | --- |
+| Warm and four-owner, each | 125 at the Linux comparison, 225 after the additional probes | Reopened plans, demotion, custody and installation changes |
+| Cold with detached signing | 221 at the Linux comparison | Includes the fresh service plan and pre-apply under the DATA lock |
+
+The extended cold fault tests run on another disclosure with the original
+simulated issuer witness and main enrollment observer. They still exercise
+administrator, ticket, custody, signature and heartbeat changes.
+
+The detached cold test provisions four enrollment witnesses before approval.
+Each has its own signing key and reservation directory, separate from the
+issuer witness. The custodian selects the observer by read position within
+each challenge. A refusal on the first read cannot change which observer
+starts the next challenge. The Linux runner requires these counts before
+the additional administrator demotion probes.
+
+| Enrollment observation | Scope reads | Signed challenges |
+| --- | ---: | ---: |
+| Signing, release, recovery, ordinary replies and service walks | 39 | 78 |
+| First read for each of six custody challenges across twelve plans | 72 | 144 |
+| Second read for the same challenges | 72 | 144 |
+| Reopened service custody through pre-apply | 36 | 72 |
+
+Both cold runs give the reopened service custodian
+its own [enrollment observer](../../internal/machines/teardown_joint_source_integration_test.go)
+before approval. Its separate key and replay ledger must account for two
+witness processes on each of 36 scope reads through pre-apply. The observer
+checks the approved successor against the SQL rows and verifies the cold
+pair and original enrollment again.
+
+The [local PostgreSQL case](../../internal/machines/teardown_cold_source_integration_test.go)
+verified observations on each side of the append, withheld the scope when
+the approval was removed and recovered after restoration. The process
+counts in the table are Linux acceptance criteria. The coordinator still
+selects snapshots and holds both fixture approvals. The test account,
+installed retention and independent operators remain distinct concerns.
+
+### Separate approval processes on 26 December
+
+The [detached approval fixture](../../internal/machines/teardown_detached_approval_integration_test.go)
+starts two processes before disclosure. Each creates a new key and
+returns its public key for one ordered slot. The coordinator retains
+the review and rebuilds the expected approval statement separately
+from the bytes submitted for approval. The digest covers both
+administrators, both keys, installation scope, audit tip, assignment
+digest where present, inventory and inventory signature.
+
+Each process receives the expected digest and one bounded statement.
+It checks the domain, pins, its own slot and the digest before signing.
+It receives no database configuration or machine list. The coordinator
+checks both SQL pools have no checked-out connections during approval,
+waits for both processes to exit and verifies each signature. A single
+signature cannot release the inventory. A second request cannot reuse
+the pair. The existing database checks still determine whether the
+administrators remain eligible for disclosure.
+
+The Unix assignment and paired issuer restart tests use this path.
+The joint Linux comparisons use it with detached witnesses. The
+extended cold fault case retains its simulated approval pair. The
+coordinator still controls the expected digest and both processes run
+under the same account. Independent administrator authentication,
+retention and an installed review remain open.
+
+### Linux approval accounts on 26 December
+
+The [joint runner](../../scripts/lab/teardown-joint-test.sh) starts one
+additional disposable Linux container before creating the SQL fixture.
+Only the machines test executable is copied into its private tmpfs.
+The container has a read-only root, no host mounts, no network, no
+capabilities and no privilege gain on exec. The parent stays outside
+the container and keeps the database connections and review inputs.
+
+For every detached approval pair the runner starts two new processes.
+The first slot uses UID and GID 61004, the second 61005. Each checks
+its real and effective IDs, supplementary groups, environment, kernel
+capability sets and no-new-privileges flag before generating a key.
+The runner exercises each swapped account and an extra environment
+variable before database creation. Each must produce its specific
+refusal and no key bytes.
+
+The parent checks the four-byte big-endian UID before reading the
+public key and requires the signature in that slot. Each child
+re-encodes the statement and checks the exact fields before comparing
+the digest. Only the local process fixture runs without separate
+accounts. The simulated approval path for the extended cold faults
+is unchanged. The UID check depends on the trusted fixture launcher.
+It provides no independent evidence of human authorization or custody.

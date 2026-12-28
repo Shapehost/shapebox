@@ -15,6 +15,13 @@ func passedRecord(t *testing.T, id string) Record {
 	}
 	start := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	r := Record{Version: 1, DrillID: id, Revision: strings.Repeat("a", 40), Environment: "lab-node-a, lab-node-b; firecracker 1.16.0", StartedAt: start, FaultInjectedAt: start.Add(time.Minute), FaultClearedAt: start.Add(6 * time.Minute), FinishedAt: start.Add(10 * time.Minute), Observations: map[string]string{}, Verdict: VerdictPassed, Deviations: []string{}, CleanupVerified: true}
+	if id == "m7-network-partition" {
+		r.Partition = &NetworkPartition{Variant: "blackhole"}
+	}
+	if id == "m7-object-store-outage" {
+		chunks := 1
+		r.ObjectStoreOutage = &ObjectStoreOutage{Variant: "mid_upload", StoredChunks: &chunks, WorkerPasses: []time.Time{r.FaultInjectedAt, start.Add(2 * time.Minute), start.Add(3 * time.Minute)}}
+	}
 	for _, e := range d.RequiredEvidence() {
 		r.Observations[e.Key] = "sha256:" + strings.Repeat("b", 64)
 	}
@@ -89,6 +96,12 @@ func TestDecodeRecordIsStrictAndBounded(t *testing.T) {
 
 func TestAmbiguousDrillRecordsRejected(t *testing.T) {
 	for _, raw := range []string{
+		`{"partition":{"variant":"blackhole","variant":"rst_then_partial"}}`,
+		`{"partition":{"partial_started_at":"invalid"}}`,
+		`{"partition":{"unknown":true}}`,
+		`{"object_store_outage":{"stored_chunks":1,"stored_chunks":0}}`,
+		`{"object_store_outage":{"worker_passes":["invalid"]}}`,
+		`{"object_store_outage":{"unknown":true}}`,
 		`{"verdict":"failed","verdict":"passed"}`,
 		`{"cleanup_verified":false,"Cleanup_Verified":true}`,
 		`{"observations":{"plan_during":"token=private","plan_\u0064uring":"safe"}}`,
@@ -141,6 +154,135 @@ func testPassRequiresDuration(t *testing.T, id string, minimum time.Duration) {
 		rec.Deviations = []string{"fault interrupted"}
 		if err := ValidateRecord(rec); err != nil {
 			t.Errorf("failed duration %s: %v", duration, err)
+		}
+	}
+}
+
+func TestNetworkPartitionTiming(t *testing.T) {
+	testPassRequiresDuration(t, "m7-network-partition", 5*time.Minute)
+	r := passedRecord(t, "m7-network-partition")
+	at := func(offset time.Duration) *time.Time {
+		when := r.FaultInjectedAt.Add(offset)
+		return &when
+	}
+	for _, tc := range []struct {
+		name             string
+		partition        *NetworkPartition
+		pass, incomplete bool
+	}{
+		{"legacy", nil, false, true},
+		{"unselected", &NetworkPartition{}, false, true},
+		{"unknown", &NetworkPartition{Variant: "other"}, false, false},
+		{"blackhole_transition", &NetworkPartition{Variant: "blackhole", PartialStartedAt: at(time.Minute)}, false, false},
+		{"no_transition", &NetworkPartition{Variant: "rst_then_partial"}, false, true},
+		{"before", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(-time.Second)}, false, false},
+		{"after", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(6 * time.Minute)}, false, false},
+		{"short", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(30*time.Second - time.Nanosecond)}, false, true},
+		{"boundary", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(30 * time.Second)}, true, true},
+		{"longer", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(time.Minute)}, true, true},
+		{"empty_partial", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(5 * time.Minute)}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := r
+			rec.Partition = tc.partition
+			for _, verdict := range []string{VerdictPassed, VerdictAborted, VerdictFailed} {
+				rec.Verdict = verdict
+				want := tc.pass
+				if verdict != VerdictPassed {
+					want = tc.incomplete
+				}
+				if verdict == VerdictFailed {
+					rec.Deviations = []string{"partition interrupted"}
+				}
+				err := ValidateRecord(rec)
+				if want && err != nil || !want && !errors.Is(err, ErrInvalidRecord) {
+					t.Errorf("%s: expected valid=%t, got %v", verdict, want, err)
+				}
+			}
+		})
+	}
+	other := passedRecord(t, "m7-node-drain")
+	other.Partition = r.Partition
+	if !errors.Is(ValidateRecord(other), ErrInvalidRecord) {
+		t.Fatal("partition attached to unrelated drill")
+	}
+}
+
+func TestObjectStoreOutageWorkerPasses(t *testing.T) {
+	r := passedRecord(t, "m7-object-store-outage")
+	start, end := r.FaultInjectedAt, r.FaultClearedAt
+	middle := start.Add(time.Minute)
+	last := end.Add(-time.Nanosecond)
+	for _, tc := range []struct {
+		name             string
+		passes           []time.Time
+		pass, incomplete bool
+	}{
+		{"none", nil, false, true},
+		{"short", []time.Time{start, middle}, false, true},
+		{"boundary", []time.Time{start, middle, last}, true, true},
+		{"more", []time.Time{start, middle, middle.Add(time.Minute), last}, true, true},
+		{"before", []time.Time{start.Add(-time.Nanosecond), middle, last}, false, false},
+		{"cleared", []time.Time{start, middle, end}, false, false},
+		{"duplicate", []time.Time{start, middle, middle}, false, false},
+		{"reversed", []time.Time{start, last, middle}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := *r.ObjectStoreOutage
+			o.WorkerPasses = tc.passes
+			checkOutageVerdicts(t, &o, tc.pass, tc.incomplete)
+		})
+	}
+}
+
+func TestObjectStoreOutageInjection(t *testing.T) {
+	o := passedRecord(t, "m7-object-store-outage").ObjectStoreOutage
+	checkOutageVerdicts(t, nil, false, true)
+	checkOutageVerdicts(t, &ObjectStoreOutage{}, false, true)
+	other := passedRecord(t, "m7-node-drain")
+	other.ObjectStoreOutage = o
+	if !errors.Is(ValidateRecord(other), ErrInvalidRecord) {
+		t.Fatal("outage attached to unrelated drill")
+	}
+	negative, zero, one := -1, 0, 1
+	for _, tc := range []struct {
+		variant          string
+		chunks           *int
+		pass, incomplete bool
+	}{
+		{"unknown", &one, false, false},
+		{"mid_upload", &negative, false, false},
+		{"before_first_put", nil, false, true},
+		{"before_first_put", &zero, true, true},
+		{"before_first_put", &one, false, true},
+		{"mid_upload", &zero, false, true},
+		{"mid_upload", &one, true, true},
+		{"at_manifest", &zero, false, true},
+		{"at_manifest", &one, true, true},
+	} {
+		t.Run(tc.variant, func(t *testing.T) {
+			o.Variant, o.StoredChunks = tc.variant, tc.chunks
+			checkOutageVerdicts(t, o, tc.pass, tc.incomplete)
+		})
+	}
+}
+
+func checkOutageVerdicts(t *testing.T, o *ObjectStoreOutage, pass, incomplete bool) {
+	t.Helper()
+	r := passedRecord(t, "m7-object-store-outage")
+	r.ObjectStoreOutage = o
+	for _, verdict := range []string{VerdictPassed, VerdictAborted, VerdictFailed} {
+		r.Verdict = verdict
+		want := pass
+		if verdict != VerdictPassed {
+			want = incomplete
+		}
+		if verdict == VerdictFailed {
+			r.Deviations = []string{"outage interrupted"}
+		}
+		err := ValidateRecord(r)
+		if want && err != nil || !want && !errors.Is(err, ErrInvalidRecord) {
+			t.Errorf("%s: expected valid=%t, got %v", verdict, want, err)
 		}
 	}
 }

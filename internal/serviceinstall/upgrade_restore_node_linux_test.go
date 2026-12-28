@@ -259,6 +259,7 @@ func TestReviewLegacyNode(t *testing.T) {
 						return nil
 					},
 				}
+				var pin coldObservationPin
 				var reopen func(context.Context) (rollbackWitnessEvidence, error)
 				var observation func() rollbackWitnessEvidence
 				if name == "receipt_swap" || name == "receipt_candidate" || strings.HasPrefix(fault, "watch_") {
@@ -270,7 +271,8 @@ func TestReviewLegacyNode(t *testing.T) {
 						if err := retain(step, e); err != nil {
 							return err
 						}
-						reopen = coldRollbackObserver(t, step, f.e.NodeID, e)
+						pin = coldRollbackObserver(t, step, f.e.NodeID, e)
+						reopen = pin.load
 						return nil
 					}
 				}
@@ -315,7 +317,7 @@ func TestReviewLegacyNode(t *testing.T) {
 					if name == "receipt_swap" || name == "receipt_candidate" {
 						t.Run("signed_replay", func(t *testing.T) {
 
-							testCapturedRollback(t, data, f, catalog, expected, reopen)
+							testCapturedRollback(t, data, f, catalog, expected, pin)
 						})
 					}
 				}

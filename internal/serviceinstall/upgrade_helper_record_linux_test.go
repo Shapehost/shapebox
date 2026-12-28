@@ -82,6 +82,9 @@ func testStoppedRecord(t *testing.T, next int) {
 	if next <= 2 {
 		cases = append(cases, "heartbeat", "agent_replaced", "late_revocation")
 	}
+	if next == 2 {
+		cases = append(cases, "agent_exclusion", "agent_unlock", "agent_downgrade")
+	}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -213,11 +216,18 @@ func testStoppedRecord(t *testing.T, next int) {
 				}
 				return nil
 			}
+			var release func()
+			if name == "agent_exclusion" || name == "agent_unlock" || name == "agent_downgrade" {
+				check, syncFile, release = admissionLockProbe(t, ctx, data, filepath.Dir(c.j.pending), c.f.a.NodeID, name, syncFile)
+			}
 			after, err := write(ctx, s, before, proof, plan, check, syncFile)
+			if release != nil {
+				release()
+			}
 			if _, changed := before.records[attempt][fileName]; changed {
 				t.Fatal("mutated authenticated prefix")
 			}
-			if name == "stable" || next <= 1 && name == "heartbeat" {
+			if name == "stable" || name == "agent_exclusion" || next <= 1 && name == "heartbeat" {
 				journalOK(t, err)
 				current, err := scanUpgradeRecords(data)
 				journalOK(t, err)
@@ -240,9 +250,9 @@ func testStoppedRecord(t *testing.T, next int) {
 			}
 			want := 0
 			switch name {
-			case "stable", "heartbeat", "agent_replaced", "late_revocation", "late_authority", "attempt_sync", "record_replaced", "late_marker", "late_cancel", "lost_lock":
+			case "stable", "agent_exclusion", "agent_downgrade", "heartbeat", "agent_replaced", "late_revocation", "late_authority", "attempt_sync", "record_replaced", "late_marker", "late_cancel", "lost_lock":
 				want = 2
-			case "record_sync":
+			case "record_sync", "agent_unlock":
 				want = 1
 			}
 			if syncs != want {
@@ -275,4 +285,69 @@ func testStoppedRecord(t *testing.T, next int) {
 			}
 		})
 	}
+}
+
+// Use a second open file description, as a competing agent would.
+// Probe at both sides of each sync and once after the writer returns.
+func admissionLockProbe(t *testing.T, ctx context.Context, data *os.File, state, node, name string, syncFile func(*os.File) error) (func(context.Context) error, func(*os.File) error, func()) {
+	t.Helper()
+	pins, saved := stoppedFixture(t, node)
+	raw := upgradeJSON(t, saved)
+	defer clear(raw)
+	for file, body := range map[string][]byte{"lock": nil, upgradeIdentityName: raw} {
+		path := filepath.Join(state, file)
+		journalOK(t, exclusive(path, body, 0600))
+		journalOK(t, os.Chown(path, int(UID), int(GID)))
+	}
+	identity, lock, e := pinReopenIdentity(ctx, data, pins)
+	journalOK(t, e)
+	t.Cleanup(identity.close)
+	t.Cleanup(func() {
+		if lock.held != nil {
+			lock.close()
+		}
+	})
+	other, e := os.OpenFile(filepath.Join(state, "lock"), os.O_RDWR, 0)
+	journalOK(t, e)
+	t.Cleanup(func() { other.Close() })
+	compete := func() error { return unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB) }
+	excluded := func() {
+		t.Helper()
+		if err := compete(); err != unix.EWOULDBLOCK {
+			t.Fatal("agent lock not exclusive", err)
+		}
+	}
+	check := func(step context.Context) error {
+		fresh, e := lockedReopenIdentity(step, data, pins, lock)
+		if e != nil {
+			return e
+		}
+		fresh.close()
+		excluded()
+		return nil
+	}
+	syncs := 0
+	guarded := lock.syncAdmission(identity.state, func(file *os.File) error {
+		excluded()
+		journalOK(t, syncFile(file))
+		syncs++
+		excluded()
+		if name == "agent_unlock" && syncs == 1 {
+			journalOK(t, unix.Flock(int(lock.held.Fd()), unix.LOCK_UN))
+		}
+		if name == "agent_downgrade" && syncs == 2 {
+			journalOK(t, unix.Flock(int(lock.held.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+		}
+		return nil
+	})
+	release := func() {
+		if name == "agent_exclusion" {
+			journalOK(t, check(ctx))
+		} else if !lock.lost {
+			t.Fatal("loss of agent lock went undetected")
+		}
+		journalOK(t, lock.close())
+		journalOK(t, compete())
+	}
+	return check, guarded, release
 }

@@ -36,6 +36,18 @@ SHA-256 and expiry, the execution-signing public key, the exact migration
 identities (version, name, checksum) and the source `external_origin`. A
 missing `manifest.json` marks an incomplete attempt.
 
+Verification checks table, row and sequence totals against the inventory
+and compares excluded publication counts by state against the artifact
+file. Duplicate JSON names, incorrect field casing and invalid UTF-8
+invalidate recovery documents. Keep the original files intact on refusal.
+Check the independently retained pin and select another verified copy
+if necessary. A matching pin alone cannot resolve contradictory counts.
+
+Scheduled retention treats a record with absent or null row counts,
+sequence count, verification duration or encryption flag as foreign.
+Startup requires explicit artifact reference, verification, logical MiB
+and duration counts even for an empty set. Preserve explicit zeros.
+
 `artifacts.json` lists every **restorable** remote publication: state
 `verified` or `released`, a verified node result, an unreleased remote charge
 and no cancellation. Each entry pins the manifest SHA-256 recorded by the

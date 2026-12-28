@@ -55,6 +55,27 @@ func stoppedFixture(t *testing.T, node string) (upgradeStartPins, stoppedUpgrade
 	return pins, s
 }
 
+// Standalone probes supply the same lock the installed path borrows.
+func captureUpgradeStart(ctx context.Context, data *os.File, pins upgradeStartPins, baseline func(context.Context) (nodeHealthBaseline, error)) (nodeHealthAttempt, error) {
+	if data == nil {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
+	marker, err := openUpgradeReportMarker(data)
+	if err != nil {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
+	defer marker.close()
+	lock, err := pinUpgradeAgentLock(marker.state)
+	if err != nil {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
+	attempt, err := captureLockedUpgradeStart(ctx, data, pins, lock, baseline)
+	if lock.close() != nil || upgradeReviewExpired(ctx) {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
+	return attempt, err
+}
+
 func TestCaptureUpgradeStart(t *testing.T) {
 	base, saved := stoppedFixture(t, strings.Repeat("a", 32))
 	pending := upgradegrant.Pending{Authorization: hash([]byte("authorization")), Plan: hash([]byte("plan"))}

@@ -60,13 +60,15 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	if !intact() {
 		return ErrRecoveryRequired
 	}
+	var agent stoppedAgent
+	defer agent.close()
 	var admission *stoppedUpgradeUnits
 	observe := func(step context.Context) (stoppedUpgradeUnits, error) {
 		if !intact() {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		o, err := observeStoppedUpgrade(step, helper.digest, evidence.Installed)
-		if err != nil || !intact() || admission != nil && !o.sameStoppedStart(*admission, evidence.Host.MemoryTotalBytes) {
+		if err != nil || !intact() || admission != nil && (!agent.intact() || !o.sameStoppedStart(*admission, evidence.Host.MemoryTotalBytes)) {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return o, nil
@@ -164,7 +166,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 			if handoff.stageTarget(step, services, authenticated, proof, plan, helper, &in, &control, &timer, intent) != nil {
 				return ErrRecoveryRequired
 			}
-			stopped, e := handoff.closeAdmission(step, services, authenticated, proof, plan, helper, in, &control, &timer, observe, closed)
+			stopped, e := handoff.closeAdmission(step, services, authenticated, proof, plan, helper, in, &control, &timer, observe, closed, &agent)
 			if e != nil {
 				return ErrRecoveryRequired
 			}
@@ -177,7 +179,10 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 		}
 		finish = func(step context.Context, prefix *freezePrefix, stable func(context.Context) error) error {
 			var e error
-			advanced, e = commitHelperQuiescent(step, prefix, stage, proof, plan, stable, (*os.File).Sync)
+			if !agent.intact() {
+				return ErrRecoveryRequired
+			}
+			advanced, e = commitHelperQuiescent(step, prefix, stage, proof, plan, stable, agent.lock.syncAdmission(agent.identity.state, (*os.File).Sync))
 			recorded := time.Now().UTC()
 			if e != nil || recorded.Before(in.prior[len(in.prior)-1]) {
 				return ErrRecoveryRequired
@@ -197,7 +202,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	}
 	// The workspace final check must precede qualification, which can
 	// legitimately change workspace files. The helper is still thawed here.
-	if advanced == nil || !stage.intact() || !control.used || !control.confirmed || control.armed {
+	if advanced == nil || !agent.intact() || !stage.intact() || !control.used || !control.confirmed || control.armed {
 		return ErrRecoveryRequired
 	}
 	if frozen, e := control.observe(ctx, false); e != nil || frozen || !intact() || upgradeReviewExpired(ctx) {
@@ -206,7 +211,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	if !in.valid(proof) {
 		return ErrRecoveryRequired
 	}
-	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, exclusive, handoff.prepare, in)
+	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, exclusive, handoff.prepare, in, &agent)
 	if err != nil {
 		return ErrRecoveryRequired
 	}

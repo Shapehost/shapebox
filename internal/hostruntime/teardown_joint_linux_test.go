@@ -109,7 +109,13 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 		deletedPairCheck(t, err)
 		binary, err := os.Executable()
 		deletedPairCheck(t, err)
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		limit := time.Minute
+		// Allow the 90-second cold comparator to finish and report its result
+		// before the two-minute SQL fixture expires.
+		if enrolled && phase == "second" {
+			limit = 105 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
 		defer cancel()
 		child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
 		child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))

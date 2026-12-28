@@ -113,7 +113,7 @@ func TestSnapshotMutationsPreserveRequestAndActionAcrossRestart(t *testing.T) {
 					io.WriteString(w, response)
 					return
 				}
-				w.Write([]byte(`{"accepted":true}`))
+				io.WriteString(w, checkpointAdmissionFixture(action))
 			}))
 			defer server.Close()
 			dir := privateDir(t)

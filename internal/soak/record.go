@@ -404,6 +404,9 @@ func readRunInfo(dir string) (RunInfo, error) {
 	if jsonv2.Unmarshal(raw, &doc) != nil || !doc.validManifest() {
 		return RunInfo{}, errors.New("invalid run.json")
 	}
+	if err := doc.Stream.validateKinds(); err != nil {
+		return RunInfo{}, err
+	}
 	if doc.DrainRemaining == nil || *doc.DrainRemaining < 0 {
 		return RunInfo{}, errors.New("invalid run.json drain_remaining")
 	}

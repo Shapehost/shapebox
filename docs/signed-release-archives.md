@@ -218,8 +218,22 @@ local Go module cache. Use an intact trusted Go installation with
 recomputes each module's Go checksum from the cached ZIP and compares
 root licence and notice files and the toolchain licence with the combined
 notices. It requires the ZIPs even if the unpacked modules are present.
-It never downloads modules. Use the separate browser source comparison
-for vendored browser libraries.
+It never downloads modules.
+
+Add `--browser` in either archive or extracted mode from a Git checkout
+containing the authenticated manifest commit. The checker reads that
+commit's blobs, compares LICENSE and NOTICE, and verifies browser licence
+texts and vendor hashes against the notices, provenance and SPDX inventory.
+The JSON `browser_checks` object reports `browser_licences` and
+`vendor_payloads`.
+
+Add `--packaging` to compare the signed sizes, modes and SHA-256 digests
+of the three systemd units and sysusers configuration with regular Git
+blobs under `packaging/` at the same commit. The archive entries must
+use mode 0644. The JSON `packaging_sha256` map records the four source
+digests. Both Linux AMD64 reproduction builders require the browser and
+packaging checks. Use the public source checker below to establish publication
+on main separately.
 
 ### Automated comparison for a release on main
 
@@ -241,10 +255,15 @@ The checker supports the current Linux AMD64 format 4 and reviewed noVNC
 with the authenticated manifest. These are the five SPDX documents,
 `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`. It compares each SPDX program with the manifest, including the version,
 size, digest and licence declarations. It reads the public main reference
-and downloads ten files over anonymous HTTPS with no redirects.
+and downloads sixteen files over anonymous HTTPS with no redirects.
 It compares the five files above, three additional licence files for
 pako, xterm.js and addon-fit, and two version records with Git at the
-release commit. It checks the source link, patch list, control-plane
+release commit. Both `go.mod` and `go.sum` must also match that commit
+byte for byte. The checker requires regular Git files and records all
+sixteen SHA-256 digests in `public_sha256`. It checks the four public
+packaging files against
+the [local Git and signed manifest comparison](../scripts/lab/release_source_packaging.py).
+It checks the source link, patch list, control-plane
 SPDX entries and attributed licence text in the notices.
 
 The [Go comparison](../scripts/lab/release_source_go.py) checks all five
@@ -253,6 +272,23 @@ Go and browser checks require exactly one `DESCRIBES` relationship from
 `SPDXRef-DOCUMENT` to the shipped binary. Any `documentDescribes` list
 or inverse `DESCRIBED_BY` relationship for the document must agree.
 Packages, files, snippets and the document must have distinct IDs.
+Each relationship must refer to elements in that document. The checker
+requires one static link from the binary to each Go dependency. Only the
+control plane may contain vendored browser packages, and each package
+must own the files listed for it in the reviewed source. The checker
+rejects additional relationship types, including a dynamic link alongside
+a static one. It accepts a matching inverse description and unrelated
+file or snippet IDs subject to the browser inventory checks.
+The source comparison requires the producer's SPDX data licence
+`CC0-1.0`, fixed timestamp `1970-01-01T00:00:00Z` and sole creator
+`Tool: shapebox-release-build`. Go and browser dependencies must set
+`filesAnalyzed` to the JSON boolean `false` and `copyrightText` to
+`NOASSERTION`. These checks apply to the current release source comparison.
+
+The builder uses `sourceInfo` for programs and Go module hashes. The
+standard library, browser packages and browser files must omit that field.
+An empty string or explicit null also fails review.
+
 Each document must match the current producer's source statements in both
 `creationInfo.comment` and the binary package's `sourceInfo`. A second
 revision in either statement fails comparison. The checker also compares
@@ -299,7 +335,9 @@ the full browser directory from local Git at the release commit. It checks
 the two provenance records and compares every listed payload with its
 recorded digest and SPDX entry. Missing or extra paths fail the check.
 `vendor_payloads` counts those payloads, excluding the two records.
-Only the ten public inputs above are downloaded. The two generated
+Each vendored SPDX file must carry the producer's `NOASSERTION` in
+both `licenseConcluded` and `copyrightText`. This checks the recorded
+declarations and leaves licence review to the reviewer. The two generated
 outputs can agree on an incorrect version, so both must match source.
 Each browser component must appear exactly once across all `Applies to:`
 groups, even when another heading lists a different version.

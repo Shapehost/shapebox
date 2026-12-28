@@ -39,6 +39,13 @@ after one was done without the procedure.
   | `changed` | the stack differs; `changed_fields` names which | refused `host_stack_changed` |
   | `unverified` | the stack could not be observed and verified, or the baseline is unreadable or unsafe | refused `host_stack_unverified` |
 
+  Use the exact field names. A baseline with duplicate names, incorrect
+  field casing or malformed UTF-8 produces `unverified`. An ambiguous
+  heartbeat receives HTTP 400 and leaves the previous report and sequence
+  in place. Check the last accepted heartbeat time before relying on the
+  maintenance plan. Send a corrected report with the next valid sequence.
+  A legacy node may still omit `host_stack` entirely.
+
   A replaced pinned Firecracker or jailer binary fails the helper's artifact
   verification. It therefore shows as `unverified`, not as a changed field.
   A reboot is not a stack change: it strands RAM checkpoints through the boot

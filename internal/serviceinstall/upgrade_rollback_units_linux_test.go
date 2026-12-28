@@ -35,6 +35,8 @@ func TestRollbackUnits(t *testing.T) {
 	}
 	t.Run("forward helper", func(t *testing.T) {
 		active := strings.Replace(record(helperUnitName, helperMemoryCgroup, "enabled", "active", "running", "102"), "MainPID=0", "MainPID=123", 1)
+		const invocation = "0123456789abcdef0123456789abcdef"
+		active += "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
 		read := func(helper string) (stoppedUpgradeUnits, error) {
 			return readForwardUnits(t.Context(), installed, func(ctx context.Context, unit string) ([]byte, error) {
 				if unit == helperUnitName {
@@ -43,7 +45,8 @@ func TestRollbackUnits(t *testing.T) {
 				return show(ctx, unit)
 			})
 		}
-		if got, err := read(active); err != nil || got.helper.MainPID != 123 || got.node.changed != 101 || got.helper.changed != 102 || got.forwarding.changed != 31 {
+		if got, err := read(active); err != nil || got.helper.MainPID != 123 || got.helper.invocation != invocation || got.helper.started != 90 ||
+			got.node.changed != 101 || got.helper.changed != 102 || got.forwarding.changed != 31 {
 			t.Fatal("lost forward service observation", got, err)
 		}
 		observe := func(ctx context.Context, unit string) ([]byte, error) {
@@ -64,6 +67,9 @@ func TestRollbackUnits(t *testing.T) {
 			{"late_job", nodeUnitName, "Job=", "Job=17"},
 			{"node_transition", nodeUnitName, "Monotonic=101", "Monotonic=201"},
 			{"helper_transition", helperUnitName, "Monotonic=102", "Monotonic=202"},
+			{"helper_invocation_drift", helperUnitName, invocation, strings.Repeat("a", 32)},
+			{"helper_start_drift", helperUnitName, "Monotonic=90", "Monotonic=91"},
+			{"helper_late_restart", helperUnitName, "NRestarts=0", "NRestarts=1"},
 			{"forwarding_transition", networkUnitName, "Monotonic=31", "Monotonic=32"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -126,6 +132,8 @@ func TestRollbackUnits(t *testing.T) {
 		}
 		for _, change := range [][2]string{
 			{"Job=", "Job=42"}, {"ControlPID=0", "ControlPID=8"}, {"TriggeredBy=", "TriggeredBy=helper.socket"},
+			{"Result=success", "Result=exit-code"}, {"NRestarts=0", "NRestarts=1"},
+			{"InvocationID=" + invocation + "\n", ""}, {"ExecMainStartTimestampMonotonic=90\n", ""},
 			{"StateChangeTimestampMonotonic=102\n", ""}, {"MainPID=123", "MainPID=0"}, {helperMemoryCgroup, ""},
 		} {
 			if got, err := read(strings.Replace(active, change[0], change[1], 1)); err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) {
