@@ -98,6 +98,7 @@ func TestRestoreStoppedSwap(t *testing.T) {
 			}
 			stopped := rollbackUnits{bootID: tail.Proof.Generation.BootID, nodeChanged: 10, helperChanged: 11}
 			manager := upgradeSwapReload{
+				showReload: func(context.Context, string) ([]byte, error) { return []byte("NeedDaemonReload=no\n"), nil },
 				verify: func(context.Context, string) error {
 					if fault == "verify" {
 						return ErrRecoveryRequired

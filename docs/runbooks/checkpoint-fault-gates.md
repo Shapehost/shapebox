@@ -58,7 +58,7 @@ do not repeat them.
 
 | Need | Status |
 | --- | --- |
-| Suspend, resume, cold recovery, collect and delete | exist: `shapebox user suspend`, `resume`, `checkpoint-*` (`cmd/shapebox/user.go:68`) |
+| Suspend, resume, cold recovery, collect and delete | exist: `shapebox user suspend`, `resume`, `checkpoint-*` (`cmd/shapebox/user.go:71`) |
 | Sustained two-disk writer, probe and continuity check | the reviewed texts exist: `WRITER_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:20-40`), started in the guest as a transient unit (`scripts/lab/checkpoint_io_reliability_fixture.py:160`), `PROBE_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:42-58`), `expected_digest` (`scripts/lab/checkpoint_io_reliability_fixture.py:80`) and `continuity` (`scripts/lab/checkpoint_io_reliability_fixture.py:111`). The adapter exists, not run on any host: [`lw5_io_writer.py`](../../scripts/lab/lw5_lab02/README.md#lw5_io_writerpy-g1) imports these and sends them through `shapebox user exec` for an installed host (pinned). Never hand-copy the texts |
 | Node-agent restart with a live VMM | exists: `scripts/lab/m3_lab02_qga/m1-restart-node.sh:10-12` restarts only the node unit when a VMM runs. Re-pin for release N |
 | Holds and ownership observation | exist for the M5 install: `scripts/lab/m5_lab02/observe-holds.sh`, `observe-ownership.sh`. Re-pin for release N's paths and database |

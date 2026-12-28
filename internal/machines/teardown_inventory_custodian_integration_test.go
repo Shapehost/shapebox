@@ -32,11 +32,37 @@ type custodianPublication struct {
 	Selector []byte
 }
 
+// Both fixture processes run on the same host. The detached responder
+// can require two independent enrollment reads per challenge. Share the
+// existing exchange deadline across the pipe instead of starting another
+// timer per challenge. The parent still cancels the process on its own clock.
+const pairedExchangeLimit = 20 * time.Second
+
 // After bootstrap the supervisor can request the retained digest or a
 // challenge response. Neither command can supply a replacement selector.
 type custodianCommand struct {
-	Kind  string
-	Nonce [32]byte
+	DeadlineNS int64
+	Kind       string
+	Nonce      [32]byte
+}
+
+func (c custodianCommand) challengeDeadline(now time.Time) (time.Time, bool) {
+	deadline := time.Unix(0, c.DeadlineNS)
+	return deadline, deadline.After(now) && !deadline.After(now.Add(pairedExchangeLimit))
+}
+
+func TestCustodianChallengeDeadline(t *testing.T) {
+	now := time.Now()
+	for _, remaining := range []time.Duration{-time.Second, 0, time.Nanosecond, 2 * time.Second, pairedExchangeLimit, pairedExchangeLimit + 1} {
+		command := custodianCommand{Kind: "challenge", DeadlineNS: now.Add(remaining).UnixNano()}
+		deadline, ok := command.challengeDeadline(now)
+		if ok != (remaining > 0 && remaining <= pairedExchangeLimit) || deadline.UnixNano() != command.DeadlineNS {
+			t.Fatal("changed exchange deadline", remaining)
+		}
+		if _, ok := command.challengeDeadline(deadline); ok {
+			t.Fatal("expired challenge accepted")
+		}
+	}
 }
 
 type restartCustodian struct {
@@ -85,14 +111,19 @@ func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [3
 	}
 	stop := context.AfterFunc(ctx, c.cancel)
 	defer stop()
-	if c.send.Encode(custodianCommand{Kind: "challenge", Nonce: nonce}) != nil {
+	deadline, bounded := ctx.Deadline()
+	if !bounded || ctx.Err() != nil || c.send.Encode(custodianCommand{Kind: "challenge", Nonce: nonce, DeadlineNS: deadline.UnixNano()}) != nil {
 		t.Fatal("custody challenge")
 	}
 	reads := 0
 	for {
 		var reply restartFrame
-		if c.receive.Decode(&reply) != nil {
-			t.Fatal("custody reply")
+		if err := c.receive.Decode(&reply); err != nil || ctx.Err() != nil {
+			t.Fatalf("custody reply after %d scope reads: decode=%T context=%v", reads, err, ctx.Err())
+		}
+		switch reply.Kind {
+		case "expired", "rejected":
+			t.Fatalf("custodian %s challenge after %d scope reads", reply.Kind, reads)
 		}
 		if reply.Kind == "scope" {
 			if reads == 0 || len(reply.Data) > 0 && reads != 2 {
@@ -227,7 +258,7 @@ func runPairedCustodian(t *testing.T) {
 		}
 		nonce := command.Nonce
 		if command.Kind == "pin" {
-			if pins == nil || nonce != [32]byte{} {
+			if pins == nil || nonce != [32]byte{} || command.DeadlineNS != 0 {
 				t.Fatal("invalid selector request")
 			}
 			if n, err := pins.Write(pin[:]); err != nil || n != len(pin) || write.Encode("published") != nil {
@@ -235,7 +266,8 @@ func runPairedCustodian(t *testing.T) {
 			}
 			continue
 		}
-		if command.Kind != "challenge" || nonce == [32]byte{} || seen[nonce] || len(seen) >= 512 {
+		deadline, live := command.challengeDeadline(time.Now())
+		if command.Kind != "challenge" || !live || nonce == [32]byte{} || seen[nonce] || len(seen) >= 512 {
 			t.Fatal("invalid or repeated challenge")
 		}
 		seen[nonce] = true
@@ -248,10 +280,19 @@ func runPairedCustodian(t *testing.T) {
 			changed = current != a.Pins.Scope
 			return a, current, nil
 		}, Sign: func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(priv, b), nil }}
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
 		proof, sig, err := c.reply(ctx, nonce)
+		expired := ctx.Err() != nil || !a.exportLive(ctx)
 		cancel()
-		if (err != nil) != changed || write.Encode(restartFrame{Kind: "scope", Proof: proof, Data: sig}) != nil {
+		if expired || (err != nil) != changed {
+			kind := "rejected"
+			if expired {
+				kind = "expired"
+			}
+			_ = write.Encode(restartFrame{Kind: kind})
+			t.Fatal("custody response unavailable")
+		}
+		if write.Encode(restartFrame{Kind: "scope", Proof: proof, Data: sig}) != nil {
 			t.Fatal("custody response")
 		}
 	}

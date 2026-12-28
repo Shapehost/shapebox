@@ -12,11 +12,14 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
@@ -24,12 +27,14 @@ import (
 // UpgradeReview is the exact public document pinned by the operator.
 // The signer for each role stays in a separate private file on that host.
 type UpgradeReview struct {
-	Version      int                                   `json:"version"`
-	Origin       string                                `json:"origin"`
-	Registration upgradegrant.CoordinationRegistration `json:"registration"`
-	Installer    UpgradePeerReview                     `json:"installer"`
-	Observer     *UpgradePeerReview                    `json:"observer,omitempty"`
-	Custodian    *UpgradePeerReview                    `json:"custodian,omitempty"`
+	Version             int                                   `json:"version"`
+	Origin              string                                `json:"origin"`
+	Registration        upgradegrant.CoordinationRegistration `json:"registration"`
+	Installer           UpgradePeerReview                     `json:"installer"`
+	Observer            *UpgradePeerReview                    `json:"observer,omitempty"`
+	Custodian           *UpgradePeerReview                    `json:"custodian,omitempty"`
+	Confirmation        *UpgradePeerReview                    `json:"confirmation,omitempty"`
+	ConfirmationCustody *UpgradePeerReview                    `json:"confirmation_custody,omitempty"`
 }
 
 type UpgradePeerReview struct {
@@ -135,6 +140,42 @@ func (p UpgradePeerReview) endpoint(dir *os.File, role string) (UpgradeEndpoint,
 	return UpgradeEndpoint{Address: p.Address, ServerName: p.ServerName, Roots: roots, Identity: id, Peer: [32]byte(pin)}, nil
 }
 
+// Only the independently pinned v2 review may select a local bind.
+// Avoid name resolution, ephemeral ports and wildcard or scoped addresses.
+func (r UpgradeReview) confirmationListener(dir *os.File, cfg *UpgradeOperatorConfig) error {
+	addr, err := netip.ParseAddrPort(r.Confirmation.Address)
+	ip := addr.Addr()
+	if err != nil || addr.String() != r.Confirmation.Address || addr.Port() == 0 || ip.Zone() != "" || ip.Is4In6() || (!ip.IsLoopback() && !ip.IsGlobalUnicast()) || r.Confirmation.ServerName != "" {
+		return errCoordinator
+	}
+	server, err := r.Confirmation.endpoint(dir, "confirmation")
+	if err != nil {
+		return errCoordinator
+	}
+	read, err := r.ConfirmationCustody.endpoint(dir, "confirmation-custody")
+	if err != nil {
+		return errCoordinator
+	}
+	pins := map[[32]byte]bool{r.Registration.Rollback.Certificate: true}
+	for _, e := range []*UpgradeEndpoint{&cfg.Installer, &cfg.Observer, &cfg.Custodian, &read} {
+		if e.Address == server.Address || e.Prepare(pins) != nil {
+			return errCoordinator
+		}
+	}
+	socket, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(addr))
+	if err != nil {
+		return errCoordinator
+	}
+	listener := serviceinstall.UpgradeListener{Listener: socket, Peer: server.Peer, Roots: server.Roots, Identity: server.Identity}
+	prepared, err := listener.PrepareConfirmation(pins)
+	if err != nil {
+		socket.Close()
+		return errCoordinator
+	}
+	cfg.Confirmation, cfg.ConfirmationCustody = &prepared, read
+	return nil
+}
+
 func loadUpgradeReview(dir *os.File, origin, pin string) (UpgradeReview, UpgradeOperatorConfig, error) {
 	var zero UpgradeReview
 	var none UpgradeOperatorConfig
@@ -144,11 +185,15 @@ func loadUpgradeReview(dir *os.File, origin, pin string) (UpgradeReview, Upgrade
 		return zero, none, errCoordinator
 	}
 	var review UpgradeReview
-	if json.Unmarshal(raw, &review) != nil || review.Version != 1 || review.Origin != origin || !review.Registration.Valid() {
+	if json.Unmarshal(raw, &review) != nil || (review.Version != 1 && review.Version != 2) || review.Origin != origin || !review.Registration.Valid() {
 		return zero, none, errCoordinator
 	}
 	canonical, err := json.Marshal(review)
 	rollback := review.Registration.Rollback != nil
+	integrated := review.Version == 2
+	if integrated && !rollback || (review.Confirmation != nil) != integrated || (review.ConfirmationCustody != nil) != integrated {
+		return zero, none, errCoordinator
+	}
 	if err != nil || !bytes.Equal(raw, canonical) || (review.Observer != nil) != rollback || (review.Custodian != nil) != rollback {
 		return zero, none, errCoordinator
 	}
@@ -172,6 +217,10 @@ func loadUpgradeReview(dir *os.File, origin, pin string) (UpgradeReview, Upgrade
 		}
 		cfg.Archive = os.NewFile(uintptr(fd), filepath.Join(dir.Name(), "archive"))
 	}
+	if integrated && review.confirmationListener(dir, &cfg) != nil {
+		cfg.Archive.Close()
+		return zero, none, errCoordinator
+	}
 	return review, cfg, nil
 }
 
@@ -192,6 +241,9 @@ func (c *Client) RunReviewedUpgrade(ctx context.Context, directory, pin string) 
 	}
 	if cfg.Archive != nil {
 		defer cfg.Archive.Close()
+	}
+	if cfg.Confirmation != nil {
+		defer cfg.Confirmation.Listener.Close()
 	}
 	return c.RunUpgradeOperator(ctx, review.Registration, cfg)
 }

@@ -1243,6 +1243,8 @@ only one link. The operator reads fixed names relative to that directory.
 | `review.json` | Exact Go JSON encoding of [UpgradeReview](../../internal/userclient/upgrade_review.go), at most 256 KiB with no trailing newline |
 | `installer.key` | Operator client key for the installer connection |
 | `observer.key`, `custodian.key` | Separate client keys for rollback only |
+| `confirmation.key` | Version 2 only. Operator server key for the witness connection |
+| `confirmation-custody.key` | Version 2 only. Separate client key for read-only access to the custodian |
 | `archive/` | Private 0700 directory for rollback only. Preserve existing records and use a fresh attempt with no prior confirmation for this plan |
 
 Version 1 uses the fields `version`, `origin`, `registration` and
@@ -1255,7 +1257,30 @@ SHA-256 of the server leaf DER. Use distinct identities. Each key must
 match its certificate. Use standard PEM encoding with a final newline,
 PKCS #8 for the private keys and at most 64 KiB per key.
 
-The command has a three-minute upper bound. Rollback requires
+For integrated witness readback, use version 2 for rollback. Append
+`confirmation` and `confirmation_custody` in that order after the version 1
+rollback fields. The latter is a client endpoint. Provision a separate
+read-only custodian listener for the same operator pin directory, node
+and plan. The former is a server endpoint on the operator host.
+
+- Set `confirmation.address` to a canonical local IP and nonzero TCP
+  port reachable by the witness. Restrict access to the witness. The
+  command does not change firewall rules. Names, wildcard addresses,
+  scoped IPv6 addresses and dynamic port allocation are refused.
+- Set `confirmation.server_name` to the empty string. Supply the witness
+  client CA in `ca`, the operator server leaf in `certificate` and the
+  witness client leaf digest in `peer_sha256`. Give the witness the
+  matching server name, CA and server pin independently.
+- Keep the command running after the installer receives its reply.
+  Within the original deadline, the witness must request one
+  [independent read](../design/upgrade-report.md#reading-a-committed-rollback-confirmation)
+  with its reviewed registration. The operator rechecks administrator
+  status and verifies custody on both sides of the archive read.
+  A failure here can occur after the control plane consumed the heartbeat.
+  Reconcile the original attempt before taking further action.
+
+Version 1 does not serve this additional connection. Forward reviews
+use version 1. The command has a three-minute upper bound. Rollback requires
 [observer readiness](../design/upgrade-report.md#observer-readiness-before-installer-contact)
 and three independent restart samples. A successful command prints
 `{"upgrade_coordination":"completed"}`. This confirms the exchange only.

@@ -138,7 +138,7 @@ func TestOperatorPinCustody(t *testing.T) {
 						if fault == "wrong_request_hash" || fault == "wrong_echo" {
 							raw, err := stream.Read(ctx)
 							var request operatorPinRequest
-							if err != nil || !canonicalUpgradeRecord(string(raw), &request) || request.Operation != "publish" || !request.valid() {
+							if err != nil || !canonicalUpgradeRecord(string(raw), &request) || request.Operation != "publish" || !request.valid(confirmationPin) {
 								reply <- ErrRecoveryRequired
 								return
 							}

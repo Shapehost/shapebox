@@ -69,9 +69,14 @@ build on pull requests and pushes.
 
 The optional [Linux release rehearsal](../scripts/ci/release-lab-linux.sh)
 requires an ephemeral GitHub-hosted VM and an exact, clean revision.
-It builds a separate CLI with the pinned Go image, verifies extraction
-and compares an Android builder plan with its replay. It uses disposable
-signing and starts no guests. No current workflow schedules this script.
+It checks two builds, transfers the 19 required files to a private
+directory and verifies the copy against the original digest. It compares
+the extracted Android builder plan with its replay, checks the exported
+agent against the signed inventory and compares the initrd program with
+the release bootstrap. It also checks the agent in an unmounted 4 GiB
+ext4 fixture and requires refusal of an incorrect digest. It uses
+disposable signing and starts no guests. No current workflow schedules
+this script.
 
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)
 runs separately on manual dispatch and on same-repository pull requests
@@ -500,6 +505,16 @@ Run these tests in order in the same container and require explicit passes.
 3. [TestFleetHolder and TestFleetHolderInfo](../internal/hostruntime/fleet_holder_linux_test.go)
    check parsing, a child holding the lock, a different process with the
    file open, release, shared access, cancellation and another installer.
+4. [TestFleetStartGate](../internal/hostruntime/fleet_start_gate_linux_test.go)
+   covers two-step handoff, refusal, a legacy start, an abandoned socket
+   and lock contention. When another process acquires the lease between
+   release and acquisition, the helper must receive no grant.
+
+The [opt-in activation test](../internal/serviceinstall/upgrade_activating_live_linux_test.go)
+requires a fresh GitHub-hosted Ubuntu 24.04 runner and a dedicated
+group. It checks a temporary notify service and its pending start job
+twice. It uses no installed Shapebox service. This test is outside the
+current workflows.
 
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup
@@ -807,6 +822,14 @@ frame boundaries and fourteen completion cases. An initial completion
 must encode the entire zero-valued request. A resumed completion must
 identify the pinned certificate, operation and command digest. The SQL
 parent compares the operation and digest against its expected values.
+
+For detached paired inventory the test supervisor and custodian share
+the same absolute exchange deadline. The supervisor caps the exchange
+at 20 seconds and enforces cancellation independently. Each challenge
+must fit inside the remaining time, including both enrollment reads.
+The custodian rejects an expired deadline or one beyond the cap.
+A failed exchange reports its stage and the number of completed scope
+reads without printing the observation, keys or signature.
 
 The [fixture runner](../scripts/lab/teardown-joint-test.sh) needs a
 non-root user for `initdb` and a local Docker socket. This job runs on

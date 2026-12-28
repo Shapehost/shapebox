@@ -46,10 +46,12 @@ def main(argv=None, runner=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for name in ('tools', 'rev', 'day', 'record-sha256', 'observation-dir'):
         parser.add_argument('--' + name, required=True)
-    parser.add_argument('--openssl', default=build.MAC_OPENSSL)
+    parser.add_argument('--openssl', help='absolute trusted OpenSSL executable for the selected host')
+    parser.add_argument('--linux-go', help='absolute Go path selecting the Linux AMD64 B.1 verifier')
     args = parser.parse_args(argv)
     try:
-        cfg = build.Config(LAB.parents[1], args.rev, args.day, args.tools, build.KEY_MODE, openssl=args.openssl)
+        cfg = build.Config(LAB.parents[1], args.rev, args.day, args.tools, build.KEY_MODE,
+                           openssl=args.openssl, linux_go=args.linux_go)
         out = review(cfg, args.record_sha256, args.observation_dir, runner or build.Runner())
     except (build.Refused, stage.Refused, OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.TimeoutExpired):
         print(json.dumps({'refused': 'offline DR release identity check failed'}), file=sys.stderr)

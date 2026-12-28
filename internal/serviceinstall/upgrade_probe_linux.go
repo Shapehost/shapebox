@@ -2,6 +2,8 @@ package serviceinstall
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"strconv"
@@ -89,6 +91,19 @@ func parseUpgradeStoppedStack(ctx context.Context, raw string) (hostruntime.Stop
 }
 
 func readUpgradeObservation(ctx context.Context, pid int, binary *os.File, command UpgradeProbeCommand) (string, error) {
+	return readBoundUpgradeObservation(ctx, pid, binary, command, "")
+}
+
+func readBoundUpgradeObservation(ctx context.Context, pid int, binary *os.File, command UpgradeProbeCommand, challenge string) (string, error) {
+	args := []string{string(command), strconv.Itoa(pid)}
+	if command == UpgradeProbeCandidateLimits {
+		if !hostruntime.ValidLimitsChallenge(challenge) {
+			return "", ErrRecoveryRequired
+		}
+		args = append(args, challenge)
+	} else if challenge != "" {
+		return "", ErrRecoveryRequired
+	}
 	if !command.Valid() || upgradeReviewExpired(ctx) || os.Geteuid() != 0 || pid <= 1 || pid > 1<<31-1 || binary == nil {
 		return "", ErrRecoveryRequired
 	}
@@ -99,7 +114,7 @@ func readUpgradeObservation(ctx context.Context, pid int, binary *os.File, comma
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", string(command), strconv.Itoa(pid))
+	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", args...)
 	cmd.ExtraFiles = []*os.File{binary}
 	cmd.Dir = "/"
 	cmd.Env = []string{}
@@ -112,4 +127,34 @@ func readUpgradeObservation(ctx context.Context, pid int, binary *os.File, comma
 		return "", ErrRecoveryRequired
 	}
 	return out.buf.String(), nil
+}
+
+// The parent owns the fresh challenge. No caller-supplied runtime profile
+// or helper-controlled path crosses the privilege boundary.
+func probeCandidateLimits(ctx context.Context, pid int, plan upgradeJournalPlan, proof upgradeHistoricalProof, dev, ino uint64) (bool, error) {
+	var nonce [32]byte
+	rand.Read(nonce[:])
+	challenge := hex.EncodeToString(nonce[:])
+	binary, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return false, ErrRecoveryRequired
+	}
+	got, err := runCandidateLimitsProbe(ctx, pid, binary, challenge)
+	if binary.Close() != nil || err != nil {
+		return false, ErrRecoveryRequired
+	}
+	mismatch, err := incompatibleCandidateLimits(plan, proof, dev, ino, challenge, got)
+	if upgradeReviewExpired(ctx) {
+		return false, ErrRecoveryRequired
+	}
+	return mismatch, err
+}
+
+func runCandidateLimitsProbe(ctx context.Context, pid int, binary *os.File, challenge string) (hostruntime.CandidateLimits, error) {
+	raw, err := readBoundUpgradeObservation(ctx, pid, binary, UpgradeProbeCandidateLimits, challenge)
+	var got hostruntime.CandidateLimits
+	if err != nil || len(raw) > 1024 || !canonicalUpgradeRecord(raw, &got) || !got.Answers(challenge) || !got.Stack.Valid() || upgradeReviewExpired(ctx) {
+		return hostruntime.CandidateLimits{}, ErrRecoveryRequired
+	}
+	return got, nil
 }

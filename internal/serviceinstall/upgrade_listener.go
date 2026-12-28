@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
 )
 
 // UpgradeListener borrows an exclusively supervised TCP listener bound to
@@ -113,6 +114,16 @@ func (l UpgradeListener) AcceptInstaller(ctx context.Context) (*upgradegrant.Ope
 // ServePin handles one custodian operation. The supervisor grants the
 // publication role independently of the request and owns the directory.
 func (l UpgradeListener) ServePin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool) error {
+	return l.servePin(ctx, dir, node, plan, allowPublish, confirmationPin)
+}
+
+// ServeWitnessPin handles one health digest request. The supervisor selects
+// the witness role and its private directory before accepting a connection.
+func (l UpgradeListener) ServeWitnessPin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool) error {
+	return l.servePin(ctx, dir, node, plan, allowPublish, witnessPin)
+}
+
+func (l UpgradeListener) servePin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool, role pinRole) error {
 	if dir == nil || !upgradeID.MatchString(node) || !validHash(plan) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
@@ -120,6 +131,12 @@ func (l UpgradeListener) ServePin(ctx context.Context, dir *os.File, node, plan 
 	if err != nil {
 		return ErrRecoveryRequired
 	}
+	// A read-only listener may be armed before the separate publisher
+	// creates this pin. Only a genuinely absent entry permits a directory
+	// timestamp change while waiting. A writer always needs a stable parent.
+	var st unix.Stat_t
+	name := operatorPinStore{plan: plan, role: role}.filename()
+	pending := !allowPublish && unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT
 	conn, err := l.accept(ctx, upgradegrant.CustodyALPN)
 	if err != nil {
 		return ErrRecoveryRequired
@@ -129,11 +146,11 @@ func (l UpgradeListener) ServePin(ctx context.Context, dir *os.File, node, plan 
 		return ErrRecoveryRequired
 	}
 	after, err := retirementOpened(dir, true)
-	if err != nil || after != before {
+	if err != nil || after.dev != before.dev || after.ino != before.ino || !pending && after != before {
 		stream.Close()
 		return ErrRecoveryRequired
 	}
-	return ServeOperatorPin(ctx, stream, dir, node, plan, allowPublish)
+	return serveScopedPin(ctx, stream, dir, node, plan, allowPublish, role)
 }
 
 // ServeObservation accepts one request on a dedicated observer socket.
@@ -164,4 +181,69 @@ func (l UpgradeListener) ServeObservationReady(ctx context.Context, r upgradegra
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// ServeConfirmation answers one witness request from the operator host.
+// The supervisor supplies a read-only archive and the reviewed registration.
+// The archive may receive its confirmation while the listener waits.
+func (l UpgradeListener) ServeConfirmation(ctx context.Context, r upgradegrant.RollbackHeartbeatRegistration, archive OperatorConfirmationArchive) error {
+	if upgradeReviewExpired(ctx) || !r.Valid() || time.Now().Before(r.RollbackIntent) || !time.Now().Before(r.Expires) ||
+		archive.Publish != nil || archive.Current == nil || archive.Directory == nil || archive.Node != r.Node || archive.Plan != r.Binding.PlanSHA256 ||
+		r.Certificate == l.Peer || len(l.Identity.Certificate) == 0 || r.Certificate == sha256.Sum256(l.Identity.Certificate[0]) {
+		return ErrRecoveryRequired
+	}
+	dir := archive.Directory
+	initial, err := retirementOpened(dir, true)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	step, cancel := context.WithDeadline(ctx, r.Expires)
+	defer cancel()
+	conn, err := l.accept(step, upgradegrant.ConfirmationALPN)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	load := func(window context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
+		var zero upgradegrant.RollbackHeartbeatConfirmation
+		before, err := retirementOpened(dir, true)
+		if err != nil || before.dev != initial.dev || before.ino != initial.ino {
+			return zero, ErrRecoveryRequired
+		}
+		// Include both independent custody reads in the file stability check.
+		name := archive.Plan + ".confirmation"
+		file, err := privateEntryNamed(dir, name, false, operatorConfirmationLimit)
+		if err != nil || file.dev != before.dev {
+			return zero, ErrRecoveryRequired
+		}
+		c, err := archive.Load(window)
+		if err != nil {
+			return zero, ErrRecoveryRequired
+		}
+		again, err := privateEntryNamed(dir, name, false, operatorConfirmationLimit)
+		after, statErr := retirementOpened(dir, true)
+		if err != nil || statErr != nil || again != file || after != before || upgradeReviewExpired(window) {
+			return zero, ErrRecoveryRequired
+		}
+		return c, nil
+	}
+	if upgradegrant.ServeConfirmation(step, conn, l.Peer, r, load) != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// PrepareConfirmation snapshots a prebound operator listener before the
+// installer is contacted. Reserve both leaf pins across the whole attempt.
+func (l UpgradeListener) PrepareConfirmation(pins map[[32]byte]bool) (UpgradeListener, error) {
+	cfg, err := l.config(upgradegrant.ConfirmationALPN)
+	if err != nil || pins == nil {
+		return UpgradeListener{}, ErrRecoveryRequired
+	}
+	local := sha256.Sum256(cfg.Certificates[0].Certificate[0])
+	if pins[l.Peer] || pins[local] {
+		return UpgradeListener{}, ErrRecoveryRequired
+	}
+	l.Identity, l.Roots = cfg.Certificates[0], cfg.ClientCAs
+	pins[local], pins[l.Peer] = true, true
+	return l, nil
 }

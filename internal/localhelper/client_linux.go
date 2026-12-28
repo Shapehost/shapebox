@@ -94,3 +94,34 @@ func stoppedStackForPeer(ctx context.Context, path string, peer clientPeer) (hos
 	}
 	return s, nil
 }
+
+// CandidateLimitsProcess pins the root peer for this one request. The
+// caller must still verify the helper start, stack and expected controls.
+func CandidateLimitsProcess(ctx context.Context, path string, pid int, challenge string) (hostruntime.CandidateLimits, error) {
+	if pid <= 1 || pid > 1<<31-1 {
+		return hostruntime.CandidateLimits{}, errors.New("invalid helper process ID")
+	}
+	return candidateLimitsForPeer(ctx, path, clientPeer{uid: 0, pid: pid}, challenge)
+}
+
+func candidateLimitsForPeer(ctx context.Context, path string, peer clientPeer, challenge string) (hostruntime.CandidateLimits, error) {
+	var zero, c hostruntime.CandidateLimits
+	if !hostruntime.ValidLimitsChallenge(challenge) {
+		return zero, errors.New("invalid candidate challenge")
+	}
+	var raw json.RawMessage
+	if err := helperRequestForPeer(ctx, path, peer, generationTimeout, http.MethodGet, limitsPrefix+challenge, nil, &raw); err != nil {
+		return zero, err
+	}
+	if len(raw) > 1024 || decodeHelperResponse(raw, &c) != nil || !c.Answers(challenge) || !c.Stack.Valid() {
+		return zero, errors.New("invalid candidate limits")
+	}
+	canonical, err := json.Marshal(c)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return zero, errors.New("noncanonical candidate limits")
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	return c, nil
+}

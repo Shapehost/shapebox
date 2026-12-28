@@ -203,6 +203,13 @@ func authzJSON(v any) string {
 	return string(raw)
 }
 
+const authzTeardownPath = "/v1/admin/teardown-approval"
+
+var authzTeardownBody = authzJSON(struct {
+	StatementSHA256 string `json:"statement_sha256"`
+	Signature       []byte `json:"signature"`
+}{hex64a, make([]byte, 64)})
+
 // The coordination protocol requires a 32-digit hexadecimal node ID.
 // These synthetic pins exercise decoding without installing issuer evidence.
 const authzHeartbeatPath = "/v1/nodes/{node}/upgrade-heartbeat/"
@@ -331,6 +338,7 @@ var authzRoutes = []authzRoute{
 	{Method: "GET", Path: "/v1/projects/{project}/operations/{op}", Class: authzProject},
 	{Method: "GET", Path: "/v1/projects/{project}/operations/{op}/events", Class: authzProject, Stream: true},
 	// Platform administration (provisioning.go).
+	{Method: "POST", Path: authzTeardownPath, Class: authzAdmin, Body: authzTeardownBody},
 	{Method: "GET", Path: "/v1/admin/users", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/admin/users", Class: authzAdmin, Body: `{"key":"11111111111111111111111111111111","spec":{"email":"matrix-created@example.test"},"password":"long matrix created password"}`},
 	{Method: "POST", Path: "/v1/admin/users/{user}/disable", Class: authzAdmin, Body: `{"key":"77777777777777777777777777777777","spec":{}}`},

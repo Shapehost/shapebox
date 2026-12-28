@@ -9,11 +9,11 @@ import (
 )
 
 // The stopped-stack protocol has no authenticated negative response. Even
-// with an unchanged helper and valid continuity, losing the observation
-// cannot authorize a candidate stop or a verified journal append.
+// with an unchanged helper and valid continuity, a missing or mismatched
+// observation cannot authorize a candidate stop or a verified append.
 func TestStoppedStackUncertainty(t *testing.T) {
 	for _, direction := range []string{"target", "restored"} {
-		for _, fault := range []string{"unavailable", "empty", "wrong_scope", "digest_with_error", "canceled"} {
+		for _, fault := range []string{"unavailable", "empty", "wrong_scope", "wrong_digest", "digest_with_error", "canceled"} {
 			t.Run(direction+"/"+fault, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -70,6 +70,11 @@ func TestStoppedStackUncertainty(t *testing.T) {
 						return hostruntime.StoppedStackObservation{}, nil
 					case "wrong_scope":
 						stack.Scope = "generation_observation"
+					case "wrong_digest":
+						stack.SHA256 = proof.Generation.StoppedStackSHA256()
+						if !stack.Valid() || stack.SHA256 == g.StoppedStackSHA256() {
+							t.Fatal("expected a valid digest for the original stack")
+						}
 					case "digest_with_error":
 						return stack, ErrRecoveryRequired
 					case "canceled":

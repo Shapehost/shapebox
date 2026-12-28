@@ -28,7 +28,7 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 			"ancestor freezing", "frozen helper", "supervisor freezing", "node freezing", "late branch", "excess entries",
 			"other stage", "expired", "cancelled", "late expiry", "journal drift", "late process", "false hierarchy",
 			"late supervisor replacement", "late certificate margin", "clock reversal", "ambiguous start",
-			"forwarding present", "forwarding unexpected", "forwarding missing group", "forwarding late replacement",
+			"forwarding present", "forwarding between reviews", "forwarding unexpected", "forwarding missing group", "forwarding late replacement",
 			"forwarding static", "forwarding missing", "forwarding unloaded", "forwarding inactive",
 			"forwarding running", "forwarding pid", "forwarding enabled", "forwarding override",
 			"forwarding dropin", "forwarding late change", "unexpected forwarding",
@@ -113,7 +113,7 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					o.forwarding = upgradeUnitObservation{ServiceState: ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}, changed: 103}
 				}
 				switch name {
-				case "forwarding present", "forwarding late replacement":
+				case "forwarding present", "forwarding between reviews", "forwarding late replacement":
 					makeForwardingGroup(t, dir)
 					o.forwarding.control = testForwardingControl
 				case "forwarding unexpected":
@@ -328,7 +328,24 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					}
 					return
 				}
+				if name == "forwarding between reviews" || name == "forwarding late replacement" {
+					r.identity = &stoppedResourceIdentity{}
+				}
 				err = r.compare(ctx, root, prior, tail)
+				if name == "forwarding late replacement" && *r.identity != (stoppedResourceIdentity{}) {
+					t.Fatal("failed observation published resource identity")
+				}
+				if name == "forwarding between reviews" {
+					if err != nil || calls != 2 || probes != 1 || r.identity.forwarding == 0 {
+						t.Fatal("missing initial forwarding identity", err)
+					}
+					saved := *r.identity
+					replaceForwardingGroup(t, dir)
+					if r.compare(ctx, root, prior, tail) != ErrRecoveryRequired || calls != 3 || probes != 1 || *r.identity != saved {
+						t.Fatal("forwarding replacement reached another probe or changed the baseline")
+					}
+					return
+				}
 				if strings.HasPrefix(name, "probe ") {
 					want := 1
 					if name == "probe missing" {

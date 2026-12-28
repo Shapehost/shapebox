@@ -22,13 +22,18 @@ case "${1:-}" in
     )
     ;;
   localhelper)
-    pattern='^Test(PublicationImportUnixWriterMatchesFramedServer|HelperRuntimeTrustLoadedOnlyAtStart|HelperRuntimeTrustNotReloadedFromDisk)$'
-    required=(TestHelperRuntimeTrustLoadedOnlyAtStart TestHelperRuntimeTrustNotReloadedFromDisk
+    pattern='^Test(CandidateLimitsRoute|CandidateLimitsProcess|PublicationImportUnixWriterMatchesFramedServer|HelperRuntimeTrustLoadedOnlyAtStart|HelperRuntimeTrustNotReloadedFromDisk)$'
+    required=(TestCandidateLimitsRoute TestCandidateLimitsProcess{,/valid,/duplicate,/stale,/trailing,/stack}
+              TestHelperRuntimeTrustLoadedOnlyAtStart TestHelperRuntimeTrustNotReloadedFromDisk
               TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   userclient)
-    pattern='^Test(UpgradeReview|UpgradeOperatorEndpointExchange|UpgradeEndpointRefusal|UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
-    required=(TestUpgradeOperatorEndpointExchange TestUpgradeOperatorEndpointExchange/{forward,wrong_peer,wrong_client,rollback,refused,wrong_custody_client,lost_ack}
+    pattern='^Test(UpgradeConfirmationExchange|UpgradeConfirmationReview|UpgradeConfirmationReader|UpgradeReview|UpgradeOperatorEndpointExchange|UpgradeEndpointRefusal|UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
+    required=(TestUpgradeConfirmationExchange TestUpgradeConfirmationExchange/{success,missing_pin,wrong_registration,reused_custody,reused_peer,canceled}
+              TestUpgradeConfirmationReview TestUpgradeConfirmationReview/{valid,wrong_digest,listener_mode,custody_mode,listener_key,custody_key,missing_listener,missing_custody,missing_pair}
+              TestUpgradeConfirmationReview/{v1_fields,wrong_direction,server_name,hostname,wildcard,multicast,zero_port,noncanonical_port,occupied}
+              TestUpgradeConfirmationReader TestUpgradeConfirmationReader/{missing,empty,duplicate,peer,local,enrolled_peer,enrolled_local,expired,future,invalid,unbounded,canceled}
+              TestUpgradeOperatorEndpointExchange TestUpgradeOperatorEndpointExchange/{forward,wrong_peer,wrong_client,rollback,refused,wrong_custody_client,lost_ack}
               TestUpgradeReview TestUpgradeReview/{valid,pin,origin,direction,version,missing_registration,extra,duplicate,trailing,bad_ca,extra_ca,bad_cert,bad_peer}
               TestUpgradeReview/{ca_as_leaf,wrong_key,key_mode,key_link,key_symlink,extra_key,unsafe_dir,dir_link,review_link,review_mode,large_review}
               TestUpgradeEndpointRefusal TestUpgradeEndpointRefusal/{observer_both,observer_installer,observer_custodian,observer_enrollment,forward_remote}
@@ -43,10 +48,13 @@ case "${1:-}" in
               TestServeUpgradeOperator/{poll_lost,wrong_id,missing_invocation,extra_invocation,wrong_invocation,confirm,retain,changed_process,demoted,canceled,reply})
     ;;
   upgradegrant)
-    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel|OperatorStream|ObservationReady|ObservationStream|CustodyStream|EndpointIdentity|OperatorAttempt)$'
+    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel|OperatorStream|ObservationReady|ObservationStream|ConfirmationStream|CustodyStream|EndpointIdentity|OperatorAttempt)$'
     required=(TestEndpointIdentity TestEndpointIdentity/{client,server,snapshot,client_as_server,server_as_client,invalid_role,missing_chain,bad_der,bad_intermediate,expired}
               TestEndpointIdentity/{future,expired_intermediate,no_key,wrong_key,short_key,nil_key,short_pointer,malformed_rsa,malformed_ecdsa,unavailable}
               TestObservationReady TestObservationReady/{success,wrong_sequence,wrong_challenge,invocation_reply,read_protocol,denied,canceled,expired,enrolled}
+              TestConfirmationStream TestConfirmationStream/{success,wire,wrong_challenge,wrong_digest,short_reply,long_reply,malformed_nanos,future,early,zero_invocation}
+              TestConfirmationStream/{wrong_reader,wrong_operator,installer_protocol,custody_protocol,observation_protocol,ready_protocol,enrolled_reader,enrolled_operator}
+              TestConfirmationStream/{expired,future_intent,different_sequence,different_generation,different_plan,invalid_invocation,load_mismatch,load_future,load_error,load_canceled}
               TestObservationStream TestObservationStream/{wrong_challenge,wrong_digest,short_reply,success,wrong_reader,wrong_observer,installer_protocol,custody_protocol,enrolled_reader,enrolled_observer,expired,future}
               TestObservationStream/{different_sequence,different_generation,different_plan,invalid_invocation,sample_error,sample_canceled}
               TestCustodyStream TestCustodyStream/{separate_api,round_trip,operator_as_custody,custody_as_operator,wrong_pin,oversize,closed}
@@ -173,8 +181,8 @@ case "${1:-}" in
   *) exit 2 ;;
 esac
 if [[ $1 == hostruntime ]]; then
-  pattern+="|^TestCheckpointContextReader(Cancellation|AfterBlockedRead)$"
-  required+=(TestCheckpointContextReaderCancellation
+  pattern+="|^TestCandidateLimits$|^TestCheckpointContextReader(Cancellation|AfterBlockedRead)$"
+  required+=(TestCandidateLimits TestCheckpointContextReaderCancellation
              TestCheckpointContextReaderAfterBlockedRead{,/data,/data_and_EOF,/EOF,/read_error,/data_and_read_error,/live_data_and_EOF})
 fi
 log=$(mktemp)

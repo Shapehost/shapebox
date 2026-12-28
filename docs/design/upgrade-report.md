@@ -1080,8 +1080,12 @@ external authority through the last observation.
 
 Before dispatch the writer captures the journal cursor, compares the
 stopped node and verified helper with stage 1 and samples the monotonic
-clock again. It rejects a node that started before dispatch. The wait
-callback can only delay observation. Health still requires both journal
+clock again. After the independent observer is ready, the writer takes
+fresh monotonic readings immediately before the synchronous start and
+on successful return. Each process sample must place the node start
+inside that inclusive interval. The wait callback can only delay
+observation. It cannot extend the interval. The earliest baseline limits
+both dispatch and final review. Health still requires both journal
 heartbeats and the same restored generation, within the original
 180-second window. A clock regression invalidates the result.
 
@@ -1249,6 +1253,17 @@ expected node, plan and separately retained digest. It checks canonical
 encoding, the receipt chain link, source and restored generations, anchor
 and heartbeat window. The signed inventory review still verifies the
 complete history and release authority.
+
+For modern rollback the [witness archive](../../internal/serviceinstall/upgrade_witness_archive.go)
+publishes the health digest to an independent custodian after local
+sync and readback. Reserve a separate namespace for these digests.
+Keep the operator confirmation, witness file and signed inventory
+in separate stores. Read the digest twice
+around each reopen and check file and directory identity again after
+the second read. If publication loses its reply, keep the file and
+require recovery. A missing pin cannot be inferred from local bytes.
+Historical reads may outlive certificate expiry. Live observation
+still has to finish within the original attempt deadline.
 
 The [process test](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
 sends synthetic evidence to a writer through a pipe. The writer returns
@@ -1616,6 +1631,16 @@ operator integration must supply an independent observer, an authenticated
 confirmation waiter and a reader for the retained observation. Administrator
 credentials stay on the operator side.
 
+The [operator constructor](../../internal/serviceinstall/upgrade_witness_operator_linux.go)
+binds the private witness directory to the reviewed node and plan.
+The locked preflight checks that binding before shutdown. When rollback
+is selected, the supervisor must provide an independent stopped observation
+and a reader for the operator's committed confirmation. The constructor
+installs the local journal, process and generation readers and checks
+the stopped helper and delegated cgroup before arming. The observer
+captures a fresh baseline after registration. No operator credentials
+or raw confirmation archive belong on the node.
+
 The [dispatch sequence](../../internal/serviceinstall/upgrade_restore_dispatch_linux.go)
 uses one deadline for registration, observation, node startup and receipt
 publication. The observer captures its own journal anchor before the
@@ -1794,8 +1819,72 @@ peer pin and negotiated protocol before reading a request. Cancellation
 interrupts a blocked accept or handshake. A failed installer handshake
 consumes the one attempt. On the custodian host, provide the reviewed
 node, plan and publication permission independently on every call.
+A read-only listener may start before publication. If the scoped
+pin is absent when the listener starts, the directory may change while
+it waits for the connection. It must still be the original private
+directory. Writers and readers of existing pins reject directory
+changes during the wait. The store checks durability and identity
+during the read in either case.
+
 A fresh read needs a fresh authenticated connection. No default listener
 or permission to apply an upgrade follows from these checks.
+
+Use a dedicated listener, peer pin and private directory for the restart
+observer. The supervisor selects `ServeWitnessPin` before accepting the
+connection. The [witness client](../../internal/serviceinstall/upgrade_operator_custody.go)
+opens a new mutual TLS stream for each `witness.publish` or
+`witness.current` operation. The reply binds the complete request,
+including the operation and a fresh nonce. A read-only recovery peer
+cannot publish. On a lost reply, recover by reading the original digest
+and checking the retained observation. Never retry publication.
+
+For the same reviewed plan the custodian keeps a version 2
+`<plan>.health.pin` record for the observation digest. Operator
+confirmation keeps its version 1 `<plan>.pin` record and existing
+operations. Each endpoint rejects requests and records for the other
+role. Only the digest and its scope go to the custodian. Keep the
+administrator session and confirmation archive on the operator host.
+
+### Reading a committed rollback confirmation
+
+The [version 2 operator command](../operator/upgrade.md) binds the reviewed
+address before contacting the installer. It serves one confirmation after
+closing a successful installer exchange. A missing read or failed custody
+check fails the command within the original startup window. Version 1
+retains its previous behavior.
+
+On the operator host, give `ServeConfirmation` a read-only archive
+with no publication callback. Use a dedicated listener and a custodian
+identity with read access. The listener can wait while the operator
+publishes. The file and directory must remain stable throughout the
+subsequent read, including the two checks of the remote digest.
+
+Before shutdown the [installed witness](../../internal/serviceinstall/upgrade_witness_channels.go)
+takes copies of the confirmation and witness custody identities and
+trust roots. It checks all six connection pairs against each other
+and the enrollment pin. The supervisor provides only public pins for
+operator publication, read-only custody and invocation observation. Locked preflight compares enrollment with the actual
+node identity, alongside the node and plan. After rollback selection,
+bind the reader to the independent registration for the restored cgroup.
+
+Prepare the [reader](../../internal/serviceinstall/upgrade_endpoint.go)
+with the witness's own reviewed registration. Reserve both leaf pins
+for the installer connection, both for operator custody and the pins
+of any other roles. Keep the enrolled certificate separate. Each
+[exchange](../../internal/upgradegrant/confirmation_stream.go)
+uses a fresh pinned mutual TLS session with
+`shapebox-upgrade-confirmation/1`. The request contains a digest of
+the registration and a random challenge. It proposes no invocation
+or acceptance time. The operator checks the digest before reading
+the archive and returns the request echo, invocation and UTC acceptance
+instant. Neither the login session nor the archive travels to the node.
+
+The witness must compare that invocation with the running service
+and independently verify generation continuity and marker absence.
+A successful read after a lost publication acknowledgement can support
+recovery review. It cannot change the failed dispatch outcome or
+authorize a second attempt. Historical review uses the archive directly
+after the live registration expires.
 
 ### Pairing an upgrade with an administrator login
 
@@ -1920,6 +2009,17 @@ The supervisor supplies its own reviewed registration, evidence,
 directory descriptors and dedicated listener. It must coordinate node
 dispatch with readiness and cancel the observation on an aborted start.
 
+For a modern rollback the [writer](../../internal/serviceinstall/upgrade_restore_dispatch_linux.go)
+takes separate monotonic timestamps immediately before the synchronous
+node start job and on successful return. The first must follow or equal
+the witness dispatch. Both must fit the original witness budget. Every
+writer observation must place the node's systemd
+`ExecMainStartTimestampMonotonic` within those bounds, including equal
+microsecond timestamps. A later invocation cannot receive the earlier
+job's heartbeat authorization. Clock errors and regressions stop the
+attempt with the selector retained. The independent observer still
+uses its own dispatch time and checks the restored generation.
+
 Before allowing shutdown, the observer opens its own fleet lock descriptor
 without claiming the lock. It [samples the running source](../../internal/serviceinstall/upgrade_restore_fleet_linux.go)
 on both sides of a live generation read and verifies the helper holds
@@ -1965,3 +2065,20 @@ review deadline before dialing the installer. Readiness cannot supply
 an invocation, consume a heartbeat or replace any of the three later
 measurements. A refusal ends the attempt. The supervisor must cancel
 the listener if the operator aborts after readiness.
+
+## Rechecking the running node before each grant on 26 December
+
+The [forward start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
+retains the first running sample through registration, heartbeat
+confirmation and the durable verification write. After registration
+returns, it remeasures the complete generation before granting the
+first heartbeat. After syncing verification, it repeats that measurement
+before releasing the node for qualification.
+
+Each measurement compares the processes, invocations and cgroups on
+both sides of the helper request with the first sample. The expected
+generation stays fixed. The installer checks the original identity
+before granting the heartbeat and the pinned acknowledgement before
+release, including changes during the extra reads. These checks use
+the original deadline. Failure after verification leaves the durable
+prefix for recovery and withholds release.

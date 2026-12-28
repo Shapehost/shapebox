@@ -111,7 +111,10 @@ shasum -a 256 "$RECEIPT_VERIFIER"
 
 Use absolute paths and the independently retained pins, including the
 original approval digest and the service review's `review_sha256`.
-Keep the same OpenSSL selection as in the original review.
+Keep the same verifier profile and OpenSSL selection as in the original
+review. For a Linux AMD64 build, add `--linux-go "$LINUX_GO"` to the
+wrapper below. Use the same trusted absolute Go path as for B.1.
+Build both Go reviewers for this host and independently check their pins.
 If the service review used a [compressed Android package](release-n-lab02-install-tooling.md#review-android-disks-without-expanding-them),
 set `ANDROID_ARCHIVE` to its absolute path and `RETAINED_DIGEST` to its
 independently retained SHA-256. For a loose disk review, leave both unset.

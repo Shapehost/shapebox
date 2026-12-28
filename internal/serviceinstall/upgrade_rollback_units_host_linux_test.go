@@ -26,6 +26,9 @@ func TestRollbackHostUnits(t *testing.T) {
 			want := ServiceState{LoadState: "loaded", ActiveState: tc.active, SubState: tc.sub, FragmentPath: "/usr/lib/systemd/system/" + tc.name, UnitFileState: tc.state}
 			var prior uint64
 			for pass := range 2 {
+				if current, e := showUpgradeReload(t.Context(), tc.name); e != nil || string(current) != "NeedDaemonReload=no\n" {
+					t.Fatal("manager freshness", e, string(current))
+				}
 				raw, err := showUpgradeUnit(t.Context(), tc.name)
 				if err != nil {
 					t.Fatal(err)

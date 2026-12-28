@@ -132,7 +132,7 @@ pinned binaries are built from their pinned commits, which this does not change.
 
 | Command | Shipped? | Proposal |
 |---|---|---|
-| `cmd/vmctl` | yes, user and operator CLI | **Rename to `cmd/shapebox`** (R3): usage strings (157 lines in 58 Go files), the default state directory `~/.agents-cloud-user` (`cmd/shapebox/user.go:98` and 19 others) → `~/.shapebox`, and 2,231 doc lines in 378 files that say `vmctl`. No `vmctl` alias: there are no users to keep. |
+| `cmd/vmctl` | yes, user and operator CLI | **Rename to `cmd/shapebox`** (R3): usage strings (157 lines in 58 Go files), the default state directory `~/.agents-cloud-user` (`cmd/shapebox/user.go:101` and 19 others) → `~/.shapebox`, and 2,231 doc lines in 378 files that say `vmctl`. No `vmctl` alias: there are no users to keep. |
 | `cmd/control-plane`, `cmd/control-plane-recovery`, `cmd/node-agent`, `cmd/guest-agent` | yes (`internal/releasebuild/build.go:32`) | **Keep.** They run from `/opt/<prefix>/…/bin` under named units and never sit on `PATH`. A `shapebox-` prefix costs churn in units, the Dockerfile and guard tables for little gain (Q7). |
 | `cmd/release-build`, `cmd/dev-compose-init`, `cmd/reboot-inventory-inspect`, `cmd/soak-harness`, `cmd/android-acceptance`, `cmd/guest-bootstrap` | no (developer, lab or image build) | Keep. |
 | `cmd/lab-*` | no (lab) | Keep. The M5 and M3 ones are historical. |
@@ -221,7 +221,7 @@ no user-visible gain.
 | Header `X-Agents-Cloud-Operation` (operation ID, CP → node → helper) | `internal/telemetry/correlation.go:22` | CP ↔ node, node-local |
 | Node relay subprotocols `agents-cloud-node-terminal-v1`, `agents-cloud-node-desktop-v1`, `agents-cloud-node-desktop-data-v1`, `agents-cloud-node-file-stream-v2`, `agents-cloud-node-file-data-v2`, `agents-cloud-node-preview-v1`, `agents-cloud-node-preview-data-v1` | `internal/nodeclient/terminal_relay.go:160`, `internal/desktoprelay/protocol.go:20`, `internal/filestreamrelay/protocol.go:18`, `internal/previewrelay/protocol.go:21` | nodes |
 | Helper upgrade token `agents-cloud-preview-v1` | `internal/localhelper/preview.go:23` | node-local |
-| Session cookie `__Host-agents-cloud` and dev cookie `agents-cloud-dev` | `internal/userclient/client.go:131`, `internal/httpapi/server.go:112` | browsers, API clients |
+| Session cookie `__Host-agents-cloud` and dev cookie `agents-cloud-dev` | `internal/userclient/client.go:131`, `internal/httpapi/server.go:113` | browsers, API clients |
 | OIDC cookie `__Host-agents-cloud-oidc` | `internal/httpapi/oidc.go:20` | browsers |
 | Preview cookie `__Host-agents-cloud-preview` | `internal/previewgateway/gateway.go:28` | browsers (on preview hosts) |
 | Headers `X-Agents-Cloud-VMM-Exit`, `X-Agents-Cloud-Failure-Cause`, `Agents-Cloud-Relay-Refusals` | `internal/localhelper/vmm_exit.go:17`, `internal/localhelper/checkpoint_resume_diagnostic.go:16`, `internal/noderelay/noderelay.go:141` | node-local and CP ↔ node |

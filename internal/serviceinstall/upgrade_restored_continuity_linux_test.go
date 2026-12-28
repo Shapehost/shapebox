@@ -21,6 +21,7 @@ func TestRestoredResourceContinuity(t *testing.T) {
 		"swap_intent", "helper_started", "swapped", "helper_verified", "pending", "reopen", "broken_link",
 		"missing_intent", "forward_reader", "old_group", "device", "other_group", "candidate", "old_process",
 		"copied_source", "changed_stamp", "other_invocation", "other_process", "late_process", "late_limit", "late_journal",
+		"replaced_supervisor", "replaced_persistent",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
@@ -89,7 +90,9 @@ func TestRestoredResourceContinuity(t *testing.T) {
 				delete(tail.Records, "rollback_intent.json")
 			}
 			var scans, probes, stacks int
+			var pinned stoppedResourceIdentity
 			r := upgradeResourceReview{
+				identity: &stoppedResourceIdentity{},
 				original: source,
 				clock:    func() time.Time { return f.now },
 				observe: func(context.Context) (stoppedUpgradeUnits, error) {
@@ -127,6 +130,10 @@ func TestRestoredResourceContinuity(t *testing.T) {
 			}
 			h.stack.probe = func(context.Context, int) (hostruntime.StoppedStackObservation, error) {
 				stacks++
+				if name == "replaced_supervisor" || name == "replaced_persistent" {
+					pinned = *r.identity
+					replaceContinuityLeaf(t, dir, name, pinned)
+				}
 				return hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: expected.StoppedStackSHA256()}, nil
 			}
 			h.stack.continuity = func(ctx context.Context, first stoppedUpgradeUnits, d, i uint64) error {
@@ -159,11 +166,16 @@ func TestRestoredResourceContinuity(t *testing.T) {
 			got, expectation, err := h.verifyRestored(t.Context(), tail.Proof, plan, source, 100, func(context.Context) error { return nil })
 			switch name {
 			case "swap_intent", "helper_started":
-				if restoredResourceContinuity(root, prior, tail, source)(t.Context(), sample, dev, ino) != ErrRecoveryRequired {
+				if restoredResourceContinuity(root, prior, tail, source, r.identity)(t.Context(), sample, dev, ino) != ErrRecoveryRequired {
 					t.Fatal("fixture directory passed the installed cgroup root check")
 				}
 				if err != nil || got != sample || expectation != expected.SHA256() || stacks != 1 || probes != 3 || scans != 6 {
 					t.Fatalf("restored stage 1: %v, stacks %d probes %d scans %d", err, stacks, probes, scans)
+				}
+			case "replaced_supervisor", "replaced_persistent":
+				if err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) || expectation != "" || *r.identity != pinned ||
+					stacks != 1 || probes != 1 || scans != 3 {
+					t.Fatalf("replacement must stop before second probe: %v, stacks %d probes %d scans %d", err, stacks, probes, scans)
 				}
 			default:
 				if err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) || expectation != "" || stacks != 0 {

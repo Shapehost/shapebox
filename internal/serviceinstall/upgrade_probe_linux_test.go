@@ -115,6 +115,12 @@ func TestUpgradeGenerationNodeProbe(t *testing.T) {
 	t.Run("generation", func(t *testing.T) {
 		checkUpgradeNodeProbe(t, listener, cli, runUpgradeGenerationProbe, "/v1/linux-smoke/generation", upgradeGenerationFixture(t))
 	})
+	t.Run("candidate limits", func(t *testing.T) {
+		c := hostruntime.CandidateLimits{Version: 1, Scope: hostruntime.CandidateLimitsScope, Stack: upgradeStackFixture(), ProfileSHA256: strings.Repeat("b", 64), Challenge: strings.Repeat("c", 64), MemoryMax: "805306368", CPUMax: "100000 100000", PidsMax: "64"}
+		checkUpgradeNodeProbe(t, listener, cli, func(ctx context.Context, pid int, binary *os.File) (hostruntime.CandidateLimits, error) {
+			return runCandidateLimitsProbe(ctx, pid, binary, c.Challenge)
+		}, "/v1/linux-smoke/candidate-limits?challenge="+c.Challenge, c)
+	})
 	t.Run("stopped stack", func(t *testing.T) {
 		checkUpgradeNodeProbe(t, listener, cli, runUpgradeStoppedStackProbe, "/v1/linux-smoke/stopped-stack", upgradeStackFixture())
 	})

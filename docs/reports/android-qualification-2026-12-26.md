@@ -165,3 +165,60 @@ No APK ran. Use only this probe from the old bundle.
    viewer measurements remain required.
 
 This scope grants no lease, registration, promotion or distribution approval.
+
+### Linux release and plan replay
+
+The [hosted rehearsal](https://github.com/Shapehost/shapebox/actions/runs/51949300601/job/160617377004)
+used revision `0e29ea8f1a3fc9d21a8ca3eff697ce2a52a24fd5`. It compared
+the two B.1 outputs, rechecked the build record and verified 17 extracted
+files. The wrong version was refused, the Linux release companion stayed
+unexecuted and the extractor removed scratch. The disposable planner
+reproduced the prepare receipt on verify.
+
+| Output | SHA-256 |
+| --- | --- |
+| Archive | `aa3c3dc086d8daa746a0f7a022d79d61ddde489fbad5e0ba51095a2c883b5973` |
+| Manifest | `a011292a64d97c246e01f9f225e6b6af96e2b2c2fb41d500525252b90d94be27` |
+| B.1 record | `0057b1c3f8ecc882d5760061aa41d0236873dc83090f16473a1591a82d2fd495` |
+| Disposable plan | `c7c688b6c5fe7e35e53ac5f85c46980cf36aad07d8ce692bbd4bd35d2be777ae` |
+
+These hashes identify one ephemeral run. No artifacts were retained for
+a disk build. A fresh run will generate a new disposable publisher and
+guest identity. No guest boot, registration or managed cycle took place.
+
+### Input inventory before a new allocation
+
+At 5fd0c8141 the [offline checker](../../scripts/lab/android_build_inputs.py)
+matched six of the seven required inputs. The upstream builder, kernel,
+[ReDroid archive](m6-redroid-archive-2026-12-14.md), text IME, BusyBox
+and launcher probe matched together. The check used the raw BusyBox
+binary streamed from the verified Ubuntu `6ubuntu3.1` package and the
+12,689-byte probe from the verified acceptance bundle. The Debian
+package itself has a different hash from the binary.
+
+The inventory returned 1 with `missing_release_record` for the guest
+agent. The previous Linux rehearsal retained no release. Recheck a
+fresh B.1 build against its separate record digest and supply that
+release directory to the same inventory before building new disks.
+This review ran no guest and incurred no allocation.
+
+### Linux guest export and restore readback
+
+The [Linux rehearsal](https://github.com/Shapehost/shapebox/actions/runs/51957933451/job/160644429798)
+at `f7559a1018272a3aff92ea4b59d4226af63239dd` rechecked a 19-file
+release copy, verified all 17 extracted files and exported the guest agent.
+Its digest matched the signed inventory and disposable plan. GNU cpio
+listed dev, proc, newroot and init in the 6,441,472-byte initrd. The init
+program matched the release bootstrap byte for byte.
+
+| Output | SHA-256 |
+| --- | --- |
+| Record | `b0d06e9c6e38e3888d0155dec6d00a666a3b9fdf11dc8d5d762172bc8b7ffa92` |
+| Plan | `2d59723329f6e665e8a991bc41a3fbdfcc1baf851646006d939bf64b4e95f14e` |
+| Guest agent | `1da9864b85f05b22dda09e26155f3e51969aeb0d41eb07595646ae3ad4f48930` |
+| Bootstrap | `0d38301479e20e57a701c0881e78c8203ddc30775996e13fb1689ca79265f6dd` |
+| Initrd | `045fa0c3d4440c74f36f99b96ecfdc48896b0cf4930a451c19b20ac4e67b7b7c` |
+
+This ephemeral rehearsal retained no release. The agent matches the
+earlier 26 December comparison. The bootstrap includes revision metadata.
+Derive a fresh initrd for the selected build and verify it on the node.

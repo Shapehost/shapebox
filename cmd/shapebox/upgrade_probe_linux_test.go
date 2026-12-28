@@ -33,3 +33,20 @@ func TestUpgradeProbeChildRejectsRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeProbeChallenge(t *testing.T) {
+	const command = "__upgrade-helper-candidate-limits"
+	const q = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+	for _, args := range [][]string{{command}, {command, "2"}, {command, "02", q}, {command, "2", "invalid"}, {command, "2", q, "extra"}, {"__upgrade-helper-stopped-stack", "2", q}} {
+		var out bytes.Buffer
+		if err := run(args, &out); err != errUpgradeProbePID || out.Len() != 0 {
+			t.Fatal(args, err)
+		}
+	}
+	if os.Geteuid() == 0 {
+		var out bytes.Buffer
+		if err := run([]string{command, "2", q}, &out); err != errUpgradeProbeIdentity || out.Len() != 0 {
+			t.Fatal(err)
+		}
+	}
+}

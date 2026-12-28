@@ -117,7 +117,13 @@ CREATE ROLE shapebox_backup_verify LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREP
 
 That is enough on a managed PostgreSQL service too (OPS-09, OPS-18). The role
 owns each scratch database it creates, which gives it everything the restore
-needs there. It drops that database `WITH (FORCE)` as its owner. The check
+needs there. After the restore clients close, the owner issues a plain
+`DROP DATABASE`. PostgreSQL can wait for departing clients without asking
+the verifier to signal privileged sessions. If a connection persists,
+cleanup can fail. The job reports success only after verifying that both
+the scratch name and the original OID are absent. Investigate remaining
+connections and verify the identity before any manual cleanup. Keep the
+verifier unprivileged. The check
 runs the same privilege pre-flight as a real restore (see
 [managed PostgreSQL role](disaster-recovery.md#managed-postgresql-role)), so
 a passing check also proves the restore's statements apply as a
@@ -504,8 +510,14 @@ and manual cleanup. PostgreSQL checks the name and OID and executes
 
 If a scratch database was created, check `restore_check.scratch_database`
 and `restore_check.scratch_database_dropped` in `status.json`. A false
-flag means cleanup is unverified. The failure reason may include the
-recorded OID. An earlier restore failure can remain the primary error.
+flag means cleanup is unverified. Once the verifier has recorded the
+OID, a cleanup refusal names the scratch database and OID first so both
+fit in the scheduled status reason even if restore also failed. The
+direct `verify-restore` error preserves both failures. Scheduled output can truncate the second failure. The cleanup stage can report
+a recognized SQLSTATE without the server message. For example, 55006
+means the object is in use. Inspect remaining connections and let them
+drain before considering manual cleanup. A missing code gives no evidence
+about the cause.
 
 On the authenticated scratch server, inspect `pg_database` from the
 maintenance database. With the recorded values in the psql variables

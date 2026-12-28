@@ -20,7 +20,8 @@ import (
 )
 
 type upgradeReviewRoots struct {
-	installer, observer, custodian []byte
+	installer, observer, custodian    []byte
+	confirmation, confirmationCustody []byte
 }
 
 // Supply the independently reviewed pins through the same files the
@@ -60,6 +61,15 @@ func writeUpgradeReview(t *testing.T, origin string, registration upgradegrant.C
 	if registration.Rollback != nil {
 		review.Observer = peer("observer", cfg.Observer, roots.observer)
 		review.Custodian = peer("custodian", cfg.Custodian, roots.custodian)
+		if server := cfg.Confirmation; server != nil {
+			// Here the operator serves the witness. Pin its client leaf
+			// and install only the operator's server identity.
+			review.Version = 2
+			review.Confirmation = peer("confirmation", userclient.UpgradeEndpoint{
+				Address: server.Listener.Addr().String(), Identity: server.Identity, Peer: server.Peer,
+			}, roots.confirmation)
+			review.ConfirmationCustody = peer("confirmation-custody", cfg.ConfirmationCustody, roots.confirmationCustody)
+		}
 		if err := os.Mkdir(filepath.Join(dir, "archive"), 0700); err != nil {
 			t.Fatal(err)
 		}

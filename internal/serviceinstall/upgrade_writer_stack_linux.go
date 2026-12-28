@@ -47,22 +47,73 @@ func (in upgradeCompletionInput) stackTail(ctx context.Context, proof upgradeHis
 }
 
 func (in upgradeCompletionInput) writerStack(root *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, original upgradeHelperProcess, restored bool, current func() *upgradeJournalSnapshot, protected func(context.Context) error) stoppedStackReview {
-	return stoppedStackReview{probe: stoppedHelperStack, continuity: func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
+	// Separate writerStack instances belong to separate helper starts.
+	// Within one start, retain the first full sample across journal advances.
+	var identity stoppedResourceIdentity
+	var initial stoppedUpgradeUnits
+	var prefix map[string]string
+	stack := stoppedStackReview{probe: stoppedHelperStack, continuity: func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
 		expected := current()
 		tail, err := in.stackTail(ctx, proof, plan, expected, restored, protected)
 		if err != nil {
 			return ErrRecoveryRequired
 		}
+		pending := identity
 		var check func(context.Context, stoppedUpgradeUnits, uint64, uint64) error
 		if restored {
-			check = restoredResourceContinuity(root, in.settled, tail, original)
+			check = restoredResourceContinuity(root, in.settled, tail, original, &pending)
 		} else {
-			check = targetResourceContinuity(root, in.settled, tail, original, in.target)
+			check = targetResourceContinuity(root, in.settled, tail, original, in.target, &pending)
 		}
 		if check(ctx, first, dev, ino) != nil || current() != expected {
 			return ErrRecoveryRequired
 		}
-		_, err = in.stackTail(ctx, proof, plan, expected, restored, protected)
-		return err
+		if _, err := in.stackTail(ctx, proof, plan, expected, restored, protected); err != nil || current() != expected || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		if !restored && prefix == nil && len(tail.Records) == 9 {
+			initial, prefix = first, maps.Clone(tail.Records)
+		}
+		identity = pending
+		return nil
 	}}
+	// The next journal phase can include a reopen marker. Carry only the
+	// resource identity across that boundary. The start writer verifies
+	// the new journal and marker independently.
+	stack.hierarchy = func(ctx context.Context, stopped stoppedUpgradeUnits, running *runningUpgradeUnits) error {
+		if upgradeReviewExpired(ctx) || !stoppedUpgradeRoot(root) || identity.checkTransition(root, proof, stopped, running) != nil || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	if !restored {
+		stack.incompatibleLimits = probeCandidateLimits
+		// This callback only rechecks continuity. It cannot classify a probe
+		// failure or give the writer permission to stop a helper.
+		stack.failedResources = func(ctx context.Context, expected *upgradeJournalSnapshot, first stoppedUpgradeUnits, dev, ino uint64) error {
+			if prefix == nil || expected == nil || len(expected.attempts) == 0 || !first.sameStoppedStart(initial, proof.Host.MemoryTotalBytes) {
+				return ErrRecoveryRequired
+			}
+			records := expected.records[expected.attempts[len(expected.attempts)-1]]
+			_, rollback := records["rollback_intent.json"]
+			tail, err := in.stackTail(ctx, proof, plan, expected, rollback, protected)
+			if err != nil {
+				return ErrRecoveryRequired
+			}
+			forward := maps.Clone(tail.Records)
+			delete(forward, "rollback_intent.json")
+			if !maps.Equal(prefix, forward) {
+				return ErrRecoveryRequired
+			}
+			retained := identity
+			if checkTargetResources(root, in.settled, tail, original, in.target, &retained, true)(ctx, first, dev, ino) != nil || retained != identity {
+				return ErrRecoveryRequired
+			}
+			if _, err := in.stackTail(ctx, proof, plan, expected, rollback, protected); err != nil || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+	}
+	return stack
 }

@@ -12,7 +12,7 @@ import (
 // Reject incomplete staging while the original node can still serve.
 // The caller holds DATA and both service locks through the stop.
 func (h *freezeHandoff) checkStaged(ctx context.Context, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper upgradeHelperProcess, roots *upgradeServiceRoots, authenticated *upgradeJournalSnapshot) error {
-	if h == nil || roots == nil || upgradeReviewExpired(ctx) || !roots.intact() || !in.stage.intact() || in.stage.data != roots.data ||
+	if h == nil || in.support != h.input.support || !in.support.allows(in.pins, proof.upgradePlanEvidence, plan) || roots == nil || upgradeReviewExpired(ctx) || !roots.intact() || !in.stage.intact() || in.stage.data != roots.data ||
 		!rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) || !rollbackRootMatches(h.opt, "/opt") ||
 		(len(in.prior) != 1 && len(in.prior) != 2) || !in.validObservations(proof) || in.pins.manifestSHA256 == plan.Binding.ManifestSHA256 ||
 		!helper.pinned() || helper.digest != proof.Installed.Agent.SHA256 || helper.digest != proof.Generation.HelperSHA256 ||

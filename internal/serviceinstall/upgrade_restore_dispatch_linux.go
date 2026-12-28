@@ -28,6 +28,7 @@ type modernListener interface {
 	Close() error
 }
 type modernRestartDispatch struct {
+	hierarchy                         func(context.Context, stoppedUpgradeUnits, *runningUpgradeUnits) error
 	source                            modernNodeSource
 	agent                             upgradeJournalStamp
 	helper                            stoppedUpgradeUnits
@@ -50,7 +51,7 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 	if upgradeReviewExpired(ctx) || r.journal == nil || len(r.journal.attempts) == 0 || !in.stage.intact() || !reg.Valid() || reg.Sequence == math.MaxInt64 ||
 		!d.source.matches(in.pins, proof, plan) || !reg.RollbackIntent.Equal(r.intentAt) || reg.Binding.PlanSHA256 != in.reviewed ||
 		d.reader.clock == nil || d.reader.read == nil || d.live.observe == nil || d.live.generation == nil || d.prepare == nil || d.listen == nil || d.publish == nil ||
-		d.protected == nil || d.stopped == nil || d.unlock == nil || d.start == nil || d.identity == nil {
+		(proof.Generation.ResourceEnvelope != nil && d.hierarchy == nil) || d.protected == nil || d.stopped == nil || d.unlock == nil || d.start == nil || d.identity == nil {
 		return ErrRecoveryRequired
 	}
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
@@ -105,11 +106,21 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 		_, _, err := checkStartPrefix(in.stage.data, r.journal, proof, plan, len(in.prior), true)
 		return err
 	}
-	if prefix(step) != nil || d.stopped(step) != nil || d.unlock(step) != nil || prefix(step) != nil || d.identity(step, false) != nil {
+	if prefix(step) != nil || d.stopped(step) != nil || prefix(step) != nil || upgradeReviewExpired(step) || d.unlock(step) != nil || prefix(step) != nil || d.identity(step, false) != nil {
 		return ErrRecoveryRequired
 	}
 	from, err := d.reader.clock()
-	if err != nil || b.remaining(from) == 0 || !witness.beforeStart(step, from) || prefix(step) != nil || d.identity(step, false) != nil || upgradeReviewExpired(step) || d.start(step) != nil || prefix(step) != nil {
+	if err != nil || b.remaining(from) == 0 || !witness.beforeStart(step, from) || prefix(step) != nil || d.identity(step, false) != nil || upgradeReviewExpired(step) {
+		return ErrRecoveryRequired
+	}
+	// Keep from for witness ordering. Only an invocation that began during
+	// the synchronous start job may receive heartbeat authority.
+	dispatch, err := d.reader.clock()
+	if err != nil || dispatch < witness.record.dispatch || witness.record.baseline.remaining(dispatch) == 0 || upgradeReviewExpired(step) || d.start(step) != nil {
+		return ErrRecoveryRequired
+	}
+	returned, err := d.reader.clock()
+	if err != nil || witness.record.baseline.remaining(returned) == 0 || prefix(step) != nil || upgradeReviewExpired(step) {
 		return ErrRecoveryRequired
 	}
 	peer, pid, err := listener.Accept(step)
@@ -117,6 +128,15 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 		return ErrRecoveryRequired
 	}
 	defer peer.Close()
+	released := false
+	observe := d.live.observe
+	d.live.observe = func(current context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
+		units, err := observe(current, installed, digest)
+		if err != nil || units.node.started < dispatch || units.node.started > returned || !released && proof.Generation.ResourceEnvelope != nil && d.hierarchy(current, d.helper, &units) != nil {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return units, nil
+	}
 	var invocation string
 	posted := false
 	running := func(current context.Context) error {
@@ -156,7 +176,14 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 			posted = true
 			return c, nil
 		},
-		release: peer.Release}
+		release: func(ctx context.Context, c upgradegrant.RollbackHeartbeatConfirmation) error {
+			if err := peer.Release(ctx, c); err != nil {
+				return err
+			}
+			// Qualification may now populate the previously empty workload groups.
+			released = true
+			return nil
+		}}
 	units, err := hold.verify(step, proof, plan, reg, pid)
 	if err != nil || witness.review(step) != nil || running(step) != nil {
 		return ErrRecoveryRequired

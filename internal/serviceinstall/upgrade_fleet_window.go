@@ -40,25 +40,28 @@ func (w *upgradeFleetWindow) stop(ctx context.Context, stop func(context.Context
 	return w.check(ctx)
 }
 
-func (w *upgradeFleetWindow) start(ctx context.Context, start func(context.Context) error) error {
-	if w.failed || !w.held || start == nil || w.check(ctx) != nil {
+// The synchronous dispatcher requests release only after identifying the
+// waiting helper. A missing, repeated or late request poisons the attempt.
+func (w *upgradeFleetWindow) start(ctx context.Context, dispatch func(context.Context, func(context.Context) error) error) error {
+	if w.failed || !w.held || dispatch == nil || w.check(ctx) != nil {
 		w.failed = true
 		return ErrRecoveryRequired
 	}
-	// A failed command bars retry but still permits checking authority
-	// to record failure of a dispatched source restart.
 	w.failed = true
-	if w.pin.Release() != nil || upgradeReviewExpired(ctx) {
+	active := true
+	err := dispatch(ctx, func(step context.Context) error {
+		if !active || !w.held || upgradeReviewExpired(ctx) || w.check(step) != nil || w.pin.Release() != nil {
+			w.lost = true
+			return ErrRecoveryRequired
+		}
+		w.held = false
+		return w.check(step)
+	})
+	active = false
+	if w.held {
 		w.lost = true
 		return ErrRecoveryRequired
 	}
-	w.held = false
-	// Release can itself take time. A supervisor lost during that call
-	// must prevent dispatch, including on the restored source path.
-	if w.check(ctx) != nil {
-		return ErrRecoveryRequired
-	}
-	err := start(ctx)
 	if w.check(ctx) != nil || err != nil {
 		return ErrRecoveryRequired
 	}

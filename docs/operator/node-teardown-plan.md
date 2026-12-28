@@ -306,3 +306,39 @@ What to do with an unattributed object is the design's answer: a typed workload
 action, a reviewed evidence record (§5, not implemented), or a follow-up slice.
 Never move or delete it by hand to make the plan applicable. The plan would then
 attribute a tree that someone else edited.
+
+## Submitting one inventory approval
+
+This command is for controlled rehearsals with an explicitly enabled
+[approval collector](../design/teardown-inventory-issuer.md#approval-sessions-on-26-december).
+Normal control-plane startup leaves the collector disabled. A submission
+cannot start a review, retrieve inventory, approve a plan or remove files.
+
+Each administrator works on their own operator machine with an existing
+HTTPS login. Obtain the expected statement SHA-256 from the independent
+review and the Ed25519 public key from local custody. Both values use
+64 lowercase hexadecimal digits. Never take either value from the offer.
+Have the custodian sign the complete, domain-separated statement after
+checking its scope against the reviewed installation and history. Keep
+the private key with the custodian. The signature file contains exactly
+64 raw bytes. The statement file holds at most 16 KiB, including its
+domain prefix. Preserve the exact bytes without a trailing newline.
+
+Use absolute paths under trusted directories. The statement and signature
+must be regular files owned by the operator with a single link, no symlink
+at the final component and no group or other permissions.
+
+```sh
+shapebox user teardown-approve \
+  --origin "$CONTROL_ORIGIN" --ca-file "$CONTROL_CA" \
+  --state-dir "$ADMIN_PROFILE" \
+  --statement "$STATEMENT_FILE" --statement-sha256 "$REVIEWED_SHA256" \
+  --public-key "$ADMIN_PUBLIC_KEY_HEX" --signature "$SIGNATURE_FILE"
+```
+
+The client checks the signature locally, verifies the administrator and
+their slot, rechecks the session and sends only the digest and signature
+in the request body. An `accepted` receipt confirms one submission for
+the displayed digest. The other administrator must submit separately.
+The issuer still needs a successful final audit transaction. If the reply
+is lost, check the review with the coordinator before any resubmission.

@@ -100,9 +100,9 @@ func fleetIdentityLock(l FleetLimits) (*os.File, error) {
 		f.Close()
 		return nil, ErrRecoveryRequired
 	}
-	if e = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); e != nil {
+	if e = takeFleetStartLock(f, l); e != nil {
 		f.Close()
-		return nil, ErrBusy
+		return nil, e
 	}
 	return f, nil
 }

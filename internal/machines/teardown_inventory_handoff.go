@@ -51,7 +51,7 @@ func (s *Store) checkTeardownApprovers(ctx context.Context, p teardownExportPins
 // records the mandatory export authorization. The restricted reader remains
 // read-only. Never retry a committed event or return a partial result.
 func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, sign teardownReviewSigner, approve teardownExportApprover) (*teardownAssignmentHandoff, error) {
-	if ctx == nil || source == nil || approve == nil || !authority.validForRead() {
+	if ctx == nil || source == nil || !hasTeardownApprover(ctx, p, approve) || !authority.validForRead() {
 		return nil, ErrConflict
 	}
 	if !p.valid() {
@@ -85,7 +85,7 @@ func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader 
 	if assignmentReviewExpired(ctx) {
 		return nil, ErrConflict
 	}
-	signatures, err := approve(ctx, statement)
+	releaseCtx, signatures, err := collectTeardownApprovals(ctx, p, statement, approve)
 	if err != nil || assignmentReviewExpired(ctx) {
 		return nil, ErrConflict
 	}
@@ -108,7 +108,7 @@ func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader 
 	if _, err = current(ctx); err != nil {
 		return nil, err
 	}
-	released, err := s.releaseTeardownExport(ctx, p, *candidate, signatures)
+	released, err := s.releaseTeardownExport(releaseCtx, p, *candidate, signatures)
 	if err != nil {
 		return nil, err
 	}

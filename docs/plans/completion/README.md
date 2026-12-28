@@ -206,8 +206,14 @@ compares the restored helper with a live sample taken before shutdown.
 The [installed preflight](execution.md#s08-supervisor-image-continuity-on-26-december)
 also checks the launcher executable through cleanup.
 [Upgrade dispatch](execution.md#s08-service-job-conflicts-on-26-december)
-refuses to replace a conflicting systemd job.
-Installed service exclusion and rehearsal remain open.
+refuses to replace a conflicting systemd job. The
+[helper admission checks](execution.md#s08-helper-admission-on-26-december)
+keep the installer claim until the starting process has been identified.
+The [Linux handoff](execution.md#systemd-job-verification-and-release-relocation-on-26-december)
+passed the live systemd job check and forced contention. The
+[stopped resource review](execution.md#s08-cgroup-identity-between-reviews-on-26-december)
+now compares cgroup identities across separate checks of the same start.
+Installed service exclusion and interruption evidence remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery
@@ -287,6 +293,12 @@ action or installed evidence.
    [paired comparisons](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
    separate service enrollment observations from issuer challenges. Independent
    retention and direct review on an installed host remain open.
+   The [session checks](execution.md#s04-approval-sessions-on-26-december)
+   recheck both administrators in the disclosure transaction. The
+   [HTTPS fixture](execution.md#s04-https-approvals-on-26-december)
+   exercises both logins with test keys. The [operator command](../../operator/node-teardown-plan.md#submitting-one-inventory-approval)
+   submits one detached approval. [Separate reconstruction](execution.md#s04-operator-submission-on-26-december)
+   checked both histories. Installed custody remains open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
@@ -319,8 +331,13 @@ action or installed evidence.
    and [control-plane review](execution.md#s08-independent-control-plane-review-26-december)
    passed separate fixture checks. The [modern rollback proposal](execution.md#s08-modern-rollback-proposals-26-december)
    requires both retained observations. The [operator connections](execution.md#s08-operator-connections-on-26-december)
-   passed loopback checks with independent digest storage. Installed
-   custody remains open.
+   passed loopback checks with independent digest storage. The
+   [compiled operator](execution.md#s08-operator-witness-readback-on-26-december)
+   confirmed a restored heartbeat against a disposable control plane.
+   [Custody timing](execution.md#s08-custody-listener-timing-on-26-december)
+   and [candidate recovery](execution.md#s08-resource-continuity-during-candidate-recovery-on-26-december)
+   cover separate failure paths. Installed custody, exclusive service
+   control and candidate-specific failure proof remain open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
 3. **M0-10** needs an independent managed run with fresh qualification,
@@ -328,7 +345,11 @@ action or installed evidence.
    100-cycle campaign. The [composition review](../../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
    reproduced the historical agents and found changed binaries in the
    current source. The [Linux build rehearsal](execution.md#linux-release-rehearsal-on-26-december)
-   covers release and plan verification. Build fresh disks. The Amsterdam receipt cannot be reused.
+   [passed on a hosted runner](../../reports/android-qualification-2026-12-26.md#linux-release-and-plan-replay).
+   The [guest export](../../reports/android-qualification-2026-12-26.md#linux-guest-export-and-restore-readback)
+   verified the agent and bootstrap. It retained no release. Arrange
+   independent retention before building fresh disks. The Amsterdam
+   receipt cannot be reused.
 
 The release owner still needs to establish offline signing custody and
 independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)

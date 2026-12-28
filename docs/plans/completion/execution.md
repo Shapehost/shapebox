@@ -12751,3 +12751,545 @@ must verify this diagnosis.
 The [unit job](https://github.com/Shapehost/shapebox/actions/runs/51947638738/job/160612099279)
 on that same revision reproduced both failures and passed the delayed
 cleanup case in 0.10 seconds.
+
+### Linux follow-up on 26 December
+
+At 2f2fd1621 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/51949090488/job/160616743565)
+passed the isolated helper test, both executable drift cases, delayed
+cleanup and the compiled launcher. The [integration job](https://github.com/Shapehost/shapebox/actions/runs/51949090488/job/160616743726)
+also passed. At 0e29ea8f1 the [Linux release rehearsal](../../reports/android-qualification-2026-12-26.md#linux-release-and-plan-replay)
+verified extraction and replayed the disposable Android builder plan.
+Neither run exercised a retained installation.
+
+### S04 approval sessions on 26 December
+
+Six integration tests passed with the Go race detector on disposable
+PostgreSQL 16.16. The [session checks](../../design/teardown-inventory-issuer.md#approval-sessions-on-26-december)
+covered missing approvals, a single requester, swapped signatures,
+revocation, expiry and a successful attributed export. Both ordinary
+assignment and paired journal handoffs accepted independent sessions
+with the second administrator signing first. The collector rejected
+duplicate submissions and mismatched requests and held no database
+connection while signing.
+
+The existing simultaneous disclosure, lost commit reply and handoff
+refusal tests also passed. The fixture used two seeded sessions and
+local signing keys. Live authenticated transport, independent custody
+and the installed review under the original lock remain open.
+
+### S04 HTTPS approvals on 26 December
+
+At faa46b226 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/51950354712/job/160620650268)
+and [PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51950354712/job/160620650307)
+flagged the missing administrator inventory entries for signature
+submission. Both local audit guards passed after the inventory update
+at 0fc01a112. Disclosure still requires the audited transaction.
+
+On disposable PostgreSQL 16.16 with the Go race detector, the
+[HTTPS collector](../../design/teardown-inventory-issuer.md#approval-sessions-on-26-december)
+accepted two separate administrator logins for both ordinary and paired
+handoffs. The tests checked the resulting export event and refused swapped
+and duplicate signatures. The session tests also refused stale authentication
+at release. Step-up, route coverage and client preflight tests passed.
+Two authorization matrix phases ran 262 cases over a catalog of 150 browser
+and 172 node routes. Non-administrators were refused. An administrator
+without an active offer received HTTP 409. The test keys and disposable
+database establish no authority over retained markers.
+
+### S04 signing a reviewed statement on 26 December
+
+At 0fc01a112 the [PostgreSQL retry](https://github.com/Shapehost/shapebox/actions/runs/51951435470/job/160624023566)
+passed with the administrator inventory entries.
+
+The [operator signing tests](../../design/teardown-inventory-issuer.md#signing-a-reviewed-export-on-26-december)
+passed under the race detector. The 25 signer cases covered both slots,
+ordinary and paired statements, changed input, incorrect keys and bad
+signatures. Eight client cases checked the sequence of session reads,
+signing and submission. A replaced cookie or loss of administrator rights
+prevented submission. A lost reply produced one POST.
+
+On disposable PostgreSQL 16.16, both HTTPS handoffs passed with the
+operator client. The wrong key never reached the signer. The detached
+process refusal test and both administrator guards also passed.
+The HTTPS fixture computes the review digest inside the issuer callback.
+It cannot establish independent operator review or installed key custody.
+
+### S04 operator submission on 26 December
+
+At 0fc01a112 the [unit retry](https://github.com/Shapehost/shapebox/actions/runs/51951435470/job/160624023777)
+passed both administrator guards. At a35251dd3 the [HTTP source guard](https://github.com/Shapehost/shapebox/actions/runs/51951813260/job/160625182753)
+rejected a whole-stream read inside the 512-byte cap. A fixed buffer now
+reserves one byte for overflow detection. The request guard and both
+handler tests passed locally.
+
+The [operator command](../../operator/node-teardown-plan.md#submitting-one-inventory-approval)
+passed 36 race-tested cases against a TLS fixture. They include a real
+client login to a simulated service, one accepted POST, invalid signed
+bytes, file ownership constraints, revocation between session checks
+and refusal without disclosure.
+
+On disposable PostgreSQL 16.16 the [HTTPS test](../../../internal/machines/teardown_https_integration_test.go)
+used a separate read of the ordinary assignment and paired histories.
+The fixture checked the issuance second against its clock, reconstructed
+the signed inventory and recorded an expected digest before the live offer.
+An incorrect digest never reached the signer. Each export event recorded
+the precommitted digest. The fixture shares the scope, signing authority
+and database with the issuer. Independent installed custody, distribution
+and the final locked host review remain open.
+
+### S08 helper admission on 26 December
+
+Both the candidate and the restored source now use the same
+[two-step handoff](../../design/upgrade-interruption-review.md#helper-startup-admission-on-26-december).
+The dispatch, release and transition tests passed three runs under the
+Go race detector. These covered withheld or repeated release, expired
+authority, command failure before and after the grant, refusal at each
+check and uncertain cleanup. The Linux AMD64 test binaries for the
+installer and host runtime compiled and passed vet. These local runs
+exercised the dispatch protocol with a substitute gate.
+
+The [Linux fixtures](../../ci.md) separately require actual child
+processes in a disposable container and a notify service on a hosted
+runner. Neither substitutes for the installed fault drill. Both releases
+need compatible helpers and independent service control remains required.
+
+At 70045b356 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/51952944433/job/160628797672)
+passed with the fixed request buffer. The [formatting check](https://github.com/Shapehost/shapebox/actions/runs/51953373896/job/160630037074)
+at f196488f3 flagged one line in the operator hard-link test. The changed
+Go files passed a local formatting check at ce4ee64c8.
+
+### Linux admission and Android inputs on 26 December
+
+At 5fd0c8141 the [activation fixture](https://github.com/Shapehost/shapebox/actions/runs/51955356086/job/160636327854)
+lost both the temporary process and service cgroup before the first
+membership check. The next fixture provisions the helper group on a
+disposable runner and reports the main process exit status on failure.
+The [host runtime guard](https://github.com/Shapehost/shapebox/actions/runs/51955356070/job/160636415940)
+also flagged the relocated host-wide lock acquisition. The inventory
+now identifies the acquiring function. Both reboot fence tests passed
+locally. No workspace lock exemption was added.
+
+The [Android inventory](../../reports/android-qualification-2026-12-26.md#input-inventory-before-a-new-allocation)
+matched all six inputs independent of the guest agent. A retained release
+and fresh disk build remain outstanding.
+
+At 8506f99e4 all five [Linux startup cases](https://github.com/Shapehost/shapebox/actions/runs/51955870687/job/160638050148)
+passed. The [temporary service](https://github.com/Shapehost/shapebox/actions/runs/51955870685/job/160637954218)
+passed cgroup validation but the job query omitted its operation. The
+installer now requests JobType for the job and retains Type for the
+service. Linux amd64 vet passed for both packages. CI also requires a
+sixth case that forces contention during the transfer. Installed
+interruption recovery and external exclusion remain open.
+
+### Systemd job verification and release relocation on 26 December
+
+At 078f75e6b the [live activation test](https://github.com/Shapehost/shapebox/actions/runs/51956590169/job/160640201940)
+passed with the corrected job property. The fleet exclusion step in the
+[Linux guard](https://github.com/Shapehost/shapebox/actions/runs/51956590107/job/160640297482)
+passed including forced contention. The next revision checks that the
+original socket remains after refusal and caps diagnostic time at two
+seconds to preserve cleanup time. This fixture uses a temporary sleeper.
+
+The Linux release rehearsal now exercises the
+[19-file relocation procedure](../../runbooks/release-n-format4.md#relocate-a-linux-amd64-build).
+Both copies must reproduce the original record. Extraction and plan replay
+use the second copy. No release or disk is retained by this workflow.
+
+### Linux release copy and rollback dispatch on 26 December
+
+At 2ca695d6d the [hosted rehearsal](https://github.com/Shapehost/shapebox/actions/runs/51957047523/job/160641624571)
+verified the 19-file copy against the original build stdout. Extraction
+verified 17 files, refused the wrong version and removed scratch. The
+Linux companion remained unexecuted. The record digest was
+`29aeafa7d4c829a9dbf3421b362a7868b750c1df161760999bbc6c23f01175b3`.
+The disposable plan replay matched
+`b9432943b2482d9cd377586a92c2dd2b5be89e9a8e71d180f91213385d82c4d3`.
+Both copies were on the same ephemeral runner.
+
+The [guest handoff](../../runbooks/release-n-lab02-install-tooling.md#prepare-a-disposable-android-build-guest-offline)
+now exports just the verified guest agent on request. Fifteen extraction,
+planning and initramfs tests passed locally. Linux amd64 vet passed for
+[rollback continuity](../../design/upgrade-interruption-review.md#restored-helper-continuity-through-registration-on-26-december).
+The Linux jobs must still exercise the export, archive readback and eight
+additional rollback refusal cases. Installed acceptance remains open.
+
+### S08 cgroup identity between reviews on 26 December
+
+Previously each [stopped resource scan](../../../internal/serviceinstall/upgrade_continuity_linux.go)
+compared the hierarchy twice but discarded the non-helper inode numbers
+afterward. The [writer](../../../internal/serviceinstall/upgrade_writer_stack_linux.go)
+now retains all seven cgroup identities and the forwarding group across
+checks of one helper start. It records the sample only after rechecking
+the root, protected journal and deadline. A restored helper has a separate
+baseline. A replacement must stop review before the next workspace probe,
+even when the limits and membership still match.
+
+Linux amd64 vet and shell syntax checks passed locally. The Linux service
+lock job requires replacement tests for the supervisor and persistent
+groups on both startup paths and for forwarding at two journal stages.
+No installed service ran. Resource envelope installations still require
+a safe failed-probe recovery path and a full running generation.
+
+### Rollback dispatch and Android handoff on 26 December
+
+At f7559a101 the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51957933387/job/160644430438)
+passed all eight additional rollback dispatch refusals, including selector
+loss during the final resource check. The [guest export and restore readback](../../reports/android-qualification-2026-12-26.md#linux-guest-export-and-restore-readback)
+also passed. These checks ran without an installed recovery or guest boot.
+
+The [operator handoff](../../../scripts/lab/android_handoff.py) reproduces
+the two builder files from separately pinned Linux stdout. Across five
+focused Python suites 54 tests passed and the opt-in two-build test
+was skipped. A read-only builder preflight found a matching Paris hourly
+offer after 41 simulated rental and cleanup tests passed. No lease started.
+
+### Stopped hierarchy and Linux review profiles on 26 December
+
+At 69dd173f9 the [Linux service lock tests](https://github.com/Shapehost/shapebox/actions/runs/51958535312/job/160646274464)
+passed all six additional cgroup replacement cases. Both helper starts
+rejected supervisor and persistent group replacement. Both forwarding
+journal stages rejected replacement between reviews.
+
+At 246573b3d the [Linux handoff](https://github.com/Shapehost/shapebox/actions/runs/51959671789/job/160649837945)
+reproduced both builder files byte for byte from the two pinned outputs.
+The release record digest was
+`de8bbf7ac99c68c6e5fc7eb11fcf8236d02c59669efa05ef11a4ccec0b4b05ae`.
+The plan digest was
+`2e82d740f50e4af11bbf2cfae088525b1c688aae41c797cab7df7a09e9d07913`.
+The runner retained no artifacts.
+
+The [Linux verifier profile](../../runbooks/release-n-format4.md#relocate-a-linux-amd64-build)
+now reaches the installation review, Android qualification, registration
+file preparation and DR identity comparison. Five local suites passed
+127 tests with simulated release inputs. Linux CI now checks a synthetic
+DR identity against the relocated build. This gives no installed DR or
+Android acceptance. The separate loose disk review and pin changes
+remain outstanding.
+
+### Detached inventory exchange on 26 December
+
+At 69dd173f9 the [first inventory job](https://github.com/Shapehost/shapebox/actions/runs/51958535323/job/160646273807)
+verified the detached approvals but lost the custody reply during the
+paired challenge. The child exited with status 1. The log cannot
+distinguish a timeout from a rejected observation.
+
+The child previously imposed a one-second timer on both enrollment reads
+and signing. It now shares the parent exchange deadline, capped at 20
+seconds. The fixture still checks export expiry and both observations.
+The deadline boundary test passed locally and the Linux AMD64 integration
+test executable compiled. Production custody
+and release checks are unchanged.
+
+The [same-revision rerun](https://github.com/Shapehost/shapebox/actions/runs/51958535323/job/160652516623)
+passed both paired cases, including 72 enrollment challenges. The
+[revised test](https://github.com/Shapehost/shapebox/actions/runs/51961241140/job/160654780228)
+at ddb404e20 passed the deadline test, all 72 challenges and both
+paired cases before a checksum correction superseded the job. The job
+was cancelled. The [replacement run](https://github.com/Shapehost/shapebox/actions/runs/51962339110/job/160658317527)
+at e2760b668 passed the deadline test, all 72 challenges and both paired
+cases. The original cause remains unknown.
+
+### Linux release transfer on 26 December
+
+The [first Linux recovery comparison](https://github.com/Shapehost/shapebox/actions/runs/51960558214/job/160652607096)
+at 157643898 and [second comparison](https://github.com/Shapehost/shapebox/actions/runs/51961241135/job/160654779850)
+at ddb404e20 both verified the relocated 19 files, accepted a synthetic
+DR identity and reproduced both Android builder files. The guest agent
+matched across runs at SHA-256
+`1da9864b85f05b22dda09e26155f3e51969aeb0d41eb07595646ae3ad4f48930`.
+Each run had its own release record and plan. Neither retained a build
+or tested installed recovery.
+
+The [tooling test](https://github.com/Shapehost/shapebox/actions/runs/51960558202/job/160652607861)
+found an outdated checksum for the Android registration script. The
+corrected runbook passed all 11 local installation pin tests. The
+candidate and release approvals remain unchanged.
+
+Eight local tests covered the [transfer inventory](../../runbooks/release-n-format4.md#relocate-a-linux-amd64-build)
+with synthetic inputs. The Linux rehearsal now compares against GNU
+sha256sum before release replay and requires refusal of an extra file.
+
+The [corrected tooling job](https://github.com/Shapehost/shapebox/actions/runs/51962141574/job/160657605823)
+passed at fc0cf2caf. At ba251c653 the [Linux rehearsal](https://github.com/Shapehost/shapebox/actions/runs/51962641850/job/160659173644)
+matched all 19 GNU checksums, refused the unexpected file and verified
+the relocated release. Both builder files reproduced. The guest agent
+matched the two earlier comparisons.
+
+### Android disk readback on 26 December
+
+Eleven synthetic tests passed for the [offline reader](../../../scripts/lab/android_agent_readback.py).
+They covered pin mismatch, file replacement, loop attachments, size limits
+and diagnostics. The hosted check uses the exported agent in a disposable
+ext4 fixture. Installed acceptance still needs the actual B.3a disks,
+independent comparison of the receipt and manifest, and qualification.
+
+At a39cee03b the [hosted ext4 check](https://github.com/Shapehost/shapebox/actions/runs/51963695493/job/160662521829)
+read the exported release agent from an unmounted 4 GiB fixture and
+refused an incorrect agent digest. The verified SHA-256 matched
+`1da9864b85f05b22dda09e26155f3e51969aeb0d41eb07595646ae3ad4f48930`.
+The job built no Android data disk and retained no candidate.
+
+### S08 rollback restart timing on 26 December
+
+The first process observation can arrive after the systemd job returns.
+Previously the writer checked only the lower time bound. The
+[modern rollback check](../../design/upgrade-report.md#operator-coordination-on-26-december)
+now brackets the start job and requires the observed invocation to fall
+inside it before the first heartbeat authorization. The witness retains
+its separate timeline. The Linux service lock job requires ten new
+cases, including same-tick success, clock failure and a later invocation
+that is already running when the listener accepts the connection.
+Linux AMD64 vet and compilation passed locally. Installed rollback
+and service exclusion remain open.
+
+### S08 legacy rollback timing on 26 December
+
+The private [legacy restart window](../../design/upgrade-report.md#restored-node-dispatch-under-the-rollback-lock)
+now requires both process samples to place the invocation inside the
+synchronous start job. It retains the earlier observer budget across
+dispatch and final review. Twelve new cases cover invocation timing,
+clock errors and regressions, observer ordering and expiry. Linux AMD64
+vet, test compilation and shell syntax checks passed locally. Only the
+fixture calls this window. Installed legacy rollback still stops at the
+restored helper and has no node restart acceptance.
+
+### S08 independent rollback evidence on 26 December
+
+At 243327db8 the [Linux service lock job](https://github.com/Shapehost/shapebox/actions/runs/51964588387/job/160665315162)
+passed all ten additional modern dispatch cases, including rejection of
+a process that began after the job returned.
+
+The [modern archive](../../design/upgrade-report.md#retaining-restart-observations-across-process-exit)
+checks an independently published digest on both sides of each read.
+The local archive tests passed 24 cases with synthetic evidence, including
+cold reopen, lost publication reply and replacement by identical bytes.
+Linux AMD64 vet and test compilation passed. The Linux suite now requires
+the operator constructor cases and checks the real local archive in the
+dispatch fixture with simulated digest custody. Installed dispatch still
+needs an independently provisioned witness and operator confirmation
+reader, service exclusion and a trusted launcher. No lab state changed.
+
+**S08 · Witness digest custody.** The
+[observer channel](../../design/upgrade-report.md#supervised-installer-and-custodian-listeners)
+passed 12 local mutual TLS custody cases and two listener cases. A
+dropped publication reply left a durable pin that a new read-only
+connection verified after reopening the observation. Each role refused
+the other's operations and copied record for the same plan. Focused
+operator regressions, Linux AMD64 vet and test compilation passed.
+These loopback fixtures use synthetic observations. Independent host
+provisioning and a live read of the operator confirmation remain open.
+
+**S08 · Independent confirmation read.** The
+[Linux run](https://github.com/Shapehost/shapebox/actions/runs/51965259221/job/160667428090)
+passed all 12 new legacy restart timing cases on `edca26f4a`.
+The [live reader](../../design/upgrade-report.md#reading-a-committed-rollback-confirmation)
+passed 28 protocol, 18 listener and 12 endpoint cases locally. The seven
+operator endpoint cases now exercise cold rollback recovery over a
+separate connection. A simulated control plane and real loopback TLS
+confirmed refusal without a durable pin. A lost acknowledgement left
+the original exchange failed even when the subsequent read succeeded.
+Linux AMD64 vet and test compilation passed for all three packages.
+A trusted supervisor still needs to provision independent identities,
+bind the reader to the installed observer and demonstrate the entire
+rollback under exclusive service control.
+
+**S08 · Installed witness channels.** The
+[constructor](../../../internal/serviceinstall/upgrade_witness_operator_linux.go)
+now prepares the two pinned clients before shutdown and binds the
+confirmation read after independent selection of the restored registration.
+The local fixture passed 25 refusal cases and completed a confirmation
+read, witness publication and read-only recovery over loopback TLS after
+the caller changed both original identities and trust pools. Operator
+endpoint and review regressions, Linux AMD64 vet and test compilation
+passed. The Linux constructor tests still require hosted execution. The
+private constructor has no production launcher yet. This leaves service
+exclusion, real provisioning and the installed rollback drill open.
+
+## S08 witness verification and S32 cleanup on 26 December
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51966785416/job/160672275773)
+on `45e1e4283` recorded 56 modern restart dispatch passes, including
+the helper and swap paths and both custody failures. It also passed
+27 constructor, 24 archive, 12 witness custody and two listener cases.
+These predate the installed channel binding in `88abdbc72`.
+
+The [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51967311182/job/160673932056)
+on `d9e42361b` refused scheduled verification because cleanup of a known
+scratch database was unverified. The job did not retain the PostgreSQL
+error code. A privileged session is one reproducible cause. With a
+privileged client connected, the former forced drop returned before
+disconnect in a disposable PostgreSQL 16.16 fixture. The managed owner
+now uses a [plain drop](../../runbooks/control-plane-backup-schedule.md)
+under the existing cleanup deadline. The regression observed the active
+drop before disconnecting the client and checked the absence of both
+identifiers. The scheduled verification, refusal before writes, rename
+and reuse checks passed. Both schema comparisons matched 132 tables and
+both temporary clusters stopped. This covers scratch restore verification
+only. Installed recovery remains held.
+
+## S08 operator witness readback on 26 December
+
+The [operator command](../../operator/upgrade.md) now supports a version 2
+rollback review with a dedicated confirmation listener and read-only
+custody identity. The [flow test](../../../internal/machines/upgrade_operator_flow_integration_test.go)
+passed all 11 cases against disposable PostgreSQL 16.16. Three cases
+used the compiled control plane and a mutual TLS node heartbeat. In
+`observer_rollback` the compiled CLI served a new witness connection,
+reopened the pin twice through the read-only peer and returned the
+exact invocation and first acceptance time. The version 1 rollback
+also passed. All three control planes and the database stopped cleanly.
+
+The local suite passed 18 review cases, six exchanges and 52 additional
+pin refusal checks. Linux AMD64 vet and test compilation passed for the
+client and installer packages. The observer used synthetic service
+measurements. This leaves real systemd restart, independent provisioning,
+exclusive service ownership and installed interruption evidence open.
+
+## S08 custody listener timing on 26 December
+
+Both read-only endpoints rejected a first publication during the TLS
+handshake because the new file changed the directory timestamp. The
+[listener](../../../internal/serviceinstall/upgrade_listener.go) now allows
+that transition only for a previously absent pin on the original private
+directory. Eight local cases passed three times. Writers refused directory
+changes. Readers refused unsafe permissions and replacement of existing
+records with identical bytes. Linux AMD64 vet and test compilation passed.
+The [earlier Linux constructor job](https://github.com/Shapehost/shapebox/actions/runs/51967881924/job/160675772172)
+passed 27 installed operator fixture cases and 25 witness channel refusals.
+
+**S32.** The [unchanged restore rerun](https://github.com/Shapehost/shapebox/actions/runs/51967311182/job/160676425737)
+passed on `d9e42361b`. The original error remains unattributed.
+The [new regression job](https://github.com/Shapehost/shapebox/actions/runs/51968614326/job/160678091614)
+passed on `af840206a`, including the privileged disconnect, scheduled
+managed role, both 132-table comparisons and scratch name and OID checks.
+Both jobs stopped their two temporary clusters.
+
+## S08 resource continuity during candidate recovery on 26 December
+
+The [failed helper review](../../design/upgrade-interruption-review.md#failed-helper-continuity-on-26-december)
+preserves the original target hierarchy across rollback intent. Linux
+AMD64 vet and test compilation passed. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51970939957/job/160685471686)
+passed 11 new continuity cases, four recovery refusals with zero stop
+calls and two wrong-digest refusals at `d09357385`. The stopped probe
+cannot establish candidate-specific failure and the installed action
+remains disabled for resource envelopes.
+
+## S08 systemd manager freshness on 26 December
+
+The [installer](../../../internal/serviceinstall/upgrade_manager_current.go)
+requires exactly one negative NeedDaemonReload response per unit during
+locked admission and after successful reload. Pending changes are expected
+before reload. A stale response after reload stops journal progress without
+recording a failed command or retrying the reload.
+
+Eleven local cases passed three times. Linux AMD64 vet and integration
+test compilation passed. The host projection needs a separate systemd
+run. A current manager can still admit competing jobs. Exclusive control
+and installed recovery remain open.
+
+The [Linux operator job](https://github.com/Shapehost/shapebox/actions/runs/51969538169/job/160681042803)
+passed 30 constructor cases, 55 channel checks, 18 review cases and six
+confirmation exchanges at `de9488df2`.
+
+## S08 candidate guest limits on 26 December
+
+The [candidate limits probe](../../design/upgrade-interruption-review.md#candidate-guest-limits-on-26-december)
+passed three local runs of the helper route, legacy and explicit
+runtime profiles, 20 installer comparisons and the existing stopped
+stack tests. Three independent changes to otherwise valid limits were
+distinguished from 16 uncertain responses and one exact match.
+Linux AMD64 vet and test compilation passed for the helper client,
+CLI and installer. Linux process and staged CLI execution remain pending.
+No installed service changed.
+
+The [Linux custody job](https://github.com/Shapehost/shapebox/actions/runs/51970374706/job/160683664720)
+passed all eight first-publication timing cases at `dae77682c`.
+
+## S08 candidate verification window on 26 December
+
+The private [helper review](../../../internal/serviceinstall/upgrade_helper_health_linux.go)
+checks target limits before recording verification and requires the same
+resource and process identities afterwards. The restored helper retains
+the original stopped stack protocol. Linux AMD64 vet and test compilation
+passed. Eight Linux runtime cases remain pending. Only the complete
+incompatible reply should reach failed-candidate capture. Missing
+support, transport failure, expiry, cancellation, resource drift, restart
+and authority loss must produce neither capture nor verification.
+
+The local route, comparison and stack tests passed again. The Linux
+jobs now require explicit passes for the helper route, five process
+cases, runtime profile calculation and staged candidate CLI. Installed
+envelope apply remains disabled.
+
+## S32 scratch refusal diagnostics on 26 December
+
+The [restore verifier](../../../internal/cprecovery/restorecheck.go)
+keeps the scratch identity and manual cleanup warning first when
+verification and cleanup both fail. The typed restore refusal remains
+available to direct callers. Unit tests passed three times for the
+300-byte status limit and suppression of driver details.
+
+On disposable PostgreSQL 16.16 a connected client prevented the drop.
+The verifier returned SQLSTATE 55006 and left the database and session
+usable. The rename, name reuse, wrong OID and confirmed absence cases
+passed. The privileged disconnect and scheduled CREATEDB non-superuser
+checks also passed. The fixture stopped cleanly. An earlier setup
+attempt omitted the test password from the isolated dump subprocess.
+It stopped after the dump failed. The original hosted incident still
+has no recorded SQLSTATE. L12 remains open.
+
+## S08 running generation checks on 26 December
+
+The [running generation checks](../../design/upgrade-report.md#rechecking-the-running-node-before-each-grant-on-26-december)
+cover two waits in the installer. Linux AMD64 vet and test compilation
+passed. Twelve new runtime cases remain pending. The tests inject a
+restart on either side of the probe, a different generation, an
+unavailable probe, deadline exhaustion and file replacement at both
+waits. They require zero heartbeat grants after uncertain registration
+and zero releases after uncertain verification.
+
+The [Linux manager job](https://github.com/Shapehost/shapebox/actions/runs/51971766704/job/160688092837)
+passed 11 freshness cases and 24 reload cases at `18e31160f`, including
+the missing reader and stale manager. These fixtures do not demonstrate
+installed exclusion.
+
+## S08 hierarchy through startup on 26 December
+
+Linux AMD64 vet and test compilation passed for the [startup hierarchy
+checks](../../design/upgrade-interruption-review.md#cgroup-identities-through-controlled-startup-on-26-december).
+Seventeen transition cases and three rollback dispatch refusals await
+Linux execution. The tests include an initially absent node group,
+replacement of apparently identical helper subgroups and loss of
+continuity immediately before rollback release. Installed action remains
+disabled for resource envelopes.
+
+The [operator integration job](https://github.com/Shapehost/shapebox/actions/runs/51969538169/job/160681042853)
+on `de9488df2` passed all 11 flow cases including observer rollback.
+Three compiled control planes confirmed mutual TLS heartbeats and
+stopped cleanly.
+
+The [route guard](https://github.com/Shapehost/shapebox/actions/runs/51972881784/job/160691578536)
+failed on the new candidate limits GET. The same failure occurred on
+`5de9dc75e` and reproduced locally. The corrected inventory accounts
+for 121 routes. The JSON body harness covers 114. The candidate limits
+query has a separate [fuzz test](../../../internal/localhelper/candidate_limits_test.go)
+that passed seven seeds and 34,593 local executions. Hosted confirmation
+remains pending.
+
+## S32 scratch cleanup diagnostics on 26 December
+
+The [PostgreSQL 16 restore job](https://github.com/Shapehost/shapebox/actions/runs/51973946852/job/160694931663)
+on `5de9dc75e` passed both 132-table comparisons, privileged disconnect
+and managed owner verification with CREATEDB. The name and OID test
+passed in 5.57 seconds including the active-client diagnostic. Both
+temporary clusters stopped. This fixture leaves installed recovery open.
+
+## S08 release support on 26 December
+
+The [release review comparison](../../design/upgrade-interruption-review.md#release-qualification-before-shutdown-on-26-december)
+passed 22 local cases twice with an independently calculated digest
+vector. An initial negative test repeated the fixture commit and failed
+to change the manifest. The test now changes archive size. Candidate
+limits and modern rollback history tests passed twice. Linux AMD64 vet
+and test compilation passed. The installation still needs reviewed
+release evidence, independent observation and exclusive service control.

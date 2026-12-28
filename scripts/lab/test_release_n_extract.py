@@ -126,6 +126,7 @@ class Extraction(unittest.TestCase):
         self.assertFalse(result['linux_companion_executed'])
         self.assertEqual(before, record.read_bytes())
         self.assertEqual(result, self.invoke(ok=True))
+        self.assertNotIn('guest_agent_sha256', result)
 
     def test_linux_extraction_requires_explicit_pinned_verifier(self):
         tools = self.cfg.tools / 'linux'
@@ -140,7 +141,14 @@ class Extraction(unittest.TestCase):
         self.invoke(extra=['--linux-go', 'relative/go'])
         self.assertEqual((self.host.argvs, self.calls), ([], []))
         flags = ['--linux-go', fixtures.LINUX_GO]
-        result = self.invoke(ok=True, extra=flags)
+        output = tools.resolve() / 'staging' / 'guest-agent'
+        output.parent.mkdir(mode=0o700)
+        result = self.invoke(ok=True, extra=flags + ['--guest-agent-out', str(output)])
+        self.assertEqual(result['guest_agent_sha256'], record['manifest_files']['bin/guest-agent'])
+        self.assertEqual(list(output.parent.iterdir()), [output])
+        self.assertEqual(output.read_bytes(), b'bin/guest-agent')
+        self.assertEqual(output.stat().st_mode & 0o7777, 0o600)
+        self.assertEqual(output.stat().st_nlink, 1)
         self.assertFalse(result['linux_companion_executed'])
         self.assertEqual(result['record_sha256'], self.pin)
         self.assertEqual([call[0].name for call in self.calls], ['shapebox-linux-amd64'] * 2)
@@ -151,6 +159,45 @@ class Extraction(unittest.TestCase):
         self.cfg.verifier.write_bytes(b'changed')
         self.invoke(extra=flags)
         self.assertEqual((self.host.argvs, self.calls), ([], []))
+
+    def test_guest_agent_export_refuses_unsafe_destinations(self):
+        root = self.cfg.tools.resolve()
+        private = root / 'private'
+        private.mkdir(mode=0o700)
+        shared = root / 'shared'
+        shared.mkdir()
+        shared.chmod(0o750)
+        alias = root / 'alias'
+        alias.symlink_to(root, target_is_directory=True)
+        existing = private / 'keep'
+        existing.write_bytes(b'original')
+        link = private / 'link'
+        link.symlink_to(private / 'missing')
+        for path in (existing, link, Path('relative-agent'), shared / 'agent',
+                     private / '..' / 'private' / 'agent', alias / 'private' / 'agent',
+                     self.cfg.release.resolve() / 'agent', self.cfg.release.resolve() / 'tools' / 'agent'):
+            with self.subTest(path=path):
+                self.invoke(extra=['--guest-agent-out', str(path)])
+                self.assertEqual(existing.read_bytes(), b'original')
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(set(private.iterdir()), {existing, link})
+                self.assertFalse((shared / 'agent').exists())
+                self.assertFalse((self.cfg.release / 'agent').exists())
+                self.assertFalse((self.cfg.release / 'tools' / 'agent').exists())
+
+    def test_guest_agent_export_requires_whole_tree_and_rechecks_output(self):
+        parent = self.cfg.tools.resolve() / 'private'
+        parent.mkdir(mode=0o700)
+        flags = ['--guest-agent-out', str(parent / 'agent')]
+        self.fault = 'digest'  # Corrupt NOTICE, leaving the agent intact.
+        with patch.object(tool, 'export_guest_agent') as export:
+            self.invoke(extra=flags)
+            export.assert_not_called()
+        self.fault = ''
+        with patch.object(tool.shutil, 'copyfileobj', side_effect=lambda src, out, length: out.write(b'wrong')) as copy:
+            self.invoke(extra=flags)
+            copy.assert_called_once()
+        self.assertEqual(list(parent.iterdir()), [])
 
     def test_untrusted_record_and_cli_stop_before_extraction(self):
         original = self.pin

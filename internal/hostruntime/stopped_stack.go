@@ -43,13 +43,7 @@ func stoppedStackDigest(g HostGeneration) string {
 // profile and a fresh policy check. No running node is available to measure.
 // Keep this path separate from generation observation and qualification.
 func ObserveStoppedStackWithPolicy(ctx context.Context, p Profile, observe PolicyObserver) (StoppedStackObservation, error) {
-	if observe == nil || ctx.Value(resourceEnvelopeKey{}) != nil {
-		return StoppedStackObservation{}, ErrInvalid
-	}
-	if err := validateProfileArtifacts(ctx, p, profileWorkspace, true); err != nil {
-		return StoppedStackObservation{}, err
-	}
-	g, err := policyGeneration(observe)(ctx, p)
+	g, err := observeStoppedGeneration(ctx, p, observe)
 	if err != nil {
 		return StoppedStackObservation{}, err
 	}
@@ -61,4 +55,21 @@ func ObserveStoppedStackWithPolicy(ctx context.Context, p Profile, observe Polic
 		return StoppedStackObservation{}, err
 	}
 	return s, nil
+}
+
+func observeStoppedGeneration(ctx context.Context, p Profile, observe PolicyObserver) (HostGeneration, error) {
+	if observe == nil || ctx.Value(resourceEnvelopeKey{}) != nil {
+		return HostGeneration{}, ErrInvalid
+	}
+	if err := validateProfileArtifacts(ctx, p, profileWorkspace, true); err != nil {
+		return HostGeneration{}, err
+	}
+	g, err := policyGeneration(observe)(ctx, p)
+	if err != nil {
+		return HostGeneration{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return HostGeneration{}, err
+	}
+	return g, nil
 }
