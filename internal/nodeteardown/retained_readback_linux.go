@@ -3,7 +3,6 @@ package nodeteardown
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"maps"
 	"slices"
 
@@ -21,8 +20,8 @@ func (expected installationObservation) matchesRetainedPlan(host Host, rawPlan [
 	if err != nil || ip.Digest != expected.Journal.PlanDigest {
 		return false
 	}
-	canonical, err := json.MarshalIndent(ip, "", "  ")
-	if err != nil || !bytes.Equal(rawPlan, append(canonical, '\n')) {
+	canonical, err := serviceinstall.PlanFileBytes(ip)
+	if err != nil || !bytes.Equal(rawPlan, canonical) {
 		return false
 	}
 	digest, ok := originalDataDigest(ip, host)

@@ -5,6 +5,8 @@ The coordinator verified the fresh candidate `candidate-HhKzHJPb` and
 replayed the earlier candidate against its own release. Both returned
 `qualified: false`. Installed qualification, registration and the 100
 managed cycles remain open. The existing installation pins are unchanged.
+The [installation attempt](android-qualification-2026-12-29.md) stopped
+before enrollment when the helper missed its startup deadline.
 
 ## Release and handoff
 

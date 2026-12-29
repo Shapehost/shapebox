@@ -73,8 +73,8 @@ func (p *planner) compareOriginalInstallation(raw []byte, expected installationO
 		FileSHA256(raw) != expected.Journal.InstallPlanFileSHA256 {
 		return teardownproof.Installation{}, false
 	}
-	canonical, err := json.MarshalIndent(p.ip, "", "  ")
-	if err != nil || !bytes.Equal(raw, append(canonical, '\n')) {
+	canonical, err := serviceinstall.PlanFileBytes(p.ip)
+	if err != nil || !bytes.Equal(raw, canonical) {
 		return teardownproof.Installation{}, false
 	}
 	digest, ok := originalDataDigest(p.ip, host)

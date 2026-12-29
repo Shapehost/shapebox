@@ -32,8 +32,8 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 		return zero, ErrRecoveryRequired
 	}
 	// Require the original WritePlan encoding, including its final newline.
-	plan, err := json.MarshalIndent(p, "", "  ")
-	if err != nil || string(plan)+"\n" != i.Plan {
+	plan, err := PlanFileBytes(p)
+	if err != nil || string(plan) != i.Plan {
 		return zero, ErrRecoveryRequired
 	}
 	// Derived files have no fixed installed digest in the plan. Match their
