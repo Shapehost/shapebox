@@ -177,3 +177,12 @@ The intervals exclude retrieval, preliminary copy inspection and the
 wrong-key and wrong-manifest unseal probes. Both clusters, copies and
 test keys shared one machine. Independent custody, separate installed
 recovery, a usable workload and owner-approved objectives remain open.
+
+## Linux evidence on 29 December
+
+The [Linux drills](../../reports/recovery-linux-2026-12-29.md) verified
+the CLI custody checks for two scheduled recovery points. Separate
+worker runs restored and checked 256 logical MiB three times. Those runs
+ended before guest startup. Measure a usable workload and the time
+spent on detection, operator decisions, retrieval and independent
+provisioning before comparing a result with an approved objective.
