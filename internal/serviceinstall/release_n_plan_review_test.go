@@ -66,6 +66,7 @@ func TestReleaseNPlanReview(t *testing.T) {
 		change func(*Plan)
 	}{
 		{"match", func(*Plan) {}},
+		{"two-nics", func(p *Plan) { fillTwoNICForwarding(&p.Forwarding.Before) }},
 		{"config", func(p *Plan) { p.Config.HelperMemoryLimit = true }},
 		{"automatic", func(p *Plan) { p.AutomaticQualification = false }},
 		{"mount", func(p *Plan) { p.Snapshot.MountID = "88" }},
@@ -93,6 +94,12 @@ func TestReleaseNPlanReview(t *testing.T) {
 		if err := WritePlan(path, p); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
+		if tc.name == "two-nics" {
+			raw, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(raw, encodedPlanFixture(t, p, false)) {
+				t.Fatalf("expected a compact two-interface plan, got %d bytes: %v", len(raw), err)
+			}
+		}
 		if err := enc.Encode([]string{path, p.Digest}); err != nil {
 			t.Fatal(err)
 		}
@@ -119,10 +126,10 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as d:
         try:
             tool.check_service_plan(dest.parent, pins, verifier, inputs, base['config'], base['snapshot'])
         except tool.Refused as exc:
-            if name == 'match' or 'canonical Go plan' not in str(exc):
+            if name in ('match', 'two-nics') or 'canonical Go plan' not in str(exc):
                 raise
         else:
-            if name != 'match':
+            if name not in ('match', 'two-nics'):
                 raise AssertionError(name)
     for line in sys.stdin:
         path, pin = json.loads(line)
