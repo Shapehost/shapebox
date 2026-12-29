@@ -132,7 +132,7 @@ func newPersistentFleet(ctx context.Context, p Profile, limits FleetLimits, prep
 			return nil, ErrRecoveryRequired
 		}
 	}
-	if e := validateProfile(ctx, p); e != nil {
+	if e := validateProfileWith(ctx, p, profileWorkspace); e != nil {
 		return nil, e
 	}
 	if e := fleetLegacyClear(p, nil); e != nil {
