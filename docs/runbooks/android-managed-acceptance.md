@@ -44,7 +44,7 @@ always runs, unless `--keep-on-failure` is given.
 | APK | `M6-02.apk_upload` (committed transfer matching the machine, transfer ID, filename, length and pinned hash, also required for every M6-04 upload), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
 | Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` (720×1280 with an epoch distinct from both the original portrait and landscape epochs) |
 | Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
-| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (require an explicit TCP refusal on every configured target) |
+| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.startup_inspection_bytes` (both full Docker inspection lengths match the initial source and its running container), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (require an explicit TCP refusal on every configured target) |
 | Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `M6-02.apk_uninstall` (remove only the fork's probe), `M6-02.apk_removed` (new list confirms absence), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ and the hostname is `ac-<fork-machine-id>`), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must return to the initial swipe colour and button image, then reproduce the first launch’s single-tap image. |
 | N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same guest boot, agent epoch, profile digest, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed by ordered host readings. All three readings must be positive and guest seconds must fit in milliseconds), `M0-10.display`, `M0-10.app_state` (same button-region digest and recognized swipe colour), `M0-10.input_after_resume` (swipe flips colour for the next cycle without changing the tap count), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
 | Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
@@ -281,6 +281,42 @@ Known limits of the M6-04 evidence:
    Startup and guest readiness each allow at most 65,536 bytes.
    Treat overflow as an incomplete inspection. Retain the byte counts
    only and keep raw container configuration out of the report.
+
+   A guest built with startup measurement support may leave a private
+   diagnostic in `/run/agents-cloud-android-startup/<invocation-id>.json`.
+   The two byte counts cover the complete stdout of the two existing
+   container inspections around `docker start`. They include trailing
+   whitespace and exclude stderr and later helper checks. The measured
+   container epoch must match the text helper's first inspection after
+   ADB connects. Reusing an already running container produces no pair.
+   Missing systemd metadata or unavailable volatile storage can leave
+   the diagnostic absent even when startup succeeds.
+
+   The file alone precedes service exit. During the initial source's
+   negative checks, after first-frame timing and before stop, the node's
+   existing `privilege` observer invokes only the fixed guest command
+   `/usr/local/bin/guest-agent --android-startup-observation` for these
+   counts. The reader brackets the private receipt with the successful
+   oneshot's unit, invocation ID, `ExecMainPID` and guest boot. Both
+   narrow Docker queries must identify the same running image,
+   container and epoch. The reader never starts a service or container.
+
+   The observer verifies unchanged runtime ownership, boot, agent
+   epoch and profile around the guest command. The driver matches the
+   transient binding digest to its typed Android identity and the
+   machine's owner and current operations. This is a consistency check
+   on an independently verified installation. It cannot attest a
+   compromised guest or node. Retain only the two counts from this
+   diagnostic. Keep the receipt and systemd metadata inside the guest.
+
+   Require one passing `M6-05.startup_inspection_bytes` assertion on
+   the initial source alongside the privilege check. Missing, stale,
+   duplicated or incomplete observations fail the run. A warm resume
+   or later cold start cannot supply a missing initial measurement.
+   Use a freshly reviewed guest, driver and observer together. Older
+   builds cannot supply these counts retroactively. Keep the existing
+   credential, wrapper, inventory and release readback checks.
+
    The observer compares the VMM thread IDs before and after reading
    their status. A changed set, more than 512 threads or more than 64
    helper cgroup members invalidates the sample. Matching snapshots

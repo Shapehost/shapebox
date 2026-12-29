@@ -143,6 +143,35 @@ type Privilege struct {
 	HostAndroidProcesses     []string          `json:"host_android_processes"`
 	GuestContainerID         string            `json:"guest_container_id"`
 	GuestContainerPrivileged bool              `json:"guest_container_privileged"`
+	Startup                  startupCounts     `json:"startup"`
+}
+
+type startupCounts struct {
+	BindingSHA256 string `json:"binding_sha256"`
+	BeforeBytes   int    `json:"before_bytes"`
+	AfterBytes    int    `json:"after_bytes"`
+}
+
+func (s startupCounts) valid() bool {
+	return containerID.MatchString(s.BindingSHA256) && s.BeforeBytes > 0 && s.BeforeBytes <= 65536 &&
+		s.AfterBytes > 0 && s.AfterBytes <= 65536
+}
+
+// Require the reviewed producer's field order and spelling. This also rejects
+// duplicate keys, aliases, null counts and additional private diagnostics.
+func (p *Privilege) UnmarshalJSON(raw []byte) error {
+	type wire Privilege
+	var value wire
+	var compact bytes.Buffer
+	if json.Unmarshal(raw, &value) != nil || !value.Startup.valid() || json.Compact(&compact, raw) != nil {
+		return errors.New("invalid startup observation")
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil || !bytes.Equal(canonical, compact.Bytes()) {
+		return errors.New("unexpected privilege observation")
+	}
+	*p = Privilege(value)
+	return nil
 }
 
 // helperCgroup is the helper's delegated cgroup for persistent runtimes
@@ -482,7 +511,8 @@ func (o ExternalObserver) Identity(ctx context.Context, m MachineRef) (Identity,
 func (o ExternalObserver) Privilege(ctx context.Context, m MachineRef) (Privilege, error) {
 	var r Privilege
 	e := o.run(ctx, &r, "privilege", machineArgs(m)...)
-	if e == nil && (r.Version != 1 || r.Verb != "privilege" || r.MachineID != m.ID || r.OwnerOperation != m.OperationID || r.CurrentOperation != m.CurrentOperationID) {
+	if e == nil && (r.Version != 1 || r.Verb != "privilege" || r.MachineID != m.ID || r.OwnerOperation != m.OperationID ||
+		r.CurrentOperation != m.CurrentOperationID || !r.OwnershipVerified || !containerID.MatchString(r.GuestContainerID)) {
 		e = errors.New("observer privilege envelope differs")
 	}
 	return r, e

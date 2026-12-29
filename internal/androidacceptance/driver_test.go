@@ -1193,6 +1193,21 @@ func (o fakeObserver) Privilege(ctx context.Context, m MachineRef) (Privilege, e
 		return Privilege{}, e
 	}
 	x := goodPrivilege(m, o.w.machines[m.ID].container)
+	b := o.w.machines[m.ID].binding()
+	if o.w.hit("startup_wrong_epoch") {
+		b.ContainerEpoch = strings.Repeat("e", 64)
+	}
+	x.Startup = startupCounts{BeforeBytes: 65536, AfterBytes: 8192}
+	x.Startup.BindingSHA256 = x.Startup.binding(m, b)
+	if o.w.hit("startup_replaced_runtime") {
+		x.CurrentOperation = strings.Repeat("f", 32)
+	}
+	if o.w.hit("startup_missing") {
+		x.Startup = startupCounts{}
+	}
+	if o.w.hit("startup_changed_count") {
+		x.Startup.AfterBytes++
+	}
 	if o.w.hit("privilege_other_container") {
 		x.GuestContainerID = strings.Repeat("f", 64)
 	}
@@ -1315,6 +1330,31 @@ func failedIDs(r *Report) map[string]bool {
 	return out
 }
 
+func TestStartupInspectionReportContainsOnlyTheBoundPair(t *testing.T) {
+	for _, fault := range []string{"", "startup_wrong_epoch", "startup_changed_count", "privilege_observer"} {
+		t.Run("case_"+fault, func(t *testing.T) {
+			faults := map[string]int{}
+			want := "before_bytes=65536 after_bytes=8192"
+			if fault != "" {
+				faults[fault], want = -1, "unconfirmed"
+			}
+			r := run(t, faults, 2)
+			seen := 0
+			for _, a := range r.Assertions {
+				if a.ID == "M6-05.startup_inspection_bytes" {
+					seen++
+					if a.Cycle != 0 || a.Observed != want || a.Passed != (fault == "") {
+						t.Fatal("incorrect or overbroad startup assertion")
+					}
+				}
+			}
+			if seen != 1 || r.Passed != (fault == "") || r.Teardown["passed"] != true {
+				t.Fatal("incorrect startup verdict or cleanup")
+			}
+		})
+	}
+}
+
 func TestPassingRunRecordsEveryAssertionAndMetrics(t *testing.T) {
 	r := run(t, nil, 3)
 	if !r.Passed || len(r.Failures) != 0 {
@@ -1406,6 +1446,10 @@ var failureCases = []struct {
 	{"M6-05.raw_previews_refused", map[string]int{"raw_previews_accepted": -1}},
 	{"M6-05.other_project_denied", map[string]int{"foreign_allowed": -1}},
 	{"M6-05.adb_loopback_only", map[string]int{"exposure_wildcard": 1}},
+	{"M6-05.startup_inspection_bytes", map[string]int{"startup_missing": -1}},
+	{"M6-05.startup_inspection_bytes", map[string]int{"startup_wrong_epoch": -1}},
+	{"M6-05.startup_inspection_bytes", map[string]int{"startup_replaced_runtime": -1}},
+	{"M6-05.startup_inspection_bytes", map[string]int{"startup_changed_count": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_host_docker": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_other_container": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_observer": -1}},
