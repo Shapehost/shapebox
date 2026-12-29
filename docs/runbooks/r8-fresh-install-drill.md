@@ -1,5 +1,10 @@
 # R8 fresh install drill: a real install and teardown under the new on-host names
 
+**28 December 2026 UTC** · The [transfer check](../reports/r8-release-transfer-2026-12-28.md)
+on `b2cde99f3` passed step 1 with a non-executable companion. A wrong
+version stopped before permission changes. The authenticated working copy
+verified and extracted all 17 files.
+
 **15 December 2026 UTC** · The [sixth Paris run](../reports/r8-fresh-install-drill-2026-12-15-sixth.md)
 on `9545c0926` passed the installed sequence through step 11, including
 running renewal, stop, deletion, automatic reboot recovery, teardown and
@@ -367,11 +372,14 @@ copying it into the report: do not publish a secret.
 ### 1. Release (20 min, off the VM)
 
 Build from the merge commit under test, on a clean checkout, with the lab test
-key. Use Go 1.27.3.
+key. Use Go 1.27.3. Replace `/ABSOLUTE/NEW` with a fresh, owner-only
+directory outside the checkout. Use a private working copy for verification
+and keep the retained build unchanged.
 
 ```sh
-go build -o /tmp/release-build ./cmd/release-build
-/tmp/release-build --repository . --output /ABSOLUTE/NEW/out \
+set -eu
+go build -o /ABSOLUTE/NEW/release-build ./cmd/release-build
+/ABSOLUTE/NEW/release-build --repository . --output /ABSOLUTE/NEW/out \
   --version v0.0.0-drill.1 --signing-key-file /ABSOLUTE/PRIVATE/lab-test-key.pem
 openssl pkey -in /ABSOLUTE/PRIVATE/lab-test-key.pem -pubout -out /ABSOLUTE/NEW/publisher.pem
 ```
@@ -382,13 +390,24 @@ Every input path must be **absolute**: both verifiers refuse a relative `--manif
 executed.` and `invalid release artifact`; [signed release archives](../signed-release-archives.md)),
 even when the files are in the current directory. The second drill hit this.
 
+A transfer may leave the companion with mode `0600`. Run the following
+block as one script. A failed bootstrap must stop the script before any
+permission change or execution. After authentication, give only the owner
+execute permission on the verified copy if needed. Keep other writers
+out of the directory through extraction.
+
 ```sh
-O=/ABSOLUTE/NEW/out; B=shapebox-v0.0.0-drill.1-linux-amd64
+set -eu
+O=/ABSOLUTE/NEW/out
+B=shapebox-v0.0.0-drill.1-linux-amd64
 cd "$O"
-python3 /TRUSTED/CHECKOUT/scripts/release/verify-bootstrap-v4.py --openssl /usr/bin/openssl \
+python3 -IB /TRUSTED/CHECKOUT/scripts/release/verify-bootstrap-v4.py --openssl /usr/bin/openssl \
   --trusted-key /ABSOLUTE/NEW/publisher.pem \
   --manifest "$O/$B.manifest.json" --signature "$O/$B.manifest.sig" \
   --companion "$O/$B.shapebox" --version v0.0.0-drill.1
+if [ ! -x "$O/$B.shapebox" ]; then
+  chmod u+x "$O/$B.shapebox"
+fi
 "$O/$B.shapebox" release verify \
   --manifest "$O/$B.manifest.json" --signature "$O/$B.manifest.sig" --archive "$O/$B.tar.gz" \
   --trusted-key /ABSOLUTE/NEW/publisher.pem --version v0.0.0-drill.1 --os linux --arch amd64
@@ -398,13 +417,31 @@ python3 /TRUSTED/CHECKOUT/scripts/release/verify-bootstrap-v4.py --openssl /usr/
   --destination /ABSOLUTE/NEW/release
 ```
 
-Check the names in the signed manifest and in the extracted tree:
+Check the names in the signed manifest and the extracted tree. The check
+accepts grep status 1 for an empty result and fails on matches or read errors.
 
 ```sh
-grep -o '"share/[^"]*"' shapebox-v0.0.0-drill.1-linux-amd64.manifest.json | sort
-grep -ciE 'agents[-_ ]?cloud' shapebox-v0.0.0-drill.1-linux-amd64.manifest.json
-find /ABSOLUTE/NEW/release -iname '*agents[-_]cloud*'
-grep -rIiE 'agents[-_ ]?cloud' /ABSOLUTE/NEW/release/share /ABSOLUTE/NEW/release/LICENSE /ABSOLUTE/NEW/release/NOTICE
+set -eu
+manifest=/ABSOLUTE/NEW/out/shapebox-v0.0.0-drill.1-linux-amd64.manifest.json
+release=/ABSOLUTE/NEW/release
+require_no_old_names() {
+  if grep "$@"; then
+    echo 'Found a pre-rename name' >&2
+    exit 1
+  else
+    status=$?
+    [ "$status" -eq 1 ] || exit "$status"
+  fi
+}
+names=$(grep -o '"share/[^"]*"' "$manifest")
+printf '%s\n' "$names" | LC_ALL=C sort
+require_no_old_names -ciE 'agents[-_ ]?cloud' "$manifest"
+old=$(find "$release" -iname '*agents[-_]cloud*' -print -quit)
+if [ -n "$old" ]; then
+  printf '%s\n' "$old" >&2
+  exit 1
+fi
+require_no_old_names -rIiE 'agents[-_ ]?cloud' "$release/share" "$release/LICENSE" "$release/NOTICE"
 ```
 
 Expected: the manifest lists `share/systemd/shapebox-control-plane.service`,
