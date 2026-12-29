@@ -122,6 +122,12 @@ func TestUpgradeSettlementReadbackHTTP(t *testing.T) {
 				if present != confirmed {
 					t.Fatal("unexpected settlement field", seq, present)
 				}
+				// Check the node's decoder against the actual bytes returned
+				// over mTLS, including successful liveness without settlement.
+				want := upgradegrant.SettlementAck{Node: node, Report: terminal}
+				if want.MatchesHeartbeat(body, seq, f.Request.Forward.Generation) != confirmed {
+					t.Fatal("settlement comparison disagrees with control plane", seq)
+				}
 				if present {
 					report, ok := upgradegrant.ParseTerminal(value)
 					if !ok || report != terminal {

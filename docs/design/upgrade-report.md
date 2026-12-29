@@ -299,8 +299,22 @@ response alongside `id` and `sequence`. Its four fields are
 The inventory echo in `capabilities` cannot stand in for this field.
 Readback records no new outcome or event. First acceptance still needs
 an authenticated channel between the installed inspector and control
-plane. Agent consumption and installed marker retirement remain open.
-No result grants Ready.
+plane.
+
+The optional [node client method](../../internal/nodeclient/upgrade_settlement.go)
+`HeartbeatWithUpgradeSettlement` sends a single ordinary heartbeat over
+the existing authenticated endpoint. It takes the completed report
+from the pinned service marker. The returned boolean requires a separate
+settlement field, the exact node and sequence, and an inventory echo
+matching the submitted report and observed host generation. The client
+rechecks the marker and enrolled identity after qualification. A missing,
+ambiguous or mismatched comparison returns no acknowledgement and leaves
+the ordinary heartbeat result unchanged. A deferred qualification still
+reports its own error alongside any confirmed settlement.
+
+The service loop does not call this method. No confirmation is cached,
+the marker stays in place and the installer still requires independent
+confirmation before retirement. No result grants Ready.
 
 ### Completion receipt checks
 
