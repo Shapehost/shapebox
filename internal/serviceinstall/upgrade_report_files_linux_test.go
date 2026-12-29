@@ -292,16 +292,25 @@ func checkFirstReportFiles(t *testing.T, name string) {
 		if inspections != want {
 			t.Fatal("inspection count", inspections)
 		}
-		wantProbes := 1
-		if name == "live stable" || (strings.HasPrefix(name, "live inspect ") && name != "live inspect process") {
-			wantProbes = 2
+		wantObservations, wantProbes := 2, 1
+		switch name {
+		case "live stable", "live inspect late restart":
+			wantObservations, wantProbes = 4, 2
+		case "live inspect generation", "live inspect receipt", "live inspect target":
+			wantObservations, wantProbes = 3, 2
+		case "live inspect process":
+			wantObservations = 3
+		case "live inspect unit":
+			// Renaming the unit changes the locked directory stamp. Refuse
+			// at the callback boundary before querying the helper again.
+			if !injected {
+				t.Fatal("unit replacement never exercised")
+			}
+		case "live cgroup", "live digest", "live stale":
+			wantObservations = 1
 		}
-		if probes != wantProbes || ((name == "live process" || name == "live invocation" || name == "live start" || injected && inspections == 0) && observations != 2) {
-			t.Fatal("observation count", observations, probes)
-		}
-		if (name == "live stable" || name == "live inspect late restart") && observations != 4 ||
-			name == "live inspect process" && observations != 3 {
-			t.Fatal("missing process check after inspection", observations)
+		if observations != wantObservations || probes != wantProbes {
+			t.Fatalf("observations/probes = %d/%d, want %d/%d", observations, probes, wantObservations, wantProbes)
 		}
 	} else {
 		err = f.w.compareFirstReportFilesLocked(t.Context(), f.j.data, opt, f.s, f.prior, []string{f.row}, f.s.NodeID, f.raw, f.responder, files, historical)
