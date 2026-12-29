@@ -70,12 +70,13 @@ grep -q 'lost kernel lock blocked supervisor reuse through child reap$' "$result
 grep -q 'lease downgrade interrupted blocked child before retirement$' "$results"
 require_pass TestInstalledChildStdio{,/ticket,/response,/no_deadline,/missing_eof,/blocked_output,/disconnected,/fifo,/identity,/unprovisioned,/suffix,/nil_child}
 require_pass TestInventoryReviewSnapshot TestInventoryComparisonSnapshot TestInventoryApplyWindow{,/ordinary,/mixed,/paired}
-require_pass TestInstalledParentTrust{,/mutate,/history,/ca,/node,/listener,/observation,/owner_refused}
+require_pass TestInstalledParentTrust{,/mutate,/history,/ca,/node,/listener,/observation,/owner_refused,/before_reserve,/after_reserve,/failed_exec}
 require_pass TestUpgradePlanProjectionElapsed{,/before_expiry,/at_expiry,/at_certificate_margin,/below_certificate_margin}
 require_pass TestInstalledChildAdmission{,/refused,/shared_peer,/unrelated_enrollment,/history_drift,/channel_drift,/short_parent,/missing_pin,/replay}
 require_pass TestInstalledChild{,/matching,/nil_child,/empty_ticket,/ticket_suffix,/other_ticket,/other_path,/other_node,/other_plan,/other_observation,/other_units,/other_installation,/other_cleanup,/short_deadline,/extended_deadline,/canceled,/missing_image,/missing_control,/missing_stage,/aliased_stage,/preloaded_image,/preloaded_control,/preloaded_stage,/legacy_operator,/retry}
 require_pass TestInstalledResponse{,/valid,/plan,/authorization,/receipt,/outcome,/suffix,/wrong_source,/oversized}
 require_pass TestInstalledLaunchScope TestInstalledObservationLifetime
+require_pass TestUpgradeOwnerAttempt{,/retired,/process_exit,/unconfirmed,/missing,/partial,/symlink,/hardlink,/fifo,/mode,/owner,/other_pin,/other_scope,/invalid_trust,/already_started,/duplicate,/replaced,/changed,/lost,/sync_file,/sync_dir}
 require_pass TestUpgradeOwnerLease{,/missing_pin,/wrong_file_pin,/wrong_root_pin,/cross_plan,/early_close,/unused,/missing,/mode,/owner,/nonempty,/symlink,/hardlink,/fifo,/directory_mode,/directory_replaced,/file_replaced,/lock_lost,/downgraded,/callback_change,/owner_loss,/owner_cancel,/loss_before,/owner_refused,/copy,/inheritance,/monitor_blocked_check}
 test "$(grep -c 'verified service lease contention across exec and release after reap$' "$results")" -eq 4
 require_pass TestUpgradeLaunchGrant{,/copies,/concurrent,/substitution,/refusal,/zero}

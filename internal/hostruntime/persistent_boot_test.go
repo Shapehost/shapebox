@@ -41,18 +41,23 @@ func TestPersistentBootInodeMinima(t *testing.T) {
 	}
 }
 
-// Exercise the restart reader across durable boundaries. An intent already
-// carries PreparedAt, even before either successor disk exists.
-func TestRestartInodesFromDurableLineage(t *testing.T) {
-	workspace := t.TempDir()
+func restartTestRecord() restartRecord {
 	previous, id := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	digest := strings.Repeat("c", 64)
-	r := restartRecord{
+	return restartRecord{
 		Version: 1, Scope: "persistent_linux_restart", ProfileSHA256: digest,
 		Spec: RestartSpec{OperationID: id, CommandSHA256: digest, PreviousOperationID: previous, PreviousCommandSHA256: digest, DiskOwnerOperationID: previous, Generation: 2},
 		Root: retainedDiskSeal{SHA256: digest, Bytes: 1, Device: 1, Inode: 1},
 		Data: retainedDiskSeal{SHA256: digest, Bytes: 1, Device: 1, Inode: 2}, PreparedAt: time.Now().UTC(),
 	}
+}
+
+// Exercise the restart reader across durable boundaries. An intent already
+// carries PreparedAt, even before either successor disk exists.
+func TestRestartInodesFromDurableLineage(t *testing.T) {
+	workspace := t.TempDir()
+	r := restartTestRecord()
+	previous, id := r.Spec.PreviousOperationID, r.Spec.OperationID
 	for _, step := range []struct {
 		name string
 		need uint64

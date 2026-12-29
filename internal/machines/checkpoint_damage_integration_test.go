@@ -47,12 +47,17 @@ func ageDamageDiagnoses(t *testing.T, ctx context.Context, db *sql.DB, checkpoin
 // record of the fixture, and returns its certificate.
 func damageOtherNode(t *testing.T, ctx context.Context, db *sql.DB) *x509.Certificate {
 	t.Helper()
+	return damageOtherNodeWithCert(t, ctx, db, deliveryCert)
+}
+
+func damageOtherNodeWithCert(t *testing.T, ctx context.Context, db *sql.DB, enroll func(*testing.T, *sql.DB, context.Context, string) *x509.Certificate) *x509.Certificate {
+	t.Helper()
 	var manifest string
 	if e := db.QueryRowContext(ctx, `SELECT manifest::text FROM node_artifact_policies LIMIT 1`).Scan(&manifest); e != nil {
 		t.Fatal(e)
 	}
 	addQualifiedNode(t, db, ctx, "node-b", strings.Repeat("b", 32), "bb", manifest)
-	return deliveryCert(t, db, ctx, "node-b")
+	return enroll(t, db, ctx, "node-b")
 }
 
 func TestCheckpointDamageDiagnosisRecordedOnceAndRetained(t *testing.T) {

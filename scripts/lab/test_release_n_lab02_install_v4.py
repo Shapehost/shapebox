@@ -306,6 +306,7 @@ class ReviewTests(unittest.TestCase):
         self.pin_smoke(json.dumps(profile).encode())
         plan = self.review()
         self.assertFalse(plan['applicable'])
+        self.assertNotIn('linux_profile', plan)
         self.assertEqual(self.review('--replay-sha256', plan['review_sha256']), plan)
         self.pin_smoke(json.dumps(profile, indent=2).encode())
         self.review('--replay-sha256', plan['review_sha256'], refused='changed on replay')
@@ -363,11 +364,9 @@ class ReviewTests(unittest.TestCase):
             with self.subTest(role=role), self.assertRaisesRegex(tool.Refused, 'size outside bounds'):
                 tool.check_smoke_profile(p, plan, sizes | {role: sizes[role] + 1})
 
-    def android_services(self):
-        from android_persistent_acceptance import PROFILE, canonical
+    def logical_disk_sizes(self, sizes):
         # The synthetic disks contain only the role names. Keep the actual file
         # reads and hash checks, substituting only their logical sizes.
-        sizes = {'rootfs': 4 << 30, 'data_disk': 8 << 30}
         original = tool.private
 
         def sized(path, **kwargs):
@@ -377,6 +376,115 @@ class ReviewTests(unittest.TestCase):
             return st
 
         self.enterContext(patch.object(tool, 'private', sized))
+
+    def minimal_services(self):
+        # Use the independent Go sizing fixture and TestBoundedPeak digest.
+        fixture = json.loads((LAB / 'minimal-capacity/testdata/synthetic.json').read_text())
+        sizes = dict(rootfs=fixture['root_bytes'], data_disk=fixture['data_bytes'])
+        self.logical_disk_sizes(sizes)
+        profile = self.smoke_profile()
+        cfg = json.loads((self.directory / 'services.json').read_text())
+        reserve = fixture['envelope']['qualification_reserve']
+        cfg['runtime']['qualification_reserve'] = reserve
+        cfg['runtime']['capacity'].update(reserve)
+        cfg['resource_policy']['host']['runtime_budget_bytes'] = 2 << 30
+        profile.update(runtime_profile=fixture['shape'],
+                       runtime_profile_sha256='0881026eb8e87a5595f6368f9b9a7d19bbda69e117e38999cdffbd4535ac44c1')
+        self.approval['linux_profile'] = 'minimal'
+        self.pin_services(json.dumps(cfg).encode())
+        self.pin_smoke(json.dumps(profile).encode())
+        return cfg, profile, sizes
+
+    def test_minimal_review_and_replay(self):
+        _, profile, _ = self.minimal_services()
+        plan = self.review()
+        self.assertEqual(plan['linux_profile'], 'minimal')
+        self.assertFalse(plan['applicable'])
+        self.assertEqual(self.review('--replay-sha256', plan['review_sha256']), plan)
+        self.approval['restore'] = False
+        del self.approval['artifacts']['initrd']
+        (self.directory / 'initrd').unlink()
+        del profile['initrd']
+        self.pin_smoke(json.dumps(profile).encode())
+        self.review('--replay-sha256', plan['review_sha256'], refused='changed on replay')
+        self.assertFalse(self.review()['restore'])
+        write(self.directory / 'kernel', b'other kernel')
+        self.review(refused='candidate digest mismatch')
+
+    def test_minimal_requires_explicit_approval_and_pins(self):
+        self.minimal_services()
+        for value in (None, True, 'desktop', 'other'):
+            with self.subTest(value=value):
+                self.approval['linux_profile'] = value
+                self.approve()
+                self.review(refused='invalid or conflicting Linux profile')
+        del self.approval['linux_profile']
+        self.approve()
+        self.review(refused='wrong qualification reserve')
+        self.approval['linux_profile'] = 'minimal'
+        write(self.directory / 'approval.json', json.dumps(self.approval).encode())
+        self.review(refused='approval differs from independent pin')
+        pins = self.approval['service_inputs']
+        for key in ('services_sha256', 'smoke_profile_sha256'):
+            with self.subTest(key=key):
+                self.approval['service_inputs'] = {k: v for k, v in pins.items() if k != key}
+                self.approve()
+                self.review(refused='requires pinned services and smoke profile')
+        self.approval['service_inputs'] = pins
+        del self.approval['preflight']
+        self.approve()
+        self.review(refused='complete preflight capture')
+
+    def test_minimal_conflicts_with_pinned_android_review(self):
+        self.android_services()
+        self.approval['linux_profile'] = 'minimal'
+        self.approve()
+        self.review(refused='invalid or conflicting Linux profile')
+
+    def test_minimal_refuses_reapproved_profile_and_reserve_changes(self):
+        cfg, profile, _ = self.minimal_services()
+        for changes in (dict(runtime_profile=tool.DESKTOP_SHAPE), dict(runtime_profile_sha256='0' * 64),
+                        dict(restricted_network=False), dict(rootfs=profile['data_disk'])):
+            with self.subTest(changes=changes):
+                self.pin_smoke(json.dumps(profile | changes).encode())
+                self.review(refused='smoke profile differs')
+        self.pin_smoke(json.dumps(profile).encode())
+        reserve = cfg['runtime']['qualification_reserve']
+        for key in reserve:
+            with self.subTest(key=key):
+                cfg['runtime']['qualification_reserve'] = reserve | {key: reserve[key] + 1}
+                self.pin_services(json.dumps(cfg).encode())
+                self.review(refused='wrong qualification reserve')
+        cfg['runtime']['qualification_reserve'] = reserve
+        capacity = cfg['runtime']['capacity']
+        for key in reserve:
+            with self.subTest(capacity=key):
+                cfg['runtime']['capacity'] = capacity | {key: reserve[key] - 1}
+                self.pin_services(json.dumps(cfg).encode())
+                self.review(refused='invalid fleet capacity')
+        cfg['runtime']['capacity'] = capacity
+        cfg['resource_policy']['host']['runtime_budget_bytes'] -= 1
+        self.pin_services(json.dumps(cfg).encode())
+        self.review(refused='invalid host or runtime memory budget')
+
+    def test_minimal_disk_and_qualification_bounds(self):
+        _, profile, disks = self.minimal_services()
+        plan = self.review()
+        disks['rootfs'] -= 1
+        disks['data_disk'] += 1
+        self.review(refused='minimal disk pair differs')
+        sizes = dict(rootfs=2 << 30, data_disk=1 << 30, firecracker=12 << 20,
+                     jailer=4 << 20, kernel=24 << 20, initrd=283 << 20)
+        tool.check_smoke_profile(profile, plan, sizes)
+        for changes in (dict(initrd=sizes['initrd'] + 1), dict(initrd=1, firecracker=(128 << 20) + 1),
+                        dict(initrd=1, jailer=(128 << 20) + 1)):
+            with self.subTest(changes=changes), self.assertRaisesRegex(tool.Refused, 'qualification artifacts'):
+                tool.check_smoke_profile(profile, plan, sizes | changes)
+
+    def android_services(self):
+        from android_persistent_acceptance import PROFILE, canonical
+        sizes = {'rootfs': 4 << 30, 'data_disk': 8 << 30}
+        self.logical_disk_sizes(sizes)
         self.enterContext(patch('android_persistent_acceptance.KERNEL_SHA', self.approval['artifacts']['kernel']))
         profile = self.smoke_profile()
         cfg = json.loads((self.directory / 'services.json').read_text())

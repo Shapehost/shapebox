@@ -83,7 +83,7 @@ func TestStartRestoredHelper(t *testing.T) {
 				},
 				start: func(step context.Context) error {
 					starts++
-					if _, ok := step.Deadline(); !ok || prepares != 1 || reads < 2 || starts != 1 {
+					if _, ok := step.Deadline(); !ok || prepares != reads-1 || reads < 2 || starts != 1 {
 						t.Fatal("invalid helper start", prepares, reads, starts)
 					}
 					now += 200

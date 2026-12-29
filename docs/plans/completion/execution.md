@@ -9528,7 +9528,7 @@ At `f4f55d8` the [joint Linux and PostgreSQL job](https://github.com/Shapehost/s
 passed all seven signed cold handoff cases, both joint cases and both
 child observations. The custodian still used the simulated audit source.
 
-For S04 the [file reader](../../internal/machines/teardown_installation_retained.go)
+For S04 the [file reader](../../../internal/machines/teardown_installation_retained.go)
 passed local race tests. PostgreSQL 16.16 passed the seven handoff cases
 and four more under the race detector with a fresh reader, replacement
 during signing, missing evidence and changed evidence. Recovery preserved
@@ -9546,7 +9546,7 @@ corroboration remain open.
 ### Custodian process exit and deletion admission on 25 December
 
 S04 passed 12 Unix stream cases and 14 PostgreSQL 16.16 cold handoff cases
-under the race detector. Three [process cases](../../internal/machines/teardown_cold_process_integration_test.go)
+under the race detector. Three [process cases](../../../internal/machines/teardown_cold_process_integration_test.go)
 covered fresh signers, exit after signing before reply and digest change
 before recovery. Recovery after the lost reply preserved the original
 approvals and one audit export. The process cases passed again after
@@ -9559,7 +9559,7 @@ cases. Linux integration vet passed for the subsequent stage-one continuity
 and start timing checks. Their Linux fixtures and installed verification
 remain open.
 
-For S13 and S14 the [deletion completion test](../../internal/machines/deletion_integration_test.go)
+For S13 and S14 the [deletion completion test](../../../internal/machines/deletion_integration_test.go)
 changed the project, action, status, revision, observation, desired state
 and request digest separately. PostgreSQL rejected each change without
 publishing transitions, completing deletion or releasing resources. The
@@ -9574,14 +9574,14 @@ passed the helper and controlled start cases. The [joint job](https://github.com
 passed all four retained-file cases. This predates the additional stage-one
 comparison and subprocess custody tests.
 
-For S08 local PostgreSQL 16.16 race tests passed 21 [acceptance cases](../../internal/enrollment/upgrade_acceptance_integration_test.go)
+For S08 local PostgreSQL 16.16 race tests passed 21 [acceptance cases](../../../internal/enrollment/upgrade_acceptance_integration_test.go)
 and both generation invalidation cases. These covered a gap in persisted
 attempts, duplicate and aliased capabilities, a deferred commit failure,
 certificate overlap and revocation. Portable agent echo and pending record
 tests passed under race. Linux integration vet passed. The new lock-loss
 and revocation-file tests need hosted Linux execution.
 
-For S04 all 15 [publisher tests](../../internal/machines/teardown_installation_publish_test.go)
+For S04 all 15 [publisher tests](../../../internal/machines/teardown_installation_publish_test.go)
 and 14 PostgreSQL handoff cases passed under race. The restart case also
 checked missing approval, wrong successor, late witness failure, late
 administrator removal and exact publication. The issuer retained one
@@ -9598,14 +9598,14 @@ fixture DATA across a simulated signer exit before reply. The
 passed the stage-one restart and invocation timing cases before and
 after dispatch.
 
-S08 now checks the [journal prefix](../../internal/serviceinstall/upgrade_start_prefix_linux.go)
+S08 now checks the [journal prefix](../../../internal/serviceinstall/upgrade_start_prefix_linux.go)
 before recording startup and pins the saved agent identity through
 acknowledgement. Linux integration vet and both CI shell syntax checks
 passed locally. The 24 new record cases and eight identity cases still
 need hosted Linux execution. Installed startup, single-use delivery and
 independent heartbeat evidence remain open.
 
-For L01H all five [offline comparison tests](../../scripts/lab/test_review_ckp22_sanctions.py)
+For L01H all five [offline comparison tests](../../../scripts/lab/test_review_ckp22_sanctions.py)
 passed with synthetic receipts. The [review procedure](../../runbooks/ckp22-sanction-review.md)
 leaves the original payload unchanged. G2 still needs independent review
 and published pins. G3 still needs stack-change tooling and approval.
@@ -9619,7 +9619,7 @@ both sync boundaries. The [Linux inventory job](https://github.com/Shapehost/sha
 passed the cold successor publisher and all five process restart checks,
 including late administrator removal and exact publication.
 
-The [controlled start](../../internal/serviceinstall/upgrade_start_window_linux.go)
+The [controlled start](../../../internal/serviceinstall/upgrade_start_window_linux.go)
 now records `node_verified` after the two running observations and
 heartbeat comparison. The successful fixture uses both durable appends.
 Linux integration vet and shell syntax checks passed locally. The
@@ -15474,7 +15474,7 @@ qualification or production signing custody.
 
 The [earlier process observation](../../reports/s12-rotation-process-2026-12-15.md#revocation-timing-on-16-december)
 measured exit 77 outside the service manager. At `99fe12d0d` and
-`463e46fc3` the [hosted job](../../../.github/workflows/helper-activation.yml)
+`463e46fc3` the [hosted job at that revision](https://github.com/Shapehost/shapebox/blob/463e46fc3dbacbace8048a1e33636ceb2dc3a961/.github/workflows/helper-activation.yml)
 requires two explicit starts of a compiled agent with one disposable
 state directory. Check both exit observations, marker retention and
 request counts after each 30-second delay. The unit test separately
@@ -16556,3 +16556,581 @@ classification and witness tests passed. PostgreSQL 16 recovery and the
 headroom checks. Linux CI still needs to exercise the dispatcher against
 an interrupted claim, missing workspace, replaced record, held child and
 damaged journal. No installed guest was started. Release gates remain open.
+
+### 27 December 2026 · Startup handoff checks
+
+Node journal capacity and mutual TLS tests passed three runs under the
+race detector. Linux AMD64 node tests cross-compiled and Linux vet
+passed. The Linux interruption suite now requires restart suppression,
+lost and changed replies, missing management, held and foreign commands
+and stops arriving before or during signing. Execution of those cases
+remains pending in CI. Scheduling stays disabled.
+
+### 27 December 2026 · Recovery stop proof and startup retries
+
+At `5cb8b01f5` the PostgreSQL 16 admission fixture reproduced acceptance
+of a terminal recovery report without shutdown evidence. Both owner-disk
+and checkpoint-disk fixtures now reject it, a reserved key collision,
+changed timestamp or offset and a second terminal report. Corrupting
+the stored report digest blocked compute release. Restoring the fixture
+digest allowed completion, lost-reply replay and retained disk accounting.
+Ordinary stop controls and the damaged journal hold passed.
+
+The private startup sweep selected only matching pending results and
+wrapped the cursor. A lost commit reply advanced the cursor with an
+error and the completed startup disappeared from subsequent passes.
+These checks used disposable databases. Installed recovery, dedicated
+cleanup and release acceptance remain open. Both labs stayed off.
+
+Reducing the checkpoint reservation by 1 MiB reproduced a second
+failure. Completion released compute with only 3263 MiB held. It now
+locks the checkpoint reservation and validates the copy release history.
+Both recovery fixtures passed with 3264 MiB retained after stop across
+the project, node and fleet. Machine vet passed with and without the
+integration tag.
+
+[The Linux source guard](https://github.com/Shapehost/shapebox/actions/runs/52135894446/job/161213296650)
+found a missing directory sync after allocation record reads. Running
+the same Go syntax check on the later source also identified the prepared
+record reader. Both now sync the file and its pinned directory before
+trusting the result. The extracted guard passed locally on the corrected
+allocation and the later combined changes. Linux AMD64 hostruntime vet
+passed. Full Linux execution still needs CI.
+
+### 27 December 2026 · Restart evidence and renewed stop authority
+
+At `82d7a40c8`, a fresh store signed another completed stop with a
+checkpoint reservation short by 1 MiB. Both PostgreSQL 16 recovery
+fixtures now refuse that renewal and refuse changed startup or stop
+digests. Exact completion replay remained available with a changed
+observation digest. Restoring the fixture evidence allowed renewal.
+The administrator history showed pending before application, applied
+after startup and shutdown, and unverified on a changed startup hash.
+Machine vet passed with and without the integration tag.
+
+Three race-enabled runs of the portable node grant, authority and
+startup space tests passed. The journal replay tests require Linux
+openat2 and could not run locally. The Linux AMD64 node test binary
+cross-compiled and vet passed. The CI interruption suite now exercises
+replacement, disappearance and corruption during both network calls.
+Linux execution and installed acceptance remain pending.
+
+At 17:10 UTC the hourly EM-I220E-NVME offer showed empty stock in
+fr-par-1, fr-par-2, nl-ams-1, nl-ams-2, pl-waw-2 and pl-waw-3.
+No rental or lab activation occurred.
+
+### 27 December 2026 · Retained references after recovery
+
+Both PostgreSQL 16 recovery fixtures retained a resume attempt without
+a receipt after the successor stopped. The administrator report now
+identifies this [retention reason](../../operator/checkpoint-damage.md#why-disks-remain-held)
+in the same database snapshot as the startup evidence. The stop check
+also compares the accepted fence with the one bound to startup.
+
+Temporary PostgreSQL tables isolated missing, older and mismatched
+attempts, both ends of each restore reference, released and unrelated
+controls, capture, transfer, session, cold recovery, transition,
+ordinary recovery, qualification and reboot registration. The six
+targeted integration tests and both forms of machine vet passed.
+The helper checks and full live-reference review in design section
+5.1 remain open. No cleanup authority or release follows from this read.
+
+### 27 December 2026 · Recovery disk changes and assignment drift
+
+Review of `c164c425b` found that a same-size, same-inode write could
+escape the checks used for a stopped disk. Linux CI now requires cases
+for a guest write before exit, root disk change during terminal record
+publication and data disk change after successful replay. The Linux AMD64
+hostruntime tests cross-compiled, vet passed and the extracted journal
+scan guard passed. Linux execution is pending.
+
+The PostgreSQL 16 recovery CI step passed locally under the race
+detector with the new mandatory assertions. Both recovery fixtures
+refused to attribute retention to a changed assignment ID, epoch,
+machine generation or node generation. Malformed expiration values
+including impossible dates, leap seconds, nonzero offsets and infinity
+kept the reboot hold visible. An expired UTC timestamp and an unrelated
+node remained clear. These tests used disposable fixtures only. No
+installed machine or retained lab marker was inspected or modified.
+
+### 27 December 2026 · OPS-05 takeover warning
+
+The control plane warns after validated takeover with either retained
+authority. The warning leaves enrollment and signing policy unchanged.
+Control-plane tests covered the startup warning without metrics, the
+gauge and alert, and ordinary and fenced startup. PostgreSQL 16.16 tests
+confirmed viewer denial, omission when clear and administrator visibility
+through CA staging and cutover. Native Prometheus rule checks and an
+installed takeover drill remain pending. A supported transition that
+verifies replacement keys across restart is still open. Keep the receipt
+and source fence in place as described in the
+[runbook](../../runbooks/alerts.md#shapeboxauthorityrotationdue).
+
+### 27 December 2026 · OPS-05 verification keys during takeover
+
+Two disposable PostgreSQL 16.16 clusters exercised scheduled export,
+sealed backup, unsealing and takeover after signer rotation. The fixture
+kept the previous signer for verification. A target missing it was refused
+before installation. With matching history the restored control plane
+reached TLS readiness and read the expected project marker. Removing that
+history at restart failed. The running process emitted the takeover warning
+and gauge. Fenced startup and subsequent CA switches stayed clear.
+
+Unit fixtures checked both CA roles, a re-signed source key, changed
+execution history, authenticated v1 downgrade refusal, custody mismatch
+and a receipt as the sole source of a retired public key. The
+[restore procedure](../../runbooks/disaster-recovery.md) explains the
+operator inputs. Installed rotation, independent custody and release of
+the receipt pins remain open.
+
+### 27 December 2026 · OPS-05 source signer disposition after restore
+
+The separate-cluster PostgreSQL 16.16 race fixture ran the
+[offline command](../../runbooks/disaster-recovery.md#suspected-source-signer-after-fenced-restore)
+against a pinned retained receipt. The control plane refused the new path
+with the old pin and refused a configuration listing the suspect key.
+With the new pin and the key excluded, it verified the restored database
+and reached TLS readiness. Unit tests checked preservation of both files
+and unrelated retired keys. This synthetic review exercised no production
+receipt, granted no approval and changed no installed trust.
+
+### 27 December 2026 · Signer exclusions across repeated restores
+
+At `1705d6adf` the new three-installation regression accepted a previously
+compromised signer after another fenced restore or takeover. Custody also
+accepted an identity stripped of the exclusion. The recovery changes in
+`internal/cprecovery` bind the exclusion to the manifest and authenticated
+bundle. `TestInheritedSignerAcrossClusters` used two disposable PostgreSQL
+16.16 clusters. The third installation refused the first signer before
+changing the target, then backed up successfully with the second signer
+retained and the first still excluded.
+
+`TestBackupReceiptSnapshot` accepted a matching migration prefix with newer
+migrations present. A wrong pin, schema or prefix failed before the dump.
+Receipt byte changes and signer replacement prevented publication of the
+manifest. Neither the schema nor its migration history proves unique
+database provenance. The [operator check](../../runbooks/control-plane-backup-schedule.md#backups-of-a-restored-installation)
+still applies. No installed restore or independent custody drill ran.
+
+### 27 December 2026 · CKP-10 read-only damage inspection
+
+At `f2d1e6f85` the helper lacked the [S4 inspection](../../design/checkpoint-damaged-recovery.md#10-s4-read-only-inspection).
+During review, `TestDamageEvidencePersistence` showed that an earlier
+unknown or replaced inode could satisfy the D5 interval. Counting only
+the matching suffix fixed that regression. The checkpoint corpus and
+drift tests exercise original publication identities, changed observations
+and refusal without partial results. The persistence cases use synthetic
+read failures.
+
+Focused race tests, the isolated caller guard, Linux amd64 cross-build
+and vet passed locally. Native Linux `TestCheckpointDamageEvidence` awaits
+CI. CKP-10 remains open for binding the complete history, checking busy
+operations and restart evidence, and implementing durable recovery.
+Q10 remains operator-only. No disposal, release or lab action ran.
+
+### 27 December 2026 · CKP-10 retained diagnosis history
+
+At `20441b44a` the tenant view showed a fenced checkpoint despite an
+earlier journal hold, a wrong digest or assignment, a newer report or
+an empty history. Review also identified a direct D4 quota transfer.
+`TestCheckpointDamageFenceStoredBinding` reproduced that transfer with a
+changed digest in a disposable transaction. The new [history check](../../design/checkpoint-damaged-recovery.md#checking-retained-diagnoses-against-a-fence)
+refused it before the attribution changed.
+
+PostgreSQL 16 race tests passed for the fence cases, candidate incident,
+recovery admission and journal hold. The typed case returned the three
+original diagnoses in order and suppressed the five inconsistent notices.
+The fixtures use temporary tables for the inconsistent histories. The
+helper request still needs to authenticate the series and policy. No
+installed recovery, disposal or release was exercised.
+
+### 27 December 2026 · CKP-10 inspection grant
+
+At `2af58bc0b` the local reader took diagnoses and policy directly.
+The [private inspection adapter](../../design/checkpoint-damaged-recovery.md#read-only-inspection-grants)
+now verifies a distinct grant over the receipt and full observation
+series. Review added a deadline and cancellation check after the final
+signature verification.
+
+`TestCheckpointDamageInspectionGrant` accepted 64 observations. A changed
+prefix, order, challenge, policy, receipt, assignment or ownership journal
+failed. In PostgreSQL 16 the three accepted observations verified under
+the fixture signer and dropping the oldest invalidated that grant. Both
+cases passed under the race detector. Execution grant tests, the isolated
+caller guard, vet and Linux amd64 cross-builds passed. Native Linux
+inspection and route replay await CI. Issuance and delivery remain
+disabled. No disposal authority was added.
+
+### 27 December 2026 · CKP-10 one-use inspection delivery
+
+At `ca84792fb` the adapter took the expected challenge from its caller.
+The [private exchange](../../design/checkpoint-damaged-recovery.md#one-response-per-inspection)
+now creates it locally. The PostgreSQL issuer checks the node certificate,
+retained assignment, source exit and receipt before signing the recorded
+series. Review found that the issuer could accept missing publication
+identities. It now shares the store predicate. The positive D2 fixture
+supplies original identities alongside the observed digest mismatch.
+
+Race tests passed for the typed fence on PostgreSQL 16, store evidence
+and `TestDamageInspectionExchange`. Delivery accepted 64 observations
+and refused a replay, a different target, malformed or oversized data,
+an expired grant and an invalid signature. Cancellation interrupted a
+blocked read. The caller guard, Linux amd64 cross-build and machine vet
+checks passed. Native Linux inspection awaits CI. The database and
+delivery fixtures exercised separate boundaries. There is no live
+route, cleanup authority or change to the operator-only journal hold.
+
+### 27 December 2026 · CKP-10 inspection delivery and outstanding work
+
+At `d5d9d8cab` the database and helper fixtures tested separate messages.
+The typed fence test now runs the [one-response exchange](../../design/checkpoint-damaged-recovery.md#one-response-per-inspection)
+with PostgreSQL 16 and the helper verifier. It rejected a replay, a
+different local receipt pin and cancellation after signing. The issuer
+returned no grant after an unconfirmed commit, including a commit that
+took effect. Boundary checks cover expiry without delaying a real commit.
+Project usage and the retained machine state stayed unchanged.
+
+Against the prior query, `TestCheckpointDamageRetentionReasons` returned
+no reason for a pending retirement on an older checkpoint. The updated
+[operator report](../../operator/checkpoint-damage.md#why-disks-remain-held)
+covers eight additional kinds of pending work. Temporary tables exercise
+older checkpoints, terminal outcomes and work on another machine.
+Race tests passed for retention, typed fences, journal holds and recovery
+admission. The isolated caller guard, both vet configurations and Linux
+amd64 cross-build passed. The fixtures use synthetic identities. Native
+inspection and installed recovery remain open. No route was activated.
+
+### 27 December 2026 · CKP-10 direct delete diagnosis
+
+At `4783204df` the preclaim probe excluded the cleanup trigger. The
+[direct delete diagnostic](../../design/checkpoint-damaged-recovery.md#11-d8a-diagnosis-during-a-pending-delete)
+keeps the existing probe and abort-based integrity path separate.
+PostgreSQL 16 race tests for managed checkpoint cleanup accepted a pending
+delete and refused a wrong node, digest, unconfirmed commit or completed
+operation. The original reservations stayed held through diagnosis.
+
+Store race tests covered the cleanup corpus, source exit, cancellation,
+claims, retirement, conflicting intents and journal damage. The local
+run skipped the root-only ownership and group changes. Review found
+that unreadable metadata set an activity hold and that retired routes
+needed a separate check. The read now preserves the hold and rejects
+retired aliases. The fleet route guard initially rejected the unclassified
+start lookup. It passed after classification as a lookup that refuses
+absence. Native Linux `TestCheckpointCleanupDiagnosis` awaits CI. No
+delivery, retirement or disposal path was enabled.
+
+### 27 December 2026 · CKP-10 first retained delete observation
+
+Starting from `240027a72`, the [pending delete inspection](../../design/checkpoint-damaged-recovery.md#11-d8a-diagnosis-during-a-pending-delete)
+holds ordinary cleanup from issuance. PostgreSQL 16 race tests exercised
+an uncertain issuance, a lost recording response, exact replay, changed
+evidence, wrong node and challenge, damaged journal and memory mismatch.
+Delivery, signing and completion stayed blocked and usage stayed constant.
+The fixture uses synthetic observations. It gives no installed proof.
+
+The first run exposed duplicate fixture enrollment and stale transfer
+writer expectations for damage startup. After corrections the focused
+migration, transfer, reboot, grant and compatibility tests passed.
+Review added database expiry checks and authenticated replay. A prior
+cleanup grant can still be valid locally. Keep live delivery disabled.
+
+### 27 December 2026 · CKP-10 operator visibility for a held delete
+
+The [administrator report](../../operator/checkpoint-damage.md) now reads
+the direct-delete hold separately from the page of resume observations.
+It distinguishes pending, expired, recorded and operator-only journal
+holds. Review identified a mismatch between the cleanup gate and a
+lookup by machine alone. The read now refuses conflicting identities.
+
+The PostgreSQL fixture adds checks for project access, uncertain reads,
+expiry, conflicting machine IDs and separation from resume evidence.
+Execution of these additions and documentation checks remains pending.
+The earlier race results cover the write path at `28a906cc5` only.
+
+The [upgrade guide](../../operator/upgrade.md#holds-during-checkpoint-deletion)
+now covers schema 117 and the risk of losing a hold on rollback.
+The PostgreSQL machines job requires explicit passes for all five
+inspection cases. The new CI requirement and rollback procedure still
+await verification.
+
+CI then exposed an existing interruption-test regex omission. The
+nodeclient harness required `TestDamageStopReplayProofChangedDuringRequest`
+without selecting it, so PRs based on the prior revision failed after
+all package tests passed. Commit `d99a50eeb` adds that test to the
+selection. The local macOS run cannot prove the Linux openat2 cases,
+so the Linux CI result remains authoritative.
+
+### 28 December · Recovery checks on PR #1691
+
+At `311bc6873`, the unit job identified missing review entries for two
+read-only checkpoint inspections, pending qualification challenges,
+recovery launch grants, the delete request payload and the operator's
+receipt path. Both readers use the owner lock without sweeping. The
+qualification query needs only pending challenges that have yet to
+expire. The outbox check requires the original revision-zero request.
+
+The helper now selects the six journal names from the allocation layout
+on launch and replay. A new Linux case replaces the intent pin with the
+genuine prepared marker under its own name while keeping the count at six.
+The helper must refuse that substitution. The interrupted handoff fixture
+also reconstructs its synthetic peer for capacity checks while reopening
+the source and target from disk.
+
+Focused local runs passed the reader inventory, damage evidence and
+cleanup tests, host path inventory, qualification reader and planted
+reader checks, transfer grant and writer inventories, outbox guards,
+CI compatibility and citation checks. The Linux AMD64 hostruntime test
+binary compiled. Linux execution remains outstanding. The verbose job
+now repeats failure locations after the subtest summary. The PostgreSQL
+other suite includes the failing citation test, but its truncated log
+does not establish which tests failed. Require fresh CI results before
+crediting that suite or the interrupted launch cases.
+
+### 28 December · Retained suspension identity
+
+On `0ab207da6`, a PostgreSQL 16 fixture changed the separately stored
+suspend command's checkpoint ID without changing the cleanup inspection.
+Exact replay refused the change, but the administrator report still
+returned a recorded hold. Both paths now validate the retained suspension
+against the command, discovery and checkpoint row. The report also checks
+the source and suspend operation IDs against the command.
+
+The PostgreSQL 16 race run of `^TestManagedCheckpointCleanup` passed both
+receipt tests and all five inspection cases. The D1 case changes the
+command and the journal case changes the suspend operation ID. Both
+require a conflict on replay and a conflict with no hold summary on read.
+This fixture provides no installed proof or authority to release storage.
+
+### 28 December · Checkpoint CI coverage
+
+At `4765b22ee`, a disposable PostgreSQL 16 instance passed the CI race
+commands and every required log check for the six schema upgrades from
+111 through 116 and the checkpoint ownership and recovery group. The
+latter includes all five cleanup inspection cases. These focused runs
+leave the full PostgreSQL suites and installed recovery unverified.
+
+The interruption script now checks required parent names before running
+Go. All eleven package selectors passed locally, including the three
+invoked through the service lock script. Injecting an unselected
+nodeclient subtest into the preflight caused the expected refusal.
+This checks selection only. Linux still has to execute the cases and
+produce each required pass.
+
+### 28 December · CKP-10 helper cleanup hold
+
+The helper previously checked a signed cleanup grant offline. A new
+control-plane hold could not revoke an earlier signature. The private
+[inspection exchange](../../../internal/hostruntime/checkpoint_cleanup_hold_linux.go)
+now persists the challenge and target digest under the owner lock
+before requesting authority. It checks the signed target and challenge
+and requires the same hold through the end of the read. The cleanup
+manager refuses an unknown entry before recovery and checks again at
+the exit recovery boundary.
+
+The Linux AMD64 hostruntime test binary compiled. Focused source guards
+for damage admission, store locks and fleet routes passed locally, as
+did the CI compatibility check. A local inactive-lineage fixture failed
+at its initial projection on macOS, where the pinned journal requires
+Linux. The Linux job now requires active exit refusal, a lost reply,
+a pending intent, corrupt and occupied holds, a signed D1 read, a
+different signed challenge and a changed marker. The fixture verifies
+the old signature and invokes a fresh manager against the retained
+workspace. Linux execution and an installed helper restart remain
+unverified. The live route stays disabled.
+
+### 28 December · CKP-10 cleanup inspection response
+
+The [helper](../../../internal/hostruntime/checkpoint_cleanup_inspection.go)
+accepts a single canonical signed grant, bounded to 4 KiB, and rebuilds
+the inspection from its own suspension, delete and challenge. The fetch
+has a 30-second ceiling while the owner lock is held. A canceled or
+malformed reply leaves the durable hold intact.
+
+The race detector passed all 13 cleanup response cases, the existing
+damage inspection exchange and its caller guard. Cases include a grant
+for a different delete, replay of another challenge, a future issue
+time, unexpected fields, an oversized body and cancellation during a
+blocked read. The Linux AMD64 hostruntime test binary compiled.
+
+A disposable PostgreSQL 16 race run passed the five cleanup inspection
+cases and manifest fallback with startup, assignment drift and stop.
+For D1 and journal damage the fixture serialized only the database
+issuer's grant. The helper reconstructed the same inspection digest from
+the independently retained delete and suspension. Recording and replay
+used that reconstructed inspection. The fixture uses an in-memory body.
+Authenticated network delivery and installed recovery remain open.
+
+### 28 December · CKP-10 mutual TLS and certificate retirement
+
+The [loopback test](../../../internal/machines/checkpoint_cleanup_exchange_integration_test.go)
+enrolled two nodes with separate client certificates in disposable
+PostgreSQL 16. The assigned node obtained a signed grant over TLS 1.3.
+The other enrolled node received an empty 403 for issuance and reporting.
+The server rejected a duplicate challenge field, an oversized request,
+an unknown diagnosis field and a different inspection digest.
+
+The fixture closed the TLS connection after the grant committed and
+before the response. The helper received no inspection. The pending
+hold remained visible, and the issuer refused both the same challenge
+and a fresh one. In a separate case the server dropped the recording
+acknowledgement after commit. The administrator saw the synthetic
+journal hold before retry. The assigned node replayed it exactly and
+received a conflict for a changed observation. Cleanup delivery,
+authorization and first completion remained denied with usage unchanged.
+After certificate retirement the same TLS connection received a 403 for
+the previously accepted report. A new grant request also received a 403.
+The administrator still saw the journal hold.
+
+The race run passed all seven inspection cases, both cleanup receipt cases,
+damage diagnosis retention and immutable delivery acknowledgement. CI
+requires both mutual TLS cases by name. This fixture registers test-only
+handlers and uses a synthetic observation. The production node route
+remains disabled. Installed helper restart and transport loss still need
+independent evidence.
+
+### 28 December · CKP-10 process loss at issuance
+
+The Linux [crash fixture](../../../internal/hostruntime/checkpoint_cleanup_crash_linux_test.go)
+starts a separate test process against the original owner. It sends
+itself SIGKILL when the signed inspection exchange first calls the
+transport. The parent requires the signal and the exact printed
+challenge in the retained marker. A fresh manager must reject cleanup
+under the pre-existing, still-valid signature without changing the owner
+tree. CI requires the process loss case explicitly. The Linux AMD64 test
+binary compiled locally. Execution, an installed helper restart and
+power loss remain unverified.
+
+### 28 December · CKP-10 repeated cleanup observations
+
+Migration 118 retains each original inspection as the first sample.
+The PostgreSQL 16 upgrade fixture preserved an existing schema 117
+hold across two applications, refused a successor to its unanswered
+challenge, rejected truncation and refused downgrade. Reboot fence
+completeness and transfer writer and inventory checks passed.
+
+The private issuer reads the complete history for the same suspension
+and delete. A new challenge must name the last recorded D5 challenge.
+The helper checks the original marker under the owner lock. Each grant
+covers the new challenge, the preceding challenge and the exact target.
+The administrator report includes the sample count and persistence
+decision. A persistent finding leaves the hold and reservations intact.
+
+The PostgreSQL fixture seeded two historical observations with the
+one-write trigger temporarily disabled inside a setup transaction.
+It restored that trigger before live issuance, reporting and replay.
+The third sample used the signed response path. Three matching samples
+met the default rule. A different error number on the middle sample
+broke the run. Raising the configured threshold to four kept both
+cases below it. These are synthetic timestamps and errors. Installed
+fault injection, real elapsed spacing and Linux helper execution
+remain unverified.
+
+### 28 December · CKP-10 inspection status after reply loss
+
+The private [exchange](../../../internal/machines/checkpoint_cleanup_exchange.go)
+now checks the original marker before issuing a continuation. The
+helper rejected a signed response for another first challenge and a
+response bound only to the predecessor. Initial grants and stored
+inspection digests remain compatible.
+
+The PostgreSQL 16 race run passed all nine inspection cases, both
+cleanup receipt cases, damage retention and delivery acknowledgement.
+The TLS fixture recovered pending and journal hold status after separate
+lost replies. Missing history, another marker, a foreign peer and a
+retired certificate on a reused connection could not retrieve status.
+An expired grant stayed held. A due D5 lookup returned the retained
+first and latest challenges. No production route is registered.
+
+The disposable transaction used synthetic history to verify admission
+at 63 samples and refusal at 64 with alternating errors. It rejected a
+numbering gap, missing report, changed predecessor, extra diagnosis
+field, one microsecond of missing spacing and continuation after mixed
+journal damage. The Linux AMD64 helper tests cross-compiled. Installed
+execution, real elapsed spacing and safe replacement of an unanswered
+grant remain open.
+
+### 28 December · Lab inventory and restart lookup
+
+The read-only hypervisor check found lab01 and lab02 off. The lab02
+domain identity matched the prior inventory. It has four vCPUs, 16 GiB
+of configured memory and a 96 GiB DATA disk. Even before overhead these
+fall short of the [Android minimum](README.md#lab-sequence-and-external-dependencies). The
+host-side VM identity and capacity files do not contain installation
+histories or administrator reviews. The guest disks were neither mounted
+nor modified. This check cannot establish what records remain inside the
+guest or verify independent custody of the [32 markers](../../reports/release-n-profile-sequence-2026-12-13.md#post-l08d-marker-check).
+
+The private helper now reopens the original marker under the workspace
+lock and releases the lock before fetching status. Only a recorded
+observation reported due can suggest a continuation. A new signed
+grant is still required. The 20 status decoder cases passed, including
+cancellation, oversize responses, mixed states and a different marker.
+The two PostgreSQL 16 mutual TLS reply-loss cases passed under the race
+detector through the helper decoder. The Linux AMD64 test binary compiled.
+The restart, process loss and duplicate marker cases still need Linux
+execution. No installed recovery or release authority is claimed.
+
+### 28 December · CKP-10 node transport
+
+The [node transport](../../../internal/nodeclient/cleanupwire/transport.go)
+uses a single configured HTTPS origin, a client identity and TLS 1.3.
+The helper prepares the request and report without receiving the node
+key. The transport race test rejected invalid origins and identities,
+oversized requests, redirects, compression, ambiguous content types
+and unexpected response statuses.
+
+All nine PostgreSQL 16 inspection cases passed under the race detector.
+The loopback fixture used the node transport for the initial grant,
+status after lost replies and exact report retry. The consecutive D5
+fixture used the same helper encoders and rejected an observation at
+expiry. A mismatched journal still returns the machine request error.
+The Linux AMD64 test binary compiled. CI requires the wire case to
+exercise the locked read and report together. No production endpoint
+or installed relay is enabled. A helper crash before acknowledgement
+still requires the retained hold and a status check.
+
+### 28 December · CKP-10 marker consistency
+
+Restart already compared the marker bytes with the original encoding.
+The continuation and inspection rechecks decoded fields, which could
+accept a duplicate key when the last value matched. All three now use
+the same [marker decoder](../../../internal/hostruntime/checkpoint_cleanup_marker.go).
+The canonical round trip and twelve rejection cases passed locally,
+along with the signed response tests and damage admission caller guard.
+The Linux AMD64 tests compiled. CI requires separate cases for an
+ambiguous marker before issuer contact and a duplicate key introduced
+during grant delivery. Linux execution remains unverified.
+
+### 28 December · CKP-10 bounded reply checks
+
+The node now checks the grant and status response sizes before passing
+bytes to the helper. The transport parent and 13 cases passed under the
+race detector, including chunked replies of 4,097 and 1,025 bytes and an
+empty reply. Deliberately excluding the oversized status case let Go
+pass but made the CI script fail with a missing pass for
+`TestCleanupTransport/large_progress`. Both PostgreSQL 16 mutual TLS
+reply-loss cases passed under the race detector with the new limits.
+These checks cover the private exchange on loopback.
+
+### 28 December · CKP-10 interrupted response checks
+
+The private node transport passed all 16 loopback cases under the race
+detector through the CI script, then passed ten consecutive runs with
+the race detector. Cancellation after a partial status reply returned
+no bytes. A grant containing complete JSON but shorter than its declared
+HTTP length failed. The 303 and 307 cases each reached the server once.
+The 303 exercises redirect refusal even when Go can switch the POST to
+a GET. These checks cover transport behavior only. Durable recovery
+after helper process loss remains open.
+
+### 28 December · CKP-10 retained report recovery
+
+The private helper records checksummed report bytes before releasing
+the workspace lock. Recovery uses the authenticated pending challenge
+and the original marker. The portable decoder, chain, marker, grant,
+progress and caller checks passed locally. Coverage includes altered
+diagnosis bytes, a one-nanosecond spacing violation and 64 versus 65
+reports. The Linux AMD64 test binary compiled. CI must still execute the
+SIGKILL and restart fixtures, including loss before report delivery.
+Production routing, installed recovery and unresolved grants without
+reports remain open. No inspection permits release.

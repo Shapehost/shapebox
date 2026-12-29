@@ -105,34 +105,8 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 		return err
 	}
 	readFence := func(call context.Context, expected *damageRecoveryClaim) (SuspendResult, error) {
-		live, err := openOwnershipPath(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY)
-		if err != nil {
-			return SuspendResult{}, err
-		}
-		defer unix.Close(live)
-		if !sameColdDirectory(live, int(m.lock.Fd())) || checkDamageWitness(m.lock, damageRecordPin{}) != nil {
-			return SuspendResult{}, ErrRecoveryRequired
-		}
-		g, err := readCheckpointDamageProjection(call, m.p, resume)
-		if err != nil {
-			return SuspendResult{}, err
-		}
-		stored, ok := g.damageFenced[resume.Identity.OperationID]
-		if (g.damageClaim == nil) != (expected == nil) || expected != nil && snapshotHash(*g.damageClaim) != snapshotHash(*expected) {
-			return SuspendResult{}, ErrRecoveryRequired
-		}
-		if !ok || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
-			return SuspendResult{}, ErrRecoveryRequired
-		}
-		latest, err := currentSuspendedCapture(g)
-		if err != nil || latest == nil || latest.Manifest.SHA256() != resume.ManifestSHA256 {
-			return SuspendResult{}, ErrRecoveryRequired
-		}
-		suspended, err := checkpointDamageFenceAdmissible(m.p, resume, g)
-		if err != nil {
-			return SuspendResult{}, err
-		}
-		return suspended, nil
+		suspended, _, err := m.readDamageFenceLocked(call, resume, c.FenceSHA256, expected)
+		return suspended, err
 	}
 	suspended, err := readFence(call, nil)
 	if err != nil {
@@ -175,6 +149,40 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 			return live(ctx)
 		})
 	})
+}
+
+// Both readers hold the owner's activity, manager mutex and lifecycle lock.
+// Only the candidate path may recheck an existing claim and it must match.
+func (m *PersistentManager) readDamageFenceLocked(call context.Context, resume ResumeCommand, fenceSHA string, expected *damageRecoveryClaim) (SuspendResult, CheckpointDamageFenceResult, error) {
+	var zero CheckpointDamageFenceResult
+	live, err := openOwnershipPath(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		return SuspendResult{}, zero, err
+	}
+	defer unix.Close(live)
+	if !sameColdDirectory(live, int(m.lock.Fd())) || checkDamageWitness(m.lock, damageRecordPin{}) != nil {
+		return SuspendResult{}, zero, ErrRecoveryRequired
+	}
+	g, err := readCheckpointDamageProjection(call, m.p, resume)
+	if err != nil {
+		return SuspendResult{}, zero, err
+	}
+	stored, ok := g.damageFenced[resume.Identity.OperationID]
+	if (g.damageClaim == nil) != (expected == nil) || expected != nil && snapshotHash(*g.damageClaim) != snapshotHash(*expected) {
+		return SuspendResult{}, zero, ErrRecoveryRequired
+	}
+	if !ok || len(g.damageFenced) != 1 || stored.SHA256() != fenceSHA {
+		return SuspendResult{}, zero, ErrRecoveryRequired
+	}
+	latest, err := currentSuspendedCapture(g)
+	if err != nil || latest == nil || latest.Manifest.SHA256() != resume.ManifestSHA256 {
+		return SuspendResult{}, zero, ErrRecoveryRequired
+	}
+	suspended, err := checkpointDamageFenceAdmissible(m.p, resume, g)
+	if err != nil {
+		return SuspendResult{}, zero, err
+	}
+	return suspended, stored, nil
 }
 
 // Never combine disks from different pairs or substitute another source

@@ -288,7 +288,7 @@ func TestRebootInventoryAcceptsEmptyNodeHeldDirectories(t *testing.T) {
 	if _, e = snapshotDirectory(q.FleetProfile.Workspace); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = exportDirectory(q.FleetProfile.Workspace, true); e != nil {
+	if _, e = exportDirectory(q.FleetProfile.Workspace); e != nil {
 		t.Fatal(e)
 	}
 	if e = os.Mkdir(filepath.Join(q.FleetProfile.Workspace, importAbortArtifactDirectory), 0700); e != nil {

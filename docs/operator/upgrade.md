@@ -1417,3 +1417,39 @@ attempts can return a fresh observation of the original process. A
 reservation alone cannot authorize boot. A partial target, lost process
 handle after launch or damaged ownership journal requires a hold.
 Installing the handler does not schedule a recovery or authorize disposal.
+
+For a recovered checkpoint, the node must report shutdown under the
+pending stop ID with the helper's exact stop timestamp. If an earlier
+terminal report lacks matching evidence, keep the machine on hold and
+preserve its records. Do not rewrite the report or release reservations
+manually. A previously completed stop can still replay its receipt.
+The startup sweep has no production schedule.
+
+### Holds during checkpoint deletion
+
+This control plane requires schema 118 even when inspection delivery
+is disabled. Ordinary checkpoint delivery, cleanup authorization, first
+completion and the administrator report all read the inspection table.
+Stop older writers, verify a restorable backup and apply through migration
+0118 before starting the new control plane. Migration 0117 creates the
+inspection table. Migration 0118 preserves each existing inspection as
+sample one and replaces the identity indexes with per-sample indexes.
+Rehearse the table lock, index rebuild and trigger installation within
+the 30 second migration limit. Verify the original challenges, digests
+and observations against the backup before restarting writers.
+
+A schema 117 binary refuses the upgraded ledger. Before rollback,
+check for retained inspections with all writers stopped.
+
+```sql
+SELECT count(*) AS retained_inspections FROM checkpoint_cleanup_inspections;
+```
+
+If the query fails or returns a nonzero count, keep the installation
+on hold. Preserve the upgraded database, node journals, reservations
+and disks. Restoring a backup taken before an inspection would hide
+the hold and could allow cleanup to resume. An expired inspection
+still counts. A damaged ownership journal requires operator review.
+Never delete records to permit rollback. A zero count clears only
+this check. Follow the normal rollback procedure with the matching
+backup, binary and configuration.
