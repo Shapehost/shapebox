@@ -235,6 +235,11 @@ func TestCheckpointDamageProbeSourcePair(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"data group", checkpoint.SourceDiskMatches, checkpoint.SourceDiskDiffers, func(t *testing.T, jail string) {
+			if e := os.Chown(filepath.Join(jail, "data.ext4"), -1, 61002); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"data owner", checkpoint.SourceDiskMatches, checkpoint.SourceDiskDiffers, func(t *testing.T, jail string) {
 			if e := os.Chown(filepath.Join(jail, "data.ext4"), 61002, 61001); e != nil {
 				t.Fatal(e)
@@ -243,6 +248,20 @@ func TestCheckpointDamageProbeSourcePair(t *testing.T) {
 		{"data missing", checkpoint.SourceDiskMatches, checkpoint.SourceDiskMissing, func(t *testing.T, jail string) {
 			if e := os.Remove(filepath.Join(jail, "data.ext4")); e != nil {
 				t.Fatal(e)
+			}
+		}},
+		{"jail replaced", checkpoint.SourceDiskDiffers, checkpoint.SourceDiskDiffers, func(t *testing.T, jail string) {
+			previous := jail + ".previous"
+			if err := os.Rename(jail, previous); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(jail, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"root.ext4", "data.ext4"} {
+				if err := os.Rename(filepath.Join(previous, name), filepath.Join(jail, name)); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}},
 		{"jail missing", checkpoint.SourceDiskMissing, checkpoint.SourceDiskMissing, func(t *testing.T, jail string) {

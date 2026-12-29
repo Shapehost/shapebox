@@ -213,7 +213,7 @@ From then on, every Resume, cold recovery, transition admission and qualificatio
 names this checkpoint refuses.
 
 The fence is a new file name in `persistent-checkpoints/`. A REV_S3 helper's projection
-reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:545-546`), so
+reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:565-566`), so
 a downgraded helper fails closed instead of ignoring the fence. The CP moves the row to
 state `damage_fenced` and the machine to observed `checkpoint_damaged` (§4.2).
 
@@ -241,12 +241,12 @@ Two candidates exist, tried in this order:
    (when root and data are readable). With provenance, the identity must also equal the
    provenance inode. Without it (D6), content alone authenticates.
 
-The clone follows the existing cold recovery exactly: the source is hashed through the
-pinned FD, reflinked from that same FD, and the **copy** is re-hashed and must equal the
-manifest digest before it is sealed (`internal/hostruntime/checkpoint_cold_linux.go:66`,
-`:96`, `:111-117`). Authentication therefore binds the bytes the fresh owner boots, not
-the candidate path, and a write to the candidate after the hash cannot reach the new
-owner.
+The existing cold recovery pins and hashes both sources before creating the first
+target (`internal/hostruntime/checkpoint_cold_linux.go:53`). It reflinks each pinned
+file (`:267`) after rechecking the empty allocation. It verifies the copy against the
+allocated inode and manifest (`:279`, `:206-224`). It reopens live directories and
+verifies the pair again before launch (`:126`, `:170-192`). A second file with identical content cannot replace an allocated
+disk. S3 still needs its separate damage fence admission before using these checks.
 
 This is the same trust root the existing cold recovery uses, a signed manifest digest, but
 applied to a named candidate instead of only the checkpoint copy. A content match proves
@@ -658,7 +658,7 @@ its own.
   (logged `not_recorded` with status 403), and the node drops the report, the CKP-12
   pattern (`internal/nodeclient/checkpoint_resume_failure.go:82-104`). Nothing advances.
 - The new on-disk fence and intent names make a REV_S3 projection refuse
-  (`checkpoint_projection.go:545-546`), which is fail-closed on downgrade. The projection
+  (`checkpoint_projection.go:565-566`), which is fail-closed on downgrade. The projection
   reads every name in `persistent-checkpoints/` (`:259`), and no existing suffix matches
   `.damage-fenced.json`. This holds only for records in that directory, so the operator
   disposal intent, tombstones and receipt must also live there under new suffixes. Any
@@ -722,7 +722,7 @@ one new helper route:
   way). Every corpus kind is diagnosed with exactly its named states and class.
 - **Source pair.** The helper observes the source start's retained `root.ext4` and
   `data.ext4` against the identities its prepared ownership sealed, the runtime owner, mode,
-  size and full digest (§2.3), and reports `matches`, `differs`, `missing` or `unreadable`.
+  size and full digest (§2.3), and reports `matches`, `differs`, `missing` or `unreadable`. The probe also checks the prepared boot and jail identity and reopens both matching names while the hashed files remain pinned.
 - **Probe and record.** The trigger is `resume_preclaim` only: after the helper answers a
   refusal probe with no observation, the node asks for a damage probe (scope
   `linux_checkpoint_damage_probe`, bound like the refusal probe's grant), the helper
@@ -914,3 +914,1065 @@ killed by a named test. At least these:
 - [multi-generation-reboot-contract.md](multi-generation-reboot-contract.md) §3: a cold
   restart from S3 is a cold recovery for that contract's Q4 (`generation_straddle_untyped`
   when it lands on a newer helper generation). It adds no new straddle class.
+
+## 9. S3 verification before launch
+
+The helper can check a proposed successor under the owner lock. It requires
+one current suspend receipt and the matching completed fence on disk. It
+compares the canonical source exit journal with the suspend receipt, repeats
+the diagnosis on the same host boot and hashes both selected disks while
+holding them open. A different pair requires a new decision. A damaged
+journal stays on the separate operator hold without automated disposal.
+
+The public check closes its descriptors before returning. Its result
+cannot be used as a launch grant. An internal helper path keeps the
+lifecycle lock and both descriptors through a bounded grant request
+after the initial hashes. It rereads the completed fence, suspension
+and ownership journal, checks the live directory and both disk names,
+then verifies the grant against the current trusted key, node and
+generation. A byte-identical replacement journal still fails identity
+verification. The consumer receives a context bounded by grant expiry.
+
+Only disposable fixture copies use this path today. A production
+launcher still needs durable target allocation, verified copies and
+a final authority check at launch. Long target preparation must not
+extend the execution grant.
+
+### Successor command and execution grant
+
+The control plane derives a version 8 machine preimage from the saved
+version 5 resume. It binds the old operation and hash, new assignment,
+generation, disk owner, artifacts, template and reservation sizes. The
+generic machine dispatcher continues to refuse this preimage. Only the
+dedicated recovery command digest covers both that preimage and the
+candidate with its completed fence. A retry or prior cold origin needs
+separate lineage handling and remains refused by this constructor.
+
+The recovery grant scope is `linux_checkpoint_damage_recovery`. Its
+maximum lifetime is 30 seconds. Verify the operation and digest against
+the trusted node and current generation. A grant issued before the
+proposal cannot be used. The existing fence, resume and abort-based
+recovery scopes remain separate. The control plane signs only after a locked eligibility check.
+The production helper still needs the late grant exchange.
+
+### Project writer request
+
+The internal proposal checks the writer's project membership and
+machine ownership. The writer names the machine, the fence operation
+from the machine listing and one disk source, and acknowledges process
+loss. The control plane checks the current operation and obtains the
+receipt digest inside the transaction. No host receipt or manifest
+digest is required from the tenant. A successful proposal does not
+reserve compute, issue a grant or expose a restart action.
+
+### Durable admission
+
+The internal reservation transaction rechecks the proposal, reserves
+compute and the additional source disk, and records the operation and
+private command on the completed fence. The old assignment remains
+suspended. The same project and key replay the same operation after
+authorization. A conflicting request or deletion cannot replace it.
+A lost commit response requires replay with the same key.
+
+The command uses `shapebox/checkpoint-damage-recovery-command/v1`.
+Generic dispatch cannot deliver this pending operation. Tenant submission
+remains disabled until dedicated delivery, grant checks, host verification,
+launch and crash recovery are available. Q10 stays an operator-only hold
+with no automated disposal. Legacy lab summaries of cold recovery alone
+cannot establish the full disk charge for a pending damage recovery.
+
+### Node preparation
+
+An authenticated node can discover its own pending recovery operation
+IDs in pages of 32 in the internal store. Advance past the last ID in
+each page even if an individual lookup fails, and restart on an empty
+page. Each lookup checks the original writer, current assignment,
+completed fence, same boot, incident cordon where applicable, capacity,
+qualification and the numeric recovery capability. It verifies the
+saved command and request under lock and returns the same identity
+after commit. Compute and the extra disk are already charged.
+
+Discovery and preparation grant no execution authority. No production
+client advertises this capability. The node grant route repeats the locked
+lookup and matches the supplied digest to the complete recovery command.
+After acquiring the operation lock it checks the certificate, generation
+and current inventory again. A failed commit returns no grant even if
+the database actually committed.
+
+The 30 second execution grant cannot cover an unbounded preparation
+phase. The helper must preserve the owner lock and verified descriptors
+through the handoff to launch. Schema 115 records the first committed
+authorization time on the same immutable recovery request. A retry
+rechecks eligibility and keeps that time even when the first response
+was lost. No signature is stored. The timestamp alone proves neither
+delivery nor execution. Installed verification, launch and crash
+recovery remain open.
+
+### Damage target allocation
+
+The trial allocator requires an empty successor workspace and the two
+verified source descriptors. It creates a separate
+`checkpoint-damage-recovery` journal. An exclusive intent binds the
+workspace, journal, operation, profile and command digest. The directory
+receipt records each component leading to the new jail. Before cloning
+each disk the allocator persists a creation intent, creates an empty
+file exclusively, syncs the file and parent and records its inode.
+
+After each grant recheck the allocator verifies the directory chain,
+record contents and identities before using the target. An interruption
+leaves the workspace intact. A new allocation refuses that workspace.
+Reboot inventory refuses the journal under Q6. There is no implicit
+adoption, rollback, cleanup or authorization to boot from an old host
+session. The allocator writes `prepared.json` only after both verified copies
+and the directory sync. It records the command, profile, boot, disk
+seals and six earlier receipt identities, timestamps and digests.
+Version 2 also records the source claim digest, device, inode and
+modification and change times. A version 1 marker cannot establish
+the original claim and remains held without modification.
+A fresh reader checks the exact workspace and journal contents, verifies
+each receipt against the command and live paths, hashes both disks
+and walks the directories again. A missing marker or any launch record
+prevents this prepared-only check from succeeding. The reader never
+reconstructs evidence or grants execution authority.
+
+Installed use still needs fleet assignment, live boot observation on
+restart and a launch under fresh authority.
+
+The read-only fleet planner checks the source owner and requires the
+exact live warm resume alias. Diagnosis can also handle a retired or
+absent alias. Those cases remain held for recovery pending a check of
+retirement history. The proposed owner takes the next unused UID above
+all live and reserved UIDs and the corresponding GID. It inherits the
+manifest resources and network mode. No route or workspace is created.
+The helper checks retired IDs and the root history budget before
+recording the source claim. Admission must be repeated at launch.
+
+### Source reservation after a damage fence
+
+The internal Linux trial checks the proposed operation against retired
+routes. Within the authorized disk check it opens the source journal
+beneath the pinned fleet, verifies the exact current fence and capture,
+then rechecks authority after the directory barrier. An exclusive
+`<resume>.damage-recovery-claim.json` binds the recovery command and
+proposed target. The reader permits one claim and one matching fence.
+Refuse before writing if the record exceeds 64 KiB or the directory
+would exceed 8,192 entries.
+
+After interruption, account for active compute and an extra disk
+budget after checking prior releases. A second request, even with the
+same command, stops before signing. An orphaned claim blocks resume
+and Q6 reboot inventory. A damaged ownership journal still requires
+the separate Q10 operator hold. No automatic disposal is permitted.
+
+The source callback already holds the owner lock. It tries the fleet
+lock without waiting and returns busy on contention. It then reads the
+routes again and keeps both locks through exclusive publication of the
+claim. The trust provider must read a local snapshot without acquiring
+either lock. The [fleet writers](../fleet-route-retention.md#11-writers-class-w)
+honor reserved IDs and runtime identities when creating new routes.
+
+### Capacity before a recovery claim
+
+The source manager is already locked. Count its retained disk and
+checkpoint copies directly from the pinned projection. Refuse an
+unsettled alias or conflicting checkpoint work. Use ordinary fleet
+accounting for the other owners, snapshots and exports. Add a disk and
+compute allocation for the successor. If capture metadata is missing,
+keep the additional source copy and compute hold. A damaged ownership
+journal remains ineligible.
+
+Check the tenant limits, qualification reserve, ancestor memory and
+host capacity before writing. Recheck authority after the journal
+barrier. Require two free fleet entries for the workspace and eventual
+route. A future publisher must repeat the space check.
+
+### Preparing a held workspace
+
+Create the private workspace exclusively under the fleet lock after
+the source claim is durable. Release the fleet lock before cloning.
+Keep the source lock, original grant deadline and open source disks.
+Recheck the claim bytes, inode and timestamps together with the named
+directories and current authority during preparation. A replacement
+claim with identical bytes still interrupts the operation.
+
+An empty workspace or partial allocation remains held. A prepared pair
+also stays outside the live routes. No retry adopts a workspace. Launch
+still requires a distinct route, current capacity and fresh authority.
+Never use a claim as authority to boot or release a predecessor.
+
+### Checking preparation after a helper restart
+
+The private [fleet lookup](../../internal/hostruntime/checkpoint_damage_lookup_linux.go)
+checks the current source capture, fence, reservation, live warm
+alias and retired route history while holding the source lifecycle
+lock. The workspace must match the locked directory. Compare the
+source claim with the identity recorded at preparation. Verify the
+current boot and both target disks outside the fleet lock, then
+reopen the fleet and repeat the source checks. Refuse any change of
+the fleet, source, journal, target or claim identity.
+
+This reports only whether the prepared pair passed inspection. The
+caller receives no descriptors, grant or route. An older marker,
+interrupted preparation or replaced claim stays held. A damaged
+ownership journal remains in the separate operator-only hold.
+
+### Startup evidence for a damage recovery
+
+The [startup result](../../internal/hostruntime/checkpoint_damage_recovery.go)
+binds the running observation and runtime identity to the dedicated
+recovery command digest. Require the reserved operation, manifest
+resources and network mode, same host boot, different guest boot and
+explicit loss of process state. The start must follow or equal the
+proposal time and precede or equal completion. The complete result
+must fit the 64 KiB journal reader.
+
+Before accepting the result locally, compare its runtime UID with
+the reserved UID and its profile digest with the profile derived for
+that workspace. A result cannot establish current liveness. Durable
+acceptance still requires the source claim, launch evidence, exact
+started record and the first committed authorization. No result alone
+releases source disks or permits another launch.
+
+### Historical receipt storage
+
+[Schema 116](../../migrations/0116_checkpoint_damage_result.sql)
+adds a nullable startup result and recording time to the fence. Existing
+requests receive neither. Authorization must already exist before the
+result update. Retain the first result and its recording time unchanged.
+The [internal store](../../internal/machines/checkpoint_damage_result.go)
+authenticates the node and checks the machine, project, operation,
+complete command and startup times. A lost acknowledgement permits an
+exact retry. A different receipt conflicts.
+
+After storage, omit the operation from discovery and refuse preparation
+and new grants, including a lookup waiting on the fence. The source
+assignment remains suspended, the operation pending and all resources
+charged. A separate reconciliation step must establish the successor
+incarnation and runtime state. Submission and applied receipt lookup use separate node routes.
+
+### Verifying the successor assignment
+
+The [lineage reader](../../internal/machines/checkpoint_damage_lineage.go)
+reconstructs the successor from the locked version 5 resume, fence,
+private command and startup receipt. It checks the source assignment,
+node generation, boot, operation request digest and both reservations.
+It refuses a conflicting incarnation, command receipt or ordinary cold
+recovery. The result is valid only inside that transaction.
+
+The generic dispatcher excludes damage recovery operations even if
+the assignment is pending without a command receipt. Its redacted
+request event cannot reconstruct the private command. The private
+transaction below is still disconnected from live delivery.
+
+### Applying an accepted startup once
+
+[Startup reconciliation](../../internal/machines/checkpoint_damage_apply.go)
+serializes retries on the node. First application requires the held
+lineage and an accepted qualification on the current Ready generation.
+One transaction inserts the successor incarnation and command receipt,
+advances the machine and running interval, records the startup observation
+and completes the operation with a redacted event. The observation
+uses the original completion time. The checkpoint remains fenced and
+the project keeps both disk charges and the compute reservation.
+
+After a lost acknowledgement, retry the same operation and recovery
+digest. Compare the durable incarnation, command receipt, observation,
+report hash and public outcome. A historical replay never advances
+the running interval or refreshes liveness. A revoked node cannot gain
+a new incarnation. Existing accepted history remains readable.
+
+### Stopping an accepted successor
+
+The [runtime binding](../../internal/machines/checkpoint_damage_runtime.go)
+checks the private envelope and accepted startup history for desired
+state, runtime observations and stop. Use the recovery digest throughout.
+The machine preimage alone cannot identify the runtime. A new stop
+requires the current assignment, epoch and generation. A cleaned failed
+boot report cannot replace a successful startup. A terminal report must
+preserve the guest boot, profile, UID and start time and cannot predate
+the last applied running report.
+
+Compute remains charged through the stopped observation. Completion
+matches that observation before releasing compute. Retrying a completed
+stop reads its existing receipt. Source, checkpoint and successor disk
+charges remain with the project. A damaged ownership journal stays on
+its separate operator-only hold with no automated disposal.
+
+Production dispatch stays disabled pending helper launch, interruption
+recovery, node reconciliation and dedicated cleanup.
+
+The [node stop reader](../../internal/nodeclient/lifecycle_stop.go)
+checks the local node identity, a separately supplied stop ID and the
+accepted startup result before returning saved progress. It opens only
+the requested entry beneath the pinned journal directory. A receipt
+requires a matching stopped status, released compute and retained disk
+reservations. A directory sync failure returns no proof. Reading never
+invokes a helper or sends a report. The [private retry path](../../internal/nodeclient/checkpoint_damage_stop.go)
+uses the saved status as its durable outgoing report. The stop ID is
+the report key and the original stop time is the observation time.
+Require an applied stopped receipt with the exact owner and disk holds
+before sending completion. A lost response repeats both requests
+unchanged. Only a durable completion suppresses further requests.
+An intent alone cannot generate either request.
+
+The pending queue omits completed stops. Restart must therefore also
+recover the accepted startup and stop ID independently of that queue.
+Live delivery and reporting of spontaneous exits remain disabled.
+
+### Finding recovered owners after restart
+
+The [startup acknowledgement](../../internal/machines/checkpoint_damage_result.go)
+requires applied history and the digest of the full startup result.
+Two different processes can report the same command. Their results
+must remain distinguishable. The node checks that digest, the applied
+observation, node, machine and disk holds before saving a record.
+
+The [startup journal](../../internal/nodeclient/checkpoint_damage_startups.go)
+is separate from completed checkpoint work that can be pruned. It
+keeps the canonical result under its operation ID and result digest.
+A synced staging file is linked without replacement. Unpublished names
+are ignored for ownership and counted against the 1024 entry and 8 MiB
+limits. The writer reserves room for both names. A conflicting result,
+malformed entry or failed directory sync blocks use of the inventory.
+
+The lifecycle retry sweep rotates through up to 32 entries per pass,
+even with no ordinary assignments. It asks for desired state and
+requires the exact assignment and current operation before replaying
+a saved stop. It supplies no helper authority. The caller must bound
+the pass and separately handle missing proof. Initial boot scheduling and admission capacity checks remain open.
+
+### Rechecking prepared disks during authorization
+
+The [private preparation handoff](../../internal/hostruntime/checkpoint_damage_lookup_linux.go)
+holds the source lifecycle lock and takes the target workspace lock
+without waiting. Rehash both disks before requesting a fresh grant.
+Keep their descriptors, parent directories, allocation records and
+prepared marker pinned across the request. Release the fleet lock before
+waiting for the signer. Check both reboot fences, host compatibility,
+the original source exit, reservation and claim, live trust and grant
+deadline again before passing the descriptors to the consumer.
+
+The [capacity check](../../internal/hostruntime/checkpoint_damage_capacity_linux.go)
+counts the prepared disk pair once. The projection preserves any separate
+source compute hold when capture metadata is missing. Recheck peer
+usage and host capacity after the wait. The check reserves no route.
+
+This callback is valid only for the unchanged prepared layout. A launch
+needs separate checks for the additional files, a durable interruption
+record and a route that accounts for the held workspace. No descriptor
+or grant remains usable through this interface after the callback.
+
+### Recording the launch attempt
+
+Before handing over the disks, the [preparation guard](../../internal/hostruntime/checkpoint_damage_prepared_linux.go)
+exclusively creates and syncs `launch.json` and syncs its directory.
+The record binds the prepared marker, recovery operation and command
+digest, profile, boot and grant interval. It contains no signing material.
+Only the publishing call can continue, using its in-memory file identity,
+change time and digest. Recheck authorization after publication.
+An empty, replaced or fully written record on reopen blocks another
+attempt. Preserve the workspace for operator review even if the caller
+never reached process creation.
+
+The consumer still requires the prepared layout. Starting a contained
+process needs separate checks for staged files and ownership records,
+including the case where containment was recorded but spawn failed.
+The launch record proves neither startup nor permission to dispose.
+
+### Ownership immediately before a contained spawn
+
+For a boot with containment and a final authorization callback, the
+[ownership guard](../../internal/hostruntime/checkpoint_damage_spawn_linux.go)
+checks three records against the current session. The unspawned record
+binds the helper, command and boot. Prepared ownership binds the disk
+pair and runtime resources. The containment attestation binds the
+prepared digest and cgroup. Check the exact directory contents before
+and after authorization. A replacement with identical bytes also fails.
+
+Under the workspace lock, consume only this attempt's transient
+unspawned marker through the pinned directory. Require successful
+unlink, directory sync and confirmed absence. An interruption leaves
+the launch hold in force. Never infer permission to retry from absence
+or drain a contained attempt through ordinary transition settlement.
+A damaged journal remains an operator-only hold.
+
+The private boot path combines containment and authorization. Its
+staged target stays outside ordinary routing. Live recovery delivery
+and transfer to the runtime manager remain open.
+
+### Staged files for a contained recovery
+
+The [stage guard](../../internal/hostruntime/checkpoint_damage_stage_linux.go)
+opens the prepared directory chain before copying. Create Firecracker,
+jailer, the kernel and any initrd exclusively below those descriptors.
+Capture the writer's file identity after sync and keep a matching
+read-only descriptor through launch. No writable duplicate survives
+to prevent execution. Cancellation leaves incomplete copies held.
+
+Before authorization, verify each staged digest under the launch
+deadline and require the exact directory contents. Check the names,
+file identities, timestamps, modes, link counts and owners again around
+spawn commit. The prepared ownership record must match the pinned work
+and jail directories and both disk identities and sizes. Recovery seals
+remain responsible for disk contents. This does not admit a staged
+workspace into ordinary fleet scans or grant authority to restart it.
+
+### Accounting for the staged target
+
+While the ownership guard is active, the [private fleet check](../../internal/hostruntime/checkpoint_damage_lookup_linux.go)
+can inspect the one reserved target with staged files. It requires the
+original workspace, launch record, claim, command, profile, boot and
+disk pins. The authorization expires when the callback returns even if
+a caller strips cancellation from a derived context. Ordinary readers
+still refuse a held directory containing persistent ownership.
+
+Recheck the route slot, history budget, peer usage, source exit, both
+reboot fences and live grant. The reservation already charges the disk
+pair. Keep any separate source compute hold when the manifest is
+missing. This check creates neither a route nor a manager. The lifecycle
+lock and durable result still need to transfer to the runtime owner
+before enabling recovery delivery.
+
+### Holding a contained startup through shutdown
+
+The [private launcher](../../internal/hostruntime/checkpoint_damage_boot_linux.go)
+checks the profile before requesting a grant and checks physical XFS,
+memory and inode headroom before boot. The [fleet attempt](../../internal/hostruntime/checkpoint_damage_attempt_linux.go)
+duplicates the locked workspace descriptor and checks the exclusive
+flock on that duplicate through procfs. A second open of the same
+directory does not suffice. Register the attempt under the source
+activity before calling the constructor. Keep the child even if the
+constructor also reports an error.
+
+A successful spawn must consume the transient marker. Match the guest
+observation, distinct guest boot, process, cgroup and executable to
+this launch and the reserved profile. Verify the original allocation,
+preparation, launch and ownership records across receipt publication.
+The block probe may have written to the disks by now. Their initial
+content hashes apply before spawn.
+
+Check the grant and stamp completion once before writing
+`completed.json`. A later request cancellation cannot invalidate that
+stamp. File sync failure can leave an empty record. A directory sync
+failure can leave a complete record alongside a fenced child. Treat
+either outcome as held. Even a valid receipt proves historical startup
+only. Never infer a live owner or restart authority from it.
+
+On a failed launch, fence only the owned child. Shutdown waits for
+the source activity and retries uncertain termination before releasing
+locks. Keep all locks if any child remains uncertain. Preserve the
+workspaces, network claims, cgroups and journals. Ordinary manager
+transfer, route publication, restart reconciliation and installed
+qualification still precede live delivery.
+
+### Matching startup history to a held child
+
+The pre-spawn intent is `launch.json`. After the completion file and
+directory sync succeed, create a fresh `persistent` directory and
+project the startup into the manager's intent and started records.
+Both use the same start time and dedicated recovery command digest.
+Never fill gaps in a partially written history.
+
+The target's `bound.json` pins both records, the workspace and journal
+directories, the preparation and launch records, the three ownership
+records and the completed result. Check the original grant interval
+against the recorded events. Recheck the pins after publication,
+including the identity of files whose contents have not changed.
+A failed check leaves the target held and fences the owned child.
+
+A complete target record can survive a failed sync. Publication still
+requires a separate source record identifying that exact target record,
+a current source claim and a fresh observation of the owned child.
+A restarted helper must never infer ownership from history alone.
+
+### Source confirmation of a held startup
+
+Write `checkpoint-damage-witness.json` once under the original disk
+owner. The record identifies the fleet, source, source journal and
+target directories, the source claim and the target binding. It carries
+the recovery command and result digests. Both lifecycle locks remain
+held while the fleet checks the reservation, capacity, fence, route
+history, retained disk identities and startup records before and after
+the write. Disk content and timestamps can change during guest startup.
+
+A missing claim alongside a surviving witness prevents allocation.
+Even an empty witness prevents another grant. Reboot inventory reports
+the damage hold. A complete record can remain when directory sync fails
+or the child is fenced. Keep the records and both workspaces. A route
+still requires evidence of a current live owner. Recovery after a helper
+restart cannot backfill a missing witness or assume a child is alive.
+
+### Observing the original held process
+
+A retry of the [private launcher](../../internal/hostruntime/checkpoint_damage_boot_linux.go)
+for a held operation can only observe the original attempt. It cannot
+request a new grant. The helper keeps the successful source write's
+file identity with the child. Failed sync, failed fencing and helper
+replacement cannot supply that confirmation.
+
+The [reader](../../internal/hostruntime/checkpoint_damage_replay_linux.go)
+reserves the source activity so shutdown can cancel the lookup and
+wait before fencing. It checks the source claim, exit, reservation,
+route history and both workspaces around a fresh process observation.
+The fleet mutex is released for checkpoint store waits and child API
+calls. Check the process identity again after the last store read.
+
+Return the original startup result only if the same child is running
+and its evidence still matches. Guest boot, disk probe and network
+probe data come from startup. The live checks cover the process,
+Firecracker state and isolation. This does not publish a route,
+reconstruct a lost process handle or authorize another launch.
+
+### Accounting for the reserved successor
+
+Count a held recovery target once across all source aliases. The
+checkpoint projection already includes its disk budget. Add its CPU
+and memory separately and keep the source's independent compute hold,
+including any pending route. A reservation is one retained owner even
+before it has a live route. Refuse collisions with live identities or
+other reservations. Accounting cannot create a successor manager.
+
+Only a verified claim and matching fence for a missing manifest can
+select the [missing manifest check](../../internal/checkpoint/damage_reader.go).
+Require the source exit, unchanged ownership and provenance, original
+directory and four payload identities, with no manifest or extra names.
+This checks metadata without hashing the large payloads. Keep the extra
+source copy and compute hold. An unreadable or substituted ownership
+journal leaves accounting unresolved and requires operator review.
+The general checkpoint reader remains strict. Never retry a failed
+strict read as a missing manifest.
+
+### Private lookup by operation and command digest
+
+The launcher freezes the command before starting the child. Only
+after both startup records have synced and passed their final checks
+does the held child receive that private copy. The [resolver](../../internal/hostruntime/checkpoint_damage_replay_linux.go)
+takes the successor operation ID and recovery command digest. It
+reserves the original source activity, checks that the same attempt
+still owns the slot and verifies the command against both operation
+IDs before probing the child. A new helper cannot recreate this route.
+
+When the reservation records a missing manifest, repeat the store
+hold check during the prepared handoff and around live observation.
+A returned manifest, extra file or changed payload identity prevents
+use even when the source exit still matches. This check grants no
+execution authority.
+
+Keep the target outside ordinary fleet routes. An ordinary start may
+create an absent workspace. Recovery must preserve the original one.
+Manager transfer, restart reconciliation and terminal stop remain open.
+
+### Managing the confirmed process
+
+Use the [dedicated runtime manager](../../internal/hostruntime/checkpoint_damage_replay_linux.go)
+for the original helper's in-memory transfer. Supply the entire startup
+result. A different process with the same command must fail before
+inspection. Command lookup alone stays read only. Repeating the transfer
+checks the live process again and keeps the same manager.
+
+Keep the original attempt slot and locked workspace descriptor. Check
+the process identity again after the source store wait. Under the fleet
+mutex, reopen the target records and check the claim, witness, routes,
+locks and cancellation before replacing the child handle. The returned
+running status comes from the pinned result after matching a live
+inspection. This step grants no stop or control-plane authority.
+
+The [session wrapper](../../internal/hostruntime/checkpoint_damage_attempt_linux.go)
+does not expose ordinary stop. On helper shutdown fence the owned
+process only. Keep the manager and lock on uncertain exit. A successful
+fence produces no terminal report. Authorized shutdown, restart
+reconciliation and installed delivery remain open.
+
+### Initial stop delivery for an accepted recovery
+
+The [node delivery path](../../internal/nodeclient/checkpoint_damage_stop.go)
+selects an accepted startup by operation under the lifecycle lock.
+Check current desired state and assignment before requesting a stop
+grant. Bind both stop IDs, the recovery digest, node and generation.
+Only the helper can verify the signature against live trust and check
+the managed process. The short retry sweep never invokes a helper.
+
+Recovery stop records use version 2 and pin the full startup digest.
+Ordinary stops stay on version 1. Preserve and refuse unbound recovery
+records. Publish the initial intent by linking a synced file without
+replacement. Recheck the intent before and after the helper call.
+Only a matching stopped observation with cleanup and shutdown evidence
+for that stop may replace it. A saved proof goes directly to reporting.
+An intent alone needs a new grant for the same stop.
+
+Startup delivery and installed qualification remain pending.
+
+### Authorized shutdown of the managed successor
+
+The [private shutdown path](../../internal/hostruntime/checkpoint_damage_shutdown_linux.go)
+checks a dedicated stop grant against live trust, the recovery digest,
+node generation and separate stop ID. Require the exact managed startup
+and a fresh live observation. Check authority again before intent and
+after its sync and the store wait. The source activity and both lifecycle
+locks stay held while the original session runs guest shutdown outside
+the fleet mutex.
+
+Reserve four additional records in the pinned allocation journal.
+Write intent before shutdown, request before guest delivery and fallback
+before escalation when applicable. Bind each phase to the startup and
+source witness. Use the same phase checks as reboot inventory. Require
+successful runtime cleanup, retained disk sync, the original guest and
+a stop time at or after startup completion before writing the terminal
+status. Reopen all records and check the exact file identities and count.
+
+From the first attempted intent write the manager refuses running
+observations and further guest shutdown attempts. A successful same-helper
+retry requires the original completion confirmation, matching stop ID,
+fresh authorization and intact evidence. A failed sync, even with a
+readable terminal file, stays on hold. Another helper cannot infer
+success from those files. Preserve the source and both disk allocations.
+Control-plane completion remains responsible for releasing compute.
+
+### Dedicated helper transport
+
+The node registers a [recovery stop client](../../internal/localhelper/runtime_checkpoint_damage_stop.go)
+on the root helper socket. Send the full accepted startup, signed grant
+and stop operation to `damage-stop`. The handler checks the local node,
+original generation and current or retained verification key. It limits
+the request context to the grant lifetime and passes the fleet a live
+trust lookup. Reject historical mode or an unsupported manager. Never
+fall back to ordinary stop or inspect.
+
+Both endpoints require the startup digest and a matching terminal
+observation with shutdown evidence for this stop. A lost reply leaves
+the node intent pending. Registration alone does not dispatch work.
+Helper restart reconciliation and installed proof remain open.
+
+### Retrying saved stop evidence
+
+The ordinary priority query excludes recovery operations before its
+32-row limit. Their receipts have no ordinary command in the inbox.
+A node configured for recovery stop checks its separate startup
+inventory even when the ordinary inbox is empty. Limit the sweep to
+ten seconds or a quarter of the remaining ordinary budget, whichever
+is shorter. Advance its cursor past failures and continue ordinary
+work. Preserve the existing time reserved for recovery probes.
+
+Only an already saved proof can reach reporting through this sweep.
+An intent alone stays pending. The sweep cannot request a guest stop,
+adopt a helper journal or remove a record. A separate worker handles initial shutdown. An interrupted helper write
+stays on hold.
+
+### Dispatching a pending recovery stop
+
+With lifecycle reconciliation enabled, the node queues an operation
+and startup digest only after checking desired state and finding no
+saved proof. Require canonical bytes for version 2 records. A second
+status field could otherwise hide a saved terminal observation. Leave
+ambiguous records untouched and refuse dispatch.
+
+The queue holds up to 1024 owners and deduplicates by operation.
+Every two seconds the [worker](../../internal/nodeclient/checkpoint_damage_stop.go)
+tries the lifecycle lock and takes at most one entry. Remove that hint
+before the attempt so another owner can progress. Reopen the accepted
+startup and match its digest. Fetch fresh desired state and, if the
+proof is still absent, a new stop grant. Bound the attempt to 140
+seconds. After restart the lifecycle sweep rebuilds hints from durable
+evidence. Only the original helper can confirm its managed session.
+
+A fresh installation still needs an authorized disk boot before the
+worker can retrieve a local result. Keep helper restart
+and installed recovery on hold.
+
+### Retrieving applied startup history
+
+A node posts only `operation_id` and `result_sha256` to
+`/v1/nodes/checkpoints/damage-startup-receipt`. The latter covers the
+entire startup including the process identity. The [store](../../internal/machines/checkpoint_damage_result.go)
+authenticates the node and checks ownership, the stored result and the
+applied observation history. A pending operation has no receipt. An
+exact lookup after shutdown returns the historical running receipt
+without changing current state.
+
+The [node](../../internal/nodeclient/checkpoint_damage_startups.go)
+checks the local identity, full digest, assignment evidence and
+retained charges before publishing the accepted startup. Missing or
+conflicting responses leave the inventory unchanged. The lookup
+cannot submit evidence, apply an assignment or launch a process.
+
+### Delivering historical startup evidence
+
+The [submission worker](../../internal/nodeclient/checkpoint_damage_submission.go)
+reads canonical results from `damage-startup-outbox`. The outgoing
+filename prefix distinguishes these files from accepted owners even
+if the directories are swapped. Each directory has its own entry and
+byte bounds. Preserve staged files and all published results. A
+conflict between the two inventories blocks submission.
+
+With lifecycle reconciliation enabled, try one unresolved owner every
+30 seconds under a ten-second deadline. Rotate before sending. Post
+the exact result to `/v1/nodes/checkpoints/damage-startup`. The store
+authenticates the checkpoint owner and compares the stored machine and
+project before taking the machine lock. It requires a matching recovery
+command and prior authorization. Return the result digest only after
+commit. An exact retry preserves the original recording time.
+
+Storage leaves the source suspended and all charges held. Only a
+separate applied receipt can populate the accepted inventory. Skip
+already accepted results on subsequent sweeps. The worker can now retrieve
+a live result as described below. Application scheduling,
+restart recovery and installed proof remain open.
+
+### Recovering a missing startup reply
+
+The [control plane](../../internal/machines/checkpoint_damage_delivery.go)
+returns one operation and recovery command digest after the supplied
+cursor on `/v1/nodes/checkpoints/damage-startup-next`. Only the
+authenticated node can see its authorized pending attempts without a
+stored result. This lookup issues no command or grant. The
+[node](../../internal/nodeclient/checkpoint_damage_submission.go)
+advances past failed attempts and wraps on an empty page. It skips
+matching outgoing or accepted inventory and refuses local conflicts.
+
+The [root helper](../../internal/localhelper/runtime_checkpoint_damage_startup.go)
+handles two requests. The read-only `damage-startup-lookup` returns the
+original result only after live checks. The node verifies the local
+node ID, operation and recovery command digest before posting the
+complete result to `damage-startup-manage`. Require the same managed
+status and digest before queuing evidence. A lost handoff reply can
+repeat both checks against that manager. Neither request can launch
+a process. A restarted helper, an interrupted shutdown or missing
+ownership leaves the attempt held. A stored result still needs
+separate control-plane application.
+
+### Recovery command delivery and fresh grants
+
+The authenticated `damage-recovery-next` route selects one operation
+after the cursor. Return its ID alone if the writer lost access or
+eligibility changed. The node advances past that ID and wraps on an
+empty page. On success it receives the recovery command. The private
+machine preimage stays in the control plane.
+
+The [node callback](../../internal/nodeclient/checkpoint_damage_authority.go)
+captures the original command digest, operation, node and generation.
+A different challenge cannot reach the signer. Each matching challenge
+requests a new grant from `damage-recovery-authorize` using the
+checkpoint, operation, digest and fresh phase challenge. The [store](../../internal/machines/checkpoint_damage_delivery.go)
+checks checkpoint ownership and its assigned recovery before repeating
+the locked command and eligibility checks. The node checks the returned
+scope, identifiers and time window. The helper must independently check
+the signature and live generation before use. Production scheduling and
+capability advertisement remain disabled pending fleet integration,
+interruption recovery and dedicated cleanup.
+
+### Private helper grant exchange
+
+The [frame protocol](../../internal/localhelper/runtime_checkpoint_damage_exchange.go)
+uses a four-byte big-endian length and one canonical JSON object per
+frame. The helper accepts at most 4096 bytes for a reply. The node
+allows the bounded startup result plus 1024 bytes for its envelope.
+Both ends check the operation and full recovery command digest. A
+challenge contains neither a grant nor a result.
+
+An existing observation can return immediately. A prepared workspace
+can request boot directly. A fresh preparation requires another grant
+for boot with a strictly later issue time. The 30-second budget covers
+the grant response write too. Each phase gets a new 128-bit random
+nonce. The control plane signs the phase and nonce in `damage_challenge`.
+The helper checks the exact challenge even on a new connection.
+Neither a preparation grant nor an earlier boot grant can answer a
+new boot request. The runtime must separately enforce its durable
+owner journal. Lost replies require observation. A damaged ownership
+journal stays on the separate operator-only hold.
+
+The [helper transport](../../internal/localhelper/runtime_checkpoint_damage_transport.go)
+requires a protected Unix socket, root peer and HTTP 101 upgrade
+bound to the command digest. The request carries only the canonical
+command. The helper observes generation, boot ID, profile and six
+artifact pins before each grant request and verifies the returned
+signature against local trust. The exchange expires after 15 minutes.
+No recovery manager means refusal before upgrade. The command must
+fit the 64 KiB transport limit. The durable claim and result must each
+fit their own 64 KiB bound, including their envelopes. Verify those
+bounds before launch and qualify interruption handling before rollout.
+
+### Linux recovery dispatch
+
+The [fleet dispatcher](../../internal/hostruntime/checkpoint_damage_dispatch_linux.go)
+classifies state under the fleet lock. A held attempt permits observation
+only. A matching reservation goes through the full prepared-workspace
+inspection. An unreadable claim, conflicting operation, unexpected
+workspace or failed inspection stops recovery. A new request must pass
+the normal successor plan, then the owner-locked source and fence checks
+before preparation. The dispatcher drops the fleet lock before requesting
+a grant. It checks each signed phase in addition to the helper's nonce
+check. An interrupted or uncertain attempt never falls back to a second
+allocation. No path removes the original records.
+
+For new admission and authorization, measure the encoded command plus
+the compatibility copy and [reserve 8 KiB](../../internal/hostruntime/checkpoint_damage_budget.go)
+of the 64 KiB journal limit for the remaining fields. Only fixed-width
+CPU and microcode fingerprints may differ between compatibility records.
+The envelope test includes maximal runtime integers, nanosecond UTC
+timestamps, the largest shape and all thirteen network counters. Check
+the actual claim before writing and validate the actual startup result
+again after inspection. These checks preserve the historical command
+digest and receipt lookup. Node scheduling and tenant access remain off.
+
+### Node startup handoff
+
+The [one-command dispatcher](../../internal/nodeclient/checkpoint_damage_dispatch.go)
+uses a separate recovery lock. Shutdown waits for its work before
+releasing the state directory. Disk verification and grant requests
+leave lifecycle reconciliation free to dispatch stops. Check for stop
+hints, conflicting results, node identity changes and capacity in both
+journals before calling the helper and on both sides of grant issuance.
+Count pending files and allow for the temporary and final names. Reserve
+accepted journal space for outgoing results still awaiting confirmation.
+
+An observed boot requires another lookup and management handoff. Compare
+the complete result digest before queuing evidence. On a missing or
+changed reply, preserve the original attempt for independent discovery.
+On restart a matching local result suppresses further launch requests.
+Storage alone does not confirm application. The dispatcher has no
+production scheduler pending cleanup and control-plane application.
+
+### Applying stored startup results and confirming shutdown
+
+The private application sweep selects one pending recovery with a stored
+result in the same project. Its two-second budget covers selection and
+the existing locked application transaction. A read failure preserves
+the cursor. A selected owner advances it even on an uncertain commit.
+An empty page resets it so pending work can be retried. The cursor
+cannot acknowledge a startup. Scheduling remains disabled.
+
+For a current recovered runtime, reserve the pending stop ID for the
+terminal report. Require the embedded shutdown for that stop and the
+helper timestamp, including its serialized offset. Exact replays use
+the stored receipt. First completion verifies the applied observation,
+both operation transitions, receipt hashes and retained disks before
+committing compute release. A stopped successor still owns its disks.
+A damaged ownership journal stays on a separate operator-only hold.
+
+### Restart and stop replay
+
+For a completed recovery stop, the control plane locks the current
+machine and operation and verifies the retained proof again before
+signing. A renewed grant requires the original stop request, applied
+startup and stop observations, runtime timestamps, matching disk charges
+and a clear ownership journal history. Exact completion replay remains
+a historical read.
+
+The node rereads its local stop record after each network call. If the
+proof changed during observation, withhold the completion request.
+If it changed while completion was in flight, leave the local record
+untouched even if the server returned success. The server may already
+have released compute. Retain the disks and investigate the discrepancy.
+
+### Retained disks after confirmed shutdown
+
+The guest can write its root and data disks until the backend confirms
+exit and cleanup. The same helper then records each disk's device, inode,
+length, modification time and change time in memory during the first
+stable scan. It compares both open descriptors with the metadata from
+the start of that scan. It repeats the checks after reading the terminal
+record and on each completed stop replay.
+
+A mismatch keeps the attempt and locks in place. The helper cannot
+return a confirmed stop from that attempt or adopt it in another process.
+These metadata checks depend on filesystem timestamp resolution. They
+cannot prove content equality or replace the independent inspection
+required for disposal. Existing on-disk records retain their format.
+
+## 10. S4 read-only inspection
+
+The private Linux helper checks the durable fence and source exit before
+and after inspection. It compares current compatibility and the source
+disk pair with the fenced observations. Under the store lock, the reader
+checks the original publication directory, all five names and identities,
+provenance and ownership. It refuses export holds and collection records.
+It returns the entire observation or an error, without sweeping the store.
+
+D1 and D2 can yield evidence. D5 also needs a consecutive run of identical
+accepted observations covering the policy intervals. A repeated read error
+on a different inode cannot extend that run. An unreadable object supplies
+no content digest. The helper rerun contributes no sample. A damaged
+ownership journal anywhere in the supplied history keeps the separate
+operator-only hold. All D3 cases remain held pending a durable protocol
+for missing objects. D4, D6 and D7 cannot yield evidence here.
+
+The caller still supplies the history. The control plane must bind its
+complete accepted history to the request before use. Busy operations and
+restart or resume receipts also need independent checks under §5.1.
+No product caller invokes this helper. It creates no disposal authority,
+collection intent or receipt and releases no holds.
+
+### Checking retained diagnoses against a fence
+
+The control plane reads by checkpoint ID alone, independently of the
+operator report page. Each retained challenge, route, trigger, class and
+diagnosis digest must agree with the stored observation. Every observation
+must name the fenced resume. The newest must equal the command observation,
+including its probe. The helper receipt cannot extend the series.
+
+An empty history, more than 64 rows, non-increasing observation times,
+a journal hold or a binding mismatch suppresses the fenced tenant notice
+and prevents recovery admission and quota transfer. An administrator
+cannot see an applied recovery as verified on that evidence. The checks
+leave the stop path available. They rely on append-only retention and
+cannot detect removal of an interior row outside those protections.
+
+The reader returns full observations in chronological order, including
+the original challenge for each diagnosis. Database validation alone
+cannot authorize collection.
+
+### Read-only inspection grants
+
+The private Linux adapter requires a separate
+`linux_checkpoint_damage_evidence` grant. The inspection digest covers
+the receipt, the ordered hashes of all accepted observations, the
+effective policy, the helper challenge and a window of at most 30 seconds.
+Hashing each bounded observation separately keeps the digest input small
+even with 64 observations. Delivery carries the full history alongside the grant.
+
+The helper compares its independently trusted node, generation and
+challenge and verifies the grant before inspection and again before
+returning evidence. Expiry or cancellation discards the result. A
+collection command cannot use this scope. The caller guard allows only
+the private adapter into inspection and allows no product caller into
+the adapter.
+
+### One response per inspection
+
+The helper selects the checkpoint and receipt digest locally and generates
+a random 128-bit challenge for one synchronous exchange. A retry generates
+another challenge even after cancellation or an invalid reply. A single
+30-second deadline covers delivery and inspection. The response reader
+closes on cancellation and reads at most one byte past the body limit.
+The canonical JSON representation permits at most 64 individually bounded
+observations, a fence receipt, a grant and framing. Duplicate fields,
+additional fields and trailing data invalidate the response.
+
+The private issuer authenticates the node certificate and checks the
+locked assignment, boot, generation, reservations, accepted fence and
+source exit. It loads the full history and effective policy itself. The
+issuer and the store use the same test for publication identity and D5
+persistence. Neither a valid signature nor a complete series proves the
+files still match. The helper must inspect the original publication.
+
+The PostgreSQL integration test passes the signed bytes to the helper's
+challenge verifier through a callback. It checks project usage and the
+machine hold after delivery. A failed commit returns no grant even if
+the database applied it. The issuer also checks cancellation and expiry
+after commit. The test uses synthetic object identities and cannot
+establish the state of a real publication. No network route or live
+scheduler invokes it. The private issuer handles only the original
+suspended assignment before recovery or a deletion request. Later
+assignments and historical triggers still need their own checks. No
+grant here permits a launch, collection or quota change.
+
+## 11. D8(a) diagnosis during a pending delete
+
+An ordinary delete of a suspended machine can stall after its intent is
+durable. The existing integrity exception requires a matching abort.
+A direct delete has no such abort. Its separate diagnostic read must
+never enter the cleanup executor, which can stop a session, write intent
+or retire the publication.
+
+The private control-plane lookup handles a single checkpoint on the
+original disk owner before any resume. It authenticates the node and
+matches the pending delete operation, original request event, suspension,
+assignment, manifest pin and reservations. A completed cleanup receipt
+cannot serve as a pending request.
+
+The private helper checks the source route and rejects live and retired
+aliases. Under the lifecycle lock it requires the original suspend intent
+and receipt. It permits an absent delete directory or a matching pending
+intent. An unreadable manifest or ownership journal keeps the accounting
+hold. The reader can report damage on that specific publication while
+the hold remains in place. It checks the source disk pair and the original
+source exit. Journal damage produces the separate Q10 operator hold.
+A cleanup observation cannot satisfy a preclaim source-exit check.
+
+The control plane can privately issue one 30-second inspection grant.
+Migration 117 retains the challenge, time window and digest of the exact
+delete and suspension. The hold starts when issuance commits. A lost
+reply or expiry leaves the hold intact. Ordinary delivery skips the
+held delete. New cleanup grants and first completion are refused.
+Existing completed receipts can still replay.
+
+The same authenticated node can record one observation per challenge. The control
+plane checks the assignment, reservations, pending operation and
+original request again. An exact retry after an uncertain commit can
+acknowledge the retained observation. A changed reply fails. Neither
+the grant nor the observation permits deletion or quota release.
+
+The private helper exchange holds the owner's workspace lock while
+it writes and syncs `checkpoint-deletions/inspection.json` before
+requesting the grant. This marker binds a fresh challenge to the
+locally selected suspension and delete. The reply contains only the
+signed execution grant in canonical JSON, at most 4 KiB. The helper
+allows at most 30 seconds to fetch it. It reconstructs the inspection
+from the local target, its own challenge and the signed time window,
+then checks the signature and the full inspection digest. The grant's
+expiry still bounds the read. The helper checks the retained hold before
+and after the diagnostic read.
+Cleanup checks the directory before exit recovery or session stop.
+Even an unreadable marker blocks an older grant. A lost request can
+leave a local hold without a matching control-plane row. Keep the owner
+held in that case. No automatic release or replacement is defined.
+
+The private exchange accepts the checkpoint ID, cleanup command digest
+and challenge. A report adds the inspection digest, signed time window
+and diagnosis. The control plane looks up the suspension and delete
+from retained records and checks them again under lock before recording
+or acknowledging a retry. The node cannot supply replacement commands.
+
+Under the workspace lock the helper exclusively creates
+`checkpoint-deletions/report-<challenge>.json` with the canonical report
+and a checksum for accidental corruption. It syncs the file and directory,
+reopens the chain and compares the saved bytes before returning. It
+retains no executable grant. The node can retry the same bytes after
+the helper releases the lock.
+
+After restart the helper fetches status outside the lock. Only a pending
+challenge matching the latest local report permits recovery for delivery.
+The helper rechecks the marker and chain under lock. A missing report,
+broken chain or mismatched status leaves the hold in place. Each local
+predecessor must record D5 and the next grant must start at least ten
+minutes after that observation. The database enforces policy against
+recording time and refuses an expired first delivery. Older markers
+without reports cannot start a continuation through this path.
+The node keeps the TLS identity and restricts requests to the configured
+HTTPS origin and three inspection paths. It refuses redirects and encoded
+responses. It buffers at most one byte beyond the 4 KiB grant or 1 KiB
+status limit and rejects an empty or oversized reply before forwarding
+any bytes to the helper. Only the loopback integration fixture registers
+handlers. Both
+test nodes present verified client certificates. The store rechecks
+enrollment for every request, including replay on an existing connection.
+The fixture drops committed replies for issuance and recording separately.
+Production delivery and installed restart and loss tests remain open.
+Migration 118 keeps the original hold as sample one. Only a recorded
+D5 read failure can admit a follow-up. The helper requires the original
+marker and generates a new nonce under the owner lock. The signature
+binds both the first and previous challenges. The issuer requires both
+on a continuation request and derives the first from retained history.
+The stored inspection digest stays unchanged for old observations.
+The control plane checks the entire
+chain for the same delete and suspension. It waits at least the configured
+spacing after the previous recording, with a ten-minute floor. A pending
+or expired grant without an observation cannot be replaced.
+
+The administrator sees the recorded sample count. D5 persistence requires
+the configured consecutive observations, at least three, with the same
+objects, error numbers and ownership state. A changed error breaks the
+run. A persistent finding, any other class or 64 samples stops issuance.
+The finding never releases reservations or permits removal.
+
+A private status lookup takes the checkpoint ID, cleanup command digest
+and first marker challenge. It rechecks the authenticated node and
+locked target, then returns only the first and latest challenge, state
+and whether a D5 follow-up is due. A missing row or mismatched marker
+fails closed. The reply never grants a read. The issuer independently
+rechecks timing and chain position under lock. A lost executable reply
+could conceal an unreported journal hold even after expiry.
+
+Replacement of lost challenges, multiple checkpoints, historical
+collection, transition drain and tenant recovery decisions remain open. Journal damage requires an operator-only hold regardless
+of future inspection results.

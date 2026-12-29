@@ -40,6 +40,7 @@ type qualificationReaderAllowed struct {
 }
 
 var qualificationReaderAllowlist = []qualificationReaderAllowed{
+	{file: "internal/machines/checkpoint_damage_retention.go", contains: "FROM node_qualifications WHERE node_id=$2 AND generation_sha256=$3 AND receipt IS NULL AND expires_at>statement_timestamp()", reason: "only unexpired pending challenges hold cleanup. Pruning requires expiry at least 24 hours ago and anchors represent accepted generations"},
 	{file: "internal/machines/teardown_inventory_schema.go", contains: "node_qualification_anchors\nnode_qualifications nodes operations", reason: "static lock inventory includes both qualification tables and reads no rows", requires: "IN ACCESS SHARE MODE"},
 	{file: "internal/enrollment/qualification.go", contains: "WHERE node_id=$1 AND request_key=$2", reason: "Challenge's idempotent lookup by request key (R5)"},
 	{file: "internal/enrollment/qualification.go", contains: "SELECT count(*),COALESCE(bool_or(", reason: "Challenge's cap, pending and rate counts over live rows"},

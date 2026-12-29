@@ -3,7 +3,12 @@
 # testdata. The Go test requires a loopback shapebox_test database.
 set -euo pipefail
 umask 077
-[[ $# == 1 && $1 == /* && -x $1 ]]
+case $# in
+  1) ;;
+  2) [[ $2 == --gateway && -f ${1%/*}/shapebox && -x ${1%/*}/shapebox ]] ;;
+  *) exit 2 ;;
+esac
+[[ $1 == /* && -f $1 && -x $1 ]]
 : "${SHAPEBOX_TEST_DATABASE_URL:?disposable PostgreSQL required}"
 [[ -f ${SHAPEBOX_PLAYWRIGHT_MODULE:?locked Playwright module required} ]]
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/customer-preview.XXXXXXXX")
@@ -27,6 +32,10 @@ for name in TestOperationSSENativeBrowserReplay TestOperationSSEDashboardReplay;
     exit 1
   }
 done
+
+# The default preview job builds only the HTTP test binary. The optional
+# membership fixture also runs the adjacent CLI to revoke and restore access.
+if [[ $# == 1 ]]; then exit 0; fi
 
 # A1 native WSS refusals use the same local-only PostgreSQL guard and binary.
 SHAPEBOX_A1_BROWSER=1 TMPDIR="$tmp" "$1" -test.v -test.timeout=3m \

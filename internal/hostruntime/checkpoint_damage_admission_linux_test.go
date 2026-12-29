@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -352,11 +353,17 @@ func strictDamageTree(t *testing.T, root string) []strictDamageEntry {
 		x := strictDamageEntry{path: rel, dev: st.Dev, ino: st.Ino, nlink: uint64(st.Nlink), mode: st.Mode, uid: st.Uid, gid: st.Gid, size: st.Size, mtime: st.Mtim, ctime: st.Ctim}
 		switch {
 		case d.Type().IsRegular():
-			raw, err := os.ReadFile(path)
+			file, err := os.Open(path)
 			if err != nil {
 				return err
 			}
-			x.content = sha256.Sum256(raw)
+			h := sha256.New()
+			_, err = io.Copy(h, file)
+			file.Close()
+			if err != nil {
+				return err
+			}
+			copy(x.content[:], h.Sum(nil))
 		case d.Type()&fs.ModeSymlink != 0:
 			if x.link, err = os.Readlink(path); err != nil {
 				return err

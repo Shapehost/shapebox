@@ -472,6 +472,30 @@ failing although the agent runs. Follow
 [ShapeboxFleetNodeCertificateExpiring](#shapeboxfleetnodecertificateexpiring),
 step 1 first, and look for `rotation` errors in the node journal.
 
+### ShapeboxAuthorityRotationDue
+
+A takeover restored the source node CA, execution signing key or both.
+The warning fires after two minutes with `shapebox_authority_rotation_due`
+at 1. The control plane also writes a startup warning with metrics disabled.
+Enrollment and grant issuance keep their existing policies.
+
+1. Keep the original installation fenced. Confirm the takeover receipt
+   belongs to the running installation using the
+   [disaster recovery runbook](disaster-recovery.md). Never paste keys,
+   bundles or wrapping material into an incident.
+2. Review the installed authorities with their custodian. When node
+   enrollment is configured, an administrator can also check
+   `shapebox user node-ca-rotation status` for `rotation_due`. Plan rotation
+   of every retained authority and a new backup with matching custody evidence.
+3. Preserve the receipt. Startup requires the active keys to match it.
+   Do not replace files, edit the receipt or remove the restore configuration
+   to clear the warning. A CA phase change alone cannot establish that all
+   retained authorities have rotated. Track the warning until a supported
+   transition verifies the replacement keys.
+
+A missing metric can indicate an older build or a failed scrape. Verify
+the running build and scrape before treating a resolved alert as evidence.
+
 ### ShapeboxNodeCAExpiring
 
 `ShapeboxNodeCAExpiring` (warning, under 60 days) and

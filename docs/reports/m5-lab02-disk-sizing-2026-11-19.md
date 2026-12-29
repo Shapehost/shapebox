@@ -247,7 +247,7 @@ Notes on each lever:
    be the first run of the probe on it.
 
    Cost: one minimal candidate must be built and qualified on lab02 in W1 (the
-   runbook's [B.3](../runbooks/m5-lab02-installed-transition.md#b3-guest-image)
+   runbook's [B.3](../runbooks/m5-lab02-installed-transition.md#b3-guest-image-the-minimal-linux-candidate)
    reason for preferring the desktop). Benefit beyond disk: memory copies are
    half the size, which also shortens the I.2–I.5 timing budget.
 

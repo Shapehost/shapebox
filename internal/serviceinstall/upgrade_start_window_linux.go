@@ -46,7 +46,11 @@ type upgradeStartWindow struct {
 // Failure here never authorizes retry or automatic rollback.
 func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, lease *hostruntime.FleetHandoff, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, rollback installedModernRollback, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
-	if !in.pins.sourceWithoutCompat && in.stageClock == nil || !in.support.allows(in.pins, proof.upgradePlanEvidence, plan) || roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
+	if in.pins.sourceWithoutCompat != (in.stageClock == nil) || in.stageClock != nil && (in.stageClock.local == nil ||
+		in.stageClock.reviewed != in.reviewed || in.stageClock.boot != proof.Generation.BootID) {
+		return zero, ErrRecoveryRequired
+	}
+	if !in.support.allows(in.pins, proof.upgradePlanEvidence, plan) || roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
 	}
 	if upgradeReviewExpired(ctx) || prepare == nil || certificate == [32]byte{} || !proof.CertificateExpires.After(time.Now()) ||
@@ -147,10 +151,17 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	// A legacy helper that never contacts the gate cannot obtain the
 	// installer-held lease. Pin the process, invocation and job before
 	// releasing it, then prove ownership before delegated setup.
-	startHelper := func(step context.Context, expected string, stamp upgradeJournalStamp, dispatched *bool) error {
-		return fleet.start(step, func(current context.Context, release func(context.Context) error) error {
+	startHelper := func(step context.Context, phase, expected string, stamp upgradeJournalStamp, dispatched *bool) error {
+		live := func(c context.Context) bool {
+			return in.stageClock == nil || in.stageClock.dispatchLive(c, phase)
+		}
+		return fleet.start(step, live, func(current context.Context, release func(context.Context) error) error {
 			gate, err := lease.BeginStartGate()
 			if err != nil {
+				return ErrRecoveryRequired
+			}
+			if !live(current) {
+				gate.Abort()
 				return ErrRecoveryRequired
 			}
 			handoff := activationHandoff{
@@ -164,7 +175,10 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 						return ErrRecoveryRequired
 					}
 					holder, invocation = p, inv
-					return fleet.check(c)
+					if fleet.check(c) != nil || !live(c) {
+						return ErrRecoveryRequired
+					}
+					return nil
 				},
 			}
 			if dispatched != nil {
@@ -254,7 +268,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				return protected(current)
 			},
 			start: func(current context.Context) error {
-				return startHelper(current, original.digest, original.executable, &dispatched)
+				return startHelper(current, "boundary", original.digest, original.executable, &dispatched)
 			},
 		}
 		health := helperHealthReview{clock: nodeHealthUsec, observe: observeHolder, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
@@ -269,10 +283,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return dev, ino, e
 		}
 		var release func(context.Context, uint64) error
-		if !in.pins.sourceWithoutCompat {
-			if in.stageClock == nil || in.stageClock.reviewed != in.reviewed {
-				return ErrRecoveryRequired
-			}
+		if in.stageClock != nil {
 			dispatch.boundary = in.stageClock.boundary
 			release = in.stageClock.release
 		}
@@ -297,7 +308,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		// Do not append a source failure if health passed but the
 		// supervisor could not publish the timeline.
-		if e != nil && dispatched && !lost && !healthy {
+		if e != nil && dispatched && !lost && !healthy && (in.stageClock == nil || in.stageClock.dispatchLive(step, "boundary")) {
 			// The append checks the journal on both sides of the write.
 			// Check the remaining pins independently of its changing prefix.
 			checkFailure := func(current context.Context) error {
@@ -309,7 +320,10 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 					return ErrRecoveryRequired
 				}
 				_, _, err = files.confirm(current, restored.forms)
-				return err
+				if err != nil || in.stageClock != nil && !in.stageClock.dispatchLive(current, "boundary") {
+					return ErrRecoveryRequired
+				}
+				return nil
 			}
 			if restored.recordSourceFailure(step, in, proof, checkFailure) != nil {
 				return ErrRecoveryRequired
@@ -356,7 +370,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	dispatch := helperDispatch{
 		clock: nodeHealthUsec, observe: func(step context.Context, p Plan) (rollbackUnits, error) {
 			current, e := observeStoppedGroups(step, freezer.root, proof)
-			if e != nil || current != halted || current.units != stopped {
+			if e != nil || current != halted || current.units != stopped || swapCheck(step) != nil {
 				return rollbackUnits{}, ErrRecoveryRequired
 			}
 			return current.units, nil
@@ -374,7 +388,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return protected(step)
 		},
 		start: func(step context.Context) error {
-			return startHelper(step, digest, target, nil)
+			return startHelper(step, "candidate", digest, target, nil)
 		},
 		record: func(step context.Context) error {
 			var e error
@@ -385,6 +399,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			startedAt, e = in.recordedTime(step, "helper_started", started, protected)
 			return e
 		},
+	}
+	if in.stageClock != nil {
+		dispatch.boundary = in.stageClock.candidate
 	}
 	before, from, err := dispatch.run(ctx, installed, proof.Generation.BootID)
 	if err != nil || started == nil || startedAt.IsZero() {
@@ -446,10 +463,8 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return zero, ErrRecoveryRequired
 	}
 
-	if in.stageClock != nil {
-		if _, err := in.stageClock.exchange(ctx, "forward", 0); err != nil {
-			return zero, ErrRecoveryRequired
-		}
+	if in.stageClock != nil && in.stageClock.finishCandidate(ctx, from) != nil {
+		return zero, ErrRecoveryRequired
 	}
 	in.prior = append(in.prior, time.Now().UTC())
 	if in.prior[len(in.prior)-1].Before(in.prior[len(in.prior)-2]) {

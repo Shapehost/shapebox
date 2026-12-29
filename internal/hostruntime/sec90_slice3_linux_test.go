@@ -172,7 +172,7 @@ func TestSEC90CheckpointJournalActsBelowDescriptor(t *testing.T) {
 			if err := os.Remove(filepath.Join(moved, "r.json")); err != nil {
 				t.Fatal(err)
 			}
-			g, err := readCheckpointAccountingProjectionIn(context.Background(), j, workspace, strings.Repeat("a", 64), runtimeprofile.Shape{}, nil)
+			g, err := readCheckpointAccountingProjectionIn(context.Background(), j, workspace, strings.Repeat("a", 64), runtimeprofile.Shape{}, nil, fullCheckpointHistory)
 			if err != nil || g.present {
 				t.Errorf("projection of the empty opened journal: present %v, %v", g.present, err)
 			}
@@ -183,7 +183,7 @@ func TestSEC90CheckpointJournalActsBelowDescriptor(t *testing.T) {
 			}
 			// The opened journal's recovery record is read (it is not a
 			// record: a refusal); the directory at the path has none.
-			_, err := readCheckpointAccountingProjectionIn(context.Background(), j, workspace, strings.Repeat("a", 64), runtimeprofile.Shape{}, nil)
+			_, err := readCheckpointAccountingProjectionIn(context.Background(), j, workspace, strings.Repeat("a", 64), runtimeprofile.Shape{}, nil, fullCheckpointHistory)
 			if !errors.Is(err, ErrRecoveryRequired) {
 				t.Errorf("projection did not read the opened journal's recovery record: %v", err)
 			}
