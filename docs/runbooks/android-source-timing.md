@@ -72,4 +72,6 @@ deadline, stop and investigate the host before enrollment. Record the
 timings even when both digest checks succeeded. A faster result still
 needs enough time for the rest of the operation, including contention.
 Repeat the measurement on the target guest after a hardware change.
-Do not treat this check as evidence of a boot or a completed cycle.
+The [29 December pilot](../reports/android-qualification-2026-12-29.md#timing-and-stop-condition)
+verified both digests in all three measurements and still missed the
+helper startup deadline. Record boot and cycle results separately.
