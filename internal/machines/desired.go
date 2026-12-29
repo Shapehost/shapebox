@@ -39,11 +39,12 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return DesiredState{}, e
 	}
-	c, e := loadCommand(ctx, tx, node, operation)
+	binding, e := loadRuntimeBinding(ctx, tx, node, operation)
+	c := binding.machine
 	if e != nil {
 		return DesiredState{}, e
 	}
-	if c.SHA256() != hash {
+	if binding.digest != hash {
 		return DesiredState{}, ErrConflict
 	}
 	e = tx.QueryRowContext(ctx, `SELECT i.operation_id,r.command_sha256,m.id,i.assignment_id,i.node_id,CASE WHEN i.operation_id=m.current_operation_id THEN m.desired_state ELSE 'superseded' END,m.desired_revision,COALESCE(s.operation_id,''),COALESCE(d.operation_id,''),m.current_operation_id FROM machine_incarnations i JOIN machines m ON m.id=i.machine_id JOIN machine_command_receipts r ON r.operation_id=i.operation_id AND r.node_id=i.node_id AND r.assignment_id=i.assignment_id LEFT JOIN machine_stops s ON s.create_operation_id=i.operation_id LEFT JOIN machine_deletions d ON d.create_operation_id=i.operation_id WHERE m.id=$1 AND i.node_id=$2 AND i.operation_id=$3`, c.MachineID, node, operation).Scan(&out.OperationID, &out.CommandSHA256, &out.MachineID, &out.AssignmentID, &out.NodeID, &out.DesiredState, &out.DesiredRevision, &out.StopOperationID, &out.DeleteOperationID, &out.CurrentOperationID)
@@ -74,7 +75,7 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 			if err != nil {
 				return DesiredState{}, err
 			}
-			if current, hash := checkpointCleanupMachineCommand(anchor, command); current != c.OperationID || hash != c.SHA256() {
+			if current, hash := checkpointCleanupMachineCommand(anchor, command); current != c.OperationID || hash != binding.digest {
 				return DesiredState{}, ErrConflict
 			}
 			out.DesiredState = "superseded"
@@ -156,7 +157,11 @@ func (s *Store) LifecyclePriority(ctx context.Context, leaf *x509.Certificate, a
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT i.operation_id FROM machines m JOIN machine_incarnations i ON i.operation_id=m.current_operation_id JOIN machine_command_receipts r ON r.operation_id=i.operation_id AND r.node_id=i.node_id AND r.assignment_id=i.assignment_id WHERE i.node_id=$1 AND ((m.desired_state='stopped' AND EXISTS(SELECT 1 FROM machine_stops s WHERE s.create_operation_id=i.operation_id AND s.completed_at IS NULL)) OR (m.desired_state='deleted' AND EXISTS(SELECT 1 FROM machine_deletions d WHERE d.create_operation_id=i.operation_id AND d.completed_at IS NULL))) ORDER BY (i.operation_id <= $2),i.operation_id LIMIT 32`, node, after)
+	// Recovery receipts have no matching ordinary command inbox entry.
+	// Exclude them before pagination so they cannot displace ordinary work.
+	rows, e := tx.QueryContext(ctx, `SELECT i.operation_id FROM machines m JOIN machine_incarnations i ON i.operation_id=m.current_operation_id JOIN machine_command_receipts r ON r.operation_id=i.operation_id AND r.node_id=i.node_id AND r.assignment_id=i.assignment_id WHERE i.node_id=$1
+ AND NOT EXISTS (SELECT 1 FROM checkpoint_damage_fences f WHERE f.recovery_operation_id=i.operation_id)
+ AND ((m.desired_state='stopped' AND EXISTS(SELECT 1 FROM machine_stops s WHERE s.create_operation_id=i.operation_id AND s.completed_at IS NULL)) OR (m.desired_state='deleted' AND EXISTS(SELECT 1 FROM machine_deletions d WHERE d.create_operation_id=i.operation_id AND d.completed_at IS NULL))) ORDER BY (i.operation_id <= $2),i.operation_id LIMIT 32`, node, after)
 	if e != nil {
 		return nil, e
 	}

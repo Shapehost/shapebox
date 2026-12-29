@@ -77,8 +77,8 @@ func stageCodecFixture() (stagePacket, time.Time) {
 }
 
 func TestUpgradeStagePacket(t *testing.T) {
-	operations := append([]string{"begin", "plan"}, upgradegrant.CompletedStages()[:8]...)
-	operations = append(operations, "rollback_intent", "boundary", "release", "forward")
+	operations := append([]string{"begin", "plan"}, upgradegrant.CompletedStages()[:7]...)
+	operations = append(operations, "candidate", "helper_started", "rollback_intent", "boundary", "release", "forward")
 	for i, op := range operations {
 		t.Run(op, func(t *testing.T) {
 			p, limit := stageCodecFixture()
@@ -89,10 +89,10 @@ func TestUpgradeStagePacket(t *testing.T) {
 			case "begin":
 				attempt, value = "", hash([]byte("source"))
 			case "forward":
-				p.Sequence, value = 11, "ok"
+				p.Sequence, value = 12, "ok"
 			case "release":
 				p.From, value = 42, "ok"
-			case "boundary":
+			case "candidate", "boundary":
 				value = "18446744073709551615"
 			}
 			got, until, err := parseStageRequest(upgradeJSON(t, p), p.Plan, p.Boot, attempt, p.Sequence, limit)
@@ -113,6 +113,7 @@ func TestUpgradeStageRequestRefusal(t *testing.T) {
 		"empty", "oversize", "whitespace", "duplicate", "unknown", "version", "plan", "boot", "attempt",
 		"bad_plan", "bad_boot", "zero_attempt", "upper_attempt", "short_attempt", "missing_attempt",
 		"sequence_zero", "sequence_high", "replay", "early_plan", "late_begin", "verified", "operation",
+		"candidate_early", "candidate_late", "candidate_from", "candidate_skipped", "last_non_release",
 		"missing_from", "extra_from", "expired", "over_limit", "zone", "fraction", "value",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -146,7 +147,17 @@ func TestUpgradeStageRequestRefusal(t *testing.T) {
 			case "sequence_zero":
 				p.Sequence, seq = 0, 0
 			case "sequence_high":
-				p.Sequence, seq = 14, 14
+				p.Sequence, seq, p.Operation, p.From = 15, 15, "release", 42
+			case "candidate_early":
+				p.Sequence, seq, p.Operation = 9, 9, "candidate"
+			case "candidate_late":
+				p.Sequence, seq, p.Operation = 11, 11, "candidate"
+			case "candidate_from":
+				p.Sequence, seq, p.Operation, p.From = 10, 10, "candidate", 42
+			case "candidate_skipped":
+				p.Sequence, seq, p.Operation = 10, 10, "helper_started"
+			case "last_non_release":
+				p.Sequence, seq, p.Operation = 14, 14, "boundary"
 			case "replay":
 				seq++
 			case "early_plan":
@@ -158,7 +169,7 @@ func TestUpgradeStageRequestRefusal(t *testing.T) {
 			case "operation":
 				p.Operation = "retry"
 			case "missing_from":
-				p.Operation = "release"
+				p.Sequence, seq, p.Operation = 11, 11, "release"
 			case "extra_from":
 				p.From = 1
 			case "expired":

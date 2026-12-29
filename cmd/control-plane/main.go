@@ -228,7 +228,10 @@ func run() error {
 	if executionSigner != nil {
 		executionKeyID = executionSigner.KeyID()
 	}
-	authority := newAuthorityState(nodeIssuer, nodeCAPEM, executionKeyID)
+	authority := newAuthorityState(nodeIssuer, nodeCAPEM, executionKeyID, restored)
+	if nodeStore != nil {
+		nodeStore.SetAuthorityRotationDue(authority.rotationDue)
+	}
 	relayCtx, cancelRelay := context.WithCancel(context.Background())
 	defer cancelRelay()
 	var broker *terminalrelay.Broker

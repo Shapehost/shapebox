@@ -106,13 +106,16 @@ func activeUnitPolicy(name string, values map[string]string) bool {
 	// NRestarts describes the past. Check what the manager would do
 	// after the next exit and which processes would survive a stop.
 	if values["Group"] != "61002" || values["Restart"] != "on-failure" ||
+		values["StartLimitIntervalUSec"] != "5min" || values["StartLimitBurst"] != "5" ||
 		values["RestartUSec"] != "10s" || values["KillMode"] != "control-group" ||
+		values["KillSignal"] != "15" || values["RestartKillSignal"] != "15" ||
+		values["FinalKillSignal"] != "9" || values["SendSIGHUP"] != "no" ||
 		values["SendSIGKILL"] != "yes" || values["RemainAfterExit"] != "no" {
 		return false
 	}
 	switch name {
 	case helperUnitName:
-		return values["TimeoutStopUSec"] == "40s" && values["Type"] == "notify" && values["NotifyAccess"] == "main" && values["User"] == "root" && values["Delegate"] == "yes"
+		return values["OOMPolicy"] == "continue" && values["TimeoutStopUSec"] == "40s" && values["Type"] == "notify" && values["NotifyAccess"] == "main" && values["User"] == "root" && values["Delegate"] == "yes"
 	case nodeUnitName:
 		return values["TimeoutStopUSec"] == "30s" && values["Type"] == "simple" && values["NotifyAccess"] == "none" && values["User"] == "61002" && values["Delegate"] == "no"
 	}
@@ -125,7 +128,7 @@ func parseUpgradeUnitState(raw []byte, name string, activeService bool) (upgrade
 		if name != nodeUnitName && name != helperUnitName {
 			return upgradeUnitObservation{}, ErrRecoveryRequired
 		}
-		properties = activeServiceProperties
+		properties = runningServiceProperties(name)
 	}
 	if len(raw) == 0 || len(raw) > 4096 || raw[len(raw)-1] != '\n' {
 		return upgradeUnitObservation{}, ErrRecoveryRequired

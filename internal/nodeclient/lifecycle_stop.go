@@ -1,6 +1,7 @@
 package nodeclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,19 +16,20 @@ import (
 )
 
 type stopState struct {
-	Version         int                           `json:"version"`
-	OperationID     string                        `json:"operation_id"`
-	CommandSHA256   string                        `json:"command_sha256"`
-	StopOperationID string                        `json:"stop_operation_id"`
-	Status          *hostruntime.PersistentStatus `json:"status,omitempty"`
-	Completion      *machines.StopCompletion      `json:"completion,omitempty"`
+	RecoveryResultSHA256 string                        `json:"recovery_result_sha256,omitempty"`
+	Version              int                           `json:"version"`
+	OperationID          string                        `json:"operation_id"`
+	CommandSHA256        string                        `json:"command_sha256"`
+	StopOperationID      string                        `json:"stop_operation_id"`
+	Status               *hostruntime.PersistentStatus `json:"status,omitempty"`
+	Completion           *machines.StopCompletion      `json:"completion,omitempty"`
 }
 
 func validStopCompletion(r machines.StopCompletion, s stopState, c machines.Command) bool {
 	return r.MachineID == c.MachineID && r.OperationID == s.StopOperationID && r.CreateOperationID == c.OperationID && r.NodeID == c.NodeID && r.CommandSHA256 == c.SHA256() && r.ObservedState == "stopped" && r.ReservationsHeld && !r.CompletedAt.IsZero()
 }
 func validStopState(s stopState, c machines.Command) bool {
-	if s.Version != 1 || s.OperationID != c.OperationID || s.CommandSHA256 != c.SHA256() || !qualificationHex32.MatchString(s.StopOperationID) {
+	if s.Version != 1 || s.RecoveryResultSHA256 != "" || s.OperationID != c.OperationID || s.CommandSHA256 != c.SHA256() || !qualificationHex32.MatchString(s.StopOperationID) {
 		return false
 	}
 	// A saved status replaces helper lookup on every retry. Reject a
@@ -42,6 +44,27 @@ func validStopState(s stopState, c machines.Command) bool {
 	}
 	return s.Completion == nil || (s.Status != nil && validStopCompletion(*s.Completion, s, c))
 }
+
+// A recovered owner has no ordinary inbox command. Validate each stage
+// against the accepted disk boot and the independently supplied stop ID.
+func validDamageStopState(s stopState, r hostruntime.CheckpointDamageRecoveryResult, stop string) bool {
+	if s.Version != 2 || s.RecoveryResultSHA256 == "" || s.RecoveryResultSHA256 != r.SHA256() || !qualificationHex32.MatchString(stop) || s.StopOperationID != stop || stop == s.OperationID ||
+		s.OperationID != r.Status.OperationID || s.CommandSHA256 != r.Status.CommandSHA256 {
+		return false
+	}
+	if v := s.Status; v != nil && (v.State != "stopped" || !r.MatchesRuntimeObservation(*v) || v.Shutdown == nil || v.Shutdown.StopOperationID != stop) {
+		return false
+	}
+	d := s.Completion
+	if d == nil {
+		return true
+	}
+	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
+	return s.Status != nil && d.MachineID == source.MachineID && d.NodeID == source.NodeID && d.OperationID == stop &&
+		d.CreateOperationID == s.OperationID && d.CommandSHA256 == s.CommandSHA256 && d.ObservedState == "stopped" &&
+		d.ComputeReleased && d.ReservationsHeld && !d.CompletedAt.IsZero()
+}
+
 func (c *Client) saveStop(s stopState) error {
 	// The journal is created, checked and written by descriptor beneath the
 	// pinned state directory (SEC-90).
@@ -80,18 +103,49 @@ func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 // Read only this assignment's stop proof. Observation replay does not
 // reserve a new stop slot or perform cleanup of other journal entries.
 func readStopRecordAt(dir *os.File, command machines.Command) (stopState, bool, error) {
+	return readBoundStopAt(dir, command.OperationID, func(s stopState) bool { return validStopState(s, command) })
+}
+
+// Only inspect an existing record. No pruning, slot allocation or helper calls.
+func (c *Client) readDamageStop(r hostruntime.CheckpointDamageRecoveryResult, stop string) (stopState, bool, error) {
+	local := c.nodeIdentity.Load()
+	if local == nil || !r.ValidFor(r.Command) || *local != r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID || !qualificationHex32.MatchString(stop) || stop == r.Status.OperationID {
+		return stopState{}, false, errors.New("invalid recovery stop identity")
+	}
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "runtime-stops"))
+	if os.IsNotExist(e) {
+		return stopState{}, false, nil
+	}
+	if e != nil {
+		return stopState{}, false, e
+	}
+	defer dir.Close()
+	return readBoundStopAt(dir, r.Status.OperationID, func(s stopState) bool { return validDamageStopState(s, r, stop) })
+}
+
+func readBoundStopAt(dir *os.File, op string, valid func(stopState) bool) (stopState, bool, error) {
 	var s stopState
-	raw, e := readCommandFileAt(dir, command.OperationID+".json")
+	raw, e := readCommandFileAt(dir, op+".json")
 	if os.IsNotExist(e) {
 		return s, false, nil
 	}
 	if e != nil {
 		return s, false, e
 	}
-	if decodeCommandFile(raw, &s) != nil || !validStopState(s, command) {
-		return s, false, errors.New("invalid stop journal binding")
+	if decodeCommandFile(raw, &s) != nil || !valid(s) {
+		return stopState{}, false, errors.New("invalid stop journal binding")
 	}
-	return s, true, syncJournal(dir)
+	// A duplicate status:null must never downgrade a proof to an intent.
+	if s.Version == 2 {
+		canonical, err := json.Marshal(s)
+		if err != nil || !bytes.Equal(raw, canonical) {
+			return stopState{}, false, errors.New("noncanonical recovery stop")
+		}
+	}
+	if e := syncJournal(dir); e != nil {
+		return stopState{}, false, e
+	}
+	return s, true, nil
 }
 
 // stopRuntimeLocked and stopRuntimeLockedFor require lifecycleMu (not mu).

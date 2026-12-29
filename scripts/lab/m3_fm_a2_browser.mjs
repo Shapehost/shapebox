@@ -17,7 +17,11 @@ async function arm({origin, project_id, machine_id, generation, user_id, surface
     });
     requireProof(!navigator.serviceWorker?.controller && response.url === origin + path &&
       response.status === status && response.headers.get('content-type') === 'application/json');
-    if (status !== 403) return response.json();
+    if (status !== 403) {
+      const body = await response.json();
+      requireProof(location.origin === origin && !navigator.serviceWorker?.controller);
+      return body;
+    }
     // Compare raw ASCII bytes so duplicate keys and trailing data cannot disappear in JSON parsing.
     const expected = '{"error":"unauthorized"}\n';
     let count = 0;
@@ -25,7 +29,8 @@ async function arm({origin, project_id, machine_id, generation, user_id, surface
       requireProof(count + chunk.length <= expected.length);
       for (const byte of chunk) requireProof(byte === expected.charCodeAt(count++));
     }
-    requireProof(count >= expected.length - 1);
+    requireProof(count >= expected.length - 1 && location.origin === origin &&
+      !navigator.serviceWorker?.controller);
   }
   async function login() {
     const {user, csrf} = await request('/v1/session');

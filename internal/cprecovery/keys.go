@@ -39,6 +39,7 @@ import (
 // optional: manifests, bundle headers and receipts written before it existed
 // omit it, and every comparison then falls back to the certificate hash.
 type KeyIdentity struct {
+	VerificationIdentity
 	NodeCACertSHA256          string `json:"node_ca_cert_sha256,omitempty"`
 	NodeCASPKISHA256          string `json:"node_ca_spki_sha256,omitempty"`
 	NodeCANotAfter            string `json:"node_ca_not_after,omitempty"`
@@ -226,14 +227,14 @@ func ExportKeysWithIdentity(cfg config.Config, wrappingKeyPath, output, identity
 	if err != nil {
 		return KeyIdentity{}, refuse("export_keys", err.Error())
 	}
-	m, id, err := loadInstallationKeys(cfg)
+	m, id, err := loadInstallationAuthority(cfg)
 	if err != nil {
 		return KeyIdentity{}, refuse("export_keys", err.Error())
 	}
 	if id.empty() {
 		return KeyIdentity{}, refuse("export_keys", "installation configures no authority keys")
 	}
-	publicHeader := bundleHeader{Format: bundleFormat, CreatedAt: time.Now().UTC(), SourceOrigin: cfg.ExternalOrigin, Keys: id, WrappingKeyID: keyID, Cipher: "AES-256-GCM"}
+	publicHeader := bundleHeader{Format: id.bundleFormat(), CreatedAt: time.Now().UTC(), SourceOrigin: cfg.ExternalOrigin, Keys: id, WrappingKeyID: keyID, Cipher: "AES-256-GCM"}
 	header, err := json.Marshal(publicHeader)
 	if err != nil {
 		return KeyIdentity{}, err
@@ -266,7 +267,7 @@ func ExportKeysWithIdentity(cfg config.Config, wrappingKeyPath, output, identity
 	}
 	if identityOutput != "" {
 		beforeIdentityWrite()
-		ci := CustodyIdentity{Format: custodyIdentityFormat, BundleCreatedAt: publicHeader.CreatedAt, SourceOrigin: publicHeader.SourceOrigin, WrappingKeyID: keyID, BundleSHA256: sha256Hex(raw), Keys: id}
+		ci := CustodyIdentity{Format: id.custodyFormat(), BundleCreatedAt: publicHeader.CreatedAt, SourceOrigin: publicHeader.SourceOrigin, WrappingKeyID: keyID, BundleSHA256: sha256Hex(raw), Keys: id}
 		out, err := json.MarshalIndent(ci, "", "  ")
 		if err != nil {
 			return KeyIdentity{}, err
@@ -307,7 +308,7 @@ func LoadCustodyIdentity(path string) (CustodyIdentity, error) {
 	if err != nil {
 		return c, errors.New("custody identity: " + err.Error())
 	}
-	if strictJSON(raw, &c) != nil || c.Format != custodyIdentityFormat {
+	if strictJSON(raw, &c) != nil || c.Format != c.Keys.custodyFormat() || !c.Keys.validVerification() {
 		return CustodyIdentity{}, errors.New("custody identity is malformed")
 	}
 	if c.Keys.empty() {
@@ -322,11 +323,13 @@ func LoadCustodyIdentity(path string) (CustodyIdentity, error) {
 func (c CustodyIdentity) Covers(backup KeyIdentity) bool { return bundleHolds(c.Keys, backup) }
 
 // bundleHolds is the one comparison deciding whether a bundle whose keys are
-// bundle can serve a takeover restore of a backup that records backup: the
-// node CA certificate hash and the execution public key. openKeyBundle and
+// bundle can serve a takeover of backup, including verification-only keys. openKeyBundle and
 // the scheduled backup's custody identity check (Covers) both use it, so the
 // check cannot drift from what a takeover accepts.
 func bundleHolds(bundle, backup KeyIdentity) bool {
+	if bundle.hasVerification() || backup.hasVerification() {
+		return bundle.validVerification() && bundle == backup
+	}
 	return bundle.NodeCACertSHA256 == backup.NodeCACertSHA256 && bundle.ExecutionSigningPublicKey == backup.ExecutionSigningPublicKey
 }
 
@@ -344,18 +347,14 @@ func openKeyBundle(path, wrappingKeyPath string, want KeyIdentity) (keyMaterial,
 		return m, h, errors.New("key bundle must be a protected private file")
 	}
 	var f bundleFile
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&f) != nil {
+	if strictJSON(raw, &f) != nil {
 		return m, h, errors.New("key bundle is malformed")
 	}
 	header, err := base64.StdEncoding.DecodeString(f.Header)
 	if err != nil {
 		return m, h, errors.New("key bundle header is malformed")
 	}
-	hd := json.NewDecoder(bytes.NewReader(header))
-	hd.DisallowUnknownFields()
-	if hd.Decode(&h) != nil || h.Format != bundleFormat || h.Cipher != "AES-256-GCM" {
+	if strictJSON(header, &h) != nil || h.Format != h.Keys.bundleFormat() || !h.Keys.validVerification() || h.Cipher != "AES-256-GCM" {
 		return m, h, errors.New("key bundle header is malformed")
 	}
 	if h.WrappingKeyID != keyID {
@@ -375,9 +374,7 @@ func openKeyBundle(path, wrappingKeyPath string, want KeyIdentity) (keyMaterial,
 	if err != nil {
 		return m, h, errors.New("key bundle authentication failed")
 	}
-	pd := json.NewDecoder(bytes.NewReader(plain))
-	pd.DisallowUnknownFields()
-	err = pd.Decode(&m)
+	err = strictJSON(plain, &m)
 	clear(plain)
 	if err != nil {
 		return keyMaterial{}, h, errors.New("key bundle material is malformed")
@@ -391,7 +388,10 @@ func openKeyBundle(path, wrappingKeyPath string, want KeyIdentity) (keyMaterial,
 		// is authenticated as written, so compare the rest of it.
 		got.NodeCASPKISHA256 = ""
 	}
-	if got != h.Keys || !f.Public.CreatedAt.Equal(h.CreatedAt) || f.Public.Keys != h.Keys || f.Public.SourceOrigin != h.SourceOrigin || f.Public.WrappingKeyID != h.WrappingKeyID {
+	// Verification-only identities live in the authenticated header. The
+	// plaintext contains only the active authority material.
+	got.VerificationIdentity = h.Keys.VerificationIdentity
+	if got != h.Keys || f.Public.Format != h.Format || f.Public.Cipher != h.Cipher || !f.Public.CreatedAt.Equal(h.CreatedAt) || f.Public.Keys != h.Keys || f.Public.SourceOrigin != h.SourceOrigin || f.Public.WrappingKeyID != h.WrappingKeyID {
 		return keyMaterial{}, h, errors.New("key bundle material does not match its header")
 	}
 	if !bundleHolds(got, want) {

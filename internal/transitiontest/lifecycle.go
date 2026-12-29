@@ -199,3 +199,18 @@ func ColdContainedRecovery(r hostruntime.ResumeCommand) (hostruntime.CheckpointC
 	}
 	return c, result
 }
+
+// DamageStartup is a fenced disk boot on the original node.
+func DamageStartup(prev hostruntime.ResumeCommand) hostruntime.CheckpointDamageRecoveryResult {
+	_, f := DamageFence(prev, strings.Repeat("e", 32), strings.Repeat("ef", 16))
+	id := checkpoint.ResumeIdentity{OperationID: strings.Repeat("ab", 16), AssignmentID: strings.Repeat("cd", 16), AssignmentEpoch: 1, MachineGeneration: prev.Identity.MachineGeneration + 1, NodeGenerationSHA256: prev.Identity.NodeGenerationSHA256}
+	c := hostruntime.CheckpointDamageRecoveryCommand{Version: 1, MachineCommandSHA256: strings.Repeat("9", 64), Candidate: hostruntime.CheckpointDamageCandidate{Version: 1, Fence: f, FenceSHA256: f.SHA256(), Source: checkpoint.DamageSourceOwnerDisks, Identity: id, IssuedAt: f.CompletedAt, ProcessLossAcknowledged: true, DiskConsistency: hostruntime.CheckpointColdDiskConsistency}}
+	m, h := prev.Manifest, c.SHA256()
+	s := runningStatus(m.Resources, "41234567-89ab-cdef-0123-456789abcdee", id.OperationID, h, strings.Repeat("f", 64), f.CompletedAt.Add(time.Second))
+	s.Evidence.RuntimeUID = 65538
+	r := hostruntime.CheckpointDamageRecoveryResult{Version: 1, Command: c, Status: s, Runtime: runtimeIdentity(id.OperationID, h, m.Compatibility.HostBootID), CurrentCompatibility: m.Compatibility, CompletedAt: s.StartedAt.Add(time.Second), ProcessStateLost: true}
+	if !r.ValidFor(c) {
+		panic("invalid damage startup fixture")
+	}
+	return r
+}

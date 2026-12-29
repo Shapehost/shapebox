@@ -19,7 +19,7 @@ func TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	h, gen, op := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 32)
-	scopes := []string{RebootCollectionScope, RebootRetirementScope, RebootPreparedRetirementScope, OrdinaryResumeCleanupPrepareScope, OrdinaryResumeCleanupScope, OrdinaryResumeDisposalPrepareScope, OrdinaryResumeDisposalScope, OrdinaryResumeRecoveryRepairPrepareScope, OrdinaryResumeRecoveryRepairScope, OrdinaryResumeRecoveryPrepareScope, OrdinaryResumeRecoveryScope, CheckpointResumeDisposalScope, CheckpointResumeDisposalPrepareScope, CheckpointCollectScope, CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointSuspendRecoveryProbeScope, CheckpointDamageProbeScope, CheckpointSuspendAbortScope, CheckpointSuspendResidueDisposalScope, CheckpointAbortScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope}
+	scopes := []string{RebootCollectionScope, RebootRetirementScope, RebootPreparedRetirementScope, OrdinaryResumeCleanupPrepareScope, OrdinaryResumeCleanupScope, OrdinaryResumeDisposalPrepareScope, OrdinaryResumeDisposalScope, OrdinaryResumeRecoveryRepairPrepareScope, OrdinaryResumeRecoveryRepairScope, OrdinaryResumeRecoveryPrepareScope, OrdinaryResumeRecoveryScope, CheckpointResumeDisposalScope, CheckpointResumeDisposalPrepareScope, CheckpointCollectScope, CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointSuspendRecoveryProbeScope, CheckpointDamageProbeScope, CheckpointDamageFenceScope, CheckpointDamageEvidenceScope, CheckpointCleanupInspectionScope, CheckpointDamageRecoveryScope, CheckpointSuspendAbortScope, CheckpointSuspendResidueDisposalScope, CheckpointAbortScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope}
 	for _, scope := range scopes {
 		g, err := signer.SignCheckpoint(scope, h, "node", gen, op, now, now.Add(checkpointLifetime(scope)))
 		if err != nil {
@@ -85,5 +85,63 @@ func TestCheckpointDisposalAuthorityWindows(t *testing.T) {
 				t.Fatal("wrong disposal authority window", tc.scope, delta, err)
 			}
 		}
+	}
+}
+
+func TestDamageEvidenceGrantWindowAndChallenge(t *testing.T) {
+	s := testSigner(t)
+	now := time.Now().UTC()
+	hash, generation, op := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 32)
+	until := now.Add(30 * time.Second)
+	for _, scope := range []string{CheckpointDamageEvidenceScope, CheckpointCleanupInspectionScope} {
+		g, err := s.SignCheckpoint(scope, hash, "node", generation, op, now, until)
+		if err != nil || VerifyCheckpointFor(s.PublicKey(), g, scope, hash, "node", generation, op, now) != nil {
+			t.Fatal("evidence grant refused", err)
+		}
+		if _, err := s.SignCheckpoint(scope, hash, "node", generation, op, now, until.Add(time.Nanosecond)); err == nil {
+			t.Fatal("oversized evidence lifetime signed")
+		}
+		g.Payload.DamageChallenge = "prepare:" + op
+		g.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, signingBytes(g.Payload)))
+		if Verify(s.PublicKey(), g, now) == nil {
+			t.Fatal("evidence grant accepted a recovery challenge")
+		}
+	}
+}
+
+func TestDamageRecoverySignedChallenge(t *testing.T) {
+	key, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	hash, generation, op := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 32)
+	sign := func(challenge string) (Grant, error) {
+		return s.SignDamageRecovery(hash, "node", generation, op, challenge, now, now.Add(CheckpointMaxLifetime))
+	}
+	for _, bad := range []string{"", "prepare", "boot:", "other:" + op, "boot:" + op + "0", "boot:" + strings.ToUpper(op)} {
+		if _, err := sign(bad); err == nil {
+			t.Fatal("invalid challenge accepted", bad)
+		}
+	}
+	g, err := sign("prepare:" + op)
+	if err != nil || VerifyCheckpointFor(s.PublicKey(), g, CheckpointDamageRecoveryScope, hash, "node", generation, op, now) != nil {
+		t.Fatal("signed challenge", err)
+	}
+	for _, change := range []string{"", "boot:" + op, "prepare:" + strings.Repeat("d", 32)} {
+		v := g
+		v.Payload.DamageChallenge = change
+		if Verify(s.PublicKey(), v, now) == nil {
+			t.Fatal("changed challenge accepted")
+		}
+	}
+	p := g.Payload
+	p.Scope = CheckpointDamageFenceScope
+	if validPayload(p) {
+		t.Fatal("challenge allowed outside recovery")
 	}
 }

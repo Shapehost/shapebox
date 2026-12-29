@@ -70,12 +70,13 @@ grep -q 'lost kernel lock blocked supervisor reuse through child reap$' "$result
 grep -q 'lease downgrade interrupted blocked child before retirement$' "$results"
 require_pass TestInstalledChildStdio{,/ticket,/response,/no_deadline,/missing_eof,/blocked_output,/disconnected,/fifo,/identity,/unprovisioned,/suffix,/nil_child}
 require_pass TestInventoryReviewSnapshot TestInventoryComparisonSnapshot TestInventoryApplyWindow{,/ordinary,/mixed,/paired}
-require_pass TestInstalledParentTrust{,/mutate,/history,/ca,/node,/listener,/observation,/owner_refused}
+require_pass TestInstalledParentTrust{,/mutate,/history,/ca,/node,/listener,/observation,/owner_refused,/before_reserve,/after_reserve,/failed_exec}
 require_pass TestUpgradePlanProjectionElapsed{,/before_expiry,/at_expiry,/at_certificate_margin,/below_certificate_margin}
 require_pass TestInstalledChildAdmission{,/refused,/shared_peer,/unrelated_enrollment,/history_drift,/channel_drift,/short_parent,/missing_pin,/replay}
 require_pass TestInstalledChild{,/matching,/nil_child,/empty_ticket,/ticket_suffix,/other_ticket,/other_path,/other_node,/other_plan,/other_observation,/other_units,/other_installation,/other_cleanup,/short_deadline,/extended_deadline,/canceled,/missing_image,/missing_control,/missing_stage,/aliased_stage,/preloaded_image,/preloaded_control,/preloaded_stage,/legacy_operator,/retry}
 require_pass TestInstalledResponse{,/valid,/plan,/authorization,/receipt,/outcome,/suffix,/wrong_source,/oversized}
 require_pass TestInstalledLaunchScope TestInstalledObservationLifetime
+require_pass TestUpgradeOwnerAttempt{,/retired,/process_exit,/unconfirmed,/missing,/partial,/symlink,/hardlink,/fifo,/mode,/owner,/other_pin,/other_scope,/invalid_trust,/already_started,/duplicate,/replaced,/changed,/lost,/sync_file,/sync_dir}
 require_pass TestUpgradeOwnerLease{,/missing_pin,/wrong_file_pin,/wrong_root_pin,/cross_plan,/early_close,/unused,/missing,/mode,/owner,/nonempty,/symlink,/hardlink,/fifo,/directory_mode,/directory_replaced,/file_replaced,/lock_lost,/downgraded,/callback_change,/owner_loss,/owner_cancel,/loss_before,/owner_refused,/copy,/inheritance,/monitor_blocked_check}
 test "$(grep -c 'verified service lease contention across exec and release after reap$' "$results")" -eq 4
 require_pass TestUpgradeLaunchGrant{,/copies,/concurrent,/substitution,/refusal,/zero}
@@ -388,12 +389,20 @@ require_pass TestUpgradeOrphanAcknowledgement TestUpgradeOrphanAcknowledgement/{
 require_pass TestUpgradeNodeHealthAck TestUpgradeNodeHealthAck/{stable,missing,torn,whitespace,duplicate,node,invocation,generation,sequence,authorization,plan,invalid_expected,missing_pending,changed_pending,terminal_pending,ack_mode,pending_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,temporary,state_mode,shared_lock,replaced_ack,replaced_pending,replaced_state,late_temporary,changed_bytes,mode_drift,lock_lost,inspection_error,canceled,sync_error,sync_exchange}
 require_pass TestRunningUpgradeGroups{,/stable,/node_extra,/supervisor_extra,/helper_extra,/node_child,/supervisor_child,/helper_child,/slice_freezing,/helper_frozen,/node_empty,/supervisor_threaded,/node_link}
 require_pass TestRunningUpgradeUnits/{node_replaced,supervisor_replaced}
-require_pass TestUpgradeActivatingHelper
+require_pass TestRunningUpgradeProcessLifetime{,/neither,/node,/helper,/cancel}
+require_pass TestRunningUpgradeUnits/{node_kill_signal,node_restart_signal,node_final_signal,node_sighup,node_final_missing}
+require_pass TestActiveHelperPin/{helper_kill_signal,helper_restart_signal,helper_final_signal,helper_sighup,helper_final_missing}
+require_pass TestUpgradeActivatingHelper TestNodeUnitStopsCleanlyOnRevocation
+require_pass TestHelperPolicyWithoutMemoryLimit{,/continue,/stop,/kill,/missing,/duplicate,/other_pid,/other_group,/unexpected_limit,/truncated}
+require_pass TestVerifyHelperMemoryValues TestHelperUnitRendersOOMPolicyContinueByDefault TestOOMPolicyDefaultKeepsOptedInPlans
+require_pass TestActiveHelperPin/{helper_oom_stop,helper_oom_kill,helper_oom_missing,helper_oom_duplicate}
 require_pass TestRunningUpgradeUnits/{node_stop_timeout,node_stop_missing,node_survivors,node_remain}
 require_pass TestActiveHelperPin/{helper_stop_timeout,helper_stop_missing,helper_survivors,helper_remain}
 require_pass TestRunningUpgradeUnits/{node_success_extra,node_success_empty,node_prevent_missing,node_prevent_wrong,node_force_revoked,node_force_missing}
 require_pass TestActiveHelperPin/{helper_success_extra,helper_prevent_extra,helper_force_extra,helper_success_missing}
+require_pass TestRunningUpgradeUnits/{node_limit_interval_missing,node_limit_interval_disabled,node_limit_interval_changed,node_limit_interval_duplicate,node_limit_burst_missing,node_limit_burst_disabled,node_limit_burst_changed,node_limit_burst_duplicate}
 require_pass TestRunningUpgradeUnits/{node_restart_policy,node_restart_delay,node_kill_mode,node_kill_missing}
+require_pass TestActiveHelperPin/{helper_limit_interval_missing,helper_limit_interval_disabled,helper_limit_interval_changed,helper_limit_interval_duplicate,helper_limit_burst_missing,helper_limit_burst_disabled,helper_limit_burst_changed,helper_limit_burst_duplicate}
 require_pass TestActiveHelperPin/{helper_restart_policy,helper_restart_delay,helper_kill_mode,helper_restart_missing}
 require_pass TestUpgradeNodeStart TestRunningUpgradeUnits TestUpgradeReportGeneration
 require_pass TestUpgradeLegacyReleaseCatalog TestUpgradeLegacyReleaseCatalog/{initial_absent,target_absent,initial_digest_v1,target_digest_v1,corrupt_initial}

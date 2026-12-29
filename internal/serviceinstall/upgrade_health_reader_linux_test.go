@@ -15,7 +15,7 @@ func TestNodeHealthJournalReader(t *testing.T) {
 	const cursor = "s=0123456789abcdef0123456789abcdef;i=1;b=0123456789abcdef0123456789abcdef;m=1;t=1;x=1"
 	base := []string{
 		"--boot=0", "--unit=shapebox-node.service", "--output=json", "-q", "--no-pager",
-		"--output-fields=MESSAGE,_PID,_SYSTEMD_UNIT,UNIT,_SYSTEMD_INVOCATION_ID,INVOCATION_ID,MESSAGE_ID,_LINE_BREAK,JOB_TYPE,JOB_RESULT",
+		"--output-fields=__CURSOR,_BOOT_ID,__MONOTONIC_TIMESTAMP,MESSAGE,_PID,_SYSTEMD_UNIT,UNIT,_SYSTEMD_INVOCATION_ID,INVOCATION_ID,MESSAGE_ID,_LINE_BREAK,JOB_TYPE,JOB_RESULT",
 	}
 	t.Run("anchor", func(t *testing.T) {
 		got, err := nodeHealthJournalArgs("")

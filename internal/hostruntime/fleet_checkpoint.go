@@ -203,6 +203,10 @@ func (f *PersistentFleet) resume(ctx context.Context, c ResumeCommand, observe f
 		return z, e
 	}
 	want := warmResumeRoute(v, c)
+	if _, e = f.routeIdentityAt(nil, entries, want.OperationID); e != nil {
+		f.mu.Unlock()
+		return z, e
+	}
 	existing, exists := entries[want.OperationID]
 	if exists && !sameFleetEntry(existing, want) {
 		f.mu.Unlock()

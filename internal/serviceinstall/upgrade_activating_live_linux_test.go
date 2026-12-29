@@ -22,11 +22,11 @@ func TestUpgradeActivatingHelperLive(t *testing.T) {
 		os.Getenv("ImageOS") != "ubuntu24" || os.Geteuid() != 0 || err != nil || string(comm) != "systemd\n" {
 		t.Fatal("expected root on a disposable GitHub-hosted Ubuntu 24.04 runner with systemd")
 	}
-	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName) })
-	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName) })
+	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName, false) })
+	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName, false) })
 }
 
-func probeServicePolicy(t *testing.T, service string) {
+func probeServicePolicy(t *testing.T, service string, skipStart bool) {
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	name := "notifyprobe" + hex.EncodeToString(nonce[:]) + ".service"
@@ -38,6 +38,7 @@ StartLimitIntervalSec=5min
 StartLimitBurst=1
 [Service]
 Type=notify
+OOMPolicy=continue
 NotifyAccess=main
 Delegate=cpu memory pids
 User=root
@@ -50,10 +51,19 @@ TimeoutStopSec=40s
 [Install]
 WantedBy=multi-user.target
 `
+	if skipStart {
+		if service != helperUnitName {
+			t.Fatal("only the temporary notify helper can test a skipped start")
+		}
+		unit = strings.Replace(unit, "ExecStart=", "ExecCondition=/usr/bin/false\nExecStart=", 1)
+	}
 	if service == nodeUnitName {
 		// The hosted fixture provisions the helper group only. Load the
 		// node policy without ever starting a process under the numeric UID.
-		unit = `[Service]
+		unit = `[Unit]
+StartLimitIntervalSec=300
+StartLimitBurst=5
+[Service]
 Type=simple
 SuccessExitStatus=77
 RestartPreventExitStatus=77
@@ -159,6 +169,10 @@ ExecStart=/usr/bin/sleep 60
 		return
 	}
 	started = true
+	if skipStart {
+		probeSkippedHelper(t, ctx, name)
+		return
+	}
 	if _, err := command(ctx, ctl, "--no-block", "--job-mode=fail", "start", name); err != nil {
 		t.Fatal("temporary unit start failed")
 	}
@@ -166,7 +180,7 @@ ExecStart=/usr/bin/sleep 60
 	for pass := range 2 {
 		var raw []byte
 		for {
-			raw, err = command(ctx, ctl, "show", name, "--all", "--no-pager", "--property="+activeServiceProperties)
+			raw, err = command(ctx, ctl, "show", name, "--all", "--no-pager", "--property="+runningServiceProperties(helperUnitName))
 			if err != nil || ctx.Err() != nil {
 				t.Fatal("cannot inspect activating service")
 			}
@@ -185,6 +199,14 @@ ExecStart=/usr/bin/sleep 60
 				pid, _ = strconv.Atoi(value)
 			}
 		}
+		policy, err := command(ctx, ctl, "show", name, "--no-pager", "--property="+helperPolicyFields)
+		if err != nil || !hasActivationField(policy, "ControlGroup=/system.slice/"+name) {
+			t.Fatal("temporary helper policy unavailable")
+		}
+		mappedPolicy := strings.Replace(string(policy), "ControlGroup=/system.slice/"+name+"\n", "ControlGroup="+helperMemoryCgroup+"\n", 1)
+		if err := verifyHelperMemoryValues([]byte(mappedPolicy), pid, 0, nil); err != nil {
+			t.Fatal(err)
+		}
 		group, err := boundedMemoryRead("/proc/" + strconv.Itoa(pid) + "/cgroup")
 		// Check both views independently. Keep collecting property diagnostics
 		// on mismatch so a failed run identifies every unsupported field.
@@ -199,14 +221,25 @@ ExecStart=/usr/bin/sleep 60
 		if err != nil || string(procs) != strconv.Itoa(pid)+"\n" {
 			t.Errorf("expected exactly the temporary main process in the unit cgroup (read error %v, members %.80q)", err, procs)
 		}
-		// Translate only the three asserted fixture-specific values.
+		// Check the actual one-start fixture limit independently before
+		// mapping the three asserted service identity fields.
+		if !hasActivationField(raw, "StartLimitIntervalUSec=5min") || !hasActivationField(raw, "StartLimitBurst=1") {
+			logActivationFields(t, raw)
+			t.Fatal("temporary helper start limit")
+		}
 		mapped := strings.NewReplacer("Id="+name+"\n", "Id="+helperUnitName+"\n",
 			"FragmentPath="+path+"\n", "FragmentPath="+unitPath(helperUnitName)+"\n",
 			"ControlGroup=/system.slice/"+name+"\n", "ControlGroup="+helperMemoryCgroup+"\n").Replace(string(raw))
+		if _, err := parseActivatingHelper([]byte(mapped), pid); err == nil {
+			t.Fatal("one-start fixture accepted as production helper")
+		}
+		// Only this parser sample uses five. The live helper retains its
+		// one-start cap. The inactive node exercises the real five-start policy.
+		mapped = strings.Replace(mapped, "StartLimitBurst=1\n", "StartLimitBurst=5\n", 1)
 		sample, err := parseActivatingHelper([]byte(mapped), pid)
 		if err != nil {
 			logActivationFields(t, raw)
-			t.Fatal("real activating unit properties refused")
+			t.Fatal("mapped helper activation sample refused")
 		}
 		job, err := command(ctx, ctl, "show", sample.job, "--all", "--no-pager", "--property=Id,Unit,JobType,State")
 		if err != nil || !hasActivationField(job, "Unit="+name) ||
@@ -249,7 +282,7 @@ func logActivationFields(t *testing.T, raw []byte) {
 			continue
 		}
 		switch key {
-		case "SendSIGKILL", "RemainAfterExit", "TimeoutStopUSec", "SuccessExitStatus", "RestartPreventExitStatus", "RestartForceExitStatus", "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
+		case "StartLimitIntervalUSec", "StartLimitBurst", "OOMPolicy", "SendSIGKILL", "KillSignal", "RestartKillSignal", "FinalKillSignal", "SendSIGHUP", "RemainAfterExit", "TimeoutStopUSec", "SuccessExitStatus", "RestartPreventExitStatus", "RestartForceExitStatus", "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
 			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "JobType", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
 			t.Logf("%s=%q", key, value)
 		}

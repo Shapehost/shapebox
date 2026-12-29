@@ -269,6 +269,9 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 	want.OperationID = c.Identity.OperationID
 	want.CommandSHA256 = c.SHA256()
 	want.RestoreManifestSHA256 = ""
+	if err == nil {
+		_, err = f.routeIdentityAt(nil, entries, want.OperationID)
+	}
 	if _, exists := entries[want.OperationID]; exists {
 		stage, err = "transition_route", ErrRecoveryRequired
 	} else if err == nil && f.refuseRetiredRouteReuse(entries, want.OperationID) != nil {

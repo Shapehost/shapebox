@@ -41,7 +41,8 @@ func TestReleaseReadback(t *testing.T) {
 	rev := strings.Repeat("a1", 20)
 	review := sum([]byte("independent format 4 review"))
 	info := &debug.BuildInfo{
-		Path: "github.com/shapehost/shapebox/cmd/android-acceptance",
+		GoVersion: "go1.27.3",
+		Path:      "github.com/shapehost/shapebox/cmd/android-acceptance",
 		Settings: []debug.BuildSetting{
 			{Key: "vcs", Value: "git"},
 			{Key: "vcs.revision", Value: rev},
@@ -49,6 +50,7 @@ func TestReleaseReadback(t *testing.T) {
 			{Key: "GOOS", Value: "linux"},
 			{Key: "GOARCH", Value: "amd64"},
 			{Key: "CGO_ENABLED", Value: "0"},
+			{Key: "-trimpath", Value: "true"},
 		},
 	}
 	// The Python producer sorts these ASCII keys, emits compact JSON and
@@ -105,6 +107,11 @@ func TestReleaseReadback(t *testing.T) {
 	other := change("cycles", 3)
 	reject("unsupported_cycles", other, sum(other), review, 3, info)
 	reject("no_build", raw, sum(raw), review, 2, nil)
+	wrongCompiler := *info
+	wrongCompiler.GoVersion = ""
+	reject("missing_toolchain", raw, sum(raw), review, 2, &wrongCompiler)
+	wrongCompiler.GoVersion = "go1.27.2"
+	reject("wrong_toolchain", raw, sum(raw), review, 2, &wrongCompiler)
 	wrongPath := *info
 	wrongPath.Path += "/other"
 	reject("wrong_driver", raw, sum(raw), review, 2, &wrongPath)
@@ -141,7 +148,7 @@ func TestReleaseReadback(t *testing.T) {
 	reject("malformed_matching_review", malformed, sum(malformed), badDigest, 2, info)
 	wrong := map[string]string{
 		"vcs": "hg", "vcs.revision": strings.Repeat("b2", 20), "vcs.modified": "true",
-		"GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "1",
+		"GOOS": "darwin", "GOARCH": "arm64", "CGO_ENABLED": "1", "-trimpath": "false",
 	}
 	for i, setting := range info.Settings {
 		build := *info

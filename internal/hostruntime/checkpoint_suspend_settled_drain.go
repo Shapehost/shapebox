@@ -2,7 +2,6 @@ package hostruntime
 
 import (
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,17 +71,16 @@ func VerifySettledSuspendHistory(ctx context.Context, workspace string) error {
 	if !operationPattern.MatchString(owner) {
 		return ErrRecoveryRequired
 	}
-	dir := filepath.Join(workspace, "persistent-checkpoints")
-	if err := trusted(dir, true); err != nil {
-		return err
-	}
-	f, err := os.Open(dir)
+	j, err := openCheckpointJournal(workspace)
 	if err != nil {
 		return err
 	}
-	names, err := f.Readdirnames(checkpointLifecycleFenceNames + 1)
-	f.Close()
-	if err != nil && err != io.EOF || len(names) == 0 || len(names) > checkpointLifecycleFenceNames {
+	defer j.Close()
+	if _, err = j.trusted(); err != nil {
+		return err
+	}
+	names, err := j.names(checkpointLifecycleFenceNames)
+	if err != nil || len(names) == 0 || len(names) > checkpointLifecycleFenceNames {
 		return ErrRecoveryRequired
 	}
 	// The projection binds every record to one profile and shape; take them
@@ -91,7 +89,7 @@ func VerifySettledSuspendHistory(ctx context.Context, workspace string) error {
 	found := false
 	for _, name := range names {
 		if strings.HasSuffix(name, suspendIntentSuffix) {
-			raw, err := readJournalFile(filepath.Join(dir, name), true)
+			raw, err := j.readFile(name, true)
 			if err != nil || decode(raw, &first) != nil || !first.Valid() {
 				return ErrRecoveryRequired
 			}
@@ -102,12 +100,12 @@ func VerifySettledSuspendHistory(ctx context.Context, workspace string) error {
 	if !found {
 		return ErrRecoveryRequired
 	}
-	// The directory barrier for the record read above (the journal scan
-	// rule of readJournalFile's callers).
-	if err := syncDir(dir); err != nil {
+	// Barrier the initial intent and read the full settled projection
+	// through that same journal descriptor.
+	if err := j.sync(); err != nil {
 		return err
 	}
-	g, err := readCheckpointProjectionBound(ctx, workspace, first.Source.ProfileSHA256, first.Resources)
+	g, err := legacyCheckpointProjection(readCheckpointAccountingProjectionIn(ctx, j, workspace, first.Source.ProfileSHA256, first.Resources, nil, settledSuspendsOnly))
 	if err != nil {
 		return err
 	}
@@ -131,27 +129,43 @@ func VerifySettledSuspendHistory(ctx context.Context, workspace string) error {
 			// one a helper crash left without its receipt.
 			return ErrRecoveryRequired
 		}
-		jail := filepath.Join(workspace, "persistent-disks", s.Source.StartOperationID, "jails", "firecracker", s.Source.StartOperationID, "root")
-		for _, name := range []string{"checkpoint-" + s.CheckpointID + "-memory.bin", "checkpoint-" + s.CheckpointID + "-state.bin"} {
-			if _, err := os.Lstat(filepath.Join(jail, name)); !os.IsNotExist(err) {
-				return ErrRecoveryRequired
-			}
+		if !settledSuspendOutputsAbsent(j.root, s) {
+			return ErrRecoveryRequired
 		}
 	}
 	for _, name := range []string{"checkpoint-captures", "checkpoint-artifacts"} {
-		if _, err := os.Lstat(filepath.Join(workspace, name)); os.IsNotExist(err) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		if err := checkpointDrainMetadataInventory(ctx, workspace, name, map[string]bool{}); err != nil {
-			return err
-		}
-	}
-	for _, name := range settledSuspendForeignFamilies {
-		if _, err := os.Lstat(filepath.Join(workspace, name)); !os.IsNotExist(err) {
+		if !settledSuspendFamilyEmpty(j.root, name) {
 			return ErrRecoveryRequired
 		}
 	}
 	return ctx.Err()
+}
+
+func settledSuspendOutputsAbsent(root *os.File, s SuspendCommand) bool {
+	start := s.Source.StartOperationID
+	jail, err := openJournalBeneath(root, filepath.Join("persistent-disks", start, "jails", "firecracker", start, "root"))
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	defer jail.Close()
+	for _, name := range []string{"checkpoint-" + s.CheckpointID + "-memory.bin", "checkpoint-" + s.CheckpointID + "-state.bin"} {
+		if _, err := lstatJournalAt(jail, name); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
+func settledSuspendFamilyEmpty(root *os.File, name string) bool {
+	dir, err := openJournalBeneath(root, name)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	defer dir.Close()
+	st, err := journalStat(dir)
+	if err != nil || !journalTrustedDirectory(st) {
+		return false
+	}
+	names, err := listJournalAt(dir, 1)
+	return err == nil && len(names) == 0
 }
