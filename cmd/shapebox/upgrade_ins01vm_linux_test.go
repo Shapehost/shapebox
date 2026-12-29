@@ -1,0 +1,125 @@
+//go:build linux && integration && ins01vm
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+)
+
+// Both production probes re-exec the current image with a sterile environment.
+// Dispatch before testing parses flags or writes anything to the response pipe.
+// Never fall through to the test runner or general CLI from an inherited exec.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 0 && os.Args[0] == "/proc/self/fd/3" {
+		dir, err := os.Getwd()
+		if err != nil || dir != "/" || len(os.Environ()) != 0 || len(os.Args) < 2 {
+			os.Exit(1)
+		}
+		switch os.Args[1] {
+		case serviceinstall.UpgradeSupervisorChildCommand, string(serviceinstall.UpgradeProbeGeneration):
+			if run(os.Args[1:], os.Stdout) == nil {
+				os.Exit(0)
+			}
+		}
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+func TestINS01VMDispatchRefusals(t *testing.T) {
+	self, err := os.Open("/proc/self/exe")
+	if err != nil {
+		t.Fatal("cannot open test image")
+	}
+	defer self.Close()
+	for _, args := range [][]string{
+		{"installed-upgrade-child"},
+		{"-test.list=."},
+		{serviceinstall.UpgradeSupervisorChildCommand},
+		{string(serviceinstall.UpgradeProbeGeneration), "02"},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		cmd := exec.CommandContext(ctx, "/proc/self/fd/3", args...)
+		cmd.ExtraFiles = []*os.File{self}
+		cmd.Dir = "/"
+		cmd.Env = []string{}
+		output, err := cmd.CombinedOutput()
+		cancel()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || len(output) != 0 {
+			t.Fatalf("expected a silent refusal for %q", args[0])
+		}
+	}
+}
+
+// Exercise the exact test executable and descriptor dispatch before sending
+// the binary to the guest. The synthetic review only labels this channel.
+func TestINS01VMSupervisorTransport(t *testing.T) {
+	var out bytes.Buffer
+	if err := run([]string{"node", "upgrade-supervisor-check", "--plan-sha256", strings.Repeat("ab", 32)}, &out); err != nil ||
+		out.String() != "supervisor_channel_verified\n" {
+		t.Fatal("supervisor channel failed in the tagged test binary")
+	}
+}
+
+// Run only in the disposable systemd VM after a verified R1 install. The
+// caller supplies the installation digest, signed manifest's agent digest and
+// current authenticated inventory generation independently of the helper.
+func TestINS01VMInstalledHelper(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	if os.Getenv("SHAPEBOX_INS01_VM") != "1" || runtime.GOARCH != "amd64" ||
+		os.Getuid() != 0 || os.Geteuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
+		t.Fatal("requires explicit disposable Linux amd64 VM opt-in and root")
+	}
+	comm, err := os.ReadFile("/proc/1/comm")
+	vm := exec.CommandContext(ctx, "/usr/bin/systemd-detect-virt", "--vm", "--quiet")
+	vm.Env = []string{}
+	if err != nil || string(comm) != "systemd\n" || vm.Run() != nil {
+		t.Fatal("requires a systemd virtual machine")
+	}
+	p, err := serviceinstall.LoadPlan(os.Getenv("SHAPEBOX_INS01_R1_PLAN"))
+	agent := os.Getenv("SHAPEBOX_INS01_R1_AGENT_SHA256")
+	generation := os.Getenv("SHAPEBOX_INS01_CP_GENERATION_SHA256")
+	if err != nil || p.Digest != os.Getenv("SHAPEBOX_INS01_R1_PLAN_SHA256") ||
+		p.Agent.SHA256 != agent || len(generation) != 64 {
+		t.Fatal("missing or inconsistent independent pins")
+	}
+
+	// The installation digest labels this transport check only.
+	var out bytes.Buffer
+	if run([]string{"node", "upgrade-supervisor-check", "--plan-sha256", p.Digest}, &out) != nil ||
+		out.String() != "supervisor_channel_verified\n" {
+		t.Fatal("same-image supervision failed")
+	}
+	if serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation) != nil {
+		t.Fatal("installed R1 helper observation failed")
+	}
+	changed := func(pin string) string {
+		if pin[0] == '0' {
+			return "1" + pin[1:]
+		}
+		return "0" + pin[1:]
+	}
+	for _, pins := range [][2]string{{changed(agent), generation}, {agent, changed(generation)}} {
+		if serviceinstall.CheckINS01VMHelper(ctx, p, pins[0], pins[1]) != serviceinstall.ErrRecoveryRequired || ctx.Err() != nil {
+			t.Fatal("changed pin did not receive a clean refusal")
+		}
+	}
+	// Bracket the refusals with a successful live read, so a stopped helper
+	// cannot satisfy the negative cases on its own.
+	if serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation) != nil {
+		t.Fatal("installed R1 helper observation changed")
+	}
+}
