@@ -265,10 +265,19 @@ The [private adapter](../../internal/machines/upgrade_session.go)
 binds one administrator to a shared refusal window across sessions and
 nodes. It checks the session under lock and limits the commit window to
 the earlier of expiry and the configured authentication age limit.
-A missing matching target policy after witness verification triggers the
+A missing matching target policy and a verified maintenance refusal
+share the same `conflict` window. For maintenance, the locked plan must
+have a current heartbeat, the reviewed generation and at least one
+reason. Every reason must describe an active node, a draining node
+that still permits resume, or a confirmed running machine. An ambiguous
+runtime, checkpoint or unknown reason keeps the decision unclassified,
+even alongside a known reason.
+
+The issuer rechecks the enrollment window, any initial installation
+witness and the administrator session before rolling back. It calls the
 [refusal recorder](audit-log.md#42-refusals-and-failures) after rollback
-and lease release. A failed witness, invalid session or replay cannot
-consume this window. Other policy decisions still need review. Export
+and lease release. A failed witness, invalid session, generic conflict or
+replay cannot consume this window. Other decisions still need review. Export
 the failure counter and coordinate suppression across issuers. A restored database may contain an older
 consistent history. Reconcile outstanding grants and node intents against
 independent checkpoints before any issuance after restore. A database

@@ -180,10 +180,9 @@ func upgradedPlan(p Plan, manifest release.Manifest) (Plan, bool) {
 	}
 	p.Agent.SHA256 = agent.SHA256
 	p = SealPlan(p)
-	// Both historical replay and a fresh projection must fit WritePlan,
-	// including indentation and the trailing newline.
-	enc, err := json.MarshalIndent(p, "", "  ")
-	return p, err == nil && len(enc)+1 <= maxJSON && ValidatePlan(p) == nil
+	// Replay and fresh projections must fit the exact protected file format.
+	_, err := PlanFileBytes(p)
+	return p, err == nil
 }
 
 // HelperPreflight pins the original operator input throughout the history.

@@ -85,7 +85,7 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
 ### 1.1 What `service-apply` does and why it refuses existing paths
 
 `shapebox node service-plan --config C --output P` builds a plan, and `shapebox node service-apply
---plan P` applies it (`cmd/shapebox/main.go:64`, `cmd/shapebox/services.go:38-70`). `BuildPlan`
+--plan P` applies it (`cmd/shapebox/main.go:71-72`, `cmd/shapebox/services.go:37-68`). `BuildPlan`
 pins every input by SHA-256, observes the host and runs the upgrade preflight
 (`internal/serviceinstall/plan.go:153-246`). The digest covers the whole plan
 (`internal/serviceinstall/plan.go:247`). The single executable is installed content-addressed at
@@ -821,7 +821,7 @@ services are stopped across the renames, so no process observes a mixed set.
 
 `Ready` is not part of the node-side receipt. It needs qualification and policy. The CP side
 reports it (§3.7). Service health is not enrollment, qualification or Ready
-(`internal/serviceinstall/plan.go:440`, last default action).
+(`internal/serviceinstall/plan.go:471`, last default action).
 
 ### 3.6 Rollback and recovery
 
@@ -1562,7 +1562,7 @@ exists. U3a stays unimplemented. Here is why each class (i) input is blocked.
 | Input | Why it cannot change today | Needs |
 |---|---|---|
 | `server-ca.pem` (§2.1) | The agent binds the SHA-256 of the server CA bytes in `identity.json`, as it binds the node CA (`server_ca_sha256`, set at first open, `internal/nodeclient/client.go:439`). At every open it refuses other bytes with `node state trust mismatch` (`internal/nodeclient/client.go:454-455`). `TestNodeStateBindsBothCAFileHashes` pins this for the case "server CA replaced" (`internal/nodeclient/ca_pin_test.go:59`, `:92`). §2.1 missed this, and §7.3 designs a rebind only for `node-ca.pem`. A class (i) apply would restart the agent into that refusal. The tool may not write `identity.json` (§4.1), so it would need an agent-side rebind like `node_ca_rebind`. The server CA is what authenticates the CP to the node (`docs/design/authority-key-rotation.md` §1.2), so changing it with no CP authorization is a **[security design]** choice | a server-CA rebind design (a §7.3 analogue), then INS-01 **Q1** |
-| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:457`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
+| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:488`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
 | `node-ca.pem`, `runtime-trust.json` | Classes (i-T) and (i-R) are K3 and K4, not U3a (§7.8) | K3, K4; OPS-05 **Q4**, **Q7**; INS-01 **Q1** |
 | any input, without a CP authorization | §2.1 and §7.2 propose that class (i) needs none. That is the open part of Q1, "Is class (i) exempt?" (§6) | INS-01 **Q1** |
 
@@ -1593,7 +1593,7 @@ boundaries within U3. Each row describes what would allow the next step.
 |---|---|---|---|
 | U0 | Installed → constraints established | Source and unit tests pin the shared agent/helper executable, cgroup ownership and generation constraints. Real process and systemd observations remain. | Keep services unchanged if ownership or a compatible generation cannot be established. |
 | U1 | Candidate → authenticated target | Format 4 signs `share/shapebox/compat.json` through the manifest. The strict v1/v2 reader, builder and epoch checks exist. The [CI fixture](../ci.md#linux-amd64-archive-test) exercises a tracked test declaration. Require the actual candidate declaration and [installed startup observations](upgrade-interruption-review.md#helper-startup-observations) before qualification. | Absence can pass standalone verification but cannot qualify a target. Correct the input and repeat read-only verification. |
-| U2 | Cordoned, drained node → authorized attempt | The [internal class (ii) issuer](upgrade-issuer-storage.md) verifies a signed release, maintenance, policy and schema, signs and audits one durable grant, and supports replay, invalidation and bounded expiry. A private session adapter records target-policy conflicts. Authenticated transport, independent witness provisioning, broader refusal auditing, completion and CP floor recording remain open. | Matching retries require a current head and return the original bytes. Changed inputs conflict. A completion after voiding must preserve both records. |
+| U2 | Cordoned, drained node → authorized attempt | The [internal class (ii) issuer](upgrade-issuer-storage.md) verifies a signed release, maintenance, policy and schema, signs and audits one durable grant, and supports replay, invalidation and bounded expiry. A private session adapter records target-policy conflicts and verified cordon and drain refusals. Authenticated transport, independent witness provisioning, broader refusal auditing, completion and CP floor recording remain open. | Matching retries require a current head and return the original bytes. Changed inputs conflict. A completion after voiding must preserve both records. |
 | U3 | Authorized attempt → reviewed plan → intent → closed admission → verified helper → reopen intent → verified node → receipt | Offline checks cover class (ii) proposal authority, release compatibility and replay against both witnessed histories. S08 owns the plan builder, chain verification, locked apply, post-stop drain, exclusive ownership checks, ack and recovery. | Before intent repeat validation. Once intent exists use recovery only. See the outcomes below. |
 | U4 | Rehearsed candidate → supported procedure | No accepted procedure. Require reviewed interruption and rollback evidence, actual release-key custody and a candidate-specific installed rehearsal before publishing support. | Keep the current operator warning. Keep old releases until explicit prune. |
 | U5 | Declared stack change → verified baseline | The existing [stack guard and sanction](../runbooks/host-stack-upgrades.md) remain separate. Class (iv) authorization, declared-field comparison, re-observation and reboot rehearsal remain. | Refuse undeclared drift or any checkpoint dependency. A reboot needs its own owner-approved window. |

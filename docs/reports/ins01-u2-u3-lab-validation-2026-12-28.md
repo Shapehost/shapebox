@@ -81,6 +81,10 @@ startup, running-unit observation, and upgrade reporting.
 
 ## What this proves
 
+The [29 December follow-up](ins01-issuer-staging-2026-12-29.md)
+adds the session issuer, classified maintenance refusals and signed
+two-process staging to the evidence below.
+
 The U2 and U3 internal authorization, journal, replay, rollback, health, and
 reporting primitives passed the focused suites at the revision above. The
 restore check covers backups on both sides of report settlement. These tests

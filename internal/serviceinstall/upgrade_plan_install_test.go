@@ -93,7 +93,7 @@ func TestUpgradePlanInitialInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"valid", "unmanaged publication", "preview missing lifecycle", "preview missing runtime", "unused reserve", "valid preview",
+	for _, name := range []string{"valid", "compact", "compact reformatted", "unmanaged publication", "preview missing lifecycle", "preview missing runtime", "unused reserve", "valid preview",
 		"wrong preflight source", "wrong node source", "wrong installed node", "wrong installed preflight", "no plan", "noncanonical plan", "wrong intent", "wrong receipt", "wrong node", "wrong trust", "missing archive", "wrong key", "wrong manifest", "wrong version", "signed different agent", "wrong size", "ticket digest", "wrong helper", "wrong smoke", "noncanonical completion", "mixed boots", "conflicting UUID", "partial device stamps", "valid stamps", "missing device", "missing inode", "file alias", "directory alias", "invalid stamp", "directory hash"} {
 		t.Run(name, func(t *testing.T) {
 			f, catalog := archivedUpgradeFixture(t)
@@ -101,6 +101,18 @@ func TestUpgradePlanInitialInstall(t *testing.T) {
 			node := f.a.NodeID
 			intent := hash(installIntentBytes(f.e.Installed))
 			switch name {
+			case "compact", "compact reformatted":
+				f.e.Installed = sizedPlanFixture(t, f.e.Installed, true, 16385)
+				initialUpgradeFixture(t, f, catalog)
+				i = f.initial
+				i.Plan = string(encodedPlanFixture(t, f.e.Installed, false))
+				intent = hash(installIntentBytes(f.e.Installed))
+				if name == "compact reformatted" {
+					i.Plan += " "
+				}
+				if _, ok := upgradedPlan(f.e.Installed, f.e.Manifest); !ok {
+					t.Fatal("compact target refused")
+				}
 			case "unmanaged publication", "preview missing lifecycle", "preview missing runtime", "unused reserve", "valid preview":
 				// Re-pin the source, regenerate the installed bytes and freshly
 				// sign the inventory. Only the installer relationship is wrong.
@@ -228,7 +240,7 @@ func TestUpgradePlanInitialInstall(t *testing.T) {
 				called = true
 				return upgradeConsumption{}, nil
 			})
-			if name == "valid" || name == "valid stamps" || name == "valid preview" {
+			if name == "valid" || name == "compact" || name == "valid stamps" || name == "valid preview" {
 				if !called || err != nil || got == nil || len(got) != 0 {
 					t.Fatal("valid install refused", err)
 				}

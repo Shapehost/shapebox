@@ -67,6 +67,37 @@ func checkReview(t *testing.T, p serviceinstall.Plan, r request, accept bool) {
 	}
 }
 
+func TestCanonicalPlanEncoding(t *testing.T) {
+	p, r := reviewFixture(t)
+	p = serviceinstall.SealPlan(p)
+	r.Config = p.Config
+	pretty, err := json.MarshalIndent(p, "", "  ")
+	if err != nil || len(pretty) >= 16384 {
+		t.Fatal("unexpected fixture size", err)
+	}
+	for _, compact := range []bool{false, true} {
+		want := ""
+		if compact {
+			p.Snapshot.Kernel += strings.Repeat("x", 16384-len(pretty))
+			p = serviceinstall.SealPlan(p)
+			r.Snapshot = p.Snapshot
+			want = p.Digest
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Plan = append(raw, '\n')
+		if got := verify(r); got != want {
+			t.Fatalf("compact required=%t, got %q, want %q", compact, got, want)
+		}
+		r.Plan = append(r.Plan, ' ')
+		if verify(r) != "" {
+			t.Fatal("accepted reformatted plan")
+		}
+	}
+}
+
 func TestRecoveryOptIn(t *testing.T) {
 	p, r := reviewFixture(t)
 	checkReview(t, p, r, true)
