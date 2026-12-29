@@ -15,8 +15,8 @@ import android_guest_inventory as reader
 
 OLD = '2026-12-14'
 NEW = '2026-12-15'
-SORTED = '2026-12-26'
-BUILDS = (OLD, NEW, '2026-12-16', SORTED)
+SORTED_BUILDS = ('2026-12-26', '2026-12-29')
+BUILDS = (OLD, NEW, '2026-12-16', *SORTED_BUILDS)
 
 
 class AndroidInventory(unittest.TestCase):
@@ -35,7 +35,7 @@ class AndroidInventory(unittest.TestCase):
         manifest = ''.join(f'{digest}  {key}\n' for key, digest in pins.items()).encode()
         members = [('base.tar.gz', b'x'), ('docker.asc', b'y'), ('guest-agent', b'z'),
                    (name, data if data is not None else self.tsv)]
-        if (layout or date) == SORTED:
+        if (layout or date) in SORTED_BUILDS:
             members.extend((key, b'x') for key in (
                 'android-adb.service', 'android-desktop.service', 'android-file-stream.service',
                 'android-profile.json', 'android-startup.service', 'android-text-ime.apk',
@@ -101,7 +101,9 @@ class AndroidInventory(unittest.TestCase):
 
     def test_pins_match_published_inputs(self):
         repo = Path(__file__).resolve().parents[2]
+        self.assertCountEqual(BUILDS, reader.TRANSFERS)
         for date, transfer in reader.TRANSFERS.items():
+            self.assertEqual(transfer.sorted_payloads, date in SORTED_BUILDS, date)
             report = (repo / f'docs/reports/android-builder-{date}.md').read_text()
             for pin in (transfer.digest, transfer.root, transfer.manifest, f'{transfer.size:,}'):
                 self.assertIn(pin, report)
@@ -134,11 +136,13 @@ class AndroidInventory(unittest.TestCase):
                 reader.inventory(self.path)
 
     def test_layout_is_bound_to_selected_build(self):
-        for date, layout in ((OLD, SORTED), (SORTED, OLD)):
-            with self.subTest(date=date), self.fixture(date=date, layout=layout), self.assertRaises(ValueError):
-                reader.inventory(self.path, date)
-        with self.fixture(date=SORTED, data=b'changed'), self.assertRaises(ValueError):
-            reader.inventory(self.path, SORTED)
+        with self.fixture(date=OLD, layout=SORTED_BUILDS[0]), self.assertRaises(ValueError):
+            reader.inventory(self.path, OLD)
+        for date in SORTED_BUILDS:
+            for change in (dict(layout=OLD), dict(data=b'changed')):
+                with self.subTest(date=date, **change), self.fixture(date=date, **change):
+                    with self.assertRaises(ValueError):
+                        reader.inventory(self.path, date)
 
     def test_invalid_packages(self):
         mutations = [self.tsv[:-1], self.tsv + b'adb\t2\n', self.tsv + b'invalid\t1\tamd64\tii \n',
