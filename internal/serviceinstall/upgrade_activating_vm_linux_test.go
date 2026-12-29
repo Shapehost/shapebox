@@ -169,6 +169,40 @@ func TestUpgradeActivatingDisposableVM(t *testing.T) {
 	if fields := strings.Fields(string(out)); err != nil || len(fields) < 2 || fields[0] != accountName || fields[1] != "L" {
 		t.Fatal("temporary account must be locked")
 	}
-	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName) })
-	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName) })
+	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName, false) })
+	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName, false) })
+	t.Run("skipped_helper", func(t *testing.T) { probeServicePolicy(t, helperUnitName, true) })
+}
+
+// Use a real blocking manager job. The stand-in gate has no peer, just
+// like the installer waiting for a helper that systemd did not execute.
+func probeSkippedHelper(t *testing.T, ctx context.Context, name string) {
+	t.Helper()
+	const ctl = "/usr/bin/systemctl"
+	gate := &testHelperStartGate{mode: "job", running: make(chan struct{})}
+	commandOK := false
+	run := func(step context.Context) error {
+		close(gate.running)
+		_, err := runBoundedServiceCommand(step, ctl, "--job-mode=fail", "start", name)
+		commandOK = err == nil
+		return err
+	}
+	refuse := func(context.Context, int) error {
+		t.Error("unexpected peer on a skipped start")
+		return ErrRecoveryRequired
+	}
+	if err := dispatchGatedHelper(ctx, gate, run, refuse, refuse); err != ErrRecoveryRequired ||
+		!commandOK || !gate.aborted || gate.closed || ctx.Err() != nil {
+		t.Fatal("skipped start did not interrupt the gate after a successful command")
+	}
+	raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,ActiveState,SubState,MainPID,ControlPID,Job,NRestarts")
+	if err != nil || !probeGroupUnpopulated(name) {
+		t.Fatal("cannot verify the empty helper after the skipped job")
+	}
+	for _, field := range []string{"Id=" + name, "ActiveState=inactive", "SubState=dead", "MainPID=0", "ControlPID=0", "Job=", "NRestarts=0"} {
+		if !hasActivationField(raw, field) {
+			logActivationFields(t, raw)
+			t.Fatal("skipped helper did not remain inactive")
+		}
+	}
 }
