@@ -786,6 +786,10 @@ provided candidate `candidate-HhKzHJPb` and its four file digests.
 The [first attempt](../reports/android-qualification-2026-12-29.md)
 ended before enrollment. The [replacement node](../reports/android-qualification-amd-2026-12-29.md#qualification)
 confirmed the installed initrd and passed the independent smoke comparison.
+The [managed pilot](../reports/android-qualification-amd-2026-12-29.md#managed-pilot)
+stopped at storage with zero cycles completed. The pins below identify
+the reviewed pilot inputs. Keep this candidate on hold. A corrected guest
+requires a new release, disk verification and independent pin review.
 The format 4 commands require the exact build record for `4328c71c1`,
 even when another build shares the guest agent. Historical `specs` and
 `template` still refuse while G-N1 pins remain unfilled.

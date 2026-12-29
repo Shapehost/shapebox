@@ -1,5 +1,8 @@
 # Android qualification on AMD EPYC, 29 December 2026
 
+**Cold readiness stopped at storage.** Installation, Linux smoke and
+registration passed. [No managed cycle completed](#managed-pilot).
+
 This two-cycle pilot used the same format 4 release and disks as the
 [first attempt](android-qualification-2026-12-29.md). The startup results
 apply to a disposable EPYC 8024P host and an 8-vCPU, 40 GiB KVM test node.
@@ -69,3 +72,61 @@ returned `replayed=false`. The operator discovered the expected isolated
 template with no guest NIC and `runtime_acceptance=pending`. An independent
 template check confirmed the policy ID, runtime profile and operator
 visibility. The driver checked the live qualification again before launch.
+
+## Managed pilot
+
+**Zero of two cycles completed.** The driver started at 17:00:37 UTC
+and finished at 17:22:08 UTC. Its report has SHA-256
+`4fb7119fd0d2bae04e9faf846cb0200bb188e94955fdaeaaac9173da6c358825`.
+The reviewer checked the failed report against all 19 expected identity
+fields, including the release and qualification receipts. The driver
+reported one failed assertion (`M6-01.cold_readiness`), ten passes and
+seven skipped steps. The machine was created and the runtime acceptance
+label stayed `pending`.
+
+| Event | Seconds from driver start |
+| --- | ---: |
+| Control plane observed the machine running | 86.581 |
+| Agent and Android container confirmed | 236.224 |
+| First incomplete storage observation | 236.224 |
+| Cold readiness deadline exceeded | 1,200.054 |
+| Machine stopped | 1,278.563 |
+| Machine deletion observed | 1,290.659 |
+| Leak check passed | 1,291.284 |
+
+The timeout covered the entire cold start. The last incomplete stage
+was `storage`. Android boot, Binder, ADB, display, app continuity,
+suspend, resume and fork behavior remain unverified.
+
+## Storage diagnosis
+
+The observer found the expected container image, one private Docker data
+bind and the expected root and data disks. Two independent reads yielded
+the same anonymized mount inventories. The guest had 21 entries and
+the container had 81. The first unrecognized writable projection was
+`/system/etc` mounted at `/etc` from the existing overlay. The image
+also mounted its flattened APEX modules, ext4 data views and emulated
+storage inside the container.
+
+A Linux replay against the original observer stopped at storage after
+reading both inventories, before it queried Android boot. This isolates
+one reproducible failure. Subsequent stages may have separate issues.
+
+## Teardown and next run
+
+The driver stopped and deleted its one machine, passed the leak check
+and logged out both accounts. A fresh operator read matched the original
+source and operation, node, template and generation. No checkpoint was
+held. The control plane recorded one released reservation and zero active
+reservations. All three units stopped, the enrollment was revoked and the
+private control plane and database stopped. The disposable VM, disks and
+private network were removed. The provider confirmed removal of the
+server and temporary key by 17:26:01 UTC. A separate inventory check
+confirmed zero servers and keys in the test project.
+
+Keep this candidate on hold. Build a matching release and guest with
+the corrected observer, read the guest agent back from the unmounted
+root disk, repeat the service plan and qualification reviews, then
+review the new pins before a fresh two-cycle pilot. The receipt for
+the retired node cannot qualify another machine. The 100-cycle run and
+template promotion remain separate decisions.

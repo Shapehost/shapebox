@@ -270,7 +270,8 @@ can change the receipt, so verify the receipt independently.
 [29 December pilot](../reports/android-qualification-amd-2026-12-29.md#qualification)
 compared an installed node's Linux smoke receipt with the approved service
 review and staged artifacts before the separate Android pin review. That
-comparison covers one boot and generation. Repeat it on every new target.
+comparison covers one boot and generation. The [subsequent cold boot](../reports/android-qualification-amd-2026-12-29.md#managed-pilot)
+stopped at storage. Repeat the comparison on every new target.
 The synthetic tests grant no readiness and change no pins.
 
 The [separate S03 and S08 issuer requirements](../plans/completion/execution.md#next-dispatch)
