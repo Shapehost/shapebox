@@ -6,6 +6,8 @@ import (
 	"maps"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 func TestUpgradeAuditContract(t *testing.T) {
@@ -240,5 +242,57 @@ func TestHistoricalRollbackConfirmationAudit(t *testing.T) {
 	r.RowHash = Hash(r, r.PrevHash)
 	if got := verifyRows([]Row{r}, 1, 1, r.RowHash); got.Result != ResultPassUnanchoredTail || got.Events != 1 {
 		t.Fatal("historical confirmation unreadable")
+	}
+}
+
+func TestRollbackAuditEvent(t *testing.T) {
+	p := RollbackAuditPins{Actor: strings.Repeat("a", 32), Session: strings.Repeat("b", 32)}
+	r := upgradegrant.RollbackHeartbeatRegistration{Node: strings.Repeat("c", 32), Generation: strings.Repeat("1", 64),
+		Binding: upgradegrant.ReplayBinding{AuthorizationSHA256: strings.Repeat("2", 64), PlanSHA256: strings.Repeat("3", 64)}}
+	digest := strings.Repeat("4", 64)
+	details := map[string]any{"direction": "rollback", "authorization_sha256": r.Binding.AuthorizationSHA256,
+		"plan_sha256": r.Binding.PlanSHA256, "generation_sha256": r.Generation, "confirmation_sha256": digest}
+	encode := func(d map[string]any) []byte {
+		t.Helper()
+		raw, err := canonicalDetails(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	row := Row{ActorKind: "user", ActorID: p.Actor, PlatformAdmin: true, AuthnMethod: "session", AuthSessionID: p.Session,
+		Action: "node.upgrade.heartbeat.confirm", Outcome: "succeeded", TargetKind: "node", TargetID: r.Node, Details: encode(details)}
+	if !p.matches(row, r, digest) {
+		t.Fatal("refused exact confirmation")
+	}
+	for name, change := range map[string]func(*Row){
+		"wrong target":   func(v *Row) { v.TargetID = p.Actor },
+		"ordinary user":  func(v *Row) { v.PlatformAdmin = false },
+		"wrong method":   func(v *Row) { v.AuthnMethod = "password" },
+		"node principal": func(v *Row) { v.NodeCertFingerprint = make([]byte, 32) },
+		"refusal":        func(v *Row) { v.Outcome = "refused" },
+		"wrong action":   func(v *Row) { v.Action = "node.upgrade.heartbeat.register" },
+	} {
+		v := row
+		change(&v)
+		if p.matches(v, r, digest) {
+			t.Fatal("accepted", name)
+		}
+	}
+	for field, value := range map[string]string{
+		"invocation": "unexpected", "direction": "forward", "generation_sha256": digest,
+		"plan_sha256": digest, "authorization_sha256": digest, "confirmation_sha256": r.Generation,
+	} {
+		modified := maps.Clone(details)
+		modified[field] = value
+		row.Details = encode(modified)
+		if p.matches(row, r, digest) {
+			t.Fatal("accepted mismatched", field)
+		}
+	}
+	delete(details, "confirmation_sha256")
+	row.Details = encode(details)
+	if p.matches(row, r, digest) {
+		t.Fatal("historical confirmation without commitment satisfied review")
 	}
 }
