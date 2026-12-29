@@ -172,6 +172,9 @@ func TestUpgradeActivatingDisposableVM(t *testing.T) {
 	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName, false) })
 	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName, false) })
 	t.Run("skipped_helper", func(t *testing.T) { probeServicePolicy(t, helperUnitName, true) })
+	if !t.Failed() {
+		t.Run("gated_notify", probeGatedNotify)
+	}
 }
 
 // Use a real blocking manager job. The stand-in gate has no peer, just
