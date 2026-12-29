@@ -172,6 +172,30 @@ func (w upgradeIssuerWitness) reviewReservedReleasesLocked(ctx context.Context, 
 	rows = slices.Clone(rows)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	reservation, err := a.reservation(ctx, data, observation, admission)
+	if err != nil {
+		return refuse()
+	}
+	releases := &interruptedReleases{opt: opt, confirmIntent: reservation.confirm}
+	disposition, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, reservation.historical, nil, releases, false)
+	if err != nil {
+		return refuse()
+	}
+	return disposition, releases.present, nil
+}
+
+// Both diagnostic paths recover the original time from independent
+// custody. Each must confirm it again after verifying signed history.
+type reservedReview struct {
+	historical string
+	confirm    func(context.Context) error
+}
+
+func (a upgradeIntentArchive) reservation(ctx context.Context, data *os.File, observation, admission string) (reservedReview, error) {
+	refuse := func() (reservedReview, error) { return reservedReview{}, ErrRecoveryRequired }
+	if data == nil || !a.valid() || len(observation) > 128<<10 || !validHash(admission) || upgradeReviewExpired(ctx) {
+		return refuse()
+	}
 	root, err := lockedUpgradeDataStamp(data)
 	if err != nil {
 		return refuse()
@@ -193,7 +217,7 @@ func (w upgradeIssuerWitness) reviewReservedReleasesLocked(ctx context.Context, 
 	}
 	var evidence upgradePlanEvidence
 	if err != nil || first.Admission != admission || first.Observation != hash([]byte(observation)) ||
-		decode([]byte(observation), &evidence) != nil || evidence.NodeID != s.NodeID {
+		decode([]byte(observation), &evidence) != nil || evidence.NodeID != a.pin.Node {
 		return refuse()
 	}
 	canonical, err := json.Marshal(evidence)
@@ -204,16 +228,11 @@ func (w upgradeIssuerWitness) reviewReservedReleasesLocked(ctx context.Context, 
 	if err != nil || hash(raw) != first.Historical {
 		return refuse()
 	}
-	releases := &interruptedReleases{opt: opt, confirmIntent: func(step context.Context) error {
+	return reservedReview{historical: string(raw), confirm: func(step context.Context) error {
 		last, err := a.load(step)
 		if err != nil || last != first || !intact() {
 			return ErrRecoveryRequired
 		}
 		return nil
-	}}
-	disposition, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, string(raw), nil, releases, false)
-	if err != nil {
-		return refuse()
-	}
-	return disposition, releases.present, nil
+	}}, nil
 }

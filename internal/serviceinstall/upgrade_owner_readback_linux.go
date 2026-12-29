@@ -64,9 +64,36 @@ type occupiedUpgradeReview struct {
 // Read-only same-boot diagnosis after supervisor loss. Take the owner
 // lock before DATA. Neither a free flock nor an elapsed launch deadline
 // authorizes settling the slot, restarting services or reusing the grant.
-func (r occupiedUpgradeReview) review(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive) (result upgradeDisposition, present bool, err error) {
-	refuse := func() (upgradeDisposition, bool, error) {
-		return upgradeRetainUnknown, false, ErrRecoveryRequired
+func (r occupiedUpgradeReview) review(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive) (upgradeDisposition, bool, error) {
+	out, err := r.inspect(ctx, opt, w, s, prior, rows, observation, a, nil)
+	return out.disposition, out.present, err
+}
+
+// A rollback intent requires a different diagnosis. Only identify files
+// still matching the target. Do not infer restored health or grant a retry.
+func (r occupiedUpgradeReview) reviewRollback(ctx context.Context, opt, cgroups *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, files upgradeFormFiles) (map[string]bool, error) {
+	rollback := occupiedRollback{cgroups, files, stoppedRollbackServices(cgroups)}
+	out, err := r.inspect(ctx, opt, w, s, prior, rows, observation, a, &rollback)
+	return out.replacements, err
+}
+
+type occupiedRollback struct {
+	cgroups  *os.File
+	files    upgradeFormFiles
+	services rollbackServices
+}
+
+// The zero value always means unknown. A failed final lock check must
+// discard every result, including a complete map of file comparisons.
+type occupiedReadback struct {
+	disposition  upgradeDisposition
+	present      bool
+	replacements map[string]bool
+}
+
+func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback) (result occupiedReadback, err error) {
+	refuse := func() (occupiedReadback, error) {
+		return occupiedReadback{}, ErrRecoveryRequired
 	}
 	scope := r.scope
 	if upgradeReviewExpired(ctx) || r.check == nil || r.lost == nil || r.root == nil || opt == nil ||
@@ -114,7 +141,7 @@ func (r occupiedUpgradeReview) review(ctx context.Context, opt *os.File, w upgra
 	}
 	defer func() {
 		if unix.Close(fd) != nil || !live() {
-			result, present, err = refuse()
+			result, err = refuse()
 		}
 	}()
 	lock, ok := ownerFileStamp(fd, 0)
@@ -142,7 +169,7 @@ func (r occupiedUpgradeReview) review(ctx context.Context, opt *os.File, w upgra
 	defer func() {
 		ok := intact()
 		if data.Close() != nil || !ok {
-			result, present, err = refuse()
+			result, err = refuse()
 		}
 	}()
 	root, statErr := lockedUpgradeDataStamp(data)
@@ -159,5 +186,22 @@ func (r occupiedUpgradeReview) review(ctx context.Context, opt *os.File, w upgra
 		return open(step)
 	}
 	admission := hash(scope.admissionTicket(r.trust))
-	return w.reviewReservedReleasesLocked(ctx, data, opt, s, prior, rows, scope.reviewed, observation, admission, a)
+	if rollback == nil {
+		d, present, err := w.reviewReservedReleasesLocked(ctx, data, opt, s, prior, rows, scope.reviewed, observation, admission, a)
+		if err != nil {
+			return refuse()
+		}
+		return occupiedReadback{disposition: d, present: present}, nil
+	}
+	reservation, err := a.reservation(ctx, data, observation, admission)
+	if err != nil || reservation.confirm == nil || !intact() {
+		return refuse()
+	}
+	services := rollback.services
+	services.confirmReservation = reservation.confirm
+	forms, err := services.reviewLocked(ctx, w, data, opt, rollback.cgroups, s, prior, rows, scope.reviewed, reservation.historical, rollback.files)
+	if err != nil || len(forms) == 0 {
+		return refuse()
+	}
+	return occupiedReadback{replacements: forms}, nil
 }

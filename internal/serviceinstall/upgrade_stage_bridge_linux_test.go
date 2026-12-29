@@ -29,7 +29,7 @@ type bridgePublicInput struct {
 
 // TestInstalledStageTransport has already required the dedicated tmpfs
 // mounts. Never write into a populated service directory or replace a file.
-func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePublicInput) {
+func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePublicInput, replaceForms bool) {
 	t.Helper()
 	if _, err := os.Stat("/run/systemd/system"); !os.IsNotExist(err) {
 		t.Fatal("requires a disposable container without a service manager")
@@ -43,7 +43,11 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 	write := func(path string, raw []byte, mode os.FileMode) {
 		t.Helper()
 		journalOK(t, exclusive(path, raw, mode))
-		trackBridgePath(t, path)
+		// The interrupted-restore fixture tracks the three new live
+		// inodes only after checking their contents against both plans.
+		if !replaceForms || path == "/tmp/"+bridgePublicFile {
+			trackBridgePath(t, path)
+		}
 	}
 	p := e.Installed
 	preflight, err := DeriveTeardownFile(p, configRoot+"/preflight.json", []byte(public.Initial.HelperPreflight))
@@ -94,8 +98,8 @@ func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (
 		bad.Binding.AuthorizationSHA256 = hash(upgradeJSON(t, bad.Authorization))
 		public.Plan = string(upgradeJSON(t, bad))
 	}
-	provisionStageBridge(t, c.f.e, public)
-	if stagesBridgeRelease(name) {
+	provisionStageBridge(t, c.f.e, public, name == "signed_owner_rollback")
+	if stagesBridgeRelease(name) || name == "signed_owner_rollback" {
 		provisionBridgeRelease(t, ctx, c)
 	}
 	return c, next, scope

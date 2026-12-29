@@ -57,18 +57,27 @@ func exitStream(t *testing.T, file *os.File) net.Conn {
 // The controller owns the issuer, inventory, release archives, custodian
 // and a separate read-only TLS identity. Only the public fixture is shared
 // with the supervisor. That process in turn launches the unchanged writer.
-func checkStagedSupervisorExit(t *testing.T, boot, checked string, owned bool) {
+func checkStagedSupervisorExit(t *testing.T, boot, checked, mode string) {
+	owned := mode != "signed_supervisor_exit"
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	if args := flag.Args(); len(args) != 0 {
+		if mode == "signed_owner_rollback" && len(args) == 3 && args[0] == restoreExitMode {
+			runInterruptedRestore(t, ctx, args[1], args[2])
+			t.Fatal("disposable writer returned")
+		}
 		if len(args) != 1 || args[0] != supervisorExitMode {
 			t.Fatal("invalid supervisor fixture mode")
 		}
 		runExitingSupervisor(t, ctx, boot, checked, owned)
 		t.Fatal("disposable supervisor returned")
 	}
-	c, next, scope := prepareSignedBridge(t, ctx, boot, "signed_staged")
+	fixture := "signed_staged"
+	if mode == "signed_owner_rollback" {
+		fixture = mode
+	}
+	c, next, scope := prepareSignedBridge(t, ctx, boot, fixture)
 	input := admissionInputFixture(t, scope, next.Plan)
 	input.catalog, input.witness, input.prior, input.rows = c.s, c.w, c.prior, c.rows
 	trust := input.trustDigest(c.f.e.Installed.NodeCA.SHA256)
@@ -143,6 +152,10 @@ func checkStagedSupervisorExit(t *testing.T, boot, checked string, owned bool) {
 	want := map[string]string{"plan.json": next.Plan, "intent.json": string(intent), "staged.json": string(staged)}
 	if before.pending != "" || !reflect.DeepEqual(before.attempts, []string{attempt}) || !reflect.DeepEqual(before.records[attempt], want) {
 		t.Fatal("unexpected post-exit journal")
+	}
+	if mode == "signed_owner_rollback" {
+		checkOccupiedRollback(t, ctx, owner, reader, data, opt, c, next.Observation, before)
+		return
 	}
 	if owned {
 		checkOccupiedReview(t, ctx, owner, reader, data, opt, c, next.Observation, before)
