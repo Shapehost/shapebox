@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/enrollment"
@@ -37,12 +39,22 @@ func (p upgradeInventoryPin) check(ctx context.Context, tx *sql.Tx, node string)
 	return nil
 }
 
+// Only the trusted installation inspector may call commit, synchronously,
+// under its DATA, unit and configuration locks. Pass its bounded lifetime
+// and digest of the original service_upgrade bytes, never a JSONB echo.
+type upgradeReportCommit func(context.Context, string, upgradeCompletionReview) error
+type upgradeReportReviewer func(context.Context, enrollment.Node, []byte, upgradeReportCommit) error
+
+// Commit may have succeeded. Withhold acknowledgement and use the exact
+// retained outcome on a fresh authenticated heartbeat to resolve delivery.
+var errUpgradeReportUnconfirmed = errors.New("upgrade report settlement unconfirmed")
+
 // The caller supplies the live mTLS leaf and independent installation pins.
 // A nonzero Node means ordinary liveness committed even if comparison fails.
 // A nil reviewer permits only a lookup of a previously committed outcome.
 // The independent reviewer must hold its installation observations valid
 // through commit. Never select authority from a heartbeat or an inventory row.
-func acceptUpgradeReport(ctx context.Context, db *sql.DB, leaf *x509.Certificate, seq int64, raw []byte, install, publicKey string, review func(context.Context, enrollment.Node, []byte) (upgradeCompletionReview, error)) (enrollment.Node, upgradegrant.SettlementAck, error) {
+func acceptUpgradeReport(ctx context.Context, db *sql.DB, leaf *x509.Certificate, seq int64, raw []byte, install, publicKey string, review upgradeReportReviewer) (enrollment.Node, upgradegrant.SettlementAck, error) {
 	var zero upgradegrant.SettlementAck
 	if ctx == nil || db == nil || leaf == nil || len(leaf.Raw) == 0 || len(leaf.Raw) > 16<<10 || len(raw) > 16<<10 {
 		return enrollment.Node{}, zero, ErrInvalid
@@ -74,21 +86,103 @@ func acceptUpgradeReport(ctx context.Context, db *sql.DB, leaf *x509.Certificate
 		at := pin.at
 		observed.LastHeartbeat = &at
 		observed.Capabilities = bytes.Clone(n.Capabilities)
-		r, e := review(ctx, observed, body)
-		if e != nil {
-			return n, zero, e
-		}
-		if r.Node != n.ID || r.LastSequence != seq || r.Head.InstallSHA256 != install || r.Head.PublicKey != publicKey || r.Generation != generation || r.Report != report {
-			return n, zero, ErrConflict
-		}
-		r.HeartbeatAt, r.Capabilities = pin.at, raw
-		err = settleCompletedUpgrade(ctx, db, peer, r)
+		err = withUpgradeReportReview(ctx, observed, body, review, func(step context.Context, r upgradeCompletionReview) error {
+			if r.Node != n.ID || r.LastSequence != seq || r.Head.InstallSHA256 != install || r.Head.PublicKey != publicKey || r.Generation != generation || r.Report != report {
+				return ErrConflict
+			}
+			r.HeartbeatAt, r.Capabilities = pin.at, raw
+			return settleCompletedUpgrade(step, db, peer, r)
+		})
 	}
 	if err != nil {
 		return n, zero, err
 	}
 	if ctx.Err() != nil {
-		return n, zero, ctx.Err()
+		return n, zero, errors.Join(errUpgradeReportUnconfirmed, ctx.Err())
 	}
 	return n, upgradegrant.SettlementAck{Node: n.ID, Report: terminal}, nil
+}
+
+// The reviewer must keep its observation valid until commit returns, then
+// recheck it before reporting success. Neither a nil reviewer result nor a
+// successful database write alone authorizes an acknowledgement.
+func withUpgradeReportReview(ctx context.Context, n enrollment.Node, body []byte, review upgradeReportReviewer, settle func(context.Context, upgradeCompletionReview) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	digest := upgradeHistoryHash(body)
+	var until time.Time
+	store := func(locked context.Context, exact string, r upgradeCompletionReview) error {
+		if locked == nil || exact != digest {
+			return ErrConflict
+		}
+		end, ok := locked.Deadline()
+		if !ok || !time.Now().Before(end) {
+			return ErrConflict
+		}
+		// Observation loss must interrupt a database wait. Never let the
+		// inspector substitute its context for the authenticated request.
+		step, stop := context.WithDeadline(ctx, end)
+		defer stop()
+		unbind := context.AfterFunc(locked, stop)
+		defer unbind()
+		if err := locked.Err(); err != nil {
+			return err
+		}
+		if err := step.Err(); err != nil {
+			return err
+		}
+		if err := settle(step, r); err != nil {
+			return err
+		}
+		until = r.ReviewUntil
+		if end.Before(until) {
+			until = end
+		}
+		if err := locked.Err(); err != nil {
+			return err
+		}
+		return step.Err()
+	}
+
+	var claimed atomic.Bool
+	done := make(chan error, 1)
+	commit := func(locked context.Context, exact string, r upgradeCompletionReview) error {
+		if !claimed.CompareAndSwap(false, true) {
+			cancel(ErrConflict)
+			return ErrConflict
+		}
+		err := store(locked, exact, r)
+		done <- err
+		return err
+	}
+	reviewErr := review(ctx, n, bytes.Clone(body), commit)
+	// Close an unused continuation before returning, including on refusal.
+	if claimed.CompareAndSwap(false, true) {
+		if reviewErr != nil {
+			return reviewErr
+		}
+		return ErrConflict
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			reviewErr = err // A reviewer cannot suppress a storage refusal.
+		}
+	default:
+		// A detached call broke the lock contract. Cancel and drain it
+		// before releasing request state, even if it raced a commit.
+		cancel(ErrConflict)
+		<-done
+		return errors.Join(errUpgradeReportUnconfirmed, ErrConflict)
+	}
+	if reviewErr == nil {
+		reviewErr = context.Cause(ctx)
+	}
+	if reviewErr == nil && !time.Now().Before(until) {
+		reviewErr = context.DeadlineExceeded
+	}
+	if reviewErr != nil && !until.IsZero() {
+		return errors.Join(errUpgradeReportUnconfirmed, reviewErr)
+	}
+	return reviewErr
 }

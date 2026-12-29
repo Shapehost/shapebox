@@ -14,7 +14,11 @@ import (
 )
 
 func TestUpgradeLiveReport(t *testing.T) {
-	for _, name := range []string{"settle_and_retry", "duplicate", "refused", "stale", "inventory_drift", "superseded", "canceled", "audit_failure", "retry_before_settlement"} {
+	for _, name := range []string{
+		"settle_and_retry", "duplicate", "refused", "stale", "inventory_drift", "superseded",
+		"canceled", "audit_failure", "retry_before_settlement", "unused", "wrong_bytes",
+		"lost_observation", "postcheck_refused", "postcommit_cancel", "double_commit",
+	} {
 		t.Run(name, func(t *testing.T) {
 			f := upgradeSettlementWithValidity(t, 20*time.Minute)
 			r := f.review
@@ -28,15 +32,37 @@ func TestUpgradeLiveReport(t *testing.T) {
 			defer cancel()
 			latest := seq
 			calls := 0
-			review := func(ctx context.Context, n enrollment.Node, exact []byte) (upgradeCompletionReview, error) {
+			check := func(sequence int64, reported bool) {
+				t.Helper()
+				var ok bool
+				err := f.db.QueryRowContext(f.ctx, `SELECT n.last_sequence=$2 AND n.last_heartbeat_at IS NOT NULL
+ AND (o.reported_at IS NOT NULL)=$3 AND (CASE WHEN $3 THEN o.receipt=$4 ELSE o.receipt IS NULL END)
+ AND (SELECT count(*) FROM audit_events WHERE action='node.upgrade.reported' AND target_id=$1)=CASE WHEN $3 THEN 1 ELSE 0 END
+ FROM nodes n JOIN node_upgrade_outcomes o ON n.id=o.node_id WHERE n.id=$1 AND o.sequence=1`, f.node, sequence, reported, r.Receipt).Scan(&ok)
+				if err != nil || !ok {
+					t.Fatal("unexpected heartbeat, retained receipt or report event count", err)
+				}
+			}
+			var retained upgradeReportCommit
+			review := func(ctx context.Context, n enrollment.Node, exact []byte, commit upgradeReportCommit) error {
 				calls++
 				if ctx.Err() != nil || n.ID != f.node || n.Sequence != seq || n.LastHeartbeat == nil || string(exact) != body {
 					t.Fatal("review did not receive the accepted heartbeat and original report")
 				}
-				if name == "refused" {
-					return upgradeCompletionReview{}, ErrConflict
-				}
+				digest := upgradeHistoryHash(exact)
+				locked, unlock := context.WithCancel(ctx)
+				defer unlock()
 				switch name {
+				case "refused":
+					return ErrConflict
+				case "unused":
+					retained = commit
+					return nil
+				case "wrong_bytes":
+					// Same four values, different original bytes.
+					digest = upgradeHistoryHash([]byte(strings.Replace(body, "{ ", "{", 1)))
+				case "lost_observation":
+					unlock()
 				case "canceled":
 					cancel()
 				case "superseded":
@@ -58,7 +84,30 @@ func TestUpgradeLiveReport(t *testing.T) {
 				*n.LastHeartbeat = time.Time{}
 				clear(exact)
 				r.LastSequence = n.Sequence
-				return r, nil
+				err := commit(locked, digest, r)
+				if name == "audit_failure" {
+					if err == nil {
+						t.Fatal("storage did not refuse the audit failure")
+					}
+					return nil // Cannot mask the storage error.
+				}
+				if err != nil {
+					return err
+				}
+				// The receipt and audit event must already be visible through
+				// another transaction before the review releases its locks.
+				check(seq, true)
+				switch name {
+				case "postcheck_refused":
+					return ErrConflict
+				case "postcommit_cancel":
+					cancel()
+				case "double_commit":
+					if err := commit(locked, digest, r); !errors.Is(err, ErrConflict) {
+						t.Fatal("second settlement allowed", err)
+					}
+				}
+				return nil
 			}
 			wantCalls := 1
 			switch name {
@@ -90,23 +139,21 @@ func TestUpgradeLiveReport(t *testing.T) {
 			} else if n.ID != f.node || n.Sequence != seq || n.LastHeartbeat == nil || n.LastHeartbeat.IsZero() || len(n.Capabilities) == 0 || n.Capabilities[0] != '{' {
 				t.Fatal("ordinary heartbeat lost", err)
 			}
-			check := func(sequence int64, reported bool) {
-				t.Helper()
-				var ok bool
-				err := f.db.QueryRowContext(f.ctx, `SELECT n.last_sequence=$2 AND n.last_heartbeat_at IS NOT NULL
- AND (o.reported_at IS NOT NULL)=$3 AND (CASE WHEN $3 THEN o.receipt=$4 ELSE o.receipt IS NULL END)
- AND (SELECT count(*) FROM audit_events WHERE action='node.upgrade.reported' AND target_id=$1)=CASE WHEN $3 THEN 1 ELSE 0 END
- FROM nodes n JOIN node_upgrade_outcomes o ON n.id=o.node_id WHERE n.id=$1 AND o.sequence=1`, f.node, sequence, reported, r.Receipt).Scan(&ok)
-				if err != nil || !ok {
-					t.Fatal("unexpected heartbeat, retained receipt or report event count", err)
+			if name == "unused" {
+				if retained == nil || !errors.Is(retained(f.ctx, upgradeHistoryHash([]byte(body)), r), ErrConflict) {
+					t.Fatal("retained continuation survived review")
 				}
 			}
-			if name != "settle_and_retry" && name != "duplicate" {
+			uncertain := name == "postcheck_refused" || name == "postcommit_cancel" || name == "double_commit"
+			if !uncertain && name != "settle_and_retry" && name != "duplicate" {
 				if err == nil || ack != (upgradegrant.SettlementAck{}) {
 					t.Fatal("unsettled report acknowledged", err)
 				}
-				if name == "canceled" && !errors.Is(err, context.Canceled) {
+				if (name == "canceled" || name == "lost_observation") && !errors.Is(err, context.Canceled) {
 					t.Fatal(err)
+				}
+				if name == "audit_failure" && !errors.Is(err, errUpgradeReportUnconfirmed) {
+					t.Fatal("lost commit failure", err)
 				}
 				if name == "superseded" && !errors.Is(err, ErrConflict) {
 					t.Fatal(err)
@@ -115,7 +162,11 @@ func TestUpgradeLiveReport(t *testing.T) {
 				return
 			}
 			want := upgradegrant.SettlementAck{Node: f.node, Report: upgradegrant.Terminal(r.Report)}
-			if err != nil || ack != want {
+			if uncertain {
+				if !errors.Is(err, errUpgradeReportUnconfirmed) || ack != (upgradegrant.SettlementAck{}) {
+					t.Fatal("uncertain settlement acknowledged", err)
+				}
+			} else if err != nil || ack != want {
 				t.Fatal("missing completion acknowledgement", err)
 			}
 			check(seq, true)

@@ -18,6 +18,8 @@ import (
 func TestUpgradeFirstReportFiles(t *testing.T) {
 	for _, name := range []string{
 		"live stable", "live compact", "live receipt inode", "live receipt generation", "live refusal", "live capability", "live rows", "live process", "live invocation", "live start", "live cgroup", "live digest", "live unit", "live target", "live stale",
+		"live inspect process", "live inspect receipt", "live inspect target", "live inspect unit",
+		"live inspect generation", "live inspect late restart",
 		"stable", "bad backup", "old live unit", "bad preflight", "bad target", "changed proof",
 		"early old replacement", "late target replacement", "late backup replacement",
 		"late unit replacement", "late preflight rewrite",
@@ -217,7 +219,7 @@ func checkFirstReportFiles(t *testing.T, name string) {
 			},
 			generation: func(ctx context.Context, pid int) (hostruntime.GenerationObservation, error) {
 				probes++
-				if pid != pin.pid || observations != 1 {
+				if pid != pin.pid || probes > 2 || observations != 2*probes-1 {
 					t.Fatal("wrong helper or observation order")
 				}
 				switch name {
@@ -231,6 +233,10 @@ func checkFirstReportFiles(t *testing.T, name string) {
 					replace(agent("new"), 0555)
 				case "live stale":
 					g.WorkspaceInode++
+				case "live inspect late restart":
+					if probes == 2 {
+						sample.nodeProcess.start++
+					}
 				}
 				out := hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}
 				if name == "live digest" {
@@ -262,21 +268,40 @@ func checkFirstReportFiles(t *testing.T, name string) {
 					t.Fatal("projection after lock release")
 				}
 			}
-			if name == "live refusal" {
+			switch name {
+			case "live refusal":
 				return ErrRecoveryRequired
+			case "live inspect process":
+				sample.nodeProcess.start++
+			case "live inspect generation":
+				g.WorkspaceInode++
+			case "live inspect receipt":
+				replace(filepath.Join(f.dir, "receipt.json"), 0600)
+			case "live inspect target":
+				replace(agent("new"), 0555)
+			case "live inspect unit":
+				replace(filepath.Join(files.units.Name(), helperUnitName), 0644)
 			}
 			return nil
 		}
 		err = f.w.reviewFirstReportLocked(t.Context(), f.j.data, opt, f.s, f.prior, rows, f.s.NodeID, capability, f.responder, files, historical, &live, inspect)
 		want := 0
-		if name == "live stable" || name == "live refusal" {
+		if name == "live stable" || name == "live refusal" || strings.HasPrefix(name, "live inspect ") {
 			want = 1
 		}
 		if inspections != want {
 			t.Fatal("inspection count", inspections)
 		}
-		if probes != 1 || ((name == "live stable" || name == "live process" || name == "live invocation" || name == "live start" || injected) && observations != 2) {
+		wantProbes := 1
+		if name == "live stable" || (strings.HasPrefix(name, "live inspect ") && name != "live inspect process") {
+			wantProbes = 2
+		}
+		if probes != wantProbes || ((name == "live process" || name == "live invocation" || name == "live start" || injected && inspections == 0) && observations != 2) {
 			t.Fatal("observation count", observations, probes)
+		}
+		if (name == "live stable" || name == "live inspect late restart") && observations != 4 ||
+			name == "live inspect process" && observations != 3 {
+			t.Fatal("missing process check after inspection", observations)
 		}
 	} else {
 		err = f.w.compareFirstReportFilesLocked(t.Context(), f.j.data, opt, f.s, f.prior, []string{f.row}, f.s.NodeID, f.raw, f.responder, files, historical)

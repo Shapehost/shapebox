@@ -256,18 +256,27 @@ JSONB document cannot recover these bytes.
 
 Before first settlement the reviewer must bind the node, certificate,
 sequence, generation, installation, issuer and all four terminal fields.
-It must keep the installation evidence valid through commit. Under the
-node lock, storage checks the sequence, heartbeat time, generation and
-full JSONB inventory against the accepted request. A newer heartbeat
-invalidates that comparison.
+The private reviewer must call the settlement operation once, while
+holding its installation locks. The operation compares the digest of
+the original report bytes and runs inside both the authenticated request
+and observation lifetimes. Under the node lock, storage checks the
+sequence, heartbeat time, generation and full JSONB inventory against
+the accepted request. A newer heartbeat invalidates that comparison.
 
-Only a committed result yields the private acknowledgement containing
-the node and terminal fields. Without a reviewer, a fresh authenticated
-heartbeat can only confirm a matching retained outcome. This path
+The Linux inspector keeps the service roots locked during its callback.
+After the callback, it reads the helper generation again and rechecks the
+service files, executables, marker and journal. Both process identities
+must match the original observations before and after these reads.
+A failed final check can follow a committed write. In that case the
+control plane withholds the acknowledgement.
+The installer retains the marker. A fresh authenticated heartbeat without
+a reviewer can only confirm a matching retained outcome. This path
 rechecks inventory and issuer history without emitting a second event.
-No public handler uses this comparison. The independent evidence
-transport, installed review through commit, delivery to the agent and
-marker retirement remain open. No result grants Ready.
+
+No public handler uses this comparison. The authenticated channel joining
+the installed inspector to the control plane, delivery of the result to
+the agent and installed marker retirement remain open. No result grants
+Ready.
 
 ### Completion receipt checks
 
