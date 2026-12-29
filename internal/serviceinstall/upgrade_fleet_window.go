@@ -42,27 +42,39 @@ func (w *upgradeFleetWindow) stop(ctx context.Context, stop func(context.Context
 
 // The synchronous dispatcher requests release only after identifying the
 // waiting helper. A missing, repeated or late request poisons the attempt.
-func (w *upgradeFleetWindow) start(ctx context.Context, dispatch func(context.Context, func(context.Context) error) error) error {
-	if w.failed || !w.held || dispatch == nil || w.check(ctx) != nil {
+func (w *upgradeFleetWindow) start(ctx context.Context, live func(context.Context) bool, dispatch func(context.Context, func(context.Context) error) error) error {
+	// The owner callback may block. Repeat supervision after it returns,
+	// including immediately before dropping the installer-held lock.
+	checked := func(step context.Context) bool {
+		if live == nil || !live(step) || w.check(step) != nil || !live(step) || upgradeReviewExpired(step) {
+			w.lost = true
+			return false
+		}
+		return true
+	}
+	if w.failed || !w.held || dispatch == nil || !checked(ctx) {
 		w.failed = true
 		return ErrRecoveryRequired
 	}
 	w.failed = true
 	active := true
 	err := dispatch(ctx, func(step context.Context) error {
-		if !active || !w.held || upgradeReviewExpired(ctx) || w.check(step) != nil || w.pin.Release() != nil {
+		if !active || !w.held || upgradeReviewExpired(ctx) || !checked(step) || w.pin.Release() != nil {
 			w.lost = true
 			return ErrRecoveryRequired
 		}
 		w.held = false
-		return w.check(step)
+		if !checked(step) {
+			return ErrRecoveryRequired
+		}
+		return nil
 	})
 	active = false
 	if w.held {
 		w.lost = true
 		return ErrRecoveryRequired
 	}
-	if w.check(ctx) != nil || err != nil {
+	if !checked(ctx) || err != nil {
 		return ErrRecoveryRequired
 	}
 	w.failed = false

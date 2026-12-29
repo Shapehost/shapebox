@@ -517,6 +517,7 @@ func TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6(t *testing.T) {
 		write  write
 		reason string
 	}{
+		"damage-claim": {record(strings.Repeat("f", 32) + damageClaimSuffix), RecoveryRefusalDamageFence},
 		"damage-fence": {record(strings.Repeat("f", 32) + ".damage-fenced.json"), RecoveryRefusalDamageFence},
 		"cleanup":      {family("checkpoint-deletions", "intent.json"), RecoveryRefusalUnfinishedCheckpointDeletion},
 	}
@@ -526,7 +527,7 @@ func TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6(t *testing.T) {
 			reason string
 		}{record(strings.Repeat("f", 32) + suffix), RecoveryRefusalColdRecoveryHistory}
 	}
-	for _, name := range []string{"checkpoint-cold-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-contained-recovery", "checkpoint-cold-disposal"} {
+	for _, name := range []string{damageAllocationJournal, "checkpoint-cold-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-contained-recovery", "checkpoint-cold-disposal"} {
 		cases["target-"+name] = struct {
 			write  write
 			reason string

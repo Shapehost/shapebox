@@ -10,7 +10,7 @@ from m3_browser_executor import stage, stage_cold_navigation  # noqa: E402
 
 
 # History verification is separate so this check works in a shallow checkout.
-SOURCE_MERGE = '8e128dd4278543c2ade6931c96e0cae32364c23a'
+SOURCE_MERGE = '953b800164b65cf0332da5dcc30ca24ba6a388db'
 
 
 class PublishedExecutors(unittest.TestCase):

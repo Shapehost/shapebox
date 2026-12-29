@@ -394,7 +394,7 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		// Exclude the subsequent CA replacement drill from the recovery interval.
 		checked := time.Now()
 		if binary != "" {
-			timing := scheduledStartup(t, binary, fresh, db, prior, floor.Floor, attempt, priorReceipt, test.disposition)
+			timing := scheduledStartup(t, binary, recovery, fresh, db, prior, floor.Floor, attempt, priorReceipt, test.disposition)
 			checked = timing.checked
 			stamps := []time.Time{attemptStart, badOpenStart, start, provision, restoreChecks, restoreStart, restored, timing.started, timing.ready, timing.enrollmentStart, timing.enrolled, checked}
 			for j := 1; j < len(stamps); j++ {

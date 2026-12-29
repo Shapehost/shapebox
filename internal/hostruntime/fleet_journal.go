@@ -121,7 +121,14 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 // (at most 2048 entries, refused before any record is read) through a fresh
 // descriptor of it, so the held descriptor's offset never moves, and read and
 // made durable below it (SEC-86).
-func (f *PersistentFleet) entriesAt(dir *os.File) (map[string]fleetEntry, error) {
+func (f *PersistentFleet) entriesAt(dir *os.File, staged ...*damageFleetStage) (map[string]fleetEntry, error) {
+	var stage *damageFleetStage
+	if len(staged) > 1 {
+		return nil, ErrRecoveryRequired
+	}
+	if len(staged) == 1 {
+		stage = staged[0]
+	}
 	result := map[string]fleetEntry{}
 	list, e := openJournalBeneath(dir, ".")
 	if e != nil {
@@ -157,13 +164,13 @@ func (f *PersistentFleet) entriesAt(dir *os.File) (map[string]fleetEntry, error)
 			return nil, e
 		}
 	}
-	for _, file := range files {
-		if file.IsDir() {
-			owner, ok := result[file.Name()]
-			if !ok || owner.Owner != file.Name() {
-				return nil, ErrRecoveryRequired
-			}
-		}
+	// An interrupted recovery can have a private workspace before it
+	// has a live route. Check the source reservation under this same
+	// fleet descriptor and reject collisions with any live identity.
+	// Leave held workspaces out of result so ordinary lookups cannot
+	// construct managers for them or treat them as pending starts.
+	if err := f.checkFleetOwnersAt(dir, files, result, stage); err != nil {
+		return nil, err
 	}
 	uids := map[uint32]string{}
 	for _, v := range result {
@@ -314,6 +321,9 @@ func (f *PersistentFleet) ownerWorkspaceAt(fleet *os.File, owner string) error {
 	if st.Mode&0o777 != 0o700 {
 		return errWorkspaceMode
 	}
+	if _, err := lstatJournalAt(ws, damageAllocationJournal); !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
 	return nil
 }
 
@@ -336,4 +346,82 @@ func newFleetManager(ctx context.Context, p Profile, check func(Profile) error) 
 		return fleetManagerHook(ctx, p)
 	}
 	return newPersistentManagerWith(ctx, p, check)
+}
+
+// Only the current guarded launch can account for its staged workspace.
+// The reservation remains mandatory and never enters the route index.
+type damageFleetStage struct {
+	id     string
+	root   *os.File
+	verify func() error
+}
+
+func (f *PersistentFleet) checkFleetOwnersAt(dir *os.File, files []os.DirEntry, entries map[string]fleetEntry, stage *damageFleetStage) error {
+	var held map[string]bool
+	for _, file := range files {
+		if !file.IsDir() {
+			continue
+		}
+		id := file.Name()
+		if owner, ok := entries[id]; ok {
+			if owner.Owner != id {
+				return ErrRecoveryRequired
+			}
+			continue
+		}
+		// Ordinary lookups must not depend on unrelated checkpoint journals.
+		if held == nil {
+			var err error
+			held, _, err = f.damageReservationsAt(dir, entries)
+			if err != nil {
+				return err
+			}
+		}
+		if !held[id] {
+			return ErrRecoveryRequired
+		}
+		if stage != nil && stage.id == id {
+			if stage.root == nil || stage.verify == nil || sameJournalEntry(dir, id, stage.root) != nil {
+				return ErrRecoveryRequired
+			}
+			if err := stage.verify(); err != nil {
+				return err
+			}
+			if sameJournalEntry(dir, id, stage.root) != nil {
+				return ErrRecoveryRequired
+			}
+			stage = nil
+			continue
+		}
+		if !heldDamageWorkspace(dir, id) {
+			return ErrRecoveryRequired
+		}
+	}
+	if stage != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// Check an empty or missing workspace against the caller's existing
+// route snapshot. Never reread and resync routes during manager creation.
+func (f *PersistentFleet) lookupManagerAt(dir *os.File, entries map[string]fleetEntry, v fleetEntry) (*PersistentManager, error) {
+	if f.managers[v.Owner] == nil && len(fleetOwners(entries)) > 1 {
+		ws, err := openJournalBeneath(dir, v.Owner)
+		pending := os.IsNotExist(err)
+		if err == nil {
+			names, e := listJournalAt(ws, 1)
+			ws.Close()
+			if e != nil {
+				return nil, e
+			}
+			pending = len(names) == 0
+		}
+		if pending {
+			if _, _, e := f.damageReservationsAt(dir, entries); e != nil {
+				return nil, e
+			}
+		}
+	}
+	return f.managerAt(dir, v)
 }

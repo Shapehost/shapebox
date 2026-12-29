@@ -23,8 +23,8 @@ drill.
   sets. In pass B the node enrolled, qualified, ran
   one machine, survived a reboot and gave clean sweeps.
 - Two more product findings concern the teardown tool
-  ([P2](#p2-teardown-plan-refuses-an-install-whose-helper-has-started-with-a-smoke-profile),
-  [P3](#p3-teardown-plan-refuses-every-install-after-a-reboot)). The teardown path (plan, apply,
+  ([P2](#p2-teardown-plan-refuses-an-install-whose-helper-has-started-with-a-qualification-reserve),
+  [P3](#p3-teardown-plan-can-refuse-an-install-after-a-reboot)). The teardown path (plan, apply,
   verify, anchors, receipt) was proven once, on a failed install with the minimal configuration
   (pass A2).
 
@@ -238,7 +238,7 @@ $ shapebox node teardown-apply --check --plan … --plan-sha256 e46faaa8… --co
 {"status": "refused", "reason": "plan_not_applicable", "cp": "cp_unverified", "use": "lab_drill", …}
 ```
 
-This is [P2](#p2-teardown-plan-refuses-an-install-whose-helper-has-started-with-a-smoke-profile).
+This is [P2](#p2-teardown-plan-refuses-an-install-whose-helper-has-started-with-a-qualification-reserve).
 Nothing in the workspace was read, moved or deleted. The first VM was then deleted.
 
 ### 5a. Pass A2 (second VM, product state): install fails the same way, teardown passes
@@ -433,7 +433,7 @@ teardown plan refused: host_changed
 
 No plan file was written. The designed result was `inventory_request_required` (a machine had
 been created and deleted, so `fleet/<owner>/persistent-deletions` exists). The planner never got
-that far: see [P3](#p3-teardown-plan-refuses-every-install-after-a-reboot). So for pass B:
+that far: see [P3](#p3-teardown-plan-can-refuse-an-install-after-a-reboot). So for pass B:
 
 - **teardown apply, verify, anchors and receipt were not exercised on an enrolled node.** They
   were exercised only in pass A2;

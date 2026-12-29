@@ -11,6 +11,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,chmodSync,realpathSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve,extname} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createHash,randomBytes} from 'node:crypto';
 import {CLOSE_CONTRACT,classifyClose,expectClose,SESSION_ENDED_TEXT,DASHBOARD_SPEC,loadConfig,evaluate,runT2,preflight,loadSession,main,loadBrowser} from './m3_fm_t2_browser.mjs';
 
@@ -149,7 +150,7 @@ function wsAccept(req,socket,protocol){
 // project and machine, terminals whose lifetime ends `lifetimeMs` after
 // creation, closing with `closeWith` at expiry.
 function fakeControlPlane(dir,{lifetimeMs=3000,closeWith=[4000,'session_ended']}={}){
- const P='a'.repeat(32),M='b'.repeat(32),httpapi=resolve(new URL('../../internal/httpapi',import.meta.url).pathname);
+ const P='a'.repeat(32),M='b'.repeat(32),httpapi=fileURLToPath(new URL('../../internal/httpapi',import.meta.url));
  const dashboard={'/':literal('page'),'/app.js':literal('script'),'/app.css':literal('styles')};
  const types={'.js':'text/javascript; charset=utf-8','.css':'text/css'};
  const terminals=new Map(),seen={tickets:0,attaches:0,idle:0};

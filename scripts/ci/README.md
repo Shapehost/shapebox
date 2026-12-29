@@ -64,7 +64,7 @@ A new test file needs no entry. The lists at the top of the script hold the exce
 
 - `KNOWN_FAILURES`, one `path|test ids|reason` per line (ids comma-separated, as `unittest` prints them: `module.Class.method`). The file runs, and the set of its failing or erroring tests must be exactly the listed ids. Another failing test, a file that does not load, a crash or a timeout fails the script; so does a listed test that passes, and then its id has to go.
 - `MACOS_ONLY`, same format: tests of the operator Mac's tooling (bash 3.2, BSD `stat`). On macOS every test of these files must pass; elsewhere exactly the listed tests must fail.
-- `FLAKY`, `path|test ids|reason`: tests that fail now and then for a reason that is not a defect of the tree, in files that cannot be edited. When a file fails and every unlisted failure is one of its `FLAKY` ids, the file runs once more and the second run decides; the table prints `RETRIED once` with the ids, and the totals count the retries. Another unlisted failure, a listed test that did not fail, a crash or a timeout is never retried. Today it holds one test, `Qualification.test_captures_acceptances_and_newest` in `scripts/lab/test_m5_lab02_observe.py`: the fixture truncates its timestamps to whole seconds, so `age_s` can print 94 where the test expects 95 to 99 (about 1 run in 8 to 10 on a fast machine), and the file is digest-pinned by the M5 installed-transition runbook. The launcher delays setup of that one test by at most 0.55 seconds to avoid starting near a second boundary. Its fixture writes a fixed `.123456789` fraction. The real clock, assertions, file timeout and retry limit stay unchanged. A file may be in `FLAKY` and in `KNOWN_FAILURES` or `MACOS_ONLY`, but a test may not.
+- `FLAKY`, `path|test ids|reason` (currently empty). A test can qualify for one retry only when all unexpected failures are listed for the same file.
 - `NORUN`, `path|reason`: never started (needs root, a host or the network).
 - `SERIAL`, `path|reason`: runs alone after the parallel pass (timing tests).
 - `SHARED_TMP`, `path|reason`: runs with `TMPDIR=/tmp` instead of the private directory below.
@@ -84,27 +84,37 @@ From the repository root, pass the absolute path of the compiled
 a literal loopback address. See the [fixture setup](../../docs/design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026).
 The runner requires explicit passes for the customer preview parent,
 fresh admission and replay. It then enables SHAPEBOX_OPERATION_BROWSER
-and requires both native EventSource and dashboard reconnect tests. It also sets `SHAPEBOX_A1_BROWSER` for the
-[native gateway test](../../internal/httpapi/gateway_browser_integration_test.go).
-Keep the test database separate from any installed service.
+and requires both native EventSource and dashboard reconnect tests.
+
+For the [native gateway tests](../../internal/httpapi/gateway_browser_integration_test.go),
+build `shapebox` and `httpapi.test` together in a fresh private directory
+from the same revision. Supply the two variables above. Run from the
+repository root with the absolute path of that directory in `BIN`.
+
+```sh
+go build -o "$BIN/shapebox" ./cmd/shapebox
+go test -tags integration -c -o "$BIN/httpapi.test" ./internal/httpapi
+bash scripts/ci/customer-preview-browser.sh "$BIN/httpapi.test" --gateway
+```
+
+This opt-in additionally checks foreign project denials and
+[idle gateway revocation](../../internal/httpapi/gateway_browser_membership_integration_test.go).
+It requires the CLI's membership removal and restoration receipts and an
+unauthorized close for both the terminal and desktop streams.
 
 ## dashboard_browser.py
 
 Run the [combined suite](../../docs/reports/s39-dashboard-suite-2026-12-14.md)
 only against a disposable loopback `shapebox_test`. The default builds
-the CLI and a race-enabled HTTP test binary. Hosted CI supplies
-`--binaries "$RUNNER_TEMP/preview"` to reuse the static `shapebox` and
-`httpapi.test` built for the preview step. The same builds exercise
-[idle gateway revocation](../../internal/httpapi/gateway_browser_membership_integration_test.go)
-in the preceding step.
+the CLI and a race-enabled HTTP test binary. Use `--binaries "$BIN"`
+to reuse the reviewed pair above.
 
 Require each named test to pass and report schema and credential removal.
 Idle policy needs released leases and revoked sessions. OIDC needs the
 issuer exchange, ordered session audit and logout. Account recovery must
 preserve memberships and the other user. Snapshot recovery uses seeded
-rows only. The hosted job checks the service database for residual
-schemas even after a failed fixture. Do not retain handoffs, raw logs or
-screenshots in CI.
+rows only. Check the database for residual schemas even after a failed
+fixture. Keep handoffs, raw logs and screenshots private.
 
 ## node-tests.sh
 
@@ -144,6 +154,23 @@ python3 -I -B scripts/ci/test_doc_citations.py       # its tests (Python 3.9+)
 ```
 
 Run it on a committed tree (uncommitted citing lines have no history), and review `--fix` like any other change. Everything it does not fix is listed for a manual check: re-point those by content. `go test ./internal/docscheck` (`TestDocCitations`, in CI's `lint` job) is the cheap guard: every unpinned citation must name exactly one existing file and a non-blank line range inside it.
+
+## check-relative-links.py
+
+Checks every tracked Markdown file for repository-local link targets. The checker
+resolves paths from the document that contains each link, skips external URLs and
+absolute site paths, ignores fenced code examples, and fails on missing targets or
+paths that escape the repository. Markdown fragments are checked against heading
+slugs and explicit HTML `name` and `id` anchors. GitHub source-line fragments
+such as `#L46` are retained and checked for their target path only.
+
+```sh
+python3 -I -B scripts/ci/check-relative-links.py  # check the current checkout
+python3 -I -B scripts/ci/test_relative_links.py   # focused checker tests
+```
+
+The `python-tests` job runs the checker on every pull request. The focused tests
+are also picked up by `scripts/ci/python-tests.sh`.
 
 ## register_counts.py
 

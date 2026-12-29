@@ -60,6 +60,18 @@ func (s upgradeLaunchScope) ticket() []byte {
 	return []byte("shapebox/installed-upgrade/v1\n" + s.reviewed + "\n" + s.boot + "\n" + s.observation + "\n" + s.forward.UTC().Format(time.RFC3339Nano) + "\n")
 }
 
+// Both processes derive the same fixed-size comparison from independent
+// inputs. A match conveys no credentials or authority. Keep the later
+// comparison against the live process and fleet observation as well.
+func (s upgradeLaunchScope) admissionTicket(trust string) []byte {
+	if !validHash(trust) || !validHash(s.reviewed) || !validHash(s.observation) || !fsidentity.ValidUUID(s.boot) {
+		return nil
+	}
+	const domain = "shapebox/installed-admission/v1"
+	digest := hash(append([]byte(domain+"\x00"+trust), s.ticket()...))
+	return []byte(domain + "\n" + digest + "\n")
+}
+
 func (s upgradeLaunchScope) confirms(plan string, terminal upgradegrant.Terminal) bool {
 	var p upgradeJournalPlan
 	return terminal.Valid() && terminal.Plan == s.reviewed && canonicalUpgradeRecord(plan, &p) && p.Version == 1 &&

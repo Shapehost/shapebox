@@ -3,6 +3,7 @@ package executiongrant
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"strings"
 	"time"
 )
 
@@ -129,13 +130,31 @@ func checkpointLifetime(scope string) time.Duration {
 }
 
 func checkpointScope(scope string) bool {
-	return scope == RebootPreparedRetirementScope || scope == RebootRetirementScope || scope == RebootCollectionScope || scope == OrdinaryResumeCleanupPrepareScope || scope == OrdinaryResumeCleanupScope || scope == OrdinaryResumeDisposalPrepareScope || scope == OrdinaryResumeDisposalScope || scope == OrdinaryResumeRecoveryRepairPrepareScope || scope == OrdinaryResumeRecoveryRepairScope || scope == OrdinaryResumeRecoveryPrepareScope || scope == OrdinaryResumeRecoveryScope || scope == CheckpointTransitionCleanupScope || scope == CheckpointTransitionOwnershipObservationScope || scope == CheckpointTransitionPredecessorDisposalPrepareScope || scope == CheckpointTransitionPredecessorDisposalScope || scope == CheckpointTransitionCollectScope || scope == CheckpointTransitionAmbiguousDisposalScope || scope == CheckpointTransitionAmbiguousDisposalPrepareScope || scope == CheckpointTransitionAmbiguousPrepareScope || scope == CheckpointTransitionAmbiguousScope || scope == CheckpointTransitionDisposalPrepareScope || scope == CheckpointTransitionDisposalScope || scope == CheckpointTransitionTerminalPrepareScope || scope == CheckpointTransitionTerminalScope || scope == QualificationProvenanceAcceptScope || scope == CheckpointTransitionResumeScope || scope == CheckpointTransitionPrepareScope || scope == CheckpointResumeDisposalScope || scope == CheckpointResumeDisposalPrepareScope || scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointSuspendRecoveryProbeScope || scope == CheckpointDamageProbeScope || scope == CheckpointDamageFenceScope || scope == CheckpointSuspendAbortScope || scope == CheckpointSuspendResidueDisposalScope || scope == CheckpointAbortScope || scope == CheckpointResumeRetirementScope || scope == CheckpointResumeRetirementPrepareScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
+	return scope == RebootPreparedRetirementScope || scope == RebootRetirementScope || scope == RebootCollectionScope || scope == OrdinaryResumeCleanupPrepareScope || scope == OrdinaryResumeCleanupScope || scope == OrdinaryResumeDisposalPrepareScope || scope == OrdinaryResumeDisposalScope || scope == OrdinaryResumeRecoveryRepairPrepareScope || scope == OrdinaryResumeRecoveryRepairScope || scope == OrdinaryResumeRecoveryPrepareScope || scope == OrdinaryResumeRecoveryScope || scope == CheckpointTransitionCleanupScope || scope == CheckpointTransitionOwnershipObservationScope || scope == CheckpointTransitionPredecessorDisposalPrepareScope || scope == CheckpointTransitionPredecessorDisposalScope || scope == CheckpointTransitionCollectScope || scope == CheckpointTransitionAmbiguousDisposalScope || scope == CheckpointTransitionAmbiguousDisposalPrepareScope || scope == CheckpointTransitionAmbiguousPrepareScope || scope == CheckpointTransitionAmbiguousScope || scope == CheckpointTransitionDisposalPrepareScope || scope == CheckpointTransitionDisposalScope || scope == CheckpointTransitionTerminalPrepareScope || scope == CheckpointTransitionTerminalScope || scope == QualificationProvenanceAcceptScope || scope == CheckpointTransitionResumeScope || scope == CheckpointTransitionPrepareScope || scope == CheckpointResumeDisposalScope || scope == CheckpointResumeDisposalPrepareScope || scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointSuspendRecoveryProbeScope || scope == CheckpointDamageProbeScope || scope == CheckpointDamageFenceScope || scope == CheckpointDamageEvidenceScope || scope == CheckpointCleanupInspectionScope || scope == CheckpointDamageRecoveryScope || scope == CheckpointSuspendAbortScope || scope == CheckpointSuspendResidueDisposalScope || scope == CheckpointAbortScope || scope == CheckpointResumeRetirementScope || scope == CheckpointResumeRetirementPrepareScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
 }
 
 // SignCheckpoint binds the entire validated immutable command hash. Callers
 // validate their DTO before signing; the primitive boundary avoids a dependency
 // cycle with the privileged runtime, which also verifies these grants.
 func (s *Signer) SignCheckpoint(scope, hash, node, generation, operation string, now, until time.Time) (Grant, error) {
+	return s.signCheckpoint(scope, hash, node, generation, operation, "", now, until)
+}
+
+// ValidDamageChallenge binds the phase and a fresh helper nonce. The
+// command digest and enrolled node remain separate signed fields.
+func ValidDamageChallenge(value string) bool {
+	phase, nonce, ok := strings.Cut(value, ":")
+	return ok && (phase == "prepare" || phase == "boot") && hex32.MatchString(nonce)
+}
+
+func (s *Signer) SignDamageRecovery(hash, node, generation, operation, challenge string, now, until time.Time) (Grant, error) {
+	if !ValidDamageChallenge(challenge) {
+		return Grant{}, ErrInvalid
+	}
+	return s.signCheckpoint(CheckpointDamageRecoveryScope, hash, node, generation, operation, challenge, now, until)
+}
+
+func (s *Signer) signCheckpoint(scope, hash, node, generation, operation, challenge string, now, until time.Time) (Grant, error) {
 	if !checkpointScope(scope) || now.IsZero() || !until.After(now) || until.Sub(now) > checkpointLifetime(scope) {
 		return Grant{}, ErrInvalid
 	}
@@ -144,6 +163,7 @@ func (s *Signer) SignCheckpoint(scope, hash, node, generation, operation string,
 		return Grant{}, err
 	}
 	g.Payload.Scope = scope
+	g.Payload.DamageChallenge = challenge
 	g.Payload.ExpiresAt = until.UTC()
 	if !validPayload(g.Payload) {
 		return Grant{}, ErrInvalid
@@ -162,3 +182,16 @@ func VerifyCheckpointFor(public string, g Grant, scope, hash, node, generation, 
 	}
 	return nil
 }
+
+// CheckpointDamageRecoveryScope is distinct from diagnosis, fencing and
+// abort-based recovery. Only a command bound to the completed fence uses it.
+const CheckpointDamageRecoveryScope = "linux_checkpoint_damage_recovery"
+
+// CheckpointDamageEvidenceScope permits read-only inspection of a fenced
+// checkpoint. The command digest binds the fresh challenge, receipt,
+// diagnosis history and policy. This grant cannot authorize collection.
+const CheckpointDamageEvidenceScope = "linux_checkpoint_damage_evidence"
+
+// CheckpointCleanupInspectionScope allows a read-only diagnosis during a
+// pending delete. It cannot authorize cleanup or retirement.
+const CheckpointCleanupInspectionScope = "linux_checkpoint_cleanup_inspection"

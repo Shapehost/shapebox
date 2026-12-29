@@ -165,6 +165,22 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		h.serveSuspendRecoveryProbe(w, r)
 		return
 	}
+	if r.URL.Path == damagePath {
+		h.serveDamageRecovery(w, r)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"damage-startup-lookup" {
+		h.serveDamageStartup(w, r, false)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"damage-startup-manage" {
+		h.serveDamageStartup(w, r, true)
+		return
+	}
+	if r.URL.Path == checkpointPrefix+"damage-stop" {
+		h.serveDamageStop(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"damage-probe" {
 		h.serveCheckpointDamageProbe(w, r)
 		return

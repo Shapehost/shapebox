@@ -32,7 +32,7 @@ func nodeHealthUsec() (uint64, error) {
 func nodeHealthJournalArgs(cursor string) ([]string, error) {
 	args := []string{
 		"--boot=0", "--unit=" + nodeUnitName, "--output=json", "-q", "--no-pager",
-		"--output-fields=MESSAGE,_PID,_SYSTEMD_UNIT,UNIT,_SYSTEMD_INVOCATION_ID,INVOCATION_ID,MESSAGE_ID,_LINE_BREAK,JOB_TYPE,JOB_RESULT",
+		"--output-fields=__CURSOR,_BOOT_ID,__MONOTONIC_TIMESTAMP,MESSAGE,_PID,_SYSTEMD_UNIT,UNIT,_SYSTEMD_INVOCATION_ID,INVOCATION_ID,MESSAGE_ID,_LINE_BREAK,JOB_TYPE,JOB_RESULT",
 	}
 	if cursor == "" {
 		return append(args, "-n", "1"), nil

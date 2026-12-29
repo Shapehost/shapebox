@@ -65,3 +65,23 @@ func TestRuntimeProfileCgroupLimits(t *testing.T) {
 		t.Fatalf("limits %+v", limits)
 	}
 }
+
+func TestFleetDamageCharges(t *testing.T) {
+	shape := runtimeprofile.Legacy()
+	shape.VCPUs = 2
+	shape.MemoryMiB = 1024
+	entries := map[string]fleetEntry{"source": {OperationID: "source", RuntimeUID: 65536}}
+	var u damageReservationsUsage
+	target := fleetEntry{OperationID: "target", RuntimeUID: 65537, RuntimeProfile: &shape}
+	if e := u.add(entries, target); e != nil {
+		t.Fatal(e)
+	}
+	for _, v := range []fleetEntry{target, {OperationID: "source", RuntimeUID: 65538, RuntimeProfile: &shape}, {OperationID: "other", RuntimeUID: 65536, RuntimeProfile: &shape}, {OperationID: "other", RuntimeUID: 65537, RuntimeProfile: &shape}, {OperationID: "target", RuntimeUID: 65538, RuntimeProfile: &shape}} {
+		if e := u.add(entries, v); e != ErrRecoveryRequired {
+			t.Fatal("collision", e)
+		}
+	}
+	if len(entries) != 1 || len(u.ids) != 1 || u.compute != (fleetResources{2, 1536, 0}) {
+		t.Fatal("reservation charge changed", u)
+	}
+}

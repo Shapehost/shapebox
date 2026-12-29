@@ -3,11 +3,13 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +66,14 @@ func recordDamage(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert 
 		t.Fatal("damage probe", e)
 	}
 	o := hostruntime.CheckpointDamageObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Diagnosis: damageDiagnosisKind(t, q.Resume.Manifest, q.Trigger, q.IssuedAt, kind)}
+	if kind == "d2-lost" {
+		for i := range o.Diagnosis.Objects[:5] {
+			obj := &o.Diagnosis.Objects[i]
+			obj.Expected = *obj.Observed
+		}
+		o.Diagnosis.Objects[0].Expected.SHA256 = strings.Repeat("d", 64)
+		bindCandidateJournal(t, ctx, db, &o.Diagnosis)
+	}
 	if _, _, e = s.ObserveCheckpointDamage(ctx, cert, o); e != nil {
 		t.Fatal("diagnosis", e)
 	}
@@ -407,7 +417,7 @@ func testCheckpointDamageFenceTyped(t *testing.T, inject bool) {
 	// Two D5 diagnoses taken minutes apart in real time are not persistent
 	// (Q4e: 3 diagnoses at least 10 minutes apart by their own clock): the
 	// machine stays held, with the reason shown and no fence.
-	recordDamage(t, s, db, ctx, cert, current, "d5")
+	old := recordDamage(t, s, db, ctx, cert, current, "d5")
 	recordDamage(t, s, db, ctx, cert, current, "d5")
 	list, e := s.List(ctx, "operator", execProject)
 	if e != nil || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.State != "diagnosed" || list[0].CheckpointDamage.FenceAvailable || list[0].CheckpointDamage.Reason != checkpoint.DamageReasonArtifactUnreadable {
@@ -422,9 +432,16 @@ func testCheckpointDamageFenceTyped(t *testing.T, inject bool) {
 	if e != nil || f.OperatorDisposal || f.Notice != (checkpoint.DamageTenantNotice{Reason: checkpoint.DamageReasonArtifactDamaged, DiskDataPreserved: false}) {
 		t.Fatal("lost fence", e, f.Notice)
 	}
-	completeDamageFence(t, s, ctx, cert, inject)
+	if _, _, err := s.authorizeDamageInspection(ctx, cert, f.CheckpointID, strings.Repeat("c", 64), strings.Repeat("cd", 16)); !errors.Is(err, ErrConflict) {
+		t.Fatal("pending fence inspection", err)
+	}
+	_, receipt := completeDamageFence(t, s, ctx, cert, inject)
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
 		t.Fatal("lost state", got)
+	}
+	if !inject {
+		testDamageInspectionAuthority(t, s, db, ctx, cert, current, receipt, old)
+		testDamageHistoryView(t, s, db, ctx, current, old)
 	}
 	// A typed class is no security incident.
 	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "false/false/capacity/admin/unconfigured>active/0" {
@@ -517,6 +534,10 @@ func TestCheckpointDamageFenceReceiptBindingAndDrainingNode(t *testing.T) {
 	}
 	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "true/true/capacity/admin/unconfigured>active/1" {
 		t.Fatal("a draining node was re-moded or its incident lost", got)
+	}
+	var sequence sql.NullInt64
+	if e = db.QueryRowContext(ctx, `SELECT incident_sequence FROM checkpoint_damage_fences WHERE machine_id=$1`, current.MachineID).Scan(&sequence); e != nil || sequence.Valid {
+		t.Fatal("adopted existing drain", e)
 	}
 	var mode string
 	if e = db.QueryRowContext(ctx, `SELECT details->>'node_mode' FROM audit_events WHERE action='checkpoint.damage.incident' AND target_id=$1`, current.MachineID).Scan(&mode); e != nil || mode != NodeModeDraining {
@@ -682,8 +703,261 @@ func TestCheckpointDamageFenceStoredBinding(t *testing.T) {
 	if err = stale.Rollback(); err != nil {
 		t.Fatal(err)
 	}
+	drift, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drift.Rollback()
+	if _, err = drift.ExecContext(ctx, "CREATE TEMP TABLE checkpoint_damage_diagnoses ON COMMIT DROP AS SELECT * FROM checkpoint_damage_diagnoses"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = drift.ExecContext(ctx, "UPDATE pg_temp.checkpoint_damage_diagnoses SET diagnosis_sha256=repeat('f',64) WHERE checkpoint_id=$1", f.CheckpointID); err != nil {
+		t.Fatal(err)
+	}
+	m, err = scanMachine(drift.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id=$1 FOR UPDATE", current.MachineID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, op, err := s.deleteDamagedCheckpointMachine(ctx, drift, execProject, "history", make([]byte, 32), []byte("{}"), m); !errors.Is(err, ErrConflict) || op != "" {
+		t.Fatal("unverified quota transfer", err)
+	}
+	var retained bool
+	if err = drift.QueryRowContext(ctx, "SELECT deletion_operation_id IS NULL FROM checkpoint_damage_fences WHERE checkpoint_id=$1", f.CheckpointID).Scan(&retained); err != nil || !retained {
+		t.Fatal("changed attribution", err)
+	}
+	if err = drift.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	check()
 	if _, replay, err := s.CompleteCheckpointDamageFence(ctx, cert, receipt); err != nil || !replay {
 		t.Fatal("receipt replay", err)
+	}
+}
+
+func TestCheckpointDamageManifestFallback(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	q, _, err := s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := damageObservationFor(q)
+	d := &o.Diagnosis
+	bindCandidateJournal(t, ctx, db, d)
+	d.SourceData = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskMissing}
+	d.Objects[5] = checkpoint.ObjectObservation{Name: checkpoint.ProvenanceObjectName, State: checkpoint.ObjectMissing}
+	d.Class = checkpoint.DeriveDamageClass(d.Objects, d.Directory)
+	m := q.Resume.Manifest
+	for i, a := range []checkpoint.Artifact{m.Artifacts.Root, m.Artifacts.Data} {
+		id := checkpoint.ObjectIdentity{Bytes: a.Bytes, SHA256: a.SHA256}
+		d.Objects[i].Expected = id
+		id.Device, id.Inode, id.Mode, id.Links = 1, uint64(10+i), 0100600, 1
+		d.Objects[i].Observed = &id
+	}
+	// A syntactically valid "intact" report with the wrong DATA length
+	// cannot consume the challenge or create a recovery offer.
+	d.Objects[1].Observed.Bytes++
+	if !o.ValidFor(q) || d.Class != checkpoint.DamageD6 {
+		t.Fatal("invalid fallback fixture")
+	}
+	if _, _, err = s.ObserveCheckpointDamage(ctx, cert, o); !errors.Is(err, ErrInvalid) {
+		t.Fatal("accepted conflicting disk size", err)
+	}
+	var recorded bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_damage_diagnoses WHERE challenge_id=$1)`, q.ChallengeID).Scan(&recorded); err != nil || recorded {
+		t.Fatal("invalid observation retained", err)
+	}
+	d.Objects[1].Observed.Bytes--
+	if _, replay, err := s.ObserveCheckpointDamage(ctx, cert, o); err != nil || replay {
+		t.Fatal("valid legacy pair", err)
+	}
+	report, err := s.CheckpointDamageDiagnoses(ctx, "admin", current.MachineID)
+	if err != nil || len(report.Checkpoints) != 1 || report.Checkpoints[0].RecoverySource != checkpoint.DamageSourceCheckpointDisks {
+		t.Fatal("operator source", err)
+	}
+	list, err := s.List(ctx, "viewer", execProject)
+	if err != nil || len(list) != 1 || list[0].CheckpointDamage == nil || !list[0].CheckpointDamage.DiskDataPreserved || !list[0].CheckpointDamage.FenceAvailable {
+		t.Fatal("tenant notice", err)
+	}
+	f, _, err := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "legacy")
+	if err != nil || !f.OperatorDisposal || !f.Notice.DiskDataPreserved {
+		t.Fatal("legacy policy", err)
+	}
+	_, receipt := completeDamageFence(t, s, ctx, cert, false)
+	checkDamageCandidate(t, s, ctx, db, current, receipt, checkpoint.DamageSourceCheckpointDisks)
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
+		t.Fatal("legacy holds", got)
+	}
+	checkReservedDamageRecovery(t, s, db, ctx, cert, current, receipt, checkpoint.DamageSourceCheckpointDisks)
+}
+
+func testDamageInspectionAuthority(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, receipt hostruntime.CheckpointDamageFenceResult, old hostruntime.CheckpointDamageObservation) {
+	t.Helper()
+	onCheckpointBoot(t, ctx, db, current.NodeID, current.CheckpointResume.Manifest.Compatibility)
+	id, sha, challenge := receipt.Diagnosis.CheckpointID, receipt.SHA256(), strings.Repeat("cd", 16)
+	other := damageOtherNode(t, ctx, db)
+	refuse := func(leaf *x509.Certificate, checkpointID, pin, nonce string, want error) {
+		t.Helper()
+		c, g, err := s.authorizeDamageInspection(ctx, leaf, checkpointID, pin, nonce)
+		if !errors.Is(err, want) || c.History != nil || c.Challenge != "" || g.Signature != "" {
+			t.Fatal("unexpected inspection authority", err)
+		}
+	}
+	refuse(other, id, sha, challenge, ErrUnauthorized)
+	refuse(cert, strings.Repeat("9", 32), sha, challenge, ErrUnauthorized)
+	refuse(cert, id, receipt.CommandSHA256, challenge, ErrConflict)
+	refuse(cert, id, sha, old.Probe.ChallengeID, ErrConflict)
+	refuse(cert, id, sha, "", ErrInvalid)
+	policy := checkpoint.DefaultDamagePolicy()
+	policy.D5SpacingSeconds++
+	if err := s.SetCheckpointDamagePolicy(policy); err != nil {
+		t.Fatal(err)
+	}
+	gen := current.CheckpointResume.Identity.NodeGenerationSHA256
+	before, err := usageFor(ctx, db, "project_id", execProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, commit := range []bool{false, true} {
+		fault := unconfirmedRelease(t, ctx, s, commit)
+		c, g, e := fault.authorizeDamageInspection(ctx, cert, id, sha, challenge)
+		if !errors.Is(e, errReleaseCommit) || c.History != nil || g.Signature != "" {
+			t.Fatal("unconfirmed inspection", commit, e)
+		}
+	}
+	var saved []byte
+	var first string
+	exchange := func(ctx context.Context, pin string, fetch func(context.Context, string) (io.ReadCloser, error)) (hostruntime.CheckpointDamageInspection, executiongrant.Grant, error) {
+		return hostruntime.RequestDamageInspectionFixture(ctx, s.signer.PublicKey(), current.NodeID, gen, id, pin, fetch)
+	}
+	issue := func(call context.Context, nonce string) (io.ReadCloser, error) {
+		c, g, e := s.authorizeDamageInspection(call, cert, id, sha, nonce)
+		if e != nil {
+			return nil, e
+		}
+		raw, e := hostruntime.EncodeDamageInspection(c, g)
+		if e != nil {
+			return nil, e
+		}
+		if saved == nil {
+			saved = raw
+			first = nonce
+		}
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
+	inspection, grant, err := exchange(ctx, sha, issue)
+	if err != nil || len(inspection.History) != 3 || inspection.History[0].SHA256() != old.SHA256() || inspection.Fence.SHA256() != sha || inspection.Policy != policy ||
+		inspection.VerifyGrant(s.signer.PublicKey(), current.NodeID, gen, first, grant, time.Now().UTC()) != nil {
+		t.Fatal("retained inspection", err)
+	}
+	if inspectionGrantCurrent(grant, grant.Payload.ExpiresAt) || inspectionGrantCurrent(grant, grant.Payload.IssuedAt.Add(-time.Nanosecond)) || !inspectionGrantCurrent(grant, grant.Payload.IssuedAt) {
+		t.Fatal("inspection grant time boundary")
+	}
+	for _, kind := range []string{"replay", "other_receipt", "cancel_after_issue"} {
+		t.Run(kind, func(t *testing.T) {
+			call, cancel := context.WithCancel(ctx)
+			defer cancel()
+			pin := sha
+			if kind == "other_receipt" {
+				pin = receipt.CommandSHA256
+			}
+			delivered := false
+			got, g, e := exchange(call, pin, func(inner context.Context, nonce string) (io.ReadCloser, error) {
+				if nonce == first {
+					t.Fatal("reused inspection nonce")
+				}
+				if kind == "replay" {
+					delivered = true
+					return io.NopCloser(bytes.NewReader(saved)), nil
+				}
+				body, e := issue(inner, nonce)
+				if e != nil {
+					t.Fatal(e)
+				}
+				delivered = true
+				if kind == "cancel_after_issue" {
+					cancel()
+				}
+				return body, nil
+			})
+			if !delivered || e == nil || got.History != nil || g.Signature != "" {
+				t.Fatal("accepted inconsistent delivery", kind, e)
+			}
+		})
+	}
+	if after, e := usageFor(ctx, db, "project_id", execProject); e != nil || after != before {
+		t.Fatal("inspection changed project usage", e)
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
+		t.Fatal("changed hold", got)
+	}
+	inspection.History = inspection.History[1:]
+	if inspection.VerifyGrant(s.signer.PublicKey(), current.NodeID, gen, first, grant, time.Now().UTC()) == nil {
+		t.Fatal("accepted truncated inspection")
+	}
+}
+
+// Simulate inconsistent retained rows in a disposable transaction only.
+// Even a valid latest observation cannot repair an earlier journal hold.
+func testDamageHistoryView(t *testing.T, s *Store, db *sql.DB, ctx context.Context, c Command, old hostruntime.CheckpointDamageObservation) {
+	t.Helper()
+	for _, kind := range []string{"valid", "digest", "journal", "assignment", "newer", "missing"} {
+		t.Run(kind, func(t *testing.T) {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			m, err := scanMachine(tx.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id=$1", c.MachineID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := old
+			switch kind {
+			case "journal":
+				o.Diagnosis = damageDiagnosisKind(t, o.Probe.Resume.Manifest, o.Probe.Trigger, o.Probe.IssuedAt, "journal")
+			case "assignment":
+				o.Probe.Resume.Identity.AssignmentID = strings.Repeat("a", 32)
+				o.RequestSHA256 = o.Probe.SHA256()
+			}
+			if !validDamageReport(o) {
+				t.Fatal("invalid fixture")
+			}
+			body, err := json.Marshal(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sha := o.Diagnosis.SHA256()
+			if kind == "digest" {
+				sha = strings.Repeat("f", 64)
+			}
+			// Shadow the table for this connection without touching the
+			// retained rows or switching off their immutability trigger.
+			if _, err = tx.ExecContext(ctx, "CREATE TEMP TABLE checkpoint_damage_diagnoses ON COMMIT DROP AS SELECT * FROM checkpoint_damage_diagnoses WHERE $1", kind != "missing"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE pg_temp.checkpoint_damage_diagnoses SET observation=$1,class=$2,diagnosis_sha256=$3,recorded_at=CASE WHEN $4 THEN clock_timestamp() ELSE recorded_at END WHERE challenge_id=$5", string(body), o.Diagnosis.Class, sha, kind == "newer", o.Probe.ChallengeID); err != nil {
+				t.Fatal(err)
+			}
+			f, err := scanCheckpointDamageFence(tx.QueryRowContext(ctx, "SELECT "+checkpointDamageFenceColumns+" FROM checkpoint_damage_fences WHERE checkpoint_id=$1", o.Diagnosis.CheckpointID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			history, err := checkpointDamageHistory(ctx, tx, f)
+			if kind == "valid" {
+				if err != nil || len(history) != 3 || history[0].SHA256() != old.SHA256() || history[2].SHA256() != f.Command.Observation.SHA256() {
+					t.Fatal("wrong accepted history", err)
+				}
+			} else if !errors.Is(err, ErrConflict) || history != nil {
+				t.Fatal("partial or accepted history", err)
+			}
+			if err = s.checkpointDamageView(ctx, tx, &m); err != nil {
+				t.Fatal(err)
+			}
+			if (m.CheckpointDamage != nil) != (kind == "valid") {
+				t.Fatalf("tenant notice with %s history: %+v", kind, m.CheckpointDamage)
+			}
+		})
 	}
 }

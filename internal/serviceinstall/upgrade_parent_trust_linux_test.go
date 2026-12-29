@@ -19,7 +19,7 @@ func TestInstalledParentTrust(t *testing.T) {
 	}
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	journalOK(t, err)
-	for _, name := range []string{"mutate", "history", "ca", "node", "listener", "observation", "owner_refused"} {
+	for _, name := range []string{"mutate", "history", "ca", "node", "listener", "observation", "owner_refused", "before_reserve", "after_reserve", "failed_exec"} {
 		t.Run(name, func(t *testing.T) {
 			socket, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 			journalOK(t, err)
@@ -52,6 +52,11 @@ func TestInstalledParentTrust(t *testing.T) {
 				prior: upgradeIssuerHead{Count: 1, SHA256: hash([]byte("first"))},
 				rows:  []string{"first"}, ca: []byte("node-ca"), enrolled: sha256.Sum256([]byte("node")),
 				protected: func(context.Context) error { t.Fatal("unexpected service check"); return ErrRecoveryRequired },
+			}
+			switch name {
+			case "before_reserve", "after_reserve", "failed_exec":
+				testParentReservation(t, name, boot, input, listener)
+				return
 			}
 			ca := hash(input.ca)
 			want := input.trustDigest(ca)
@@ -114,7 +119,7 @@ func TestInstalledParentTrust(t *testing.T) {
 			}
 			journalOK(t, err)
 			defer parent.life.Close()
-			if checks != 1 || lost != nil || check != nil || parent.input.trustDigest(ca) != want || parent.listener.Listener != socket ||
+			if checks != 1 || lost != nil || check != nil || parent.trust != want || parent.input.trustDigest(ca) != want || parent.listener.Listener != socket ||
 				!parent.listener.Roots.Equal(roots) || sha256.Sum256(parent.listener.Identity.Certificate[0]) != identity {
 				t.Fatal("owner check redirected parent trust")
 			}

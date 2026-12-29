@@ -3,11 +3,13 @@ package serviceinstall
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"slices"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
@@ -36,12 +38,32 @@ type rollbackSnapshotSigner struct {
 	// Read the separately retained operator observation without providing
 	// expected values from the installation or the health record.
 	operator     func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error)
+	audited      upgradegrant.RollbackHeartbeatConfirmation
 	issuerPrefix upgradeIssuerHead
 	rows         []string
 	fetchIssuer  func(context.Context, string, string, [32]byte) (upgradeIssuerHead, []byte, error)
 	prior        upgradeCurrentResponder
 	scan         upgradeScanner
 	observe      func(context.Context) (rollbackWitnessEvidence, error)
+}
+
+// withRollbackAudit runs off-node after a detached checkpoint covers the
+// confirmation, outside the live exchange and the signing deadline. Give it
+// the separately retained operator confirmation and an audit reader pool.
+// The signer retains no pool, session or checkpoint material. Its operator
+// callback must still reopen the independent archive on every review.
+func (s rollbackSnapshotSigner) withRollbackAudit(ctx context.Context, db *sql.DB, pins audit.RollbackAuditPins, retained upgradegrant.RollbackHeartbeatConfirmation) (rollbackSnapshotSigner, error) {
+	if upgradeReviewExpired(ctx) || s.operator == nil || retained.Registration.Node != s.prior.catalog.NodeID ||
+		s.audited != (upgradegrant.RollbackHeartbeatConfirmation{}) || pins.CheckRollbackConfirmation(ctx, db, retained) != nil ||
+		upgradeReviewExpired(ctx) {
+		return rollbackSnapshotSigner{}, ErrRecoveryRequired
+	}
+	archived, err := s.operator(ctx)
+	if err != nil || upgradeReviewExpired(ctx) || canonicalRollbackConfirmation(archived) != canonicalRollbackConfirmation(retained) {
+		return rollbackSnapshotSigner{}, ErrRecoveryRequired
+	}
+	s.audited = canonicalRollbackConfirmation(archived)
+	return s, nil
 }
 
 func (e rollbackWitnessEvidence) matches(p rollbackSnapshotProposal, previous upgradeSnapshot) bool {
@@ -118,6 +140,12 @@ func (s rollbackSnapshotSigner) confirms(ctx context.Context, legacy bool, head 
 	return err == nil && !upgradeReviewExpired(ctx) && canonicalRollbackConfirmation(observed) == c
 }
 
+// Only the offline inventory review needs signed audit coverage. Live
+// restart checks use confirms before the checkpoint may exist.
+func (s rollbackSnapshotSigner) confirmsHistory(ctx context.Context, legacy bool, head upgradeIssuerHead, e rollbackWitnessEvidence) bool {
+	return (legacy || s.audited == e.confirmation) && s.confirms(ctx, legacy, head, e)
+}
+
 func (s rollbackSnapshotSigner) review(ctx context.Context, p rollbackSnapshotProposal) (rollbackWitnessEvidence, error) {
 	var zero rollbackWitnessEvidence
 	head, err := s.prior.read(ctx)
@@ -149,7 +177,10 @@ func (s rollbackSnapshotSigner) review(ctx context.Context, p rollbackSnapshotPr
 	trust := []byte(catalog.Initial.RuntimeTrust)
 	install := previous.InstallReceiptSHA256
 	current, err := issuer.current(ctx, catalog.NodeID, install, hash(trust))
-	if err != nil || verifyUpgradeIssuerHistory(catalog.NodeID, install, trust, s.issuerPrefix, current, s.rows, history.used) != nil || !s.confirms(ctx, history.pins.sourceWithoutCompat, current, evidence) {
+	if err != nil || verifyUpgradeIssuerHistory(catalog.NodeID, install, trust, s.issuerPrefix, current, s.rows, history.used) != nil {
+		return zero, ErrRecoveryRequired
+	}
+	if !s.confirmsHistory(ctx, history.pins.sourceWithoutCompat, current, evidence) {
 		return zero, ErrRecoveryRequired
 	}
 	return evidence, nil
