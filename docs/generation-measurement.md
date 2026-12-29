@@ -153,11 +153,12 @@ separate slot, the two validations can overlap with four disk reads.
 The generation counters do not include the separate smoke validation.
 After both path and digest format checks, two workers each verify one full
 disk against its pinned SHA-256. No metadata can replace a content check.
-Other artifacts remain sequential. Profile loading, initial validation
-in plain `Run` and initial fleet validation retain serial disk reads.
-Persistent manager construction and `Start` each launch a fresh pair
-of root and data checks. Neither pass reuses the other’s results or
-a generation observation. Persistent destination cloning remains sequential.
+Other artifacts remain sequential. Profile loading and initial validation
+in plain `Run` retain serial disk reads. The helper validates the fleet
+before reporting readiness. This initial fleet check, persistent manager
+construction and `Start` each launch a fresh pair of root and data checks.
+Each pass reads the disks independently of any earlier result or generation
+observation. Persistent destination cloning remains sequential.
 
 The [Linux smoke runner](../internal/hostruntime/runner_linux.go)
 copies the kernel first. Two workers then clone the root and data images
