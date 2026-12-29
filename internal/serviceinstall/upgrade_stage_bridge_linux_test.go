@@ -140,12 +140,17 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	defer binary.Close()
 	image, err := upgradeLauncherStamp(binary)
 	journalOK(t, err)
+	writer, reader, _ := intentArchiveFixture(t, scope.node, reviewed, name == "signed_reservation_reply_loss")
+	admission := hash(scope.admissionTicket(parent.trust))
+	retain := func(step context.Context, at time.Time, historical string) error {
+		return writer.retain(step, scope, admission, at, historical, (*os.File).Sync)
+	}
 	serve := func(step context.Context, child installedStagePeer) error {
 		defer child.socket.Close()
 		if child.lifetime != life || !life.acceptsObservation(step, reviewed, next.Plan, next.Observation) {
 			return ErrRecoveryRequired
 		}
-		return peer.serveStages(step, child.socket, child.pid, image)
+		return peer.serveStages(step, child.socket, child.pid, image, retain)
 	}
 	args := []string{"-test.run=^TestInstalledStageTransport$", "--", "stage-transport-child", name}
 	clean, err := life.runChild(binary, args, scope.admissionTicket(parent.trust), serve, sentinel)
@@ -164,6 +169,22 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 		return
 	}
 	dir := "0001-" + reviewed
+	if name == "signed_reservation_reply_loss" {
+		if peer.journal != nil || len(peer.times) != 0 || !reflect.DeepEqual(actual.records[dir], map[string]string{"plan.json": next.Plan}) {
+			t.Fatal("lost custody reply advanced the journal")
+		}
+		if _, err := reader.load(ctx); err != nil {
+			t.Fatal("fixture did not lose an actual publication reply", err)
+		}
+		data, err := lockData(scope.dataDir)
+		journalOK(t, err)
+		defer data.Close()
+		got, present, err := c.w.reviewReservedReleasesLocked(ctx, data, peer.roots.opt, c.s, c.prior, c.rows, reviewed, next.Observation, admission, reader)
+		if got != upgradeRetainUnknown || present || err != ErrRecoveryRequired {
+			t.Fatal("a reservation was mistaken for a durable intent")
+		}
+		return
+	}
 	binding := upgradeReplayBinding{FromReceiptSHA256: c.f.b.FromReceiptSHA256, PlanSHA256: reviewed, AuthorizationSHA256: c.f.b.AuthorizationSHA256}
 	intent := upgradeJSON(t, upgradeJournalStage{"intent", binding, reviewed})
 	want := map[string]string{"plan.json": next.Plan, "intent.json": string(intent)}
@@ -177,7 +198,9 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 		if injected != (name == "signed_stage_parent_loss") {
 			t.Fatal("unexpected staging interruption")
 		}
-		reviewBridgeRelease(t, ctx, c, peer, actual, name)
+		// Do not use any historical proof from the surviving observer.
+		peer.historical = ""
+		reviewBridgeRelease(t, ctx, c, peer, actual, name, reader, next.Observation, admission)
 		return
 	}
 	if name == "signed_parent_loss" || name == "signed_replaced_plan" {
@@ -342,6 +365,12 @@ func checkStageBridgeWriter(t *testing.T, ctx context.Context, client *stageClie
 	}
 	in := upgradeCompletionInput{stage: stage, stageClock: client}
 	at, err := in.stageTime(ctx, "plan", time.Now().UTC(), stable)
+	if name == "signed_reservation_reply_loss" {
+		if err != ErrRecoveryRequired || !at.IsZero() || !client.failed.Load() || o.journal != nil {
+			t.Fatal("writer accepted an unacknowledged reservation")
+		}
+		return
+	}
 	journalOK(t, err)
 	if !at.Equal(o.last) || !reflect.DeepEqual(planned, o.journal) {
 		t.Fatal("mirror did not confirm the published plan")

@@ -52,6 +52,7 @@ func (l UpgradeListener) withObservationReady(ctx context.Context, enrolled [32]
 // exclusion must continue through cleanup and the final child wait.
 type installedStagePeer struct {
 	forward        *forwardWitness
+	intent         upgradeIntentArchive
 	lifetime       *installedLifetime
 	socket, binary *os.File
 	pid            int
@@ -187,7 +188,21 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 			}
 			// Serve synchronously. A failed release reply must not revoke
 			// already published evidence by going through the failure above.
-			return pinned.stages.serveStages(current, peer.socket, peer.pid, image)
+			admission := life.scope.admissionTicket(pinned.trust)
+			if len(admission) == 0 || life.lease == nil {
+				return ErrRecoveryRequired
+			}
+			retain := func(step context.Context, at time.Time, historical string) error {
+				if !peer.intent.provisioned(life.scope, life.lease.root) {
+					return ErrRecoveryRequired
+				}
+				if peer.intent.retain(step, life.scope, hash(admission), at, historical, (*os.File).Sync) != nil ||
+					!rollbackRootMatches(peer.intent.dir, peer.intent.dir.Name()) {
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
+			return pinned.stages.serveStages(current, peer.socket, peer.pid, image, retain)
 		})
 	}
 	o, err := observeAfterCapture(ctx, source, signal, intact, pinned.observe)
