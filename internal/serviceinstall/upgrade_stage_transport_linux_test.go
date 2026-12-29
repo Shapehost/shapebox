@@ -159,6 +159,7 @@ func TestInstalledStageTransport(t *testing.T) {
 			}
 		})
 	}
+	t.Run("signed_supervisor_exit", func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked) })
 }
 
 func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, boot, mode string, checks *int, input *installedObservationInput) *stageObserver {

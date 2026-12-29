@@ -54,10 +54,8 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 	write("/tmp/"+bridgePublicFile, upgradeJSON(t, public), 0400)
 }
 
-func checkStageBridge(t *testing.T, boot, name, sentinel string) {
+func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (lockedCatalogFixture, upgradeProposal, upgradeLaunchScope) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
 	c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
 		f.now = time.Now().UTC().Truncate(time.Second)
 		f.a.IssuedAt, f.a.ExpiresAt = f.now, f.now.Add(30*time.Minute)
@@ -100,7 +98,15 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	if stagesBridgeRelease(name) {
 		provisionBridgeRelease(t, ctx, c)
 	}
+	return c, next, scope
+}
 
+func checkStageBridge(t *testing.T, boot, name, sentinel string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	c, next, scope := prepareSignedBridge(t, ctx, boot, name)
+	reviewed := scope.reviewed
 	input := admissionInputFixture(t, scope, next.Plan)
 	input.catalog, input.witness, input.prior, input.rows = c.s, c.w, c.prior, c.rows
 	_, listener := witnessExchangeFixture(t)
@@ -212,9 +218,7 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	}
 }
 
-// Load a separate public copy before consuming the launch ticket. No
-// fixture path or process identity is selected by the ticket or argv.
-func runStageBridgeChild(t *testing.T, boot, name string) {
+func readBridgePublic(t *testing.T) bridgePublicInput {
 	t.Helper()
 	const path = "/tmp/" + bridgePublicFile
 	const limit = 256 << 10
@@ -228,6 +232,25 @@ func runStageBridgeChild(t *testing.T, boot, name string) {
 	if len(raw) > limit || decode(raw, &public) != nil {
 		t.Fatal("invalid bridge fixture")
 	}
+	return public
+}
+
+func (public bridgePublicInput) testInput(t *testing.T, scope upgradeLaunchScope) installedObservationInput {
+	t.Helper()
+	input := admissionInputFixture(t, scope, public.Plan)
+	input.witness.Key, input.catalog.Witness = public.Issuer, public.Inventory
+	input.catalog.Initial, input.prior, input.rows = public.Initial, public.Prior, public.Rows
+	for digest, key := range public.Publishers {
+		input.catalog.Releases[digest] = upgradeReleaseArchive{Key: key}
+	}
+	return input
+}
+
+// Load a separate public copy before consuming the launch ticket. No
+// fixture path or process identity is selected by the ticket or argv.
+func runStageBridgeChild(t *testing.T, boot, name string) {
+	t.Helper()
+	public := readBridgePublic(t)
 	scope, err := installedLaunchScope(hash([]byte(public.Plan)), public.Plan, public.Observation, public.Forward)
 	if name == "signed_invalid" {
 		if err != ErrRecoveryRequired {
@@ -248,12 +271,7 @@ func runStageBridgeChild(t *testing.T, boot, name string) {
 	if !pipes.separate(image, control, stage) {
 		t.Fatal("invalid bridge descriptors")
 	}
-	input := admissionInputFixture(t, scope, public.Plan)
-	input.witness.Key, input.catalog.Witness = public.Issuer, public.Inventory
-	input.catalog.Initial, input.prior, input.rows = public.Initial, public.Prior, public.Rows
-	for digest, key := range public.Publishers {
-		input.catalog.Releases[digest] = upgradeReleaseArchive{Key: key}
-	}
+	input := public.testInput(t, scope)
 	if name == "signed_trust" {
 		input.witness.Key[0]++
 	}
