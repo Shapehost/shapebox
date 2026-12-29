@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostpath"
@@ -36,7 +37,11 @@ const (
 // throughout review. The existing journal verifier authenticates each used
 // archive again under its applicable historical security floor. This loader
 // establishes provenance only, never eligibility for a new installation.
-func (s upgradeCurrentSource) withReleaseCatalog(ctx context.Context, index io.ReaderAt, indexSHA256, archives, publishers string, issuer ed25519.PublicKey) (upgradeCurrentSource, error) {
+//
+// The independent owner supplies previously approved controlled-rollback
+// sources separately from the index. Never infer approval from compat.json
+// or combine different sources of approvals.
+func (s upgradeCurrentSource) withReleaseCatalog(ctx context.Context, index io.ReaderAt, indexSHA256, archives, publishers string, issuer ed25519.PublicKey, approved ...modernNodeSource) (upgradeCurrentSource, error) {
 	var zero upgradeCurrentSource
 	if upgradeReviewExpired(ctx) || index == nil || len(indexSHA256) != 64 || !validHash(indexSHA256) ||
 		len(archives) > 4096 || len(publishers) > 4096 || !safePathText(archives) || !safePathText(publishers) || archives == publishers ||
@@ -46,6 +51,23 @@ func (s upgradeCurrentSource) withReleaseCatalog(ctx context.Context, index io.R
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if len(approved) > maxUpgradeCatalogEntries || len(approved) != 0 && s.modernSources != nil {
+		return zero, ErrRecoveryRequired
+	}
+	// Own every pair before the first reader callback. Even an identical
+	// duplicate is ambiguous input to this comparison.
+	if len(approved) != 0 {
+		s.modernSources = make(map[string]string, len(approved))
+		for _, pair := range approved {
+			if len(pair.manifest) != 64 || len(pair.agent) != 64 {
+				return zero, ErrRecoveryRequired
+			}
+			if _, duplicate := s.modernSources[pair.manifest]; duplicate {
+				return zero, ErrRecoveryRequired
+			}
+			s.modernSources[pair.manifest] = pair.agent
+		}
+	}
 	if !s.boundedPins() {
 		return zero, ErrRecoveryRequired
 	}
@@ -100,6 +122,7 @@ func (s upgradeCurrentSource) withReleaseCatalog(ctx context.Context, index io.R
 	if _, ok := s.Releases[s.Initial.ManifestSHA256]; !ok || !roles.independent(ctx) {
 		return zero, ErrRecoveryRequired
 	}
+	matched := 0
 	for _, entry := range catalog.Entries {
 		if upgradeReviewExpired(ctx) || entry.ManifestSHA256 == s.Initial.ManifestSHA256 && entry.Version != s.Initial.Version {
 			return zero, ErrRecoveryRequired
@@ -115,6 +138,18 @@ func (s upgradeCurrentSource) withReleaseCatalog(ctx context.Context, index io.R
 		if err != nil || hash(raw) != entry.ManifestSHA256 || upgradeReviewExpired(ctx) {
 			return zero, ErrRecoveryRequired
 		}
+		if agent, ok := s.modernSources[entry.ManifestSHA256]; ok {
+			if compat == nil || !slices.ContainsFunc(m.Files, func(file release.Entry) bool {
+				return file.Path == "bin/node-agent" && file.Mode == 0755 && file.Size > 0 && file.SHA256 == agent
+			}) {
+				return zero, ErrRecoveryRequired
+			}
+			matched++
+		}
+	}
+	// Catalog entries are unique. No pin may name a missing release.
+	if matched != len(s.modernSources) || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
 	}
 	return s, nil
 }

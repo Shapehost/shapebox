@@ -99,7 +99,7 @@ func TestInstalledStageTransport(t *testing.T) {
 		return
 	}
 	for _, name := range []string{
-		"signed_intent", "signed_invalid", "signed_trust", "signed_parent_loss", "signed_mirror_loss", "signed_replaced_plan", "signed_replaced_backup",
+		"signed_intent", "signed_invalid", "signed_trust", "signed_source_drift", "signed_parent_loss", "signed_mirror_loss", "signed_replaced_plan", "signed_replaced_backup",
 		"signed_staged", "signed_stage_sync_failure", "signed_stage_parent_loss", "signed_reservation_reply_loss",
 	} {
 		t.Run(name, func(t *testing.T) {
