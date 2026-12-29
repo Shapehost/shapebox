@@ -66,9 +66,12 @@ that includes shutdown and disposal.
   `/root/shapebox-android-cold`. Put only the pinned Firecracker and
   jailer v1.16.0 executables in
   `/opt/agents-cloud-lab/release-v1.16.0-x86_64`, mode 0755.
-- Mount a fresh executable XFS volume with the planned UUID and reflink
-  enabled at the fixed `BASE` path in the verified launcher. This temporary
-  lab layout is confined to the empty guest. Use no nested mounts. Stage the
+- Mount a fresh writable, executable XFS volume with the planned UUID and
+  reflink enabled at the fixed `BASE` path in the verified launcher.
+  The [Firecracker jailer](https://github.com/firecracker-microvm/firecracker/blob/v1.16.0/src/jailer/src/env.rs)
+  creates `/dev/kvm` inside the jail. Both admissions reject `nodev`
+  on this volume. Keep the read-only installation media `nodev`.
+  Use this layout only in the empty guest. Use no nested mounts. Stage the
   following exact contents as root, with directories 0700, single-link
   regular files 0600 and no symbolic links.
 

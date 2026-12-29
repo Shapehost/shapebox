@@ -213,14 +213,23 @@ def host(plan, labs):
     return boot
 
 
+def require_jail_mount():
+    # Firecracker's jailer creates /dev/kvm inside this mount. A nodev
+    # volume can pass the outer VM's KVM probe but cannot start the VMM.
+    flags = os.statvfs(BASE).f_flag
+    need(not flags & (os.ST_NOEXEC | os.ST_RDONLY | os.ST_NODEV),
+         'jail mount must allow writes, execution and device nodes')
+
+
 def workspace(plan, second):
     directory(BASE, 0o700)
+    require_jail_mount()
     for name in ('runs', 'reports', 'artifacts', 'android-images'):
         directory(BASE / name, 0o700)
     need(system('findmnt', '-rnR', '-o', 'TARGET', str(BASE)) == str(BASE)
          and BASE.stat().st_dev != BASE.parent.stat().st_dev
          and system('findmnt', '-rn', '-o', 'FSTYPE,UUID', '-T', str(BASE)).split() ==
-         ['xfs', plan['data_uuid']] and not os.statvfs(BASE).f_flag & (os.ST_NOEXEC | os.ST_RDONLY)
+         ['xfs', plan['data_uuid']]
          and re.search(r'\breflink=1\b', system('xfs_info', str(BASE))), 'dedicated executable XFS required')
     need({p.name for p in BASE.iterdir()} == {'artifacts', 'android-images', 'runs', 'reports', *LOCKS}
          and {p.name for p in (BASE/'artifacts').iterdir()} == {KERNEL.name, INITRD.name}

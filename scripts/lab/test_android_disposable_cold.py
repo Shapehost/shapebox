@@ -27,6 +27,23 @@ def minimum():
 
 
 class Admission(unittest.TestCase):
+    def test_jail_mount_must_allow_device_nodes(self):
+        # Use the Linux statvfs flags even on test coordinators without them.
+        with patch.object(d.os, 'ST_NODEV', 4, create=True), patch.object(d.os, 'ST_NOEXEC', 8, create=True), \
+                patch.object(d.os, 'statvfs') as statvfs:
+            for flags in (0, d.os.ST_NOSUID):
+                statvfs.return_value.f_flag = flags
+                d.require_jail_mount()
+            for denied in (d.os.ST_NODEV, d.os.ST_RDONLY, d.os.ST_NOEXEC):
+                statvfs.return_value.f_flag = denied | d.os.ST_NOSUID
+                with self.subTest(denied=denied), self.assertRaisesRegex(ValueError, 'jail mount'):
+                    d.require_jail_mount()
+            statvfs.assert_called_with(d.BASE)
+            statvfs.return_value.f_flag = d.os.ST_NODEV
+            for second in (False, True):
+                with patch.object(d, 'directory'), self.assertRaisesRegex(ValueError, 'jail mount'):
+                    d.workspace(example(), second)
+
     def test_strict_scope_and_inventory(self):
         plan = d.schema(example())
         for changes in ({'qualified': 0}, {'qualified': True}, {'cycles': 2}, {'host': 'other'},
