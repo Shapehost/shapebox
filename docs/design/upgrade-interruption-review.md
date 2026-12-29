@@ -1526,10 +1526,46 @@ observer releases only its own readers. Once the parent publishes,
 loss of the reply or a failed local check requires recovery. Neither
 side can retract evidence seen by the other.
 
-The exec test exercises the transport with a fixture handler. Installed
-launch, independent operator and listener access to the observed files,
-continuous service exclusion, trust provisioning and the interruption
-drill remain open. Keep the installed restrictions in place.
+At `swapped` both [observers](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+use the original plan and helper preflight from their own catalog to
+check every backup and replacement against the reviewed release. They
+retain the [file and directory identities](../../internal/serviceinstall/upgrade_form_files_linux.go)
+through `helper_started` and either `helper_verified` or the rollback
+intent. Replacing a unit or preflight with identical bytes during that
+window requires recovery. A failed swap before the `swapped` record
+can still leave a mixture of original and replacement files. The
+restored helper requires the complete original inventory at its start
+boundary. These observations still require continuous service exclusion.
+
+After `swapped`, the supervisor records a separate monotonic start time
+for the candidate. The installer checks that time against its own clock
+and rechecks the owner, files, journal and stopped units before dispatch.
+The [fleet gate](../../internal/serviceinstall/upgrade_fleet_window.go)
+requires live supervision before and after releasing its lock and again
+when dispatch returns. Both observers charge the start, health checks
+and final `helper_verified` acknowledgement to the same 60 seconds.
+
+The private channel finishes in 12 exchanges on forward completion,
+11 on rollback before a completed swap and 14 on rollback after a
+candidate start. Rollback readers receive only the restored helper's
+start time. A stale boundary, missing observer, lost supervisor or
+out-of-order request requires recovery.
+
+The [signed transport test](../../internal/serviceinstall/upgrade_stage_bridge_linux_test.go)
+executes two Linux processes with independent observer descriptors.
+The launcher checks the signed fixture against the issuer and inventory
+before exec. The child reads a separate public copy, checks the admission
+ticket and takes the fixture DATA lock. It publishes the plan, backs up
+the original units and preflight, then records intent. Both observers
+reopen those files and check the same reserved time. The child closes
+the channel before staging a release. The parent verifies that only
+the plan and intent remain in the attempt directory before fixture
+cleanup. Neither observer releases rollback evidence.
+
+The test uses disposable files, a synthetic service owner and a simulated
+running helper. Installed launch, independent operator and listener access
+to the observed files, continuous service exclusion, trust provisioning
+and the installed interruption drill remain open.
 
 ## Parent supervision on 27 December
 
@@ -1553,14 +1589,41 @@ an independent owner that can prevent competing starts and notify the
 launcher immediately if its authority is lost. No installed command
 or external enforcement mechanism is enabled by these changes.
 
+The [private Linux child](../../internal/serviceinstall/upgrade_installed_child_linux.go)
+requires independent provisioning. The parent and child each derive a
+fixed-size [admission ticket](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+from the reviewed scope and their own [observer trust](../../internal/serviceinstall/upgrade_installer_observation_linux.go).
+It covers the node CA, enrollment, catalog and issuer history. Stdin
+carries only the version and comparison digest. A bare scope, extra
+byte or missing EOF fails admission. The ticket cannot supply keys,
+select a path, grant service authority or extend a deadline.
+
+The child checks the executable on descriptor 3,
+the direct launcher on descriptor 4 and a separate, idle stage socket
+on descriptor 5. It checks the trust digest again after the blocking
+exchange and compares its own reader and writer before consulting a
+TLS signer or the service owner. It rechecks the stage connection after
+each review and requires owner approval before inspecting DATA. The
+later `begin` exchange still compares the live helper and fleet identity.
+Reused close-on-exec descriptors stay with their local owners.
+
+The [pipe tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
+use synthetic identities and stop at admission. A refusal sends neither
+a stage request nor a receipt. The CLI exposes only the supervisor
+rehearsal. Independent service exclusion, rollback observation and
+control-plane settlement still require installed verification.
+
 For forward completion the parent retains the journal observed through
 `helper_verified` and the eight times it issued through `helper_started`.
 After child exit it compares the installation, prior attempts, directory
 identity, immutable records and timestamp prefix against the published
 receipt. It checks the marker, acknowledgement absence and linked records,
 then repeats the scan after the owner callback. Any mismatch requires
-recovery. The parent leaves all evidence in place. Later stage times,
-service health and control-plane settlement still need independent proof.
+recovery. The parent leaves all evidence in place. It records UTC
+immediately after waiting for the child, before checking ownership again.
+The last ordered stage must be at or before that observation. A backward
+clock step can require recovery. This upper bound cannot independently
+establish later stage times, service health or control-plane settlement.
 
 ## Parent ownership during launch
 
@@ -1570,6 +1633,30 @@ directory. It takes an exclusive nonblocking lock and keeps the descriptor
 out of the child across exec. The parent holds the lease through reap and
 terminal receipt checks. Independent owner cancellation and authority
 checks remain mandatory. A lost lease invalidates the outcome.
+
+Before starting an installed child, the supervisor also claims the
+[host attempt record](../../internal/serviceinstall/upgrade_owner_attempt_linux.go).
+The independent owner must provision a separate empty, single-link,
+root-owned 0600 file named `service-attempt.pending` beside the lock
+on persistent storage. The supervisor never creates or truncates that
+file. It refuses tmpfs and ramfs at dispatch. The owner must verify the
+mount and persistence across boots, including for a replacement supervisor.
+
+Under the lease, append the reviewed plan and observation digests,
+the admission commitment, node, installation, generation, DATA identity,
+units, deadlines and original directory, lock and slot identities.
+Sync the file and directory. Reopen by name and compare the entire
+record and its identity before exec and on subsequent lease checks.
+A missing slot, partial record, failed sync or changed identity requires
+recovery. Releasing the kernel lock on process death leaves a written
+record in place. A fresh supervisor must refuse it for every plan.
+
+Keep the record through reap, receipt verification and retirement.
+Neither deadline expiry nor a successful local receipt permits reuse.
+A later attempt requires independent reconciliation of the previous
+outcome against control-plane evidence, including the recorded restart
+for rollback, and explicit owner provisioning of the next slot.
+No automatic reset or reconciliation command is available.
 
 While the lifetime is active a separate goroutine checks the descriptor,
 path and exclusive lock every 100 ms. It can cancel the child and signal
@@ -1582,3 +1669,59 @@ Only launchers using the same inode participate. Installed acceptance
 still requires evidence that service manager restarts and other launch
 paths cannot bypass the owner, including after interruption. The fixture
 does not provision or activate that control.
+
+## Effective launch policy on 27 December
+
+During helper activation and running service observations the reviewer
+requires the effective systemd service type, notification access, user,
+group and delegation policy. The helper uses notify, main, root, group
+61002 and delegation. The node uses simple, no notification access,
+UID and GID 61002 and no delegation. Missing or conflicting fields
+invalidate the observation. Both units must report `Restart=on-failure`,
+`RestartUSec=10s` and `KillMode=control-group`. Require the effective
+five starts per five minutes on both units (`StartLimitBurst=5` and
+`StartLimitIntervalUSec=5min`). A zero restart count
+only describes the period already observed. The restart delay and stop
+scope govern subsequent behavior. The node must also report exit code 77 alone in
+`SuccessExitStatus` and `RestartPreventExitStatus`. The helper reports
+both sets empty. Neither unit may force a restart for any exit status.
+Missing fields prevent confirmation. These settings prevent an automatic
+restart on a verified node revocation under the reviewed policy. An
+installed revocation and restart drill remains necessary. Delegation enabled alone cannot identify
+the controllers or prove exclusive service ownership.
+
+The [notify helper dispatcher](../../internal/serviceinstall/upgrade_gate_dispatch.go)
+also refuses an observed start completion before the second process and
+authority check succeeds. On systemd 255 a skipped `ExecCondition` can
+return zero from a blocking start while the service remains inactive.
+Cancel a waiting admission even on that successful exit. Otherwise the
+installer could wait for an unrelated later start. The
+[disposable guest probe](../testing/upgrade-systemd-guest.md) exercises
+this case on a temporary unit. The installed units have no such condition.
+This check concerns the helper, which waits for permission before it can
+signal readiness. The simple node service can become active before it
+performs any work. A compatible job can also merge into the requested
+start, so a successful dispatch cannot identify the original caller.
+
+The effective stop timeout must match the installed unit, 30 seconds
+for the node and 40 seconds for the helper. Require `SendSIGKILL=yes`
+and `RemainAfterExit=no`. Stop and restart must send SIGTERM (15)
+without an additional SIGHUP. The final signal must be SIGKILL (9).
+A different final signal can leave an unresponsive process alive.
+Both process descriptors remain open across the health and executable
+checks. After the final helper query, poll both descriptors together.
+An exit invalidates the sample even if the earlier node query succeeded.
+The sample cannot exclude an exit after the poll. Checking the kill mode alone could accept a
+unit with no final kill or an unlimited stop timeout. A stop request
+still needs independent confirmation.
+
+The hosted probe loads a temporary inactive node unit to check systemd
+the five-start policy without starting a process under the node UID. A separate
+helper probe uses a sleeper awaiting readiness. It keeps a one-start cap,
+checks that production policy refuses it, then substitutes five only in
+the parser sample. The live helper probe checks a populated,
+thawed cgroup before stopping the unit. After stop it checks for
+inactive and dead state, no main or control PID, no pending job and
+zero restarts. The cgroup must be unpopulated and thawed or absent
+under the system slice. Installed observation
+and restart exclusion still require the approved host.

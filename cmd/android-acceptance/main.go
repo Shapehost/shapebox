@@ -6,12 +6,12 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -156,9 +156,8 @@ func loadConfig(path string) (Config, []byte, error) {
 	if e != nil {
 		return c, nil, e
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if e = d.Decode(&c); e != nil || d.Decode(&struct{}{}) != io.EOF {
+	// A repeated field or case alias must not override reviewed inputs.
+	if e = jsonv2.Unmarshal(raw, &c, jsonv2.RejectUnknownMembers(true)); e != nil {
 		return c, nil, errors.New("config: strict JSON object with known fields required")
 	}
 	switch {
@@ -170,6 +169,8 @@ func loadConfig(path string) (Config, []byte, error) {
 		return c, nil, errors.New("config: project and template_id required")
 	case !hex64.MatchString(c.APKSHA256) || !hex64.MatchString(c.ObserverSHA256):
 		return c, nil, errors.New("config: apk_sha256 and observer_sha256 pins required")
+	case c.ReadinessTimeoutS < 0 || int64(c.ReadinessTimeoutS) > math.MaxInt64/int64(time.Second):
+		return c, nil, errors.New("config: readiness_timeout_seconds must fit a nonnegative duration")
 	case c.SuspendDwellS < 0 || int64(c.SuspendDwellS) > math.MaxInt64/int64(time.Second):
 		return c, nil, errors.New("config: suspend_dwell_seconds must fit a nonnegative duration")
 	case c.ClockToleranceMS < 0 || int64(c.ClockToleranceMS) > math.MaxInt64/int64(time.Millisecond):
@@ -344,6 +345,9 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		}
 	})
 	if bound {
+		if err := requireReleaseCoverage(cfg.m604); err != nil {
+			return err
+		}
 		info, ok := debug.ReadBuildInfo()
 		if !ok || !cleanAbs(*readbackPath) || !hex64.MatchString(*readbackPin) || !hex64.MatchString(*reviewPin) {
 			return errReleaseReadback
@@ -365,6 +369,9 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		}
 		qualification, err = verifyQualificationReview(raw, *qualificationPin, *receiptPin, release)
 		if err != nil {
+			return err
+		}
+		if err := verifyReleaseProbe(cfg.APKSHA256); err != nil {
 			return err
 		}
 	}

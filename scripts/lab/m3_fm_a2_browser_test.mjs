@@ -36,7 +36,12 @@ function fixture(surface = 'terminal', changes = {}) {
       assert.equal(options.credentials, 'same-origin');
       assert.equal(options.redirect, 'error');
       const response = (body, status = 200) => ({
-        status, url, headers: new Headers({'Content-Type': 'application/json'}), json: async () => body
+        status, url, headers: new Headers({'Content-Type': 'application/json'}), json: async () => {
+          if (removed && changes.finalWorker && url === origin + '/v1/projects') {
+            sandbox.navigator.serviceWorker.controller = {};
+          }
+          return body;
+        }
       });
       if (url === origin + '/v1/session') return response({
         user: {id: user_id, platform_admin: !!changes.admin},
@@ -166,7 +171,7 @@ test('A2 rejects unrelated closes, reconnects, ambiguous denials and login chang
   for (const changes of [
     {client: true}, {code: 4403}, {reason: 'private peer output'}, {replace: true},
     {status: 401}, {body: {error: 'csrf'}}, {body: {error: 'unauthorized', extra: true}},
-    {workerAfter: true}, {wrongURL: true}, {type: 'text/html'},
+    {workerAfter: true}, {finalWorker: true}, {wrongURL: true}, {type: 'text/html'},
     {raw: '{"error":"other","error":"unauthorized"}'}, {raw: '{"error":"unauthorized"}' + ' '.repeat(4096)},
     {raw: '\uFEFF{"error":"unauthorized"}'}, {relogin: true}, {retained: true}
   ]) {

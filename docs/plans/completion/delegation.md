@@ -482,8 +482,8 @@ All these roles are held. One operator owns each mutable lab environment. The co
 ### L02 · LW2 workflow
 
 - **Requires** — L01 S18 S19 S20 S22 · Install A, 1–1.5 days
-- **Procedure** — [m3-installed-fault-matrix](../../runbooks/m3-installed-fault-matrix.md) · [Offline readback](../../runbooks/m3-05-offline-snapshot-readback.md)
-- **Evidence routes** — BRW-02 BRW-03 BRW-04 BRW-06 BRW-07 BRW-08 BRW-09 BRW-12 BRW-13 BRW-17 BRW-18 BRW-19 BRW-20 BRW-21 BRW-24 BRW-25 BRW-27 BRW-80 LAB-01 LAB-21 LAB-23 SNP-20 TST-013
+- **Procedure** — [m3-installed-fault-matrix](../../runbooks/m3-installed-fault-matrix.md) · [Offline readback](../../runbooks/m3-05-offline-snapshot-readback.md) · [Snapshot checks](../../runbooks/m3-05-offline-snapshot-readback.md#independent-capture-and-restore-refusal)
+- **Evidence routes** — SNP-59 SNP-60 BRW-02 BRW-03 BRW-04 BRW-06 BRW-07 BRW-08 BRW-09 BRW-12 BRW-13 BRW-17 BRW-18 BRW-19 BRW-20 BRW-21 BRW-24 BRW-25 BRW-27 BRW-80 LAB-01 LAB-21 LAB-23 SNP-20 TST-013
 - **Assignment** — Run the desktop, package, terminal, file, reconnect and restart workflow, then the documented session failure matrix. Repeat both ordinary and single warm-resume disk readbacks.
 - **Return** — Keep per-browser and guest results, eight comparisons for each snapshot run, state after reconnect and exact cleanup.
 
@@ -552,8 +552,8 @@ All these roles are held. One operator owns each mutable lab environment. The co
 ### L09 · LW9 object storage
 
 - **Requires** — L08N S22 S23 S24 · MinIO plus approved second VM for reassignment, about one day plus setup
-- **Procedure** — [object-store-provider-acceptance](../../runbooks/object-store-provider-acceptance.md)
-- **Evidence routes** — SNP-20 SNP-29 SNP-02 SNP-06 SNP-07 SNP-08 SNP-10 SNP-11 SNP-12 SNP-13 SNP-14 SNP-15 SNP-16 SNP-17 SNP-18 SNP-21 SNP-23 SNP-24 SNP-27 SNP-28 SNP-30 SNP-31 SNP-32 SEC-04
+- **Procedure** — [object-store-provider-acceptance](../../runbooks/object-store-provider-acceptance.md) · [Snapshot checks](../../runbooks/m3-05-offline-snapshot-readback.md#independent-capture-and-restore-refusal)
+- **Evidence routes** — SNP-59 SNP-20 SNP-29 SNP-02 SNP-06 SNP-07 SNP-08 SNP-10 SNP-11 SNP-12 SNP-13 SNP-14 SNP-15 SNP-16 SNP-17 SNP-18 SNP-21 SNP-23 SNP-24 SNP-27 SNP-28 SNP-30 SNP-31 SNP-32 SEC-04
 - **Assignment** — Review provider capability and custody before the test. Exercise publication, interrupted upload, old formats, abort, collection, retention and restore.
 - **Return** — Prove digest parity, safe missing-object handling, preserved live references and reconciled physical and logical charges.
 

@@ -406,6 +406,7 @@ func m604FailureCases() []struct {
 			c{p + ".durable_write", map[string]int{"durable_write_lost:" + a.pkg: -1}},
 			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"fork_write_lost:" + a.pkg: -1}},
 			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"bad_then_ok:" + a.pkg: -1}},
+			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"single_bad:" + a.pkg: 1}},
 			c{"M6-04.fork." + a.name + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-advanced.png": -1}},
 			c{"M6-04.cold." + a.name + ".durable_retained", map[string]int{"fork_data_shared": -1}},
 		)
@@ -582,6 +583,7 @@ type graphicsReadScript struct {
 	w      *world
 	frames []*Frame
 	gaps   []time.Duration
+	onLast func()
 }
 
 func (v *graphicsReadScript) Frame(context.Context) (*Frame, error) {
@@ -592,6 +594,9 @@ func (v *graphicsReadScript) Frame(context.Context) (*Frame, error) {
 	v.w.now = v.w.now.Add(v.gaps[0])
 	f.ReceivedAt = v.w.now
 	v.frames, v.gaps = v.frames[1:], v.gaps[1:]
+	if len(v.frames) == 0 && v.onLast != nil {
+		v.onLast()
+	}
 	return &f, nil
 }
 
@@ -612,7 +617,7 @@ func TestM604GraphicsWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"interrupted_match", "concurrent", "read_error", "duplicate_time", "late_confirmation", "prior_success"} {
+	for _, name := range []string{"interrupted_match", "concurrent", "read_error", "duplicate_time", "late_confirmation", "deadline_confirmation", "canceled_confirmation", "late_return", "prior_success"} {
 		t.Run(name, func(t *testing.T) {
 			d := driver(w, 2)
 			d.Config.UITimeout = time.Second
@@ -630,7 +635,15 @@ func TestM604GraphicsWindows(t *testing.T) {
 				Viewer: v, w: w, frames: []*Frame{right, left, right, right},
 				gaps: []time.Duration{300 * time.Millisecond, 125 * time.Millisecond, 250 * time.Millisecond, 125 * time.Millisecond},
 			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			switch name {
+			case "deadline_confirmation":
+				script.gaps[3] = 325 * time.Millisecond
+			case "canceled_confirmation":
+				script.onLast = cancel
+			case "late_return":
+				script.onLast = func() { w.now = w.now.Add(time.Second) }
 			case "read_error", "prior_success":
 				script.frames = script.frames[:3]
 			case "duplicate_time":
@@ -639,7 +652,7 @@ func TestM604GraphicsWindows(t *testing.T) {
 				script.gaps[3] = time.Second
 			}
 			start := w.now
-			_, seen, err := d.graphicsSwipe(t.Context(), script, SwipeRight, want.ButtonSHA256, name != "concurrent")
+			_, seen, err := d.graphicsSwipe(ctx, script, SwipeRight, want.ButtonSHA256, name != "concurrent")
 			if name == "interrupted_match" || name == "concurrent" {
 				if err != nil || seen.Sub(start) != 675*time.Millisecond {
 					t.Fatal("wrong matching frame", seen.Sub(start), err)

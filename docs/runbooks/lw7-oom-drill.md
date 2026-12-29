@@ -320,7 +320,7 @@ Source: the ancestor fence at every fresh admission
      ([INS-04 map (c) 3](../ins-04-oom-capacity.md#c-an-ancestor-cgroup-runs-out-helper-unit-systemslice-or-host)).
 3. The same payload writes the recorded value back at the end of `HOLD_S`. On the
    opt-in variant that value is `H + R`, which replay compares with the
-   systemd property (`internal/serviceinstall/memory.go:249-297`).
+   systemd property (`internal/serviceinstall/memory.go:286-295`).
 4. Expect `VC` to start on the node's next retry once the limit is back.
    If it does not start within two report passes, record that and delete it.
 
@@ -337,7 +337,7 @@ the report says so. Between `fence-helper-lower` and `fence-helper-restore`
 run no `systemctl daemon-reload`, `set-property` or restart of the helper:
 systemd may write its own value back, and the restore check would then be
 comparing against systemd, not the payload. On the opt-in variant the
-install's memory check (`internal/serviceinstall/memory.go:272-278`) fails
+install's memory check (`internal/serviceinstall/memory.go:289-295`) fails
 while D holds the lowered value; do not run a replay in that time.
 
 ## E. Recovery and capacity release
@@ -346,7 +346,7 @@ For every VMM killed in B, C or F:
 
 1. `shapebox user stop --project "$P" --machine <M>`. The session sees the exit,
    classifies it once more before it removes the leaf
-   (`internal/hostruntime/persistent_linux.go:570-573`) and writes an ordinary
+   (`internal/hostruntime/persistent_linux.go:590-593`) and writes an ordinary
    stopped record ([INS-04 map (a) 6](../ins-04-oom-capacity.md#a-a-guests-firecracker-process-is-oom-killed)).
 2. Expect the CP to release compute on the stop proof
    (`internal/machines/stop.go:286`). `shapebox_capacity_reserved` falls by

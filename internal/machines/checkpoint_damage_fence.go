@@ -82,20 +82,34 @@ type CheckpointDamageFenceOperation struct {
 	Result        *hostruntime.CheckpointDamageFenceResult `json:"result,omitempty"`
 	Notice        checkpoint.DamageTenantNotice            `json:"notice"`
 	// OperatorDisposal: the held bytes wait for a platform operator (S5).
-	OperatorDisposal bool   `json:"operator_disposal"`
-	Deletion         string `json:"deletion_operation_id,omitempty"`
+	OperatorDisposal  bool   `json:"operator_disposal"`
+	Deletion          string `json:"deletion_operation_id,omitempty"`
+	recoveryOperation string
 }
 
-const checkpointDamageFenceColumns = "checkpoint_id,machine_id,node_id,operation_id,command_sha256,command,receipt,reason,disk_data_preserved,operator_disposal,COALESCE(deletion_operation_id,'')"
+const checkpointDamageFenceColumns = "checkpoint_id,machine_id,node_id,project_id,resume_operation_id,challenge_id,class,operation_id,command_sha256,command,receipt,reason,disk_data_preserved,operator_disposal,COALESCE(deletion_operation_id,''),COALESCE(recovery_operation_id,'')"
 
-func scanCheckpointDamageFence(row scanner) (CheckpointDamageFenceOperation, error) {
+func scanCheckpointDamageFence(row scanner, extra ...any) (CheckpointDamageFenceOperation, error) {
 	var f CheckpointDamageFenceOperation
+	var project, resumeID, challenge, class string
 	var command []byte
 	var receipt []byte
-	if e := row.Scan(&f.CheckpointID, &f.MachineID, &f.NodeID, &f.OperationID, &f.CommandSHA256, &command, &receipt, &f.Notice.Reason, &f.Notice.DiskDataPreserved, &f.OperatorDisposal, &f.Deletion); e != nil {
+	dest := []any{&f.CheckpointID, &f.MachineID, &f.NodeID, &project, &resumeID, &challenge, &class, &f.OperationID, &f.CommandSHA256, &command, &receipt, &f.Notice.Reason, &f.Notice.DiskDataPreserved, &f.OperatorDisposal, &f.Deletion, &f.recoveryOperation}
+	if e := row.Scan(append(dest, extra...)...); e != nil {
 		return f, e
 	}
-	if json.Unmarshal(command, &f.Command) != nil || f.Command.SHA256() != f.CommandSHA256 {
+	if json.Unmarshal(command, &f.Command) != nil || f.CommandSHA256 == "" || f.Command.SHA256() != f.CommandSHA256 {
+		return f, ErrConflict
+	}
+	// Do not trust denormalized policy or routing columns independently
+	// of the command. These fields drive tenant notices and quota attribution.
+	resume := f.Command.Resume()
+	source := resume.Manifest.Source
+	d := f.Command.Observation.Diagnosis
+	notice, ok := checkpoint.DamageTenantNoticeFor(d)
+	if !ok || !validDamageReport(f.Command.Observation) || notice != f.Notice || checkpoint.DamageOperatorDisposal(d) != f.OperatorDisposal ||
+		f.CheckpointID != resume.Manifest.CheckpointID || f.MachineID != source.MachineID || f.NodeID != source.NodeID || project != source.ProjectID ||
+		f.OperationID != f.Command.OperationID || resumeID != resume.Identity.OperationID || challenge != f.Command.Observation.Probe.ChallengeID || class != d.Class {
 		return f, ErrConflict
 	}
 	if receipt != nil {
@@ -118,7 +132,7 @@ func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOpera
 	if r.State != "resuming" || r.RefusalObservation != nil || r.ResumeCommand == nil || r.ResumeCommand.CheckpointResume == nil {
 		return o, false, false, nil
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT observation FROM checkpoint_damage_diagnoses WHERE checkpoint_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, r.ID, checkpointDamageDiagnosisLimit)
+	rows, e := tx.QueryContext(ctx, `SELECT observation FROM checkpoint_damage_diagnoses WHERE checkpoint_id=$1 ORDER BY recorded_at DESC,challenge_id LIMIT $2`, r.ID, checkpointDamageDiagnosisLimit+1)
 	if e != nil {
 		return o, false, false, e
 	}
@@ -131,8 +145,16 @@ func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOpera
 			return o, false, false, e
 		}
 		var x hostruntime.CheckpointDamageObservation
-		if json.Unmarshal(raw, &x) != nil || !x.ValidFor(x.Probe) {
+		if json.Unmarshal(raw, &x) != nil || !validDamageReport(x) {
 			return o, false, false, ErrConflict
+		}
+		// Q10 survives later diagnoses, including an apparently repaired
+		// journal. Never decide from a truncated checkpoint history.
+		if len(all) >= checkpointDamageDiagnosisLimit {
+			return o, false, false, ErrConflict
+		}
+		if checkpoint.DamageJournalHold(x.Diagnosis) {
+			return o, false, false, nil
 		}
 		if first {
 			o, first = x, false
@@ -154,19 +176,39 @@ func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOpera
 	return o, true, false, nil
 }
 
+// The checkpoint row is locked before a grant, first completion or
+// transfer of quota attribution. A matching operation ID alone does not
+// prove that the fence was issued for this assignment.
+func checkpointDamageFenceBound(ctx context.Context, tx *sql.Tx, r CheckpointOperation, f CheckpointDamageFenceOperation) error {
+	c := r.ResumeCommand
+	if c == nil || !c.Valid() || c.Version != 5 || c.CheckpointResume == nil ||
+		f.CheckpointID != r.ID || f.MachineID != r.MachineID || f.NodeID != r.NodeID ||
+		f.Command.Resume().Manifest.Source.ProjectID != r.ProjectID || !sameCheckpointJSON(f.Command.Resume(), c.CheckpointResume) {
+		return ErrConflict
+	}
+	return checkpointJournalClear(ctx, tx, r.ID)
+}
+
+func damageResumeAssigned(m Machine, c *Command) bool {
+	return c != nil && m.CurrentOperationID == c.OperationID && m.AssignmentID == c.AssignmentID && m.Generation == c.Generation && m.AssignmentEpoch == c.Epoch && m.NodeGenerationSHA256 == c.NodeGeneration
+}
+
 // checkpointDamageFenceCurrent is checkpointPrelaunchCurrent for a fencing
 // row: the machine still runs nothing and holds its pre-claim compute.
-func checkpointDamageFenceCurrent(ctx context.Context, tx *sql.Tx, r CheckpointOperation) (Machine, error) {
+func checkpointDamageFenceCurrent(ctx context.Context, tx *sql.Tx, r CheckpointOperation, f CheckpointDamageFenceOperation) (Machine, error) {
 	var zero Machine
 	c := r.ResumeCommand
-	if c == nil || !c.Valid() || c.Version != 5 || c.CheckpointResume == nil || r.ResumeReceipt != nil || r.SuspendReceipt == nil || r.CleanupCommand != nil || r.AbortCommand != nil || r.RefusalObservation != nil || r.State != "damage_fencing" {
+	if r.ResumeReceipt != nil || r.SuspendReceipt == nil || r.CleanupCommand != nil || r.AbortCommand != nil || r.RefusalObservation != nil || r.State != "damage_fencing" {
 		return zero, ErrConflict
+	}
+	if err := checkpointDamageFenceBound(ctx, tx, r, f); err != nil {
+		return zero, err
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1`, r.MachineID))
 	if e != nil {
 		return zero, e
 	}
-	if m.CurrentOperationID != c.OperationID || m.AssignmentID != c.AssignmentID || m.Generation != c.Generation || m.AssignmentEpoch != c.Epoch || m.NodeGenerationSHA256 != c.NodeGeneration || m.DesiredState != "running" || m.ObservedState != "resuming" {
+	if !damageResumeAssigned(m, c) || m.DesiredState != "running" || m.ObservedState != "resuming" {
 		return zero, ErrConflict
 	}
 	var held, stop bool
@@ -367,7 +409,7 @@ func (s *Store) AuthorizeCheckpointDamageFence(ctx context.Context, leaf *x509.C
 	if f.Result != nil || f.CommandSHA256 != hash || !checkpoint.DamagePreclaimOwnership(f.Command.Observation.Diagnosis) {
 		return zero, ErrConflict
 	}
-	if _, e = checkpointDamageFenceCurrent(ctx, tx, r); e != nil {
+	if _, e = checkpointDamageFenceCurrent(ctx, tx, r, f); e != nil {
 		return zero, e
 	}
 	var now time.Time
@@ -418,7 +460,7 @@ func (s *Store) CompleteCheckpointDamageFence(ctx context.Context, leaf *x509.Ce
 		}
 		return confirmedRelease(f, true, tx.Commit())
 	}
-	m, e := checkpointDamageFenceCurrent(ctx, tx, r)
+	m, e := checkpointDamageFenceCurrent(ctx, tx, r, f)
 	if e != nil {
 		return zero, false, e
 	}
@@ -430,8 +472,28 @@ func (s *Store) CompleteCheckpointDamageFence(ctx context.Context, leaf *x509.Ce
 	if input.CompletedAt.After(now.Add(5 * time.Second)) {
 		return zero, false, ErrConflict
 	}
+	class := f.Command.Observation.Diagnosis.Class
+	var before string
+	var sequence sql.NullInt64
+	if class == checkpoint.DamageD4 || class == checkpoint.DamageD7 {
+		// Q5 (decided 2026-12-06): a substituted inode or directory, changed
+		// metadata, or invalid provenance is a security incident. The node is
+		// cordoned when it was active (no new placement or runtime state; stop
+		// and delete stay allowed) until an administrator reviews it and
+		// re-enables it through the capacity configuration, and the incident is
+		// recorded in the audit log. A cold restart from the source owner's
+		// pair stays allowed for this machine (S3).
+		var requester string
+		if e = tx.QueryRowContext(ctx, `SELECT requested_by FROM checkpoint_damage_fences WHERE checkpoint_id=$1`, r.ID).Scan(&requester); e != nil {
+			return zero, false, e
+		}
+		before, sequence, e = checkpointDamageIncidentCordon(ctx, tx, r.NodeID, requester)
+		if e != nil {
+			return zero, false, e
+		}
+	}
 	receipt, _ := json.Marshal(input)
-	if _, e = tx.ExecContext(ctx, `UPDATE checkpoint_damage_fences SET receipt=$2,completed_at=$3 WHERE checkpoint_id=$1 AND receipt IS NULL`, r.ID, string(receipt), now); e != nil {
+	if _, e = tx.ExecContext(ctx, `UPDATE checkpoint_damage_fences SET receipt=$2,completed_at=$3,incident_sequence=$4 WHERE checkpoint_id=$1 AND receipt IS NULL`, r.ID, string(receipt), now, sequence); e != nil {
 		return zero, false, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='damage_fenced' WHERE id=$1 AND state='damage_fencing'`, r.ID); e != nil {
@@ -466,54 +528,40 @@ func (s *Store) CompleteCheckpointDamageFence(ctx context.Context, leaf *x509.Ce
 		return zero, false, e
 	}
 	f.Result = &input
-	class := f.Command.Observation.Diagnosis.Class
 	if class != checkpoint.DamageD4 && class != checkpoint.DamageD7 {
 		return confirmedRelease(f, false, tx.Commit())
-	}
-	// Q5 (decided 2026-12-06): a substituted inode or directory, changed
-	// metadata, or invalid provenance is a security incident. The node is
-	// cordoned when it was active (no new placement or runtime state; stop
-	// and delete stay allowed) until an administrator reviews it and
-	// re-enables it through the capacity configuration, and the incident is
-	// recorded in the audit log. A cold restart from the source owner's
-	// pair stays allowed for this machine (S3).
-	var requester string
-	if e = tx.QueryRowContext(ctx, `SELECT requested_by FROM checkpoint_damage_fences WHERE checkpoint_id=$1`, r.ID).Scan(&requester); e != nil {
-		return zero, false, e
-	}
-	before, e := checkpointDamageIncidentCordon(ctx, tx, r.NodeID, requester)
-	if e != nil {
-		return zero, false, e
 	}
 	return confirmedRelease(f, false, audit.RecordAndCommit(ctx, tx, audit.System("control-plane", "checkpoint.damage.incident", audit.OutcomeSucceeded).Target(r.ProjectID, m.ID).Operation(f.OperationID).With("checkpoint_id", r.ID, "class", class, "node_id", r.NodeID, "node_mode", before)))
 }
 
 // checkpointDamageIncidentCordon puts node into the cordoned maintenance mode
 // when it is active, recorded as a transition of source checkpoint_damage by
-// the user who requested the fence, and returns the mode it found. A node in
+// the user who requested the fence, and returns the prior mode and new sequence. A node in
 // a maintenance mode already admits no new placement and is left as it is.
 // The caller holds the node's identity row lock (checkpointNode), the order
 // SetNodeMaintenanceMode uses.
-func checkpointDamageIncidentCordon(ctx context.Context, tx *sql.Tx, node, actor string) (string, error) {
+func checkpointDamageIncidentCordon(ctx context.Context, tx *sql.Tx, node, actor string) (string, sql.NullInt64, error) {
+	var none sql.NullInt64
 	var maintenance, drain bool
 	e := tx.QueryRowContext(ctx, `SELECT maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&maintenance, &drain)
 	if errors.Is(e, sql.ErrNoRows) {
-		return nodeModeUnconfigured, nil
+		return nodeModeUnconfigured, none, nil
 	}
 	if e != nil {
-		return "", e
+		return "", none, e
 	}
 	from := nodeMode(maintenance, drain)
 	if from != NodeModeActive {
-		return from, nil
+		return from, none, nil
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true,drain_only=false WHERE node_id=$1`, node); e != nil {
-		return "", e
+		return "", none, e
 	}
-	if _, _, e = recordMaintenanceTransition(ctx, tx, node, from, NodeModeCordoned, maintenanceSourceCheckpointDamage, actor); e != nil {
-		return "", e
+	seq, _, e := recordMaintenanceTransition(ctx, tx, node, from, NodeModeCordoned, maintenanceSourceCheckpointDamage, actor)
+	if e != nil {
+		return "", none, e
 	}
-	return from, nil
+	return from, sql.NullInt64{Int64: seq, Valid: true}, nil
 }
 
 // deleteDamagedCheckpointMachine is the tenant delete of a fenced checkpoint
@@ -532,14 +580,20 @@ func (s *Store) deleteDamagedCheckpointMachine(ctx context.Context, tx *sql.Tx, 
 	if e != nil {
 		return zero, "", e
 	}
-	if f.Result == nil || f.Deletion != "" || !f.OperatorDisposal || m.DesiredState != "suspended" || (m.ObservedState != "checkpoint_damaged" && m.ObservedState != "checkpoint_lost") {
+	if f.Result == nil || f.Deletion != "" || f.recoveryOperation != "" || !f.OperatorDisposal || m.DesiredState != "suspended" || (m.ObservedState != "checkpoint_damaged" && m.ObservedState != "checkpoint_lost") {
 		return zero, "", ErrConflict
 	}
 	r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, f.CheckpointID))
 	if e != nil {
 		return zero, "", e
 	}
-	if r.State != "damage_fenced" || r.MachineID != m.ID {
+	if err := checkpointDamageFenceBound(ctx, tx, r, f); err != nil {
+		return zero, "", err
+	}
+	if _, err := checkpointDamageHistory(ctx, tx, f); err != nil {
+		return zero, "", err
+	}
+	if !damageResumeAssigned(m, r.ResumeCommand) || r.State != "damage_fenced" || r.MachineID != m.ID || r.ProjectID != project || f.Notice.DiskDataPreserved != (m.ObservedState == "checkpoint_damaged") {
 		return zero, "", ErrConflict
 	}
 	op, e := id()
@@ -577,9 +631,19 @@ func (s *Store) checkpointDamageView(ctx context.Context, tx *sql.Tx, m *Machine
 	}
 	f, e := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE machine_id=$1 AND resume_operation_id=$2`, m.ID, m.CurrentOperationID))
 	if e == nil {
+		if _, err := checkpointDamageHistory(ctx, tx, f); err != nil {
+			if errors.Is(err, ErrConflict) {
+				m.CheckpointDamage = nil
+				return nil
+			}
+			return err
+		}
 		operator := f.OperatorDisposal
 		v := &MachineCheckpointDamage{State: "fencing", Reason: f.Notice.Reason, DiskDataPreserved: f.Notice.DiskDataPreserved, OperatorDisposal: operator, QuotaAttribution: "project", FenceOperationID: f.OperationID}
 		switch {
+		case f.recoveryOperation != "":
+			v.State = "recovery_pending"
+			m.LifecycleOperationID = f.recoveryOperation
 		case f.Deletion != "":
 			v.State, v.QuotaAttribution = "awaiting_operator_disposal", "platform"
 			m.LifecycleOperationID = f.Deletion

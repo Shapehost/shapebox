@@ -162,6 +162,9 @@ func reviewDesktop(src io.Reader, requested int) (desktopRanks, bool) {
 	// One full initial frame plus a nonempty raw rectangle per pointer hit.
 	// Extra updates can be empty, but each still carries a four-byte header.
 	n := int64(len(r.Samples))
+	// A Raw update has a four-byte header and a uint16 rectangle
+	// count. Even overlapping rectangles cannot exceed the screen each.
+	maxUpdate := 4 + 65535*(12+width*height*(bpp/8))
 	minimumBytes := width*height*(bpp/8) + 12 + n*(12+bpp/8) + 4*updates
 	if displayCount(r.Display, "bytes_read") < minimumBytes {
 		return none, false
@@ -188,6 +191,7 @@ func reviewDesktop(src io.Reader, requested int) (desktopRanks, bool) {
 		if c := s.Cycle; c != nil {
 			if c.Updates < int64(s.Updates) || c.Updates >= remaining ||
 				c.Bytes < 4*c.Updates+12+bpp/8 || c.Bytes > remainingBytes || c.Bytes%(bpp/8) != 0 ||
+				(c.Bytes-1)/maxUpdate >= c.Updates ||
 				c.ElapsedNS < int64(cycleMinimum) || c.ElapsedNS >= int64(30*time.Minute) {
 				return none, false
 			}

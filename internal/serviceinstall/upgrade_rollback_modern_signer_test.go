@@ -29,13 +29,15 @@ func testModernRollbackSigner(t *testing.T, s upgradeCurrentSource, key ed25519.
 	current := upgradeIssuerHead{1, hash([]byte(row))}
 	proposal := rollbackSnapshotProposal{previous: head.digest(), snapshot: snapshot, proofs: want.Proofs}
 	base := modernRollbackObservationFixture(t, want.Proofs[0], receipt, current.SHA256)
-	for _, name := range []string{"stable", "missing", "operator_error", "wrong_sequence", "certificate", "changed_restart", "issuer", "intent", "rollback", "late", "changed_operator", "downgrade", "cancel", "promotion_drift"} {
+	for _, name := range []string{"stable", "missing", "missing_audit", "different_audit", "operator_error", "wrong_sequence", "certificate", "changed_restart", "issuer", "intent", "rollback", "late", "changed_operator", "downgrade", "cancel", "promotion_drift"} {
 		t.Run("sign_"+name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			e := base
 			calls, signs := 0, 0
-			signer := rollbackSnapshotSigner{prior: prior, scan: scan, issuerPrefix: prefix, rows: []string{row},
+			// The separate PostgreSQL test checks preparation from the signed
+			// audit chain. Here the fixture supplies the frozen comparison.
+			signer := rollbackSnapshotSigner{prior: prior, scan: scan, issuerPrefix: prefix, rows: []string{row}, audited: base.confirmation,
 				observe: func(context.Context) (rollbackWitnessEvidence, error) { return e, nil },
 				fetchIssuer: func(_ context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
 					body := upgradeJSON(t, upgradeIssuerStatement{node, install, hash([]byte(s.Initial.RuntimeTrust)), current.Count, current.SHA256})
@@ -71,6 +73,10 @@ func testModernRollbackSigner(t *testing.T, s upgradeCurrentSource, key ed25519.
 			switch name {
 			case "missing":
 				signer.operator = nil
+			case "missing_audit":
+				signer.audited = upgradegrant.RollbackHeartbeatConfirmation{}
+			case "different_audit":
+				signer.audited.AcceptedAt = signer.audited.AcceptedAt.Add(time.Microsecond)
 			case "issuer":
 				e.confirmation.Registration.IssuerHeadSHA256 = hash(nil)
 			case "intent":

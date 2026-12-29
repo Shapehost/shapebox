@@ -204,9 +204,18 @@ callback for each requested method, path and protocol. Preserve the original
 status, JSON media type and raw error text without following redirects.
 Record whether a stream opened. Bind each row to the receipt, origin,
 generation, foreign user and foreign project. A masked 404 also requires a
-successful owner control on the known route. Keep raw captures private.
+successful owner control on the known route. Use the same receipt, origin,
+generation, path, method and protocol with the owner identity. Record
+`opened: true` only for an owner WebSocket upgrade with status 101.
+Owner HTTP reads and ticket requests require `opened: false` and status
+200 and 201 respectively. Keep raw captures private.
 The observer checks the login and project memberships around each capture
-and compares 14 pairs. The offline comparator alone cannot verify the login.
+and compares 14 pairs. A1 and A2 require the session and project responses
+to come from the expected URL with JSON content type. Both check the
+page origin and service worker control before fetching and after reading
+the body. Discard the observation if the document changes or comes under
+service worker control at either check. The offline comparator alone cannot
+verify the login.
 Neither helper provisions resources or grants installed acceptance.
 
 The separate [A2 Chromium fixture](../../scripts/ci/a2-gateway-browser.mjs)

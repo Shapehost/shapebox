@@ -61,6 +61,22 @@ class Runtime(CrashRuntime):
         return {'record': str(record), 'known_chunks': len(hashes), 'full_source_hashes_verified': True}
 
 
+def check_cancellation(value, original, states, operation=None):
+    # The server returns the current publication on replay, including the
+    # original upload identity and outstanding remote cleanup obligation.
+    check(isinstance(value, dict) and value.get('state') in states
+          and value.get('remote_cleanup_required') is True
+          and all(value.get(field) == original.get(field)
+                  for field in ('id', 'project_id', 'snapshot_id', 'operation_id', 'node_id',
+                                'backend', 'source', 'source_manifest_sha256', 'publication_format')),
+          'Cancellation publication identity, state or cleanup debt differs')
+    current = value.get('cancel_operation_id')
+    check(isinstance(current, str) and HEX32.fullmatch(current)
+          and current != original['operation_id'] and (operation is None or current == operation),
+          'Cancellation operation identity differs')
+    return current
+
+
 def make_callback(*, work, workspace, gateway_pid, observer_binary, request, sql, wait,
                   expected_node_sha256, progress=None, runtime=None):
     executable = node_executable(expected_node_sha256)
@@ -68,7 +84,8 @@ def make_callback(*, work, workspace, gateway_pid, observer_binary, request, sql
     runtime = runtime or Runtime(work, workspace, executable, gateway_pid, observer_binary)
 
     def cancel(publication):
-        check(HEX32.fullmatch(publication.get('id', '')) and publication.get('state') == 'pending', 'Invalid cancellation source')
+        check(all(HEX32.fullmatch(publication.get(field, '')) for field in ('id', 'snapshot_id', 'operation_id'))
+              and publication.get('state') == 'pending', 'Invalid cancellation source')
         check(not progress.get('attempted'), 'Cancellation already attempted')
         progress.update(attempted=True, completed=False, stage='observing_chunk')
         peers, configs = runtime.peers(), runtime.configs()
@@ -85,12 +102,14 @@ def make_callback(*, work, workspace, gateway_pid, observer_binary, request, sql
             wait_for(lambda: runtime.stopped(old['pid']), 'Owned node did not suspend', 5)
             frozen = runtime.confirm_observation(publication)
             code, reply = request(path+'/cancel', {'key': key})
-            current = reply.get('publication', {})
-            check(code == 202 and current.get('id') == publication['id'] and current.get('state') == 'canceling' and current.get('remote_cleanup_required') is True and HEX32.fullmatch(current.get('cancel_operation_id', '')), 'Dispatched cancel intent rejected')
-            cancel_op = current['cancel_operation_id']
+            check(code == 202 and isinstance(reply, dict) and reply.get('replayed') is False,
+                  'Dispatched cancel intent rejected')
+            cancel_op = check_cancellation(reply.get('publication'), publication, ('canceling',))
             code, replay = request(path+'/cancel', {'key': key})
-            check(code == 202 and replay.get('replayed') is True and replay.get('publication', {}).get('cancel_operation_id') == cancel_op, 'Cancellation replay changed identity')
-            sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM snapshot_publications p JOIN snapshot_publication_reservations r ON r.publication_id=p.id JOIN snapshot_transfer_references f ON f.publication_id=p.id WHERE p.id='"+publication['id']+"' AND p.state='canceling' AND r.remote_released_at IS NULL AND r.staging_released_at IS NULL AND f.released_at IS NULL) THEN RAISE EXCEPTION 'Canceling holds missing'; END IF; END $$;")
+            check(code == 202 and isinstance(replay, dict) and replay.get('replayed') is True,
+                  'Cancellation replay rejected')
+            check_cancellation(replay.get('publication'), publication, ('canceling',), cancel_op)
+            sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM snapshot_publications p JOIN snapshot_publication_reservations r ON r.publication_id=p.id JOIN snapshot_transfer_references f ON f.publication_id=p.id WHERE p.id='"+publication['id']+"' AND p.cancel_operation_id='"+cancel_op+"' AND p.state='canceling' AND r.remote_released_at IS NULL AND r.staging_released_at IS NULL AND f.released_at IS NULL) THEN RAISE EXCEPTION 'Canceling holds missing'; END IF; END $$;")
             check(request('/v1/projects/'+publication['project_id']+'/snapshots/'+publication['snapshot_id']+'/delete', {'key': 'cancel-fence-'+publication['id']})[0] == 409, 'Cancellation released deletion fence before drainage')
             progress.update(stage='canceling', cancellation_operation_id=cancel_op, deletion_fenced=True, holds_retained_before_drain=True)
         finally:
@@ -101,13 +120,16 @@ def make_callback(*, work, workspace, gateway_pid, observer_binary, request, sql
                 runtime.close_pid(descriptor)
         def released():
             code, value = request(path)
-            check(code == 200 and value.get('id') == publication['id'] and value.get('cancel_operation_id') == cancel_op, 'Cancellation state identity differs')
+            check(code == 200, 'Cancellation state unavailable')
+            check_cancellation(value, publication, ('canceling', 'canceled_dispatched'), cancel_op)
             return value if value.get('state') == 'canceled_dispatched' else None
         result = wait(released, 'Canceled publication did not drain and release', seconds=180)
         check(result.get('remote_cleanup_required') is True and runtime.peers() == peers and runtime.configs() == configs and runtime.node() == old, 'Cancellation changed peer/node identity or lost cleanup debt')
-        sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM snapshot_publications p JOIN snapshot_publication_reservations r ON r.publication_id=p.id JOIN snapshot_transfer_references f ON f.publication_id=p.id JOIN operations o ON o.id=p.operation_id JOIN operations c ON c.id=p.cancel_operation_id WHERE p.id='"+publication['id']+"' AND p.state='canceled_dispatched' AND r.remote_released_at IS NULL AND r.staging_released_at IS NOT NULL AND f.released_at IS NOT NULL AND o.status='canceled' AND c.status='succeeded') THEN RAISE EXCEPTION 'Canceled publication accounting differs'; END IF; END $$;")
+        sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM snapshot_publications p JOIN snapshot_publication_reservations r ON r.publication_id=p.id JOIN snapshot_transfer_references f ON f.publication_id=p.id JOIN operations o ON o.id=p.operation_id JOIN operations c ON c.id=p.cancel_operation_id WHERE p.id='"+publication['id']+"' AND p.cancel_operation_id='"+cancel_op+"' AND p.state='canceled_dispatched' AND r.remote_released_at IS NULL AND r.staging_released_at IS NOT NULL AND f.released_at IS NOT NULL AND o.status='canceled' AND c.status='succeeded') THEN RAISE EXCEPTION 'Canceled publication accounting differs'; END IF; END $$;")
         code, replay = request(path+'/cancel', {'key': key})
-        check(code == 202 and replay.get('replayed') is True and replay.get('publication', {}).get('state') == 'canceled_dispatched', 'Terminal cancellation replay differs')
+        check(code == 202 and isinstance(replay, dict) and replay.get('replayed') is True,
+              'Terminal cancellation replay rejected')
+        check_cancellation(replay.get('publication'), publication, ('canceled_dispatched',), cancel_op)
         cleanup = runtime.cleanup_record(result, observed['chunk_sha256'])
         progress.update(completed=True, stage='released_with_remote_debt', publication=result,
                         observation=observed, frozen_observation=frozen, cleanup=cleanup,

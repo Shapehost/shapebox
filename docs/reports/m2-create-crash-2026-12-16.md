@@ -73,3 +73,24 @@ stopped and the container was removed. Linux ARM64 integration vet passed.
 | --- | --- |
 | Control plane | `bcfb4d37a45da89e57525a8edb0c2caa14d47c03c8b0d43a2c0fcb3e1fc34ada` |
 | HTTP integration test | `b0ecd8927369ca20a98e0d0b22624b167393ebfe4ff8c6f8514dd7b8500b9565` |
+
+## Post-acknowledgement extension on 27 December
+
+The five historical runs above ended before node acknowledgement.
+At `ede5fb3b7` and `c373a6b16` the third service returns the pending
+assignment over mTLS and records its acknowledgement. The fixture
+kills that process and sends the same acknowledgement to a fourth
+service. Require the original receipt including its timestamp, scope
+`assignment_received` and `executed=false`. A changed command digest
+must return HTTP 409. The next poll must return a null command.
+The same project request must replay the original admission and the
+database must still hold the exact assignment, CPU, memory and disk.
+
+The [loopback job](../ci.md#why-cmdshapebox-has-its-own-job) requires
+this path explicitly. At `b293b62782ab790a220c5f57df496742d59ed606`
+the [hosted job](https://github.com/Shapehost/shapebox/actions/runs/52071094686/job/161005879435)
+logged the mTLS replay with one held assignment and no redelivery.
+`TestMachineCreateControlPlaneCrash` passed in 0.81 seconds, including
+the receipt, conflict, reservation and clean shutdown checks. The client uses a
+fixture identity and keeps the first acknowledgement for comparison.
+This covers neither node journal recovery nor a running guest.

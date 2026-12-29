@@ -252,14 +252,14 @@ func verifyMemoryCredentials(b []byte) error {
 	return nil
 }
 
-// verifyHelperMemoryValues checks the helper unit, its effective cgroup limit
-// and the main process's membership in the limited hierarchy (INS-04).
+// Every helper must continue after a child OOM (INS-37). A nonzero
+// limit also requires kernel and supervisor membership checks (INS-04).
 func verifyHelperMemoryValues(b []byte, pid int, limit uint64, read func(string) ([]byte, error)) error {
-	if len(b) > 4096 {
-		return errors.New("oversized helper memory properties")
+	if len(b) == 0 || len(b) > 4096 || b[len(b)-1] != '\n' {
+		return errors.New("invalid helper memory property framing")
 	}
 	m := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+	for line := range strings.SplitSeq(string(b[:len(b)-1]), "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			return errors.New("invalid helper memory properties")
@@ -274,8 +274,17 @@ func verifyHelperMemoryValues(b []byte, pid int, limit uint64, read func(string)
 		}
 		m[k] = v
 	}
-	if len(m) != 4 || pid <= 0 || m["MainPID"] != strconv.Itoa(pid) || m["ControlGroup"] != helperMemoryCgroup || m["MemoryMax"] != strconv.FormatUint(limit, 10) || m["OOMPolicy"] != "continue" {
+	if pid <= 1 || m["MainPID"] != strconv.Itoa(pid) || m["ControlGroup"] != helperMemoryCgroup || m["OOMPolicy"] != "continue" {
 		return errors.New("helper unit memory policy mismatch")
+	}
+	if limit == 0 {
+		if len(m) != 3 {
+			return errors.New("unexpected helper memory property")
+		}
+		return nil
+	}
+	if len(m) != 4 || m["MemoryMax"] != strconv.FormatUint(limit, 10) {
+		return errors.New("helper unit memory limit mismatch")
 	}
 	got, e := read("/sys/fs/cgroup" + helperMemoryCgroup + "/memory.max")
 	if e != nil {
@@ -296,17 +305,22 @@ func verifyHelperMemoryValues(b []byte, pid int, limit uint64, read func(string)
 	return nil
 }
 
-// verifyHelperMemory is the read-only helper counterpart of verifyNodeMemory
-// for the explicit helper_memory_limit opt-in; it never adjusts the unit.
+const helperPolicyFields = "MainPID,ControlGroup,OOMPolicy"
+
+// The unit policy is mandatory even when no MemoryMax is requested.
 func verifyHelperMemory(ctx context.Context, p Plan, pid int) error {
+	fields := helperPolicyFields
 	limit, ok := helperMemoryLimit(p)
-	if !ok {
-		return nil
+	if p.Config.HelperMemoryLimit && !ok {
+		return errors.New("invalid helper memory limit")
 	}
-	if e := memoryKernelBoundary(); e != nil {
-		return e
+	if ok {
+		if e := memoryKernelBoundary(); e != nil {
+			return e
+		}
+		fields += ",MemoryMax"
 	}
-	b, e := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--no-pager", "--property=MainPID,ControlGroup,MemoryMax,OOMPolicy")
+	b, e := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--no-pager", "--property="+fields)
 	if e != nil {
 		return e
 	}

@@ -110,7 +110,7 @@ func TestSBOMAndNoticesAreSignedManifestEntriesAndDeterministic(t *testing.T) {
 		t.Fatalf("module package metadata missing: %+v", depPackage)
 	}
 	notices := string(got["THIRD_PARTY_NOTICES"])
-	for _, want := range []string{"example.test/Dep v1.0.0", "go go1.27.3", "noVNC 9.9.9", "pako 1.0.3", "@xterm/xterm 1.0.0", "Recognized as: MIT", "Recognized as: BSD-3-Clause", "Recognized as: MPL-2.0"} {
+	for _, want := range []string{"example.test/Dep v1.0.0", "go go1.27.3", "noVNC 1.7.0", "pako 1.0.3", "@xterm/xterm 1.0.0", "Recognized as: MIT", "Recognized as: BSD-3-Clause", "Recognized as: MPL-2.0"} {
 		if !strings.Contains(notices, want) {
 			t.Fatalf("notices lack %q", want)
 		}

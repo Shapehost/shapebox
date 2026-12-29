@@ -47,12 +47,17 @@ func ageDamageDiagnoses(t *testing.T, ctx context.Context, db *sql.DB, checkpoin
 // record of the fixture, and returns its certificate.
 func damageOtherNode(t *testing.T, ctx context.Context, db *sql.DB) *x509.Certificate {
 	t.Helper()
+	return damageOtherNodeWithCert(t, ctx, db, deliveryCert)
+}
+
+func damageOtherNodeWithCert(t *testing.T, ctx context.Context, db *sql.DB, enroll func(*testing.T, *sql.DB, context.Context, string) *x509.Certificate) *x509.Certificate {
+	t.Helper()
 	var manifest string
 	if e := db.QueryRowContext(ctx, `SELECT manifest::text FROM node_artifact_policies LIMIT 1`).Scan(&manifest); e != nil {
 		t.Fatal(e)
 	}
 	addQualifiedNode(t, db, ctx, "node-b", strings.Repeat("b", 32), "bb", manifest)
-	return deliveryCert(t, db, ctx, "node-b")
+	return enroll(t, db, ctx, "node-b")
 }
 
 func TestCheckpointDamageDiagnosisRecordedOnceAndRetained(t *testing.T) {
@@ -237,8 +242,19 @@ func TestCheckpointDamageExpiredChallengeTamperedRowAndLimit(t *testing.T) {
 	if _, _, e = s.ObserveCheckpointDamage(ctx, cert, damageObservationFor(q2)); e != nil {
 		t.Fatal(e)
 	}
-	// A row whose stored digest is not its diagnosis's digest.
-	if _, e = db.ExecContext(ctx, `INSERT INTO checkpoint_damage_diagnoses(challenge_id,checkpoint_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation) SELECT $2,checkpoint_id,machine_id,project_id,node_id,trigger,class,repeat('a',64),jsonb_set(observation,'{probe,challenge_id}',to_jsonb($2::text)) FROM checkpoint_damage_diagnoses WHERE challenge_id=$1`, q2.ChallengeID, strings.Repeat("f", 32)); e != nil {
+	// Only the stored diagnosis digest is wrong. The challenge and
+	// request digest remain consistent so neither can mask this check.
+	alternate := q2
+	alternate.ChallengeID = strings.Repeat("f", 32)
+	valid := damageObservationFor(alternate)
+	if !validDamageReport(valid) {
+		t.Fatal("invalid alternate challenge")
+	}
+	encoded, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, e = db.ExecContext(ctx, `INSERT INTO checkpoint_damage_diagnoses(challenge_id,checkpoint_id,machine_id,project_id,node_id,trigger,class,diagnosis_sha256,observation) SELECT $2,checkpoint_id,machine_id,project_id,node_id,trigger,class,repeat('a',64),$3::jsonb FROM checkpoint_damage_diagnoses WHERE challenge_id=$1`, q2.ChallengeID, alternate.ChallengeID, string(encoded)); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = s.CheckpointDamageDiagnoses(ctx, "admin", current.MachineID); !errors.Is(e, ErrConflict) {

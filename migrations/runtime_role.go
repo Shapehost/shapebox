@@ -78,6 +78,9 @@ var historyTables = []struct {
 	{107, "preview", map[string][]string{
 		"preview_customer_withdrawals": {"SELECT", "INSERT"},
 	}},
+	{112, "restore attempts", map[string][]string{
+		"publication_restore_attempts": {"SELECT", "INSERT"},
+	}},
 }
 
 func historyRuntimePrivileges(name string) []string {

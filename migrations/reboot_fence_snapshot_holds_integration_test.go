@@ -40,25 +40,7 @@ var (
 // hexID is a 32-hex identifier: c repeated 31 times, then the suffix digit.
 func hexID(c, s string) string { return strings.Repeat(c, 31) + s }
 
-// TestRebootFenceSnapshotHoldsMigration upgrades a version-83 schema that
-// holds snapshot, publication and restore holds for two source machines and
-// two restored machines, one of each reboot fenced. The upgrade keeps every
-// row. Afterwards each hold table refuses every write of a fenced lineage and
-// only of it. Restore references and aborts follow the restored machine, not
-// the snapshot's or the publication's source.
-func TestRebootFenceSnapshotHoldsMigration(t *testing.T) {
-	db, ctx := testDatabase(t)
-	plan := migrationPlan()
-	v := rebootFenceSnapshotHoldsVersion
-	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "reboot_fence_snapshot_holds" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootFenceSnapshotHoldsSQL))) || Version84SHA256 != plan[v-1].checksum {
-		t.Fatalf("migration %d is %q", v, plan[v-1].name)
-	}
-	if plan[v-2].checksum != Version83SHA256 || Version83SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(releaseSecurityFloorSQL))) {
-		t.Fatal("migration 83 identity changed")
-	}
-	if e := apply(ctx, db, plan[:v-1]); e != nil {
-		t.Fatal(e)
-	}
+func snapshotHoldsSeedSQL83() string {
 	// Sources: fenced (1) and open (2). Targets: tfenced (3) restores the open
 	// source's snapshot and publication, topen (4) the fenced source's.
 	machines := []struct{ name, s string }{{"fenced", "1"}, {"open", "2"}, {"tfenced", "3"}, {"topen", "4"}}
@@ -102,7 +84,29 @@ func TestRebootFenceSnapshotHoldsMigration(t *testing.T) {
 		`INSERT INTO node_recovery_registrations(id,node_id,issuer_id,registration_sha256,registration,graph,ownership_closure) VALUES(repeat('5',32),'node','admin',repeat('a',64),'{}','{}','{}')`,
 		`INSERT INTO machine_reboot_retirements(operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,fence_epoch,fence_sha256,fence,command) VALUES(repeat('6',32),repeat('5',32),'node','fenced','project','admin','reboot-fenced',1,repeat('a',64),'{}','{}'),(repeat('7',32),repeat('5',32),'node','tfenced','project','admin','reboot-tfenced',2,repeat('a',64),'{}','{}')`,
 		`COMMIT`)
-	if _, e := db.ExecContext(ctx, strings.Join(seed, ";\n")); e != nil {
+	return strings.Join(seed, ";\n")
+}
+
+// TestRebootFenceSnapshotHoldsMigration upgrades a version-83 schema that
+// holds snapshot, publication and restore holds for two source machines and
+// two restored machines, one of each reboot fenced. The upgrade keeps every
+// row. Afterwards each hold table refuses every write of a fenced lineage and
+// only of it. Restore references and aborts follow the restored machine, not
+// the snapshot's or the publication's source.
+func TestRebootFenceSnapshotHoldsMigration(t *testing.T) {
+	db, ctx := testDatabase(t)
+	plan := migrationPlan()
+	v := rebootFenceSnapshotHoldsVersion
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "reboot_fence_snapshot_holds" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootFenceSnapshotHoldsSQL))) || Version84SHA256 != plan[v-1].checksum {
+		t.Fatalf("migration %d is %q", v, plan[v-1].name)
+	}
+	if plan[v-2].checksum != Version83SHA256 || Version83SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(releaseSecurityFloorSQL))) {
+		t.Fatal("migration 83 identity changed")
+	}
+	if e := apply(ctx, db, plan[:v-1]); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, snapshotHoldsSeedSQL83()); e != nil {
 		t.Fatal("seed", e)
 	}
 	tables := append(append([]string{}, snapshotHold0047Tables...), "snapshot_publication_quotas", "machines", "machine_reboot_retirements")

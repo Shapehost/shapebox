@@ -31,20 +31,58 @@ class MemoryCancelTests(unittest.TestCase):
             self.cancel_count+=1
             return 202,dict(publication=value,replayed=self.cancel_count>1)
         return 200,value
-    def callback(self,recover=None):
+    def callback(self,recover=None, *, request=None):
         def pressure(expected,progress):
             self.assertEqual(expected,{'pid':41,'start_ticks':'100','cgroup_identity':[5,6]})
             self.assertEqual(self.cancel_count,2)
             self.assertTrue(any('Canceling holds missing' in s for s in self.sql))
             self.induced=True;self.terminal()
             return dict(completed=True,old_pid=41,old_start_time='100',new_pid=43,new_start_time='101')
-        return make_callback(work='/unused',workspace='/unused',gateway_pid=32,observer_binary='/unused',request=self.request,sql=self.sql.append,wait=lambda fn,*a,**kw:fn(),expected_node_sha256='a'*64,progress=self.progress,runtime=self.runtime,recover_node=recover or pressure)
+        return make_callback(work='/unused',workspace='/unused',gateway_pid=32,observer_binary='/unused',request=request or self.request,sql=self.sql.append,wait=lambda fn,*a,**kw:fn(),expected_node_sha256='a'*64,progress=self.progress,runtime=self.runtime,recover_node=recover or pressure)
     def test_cancel_before_oom_then_exact_drain_release_and_debt(self):
         result=self.callback()(self.publication)
         self.assertTrue(result['completed']);self.assertTrue(result['same_cancellation_recovered']);self.assertTrue(result['remote_charge_retained'])
         self.assertEqual(self.runtime.signals,[signal.SIGSTOP,signal.SIGCONT]);self.assertTrue(self.runtime.closed);self.assertFalse(self.runtime.recovered)
         self.assertIn('c.release_receipt',self.sql[-1]);self.assertTrue(any('r.remote_released_at IS NULL' in s and 'r.staging_released_at IS NOT NULL' in s for s in self.sql))
         self.assertEqual(result['cancellation_operation_id'],self.cancelop)
+        self.assertIn("p.cancel_operation_id='" + self.cancelop + "'", self.sql[1])
+
+    def test_reject_inconsistent_cancellation_before_and_after_pressure(self):
+        for stage, change in (
+                (1, {'operation_id': 'f'*32}),
+                (1, {'replayed': True}),
+                (2, {'project_id': 'other'}),
+                (2, {'state': 'canceled_dispatched'}),
+                (2, {'remote_cleanup_required': False}),
+                ('get', {'snapshot_id': 'f'*32}),
+                (3, {'id': 'e'*32}),
+                (3, {'cancel_operation_id': 'e'*32}),
+                (3, {'state': 'canceling'}),
+                (3, {'remote_cleanup_required': False}),
+                (3, {'publication': {'state': 'canceled_dispatched'}})):
+            with self.subTest(stage=stage, change=change):
+                self.setUp()
+
+                def altered(path, body=None):
+                    code, response = self.request(path, body)
+                    if stage == 'get' and body is None:
+                        response.update(change)
+                    elif path.endswith('/cancel') and self.cancel_count == stage:
+                        if 'replayed' in change or 'publication' in change:
+                            response.update(change)
+                        else:
+                            response['publication'].update(change)
+                    return code, response
+
+                with patch.object(self.runtime, 'cleanup_record') as cleanup:
+                    with self.assertRaises(RuntimeError):
+                        self.callback(request=altered)(self.publication)
+                    cleanup.assert_not_called()
+                self.assertEqual(self.induced, stage in ('get', 3))
+                self.assertFalse(self.progress['completed'])
+                self.assertTrue(self.runtime.closed)
+                self.assertEqual(self.runtime.signals, [signal.SIGSTOP, signal.SIGCONT])
+
     def test_reject_boundary_or_fence_before_pressure(self):
         for reason in ('result','prepared','manifest','fence','v2'):
             with self.subTest(reason=reason):

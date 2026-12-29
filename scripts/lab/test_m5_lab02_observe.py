@@ -454,7 +454,9 @@ class SQLShape(Relocated):
                           'NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)',
                           'FROM machine_checkpoint_reservations WHERE ', 'AND released_at IS NULL',
                           'FILTER (WHERE compute_released_at IS NULL)', 'FILTER (WHERE disk_released_at IS NULL)',
-                          'FROM machine_checkpoint_cold_recoveries WHERE ', 'AND source_disk_released_at IS NULL'):
+                          'FROM machine_checkpoint_cold_recoveries WHERE source_disk_released_at IS NULL '
+                          'UNION ALL SELECT project_id,node_id,recovery_source_disk_mib FROM checkpoint_damage_fences '
+                          'WHERE recovery_operation_id IS NOT NULL'):
             self.assertIn(predicate, store)
         holds = [l for l in sql.splitlines() if l.startswith('SELECT (SELECT count(*) FROM machine_reservations r')][0]
         for predicate in ('NOT EXISTS (SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id = a.operation_id AND d.result IS NOT NULL)',
@@ -466,6 +468,12 @@ class SQLShape(Relocated):
         self.assertIn("jsonb_typeof(t.retry_ownership->'retired_attempts') WHEN 'array'", sql)
         # Every attempt-copy hold in both summaries carries all three release predicates.
         node = [l for l in sql.splitlines() if l.startswith('SELECT n.node_id AS node')][0]
+        for line, scope in ((holds, "machine_id = :'machine'"), (node, 'node_id = n.node_id')):
+            self.assertIn('FROM machine_checkpoint_cold_recoveries k WHERE k.' + scope +
+                          ' AND k.source_disk_released_at IS NULL) AS cold_source_mib', line)
+            # The frozen observer predates damage recovery. Its cold total
+            # alone cannot prove that the additional source charge is zero.
+            self.assertNotIn('checkpoint_damage_fences', line)
         for line, copies in ((holds, 2), (node, 1)):
             self.assertEqual(line.count('FROM checkpoint_resume_attempts a WHERE'), copies)
             for start in ('FROM checkpoint_resume_disposals d WHERE d.resume_operation_id = a.operation_id',
@@ -604,7 +612,26 @@ class QualificationFixture(Relocated):
         return found[0]
 
 
+def acceptance_clock_matches(age, remaining, accepted, before, after):
+    """Both counts come from a single clock sample, truncated to seconds."""
+    expires = accepted + 900
+    return (int(before - accepted) <= age <= int(after - accepted)
+            and int(expires - after) <= remaining <= int(expires - before)
+            and age + remaining in (899, 900))
+
+
 class Qualification(QualificationFixture):
+    def test_acceptance_clock_boundaries(self):
+        accepted = 1_700_000_100.123456789
+        # The fixture timestamp can fall on either side of the fractional
+        # second of the observation, including the exact second boundary.
+        for sample, age, left in ((accepted + 94.9, 94, 805), (accepted + 95.1, 95, 804), (accepted + 95, 95, 805)):
+            with self.subTest(sample=sample):
+                self.assertTrue(acceptance_clock_matches(age, left, accepted, sample, sample))
+                self.assertFalse(acceptance_clock_matches(age + 1, left, accepted, sample, sample))
+                self.assertFalse(acceptance_clock_matches(age, left + 1, accepted, sample, sample))
+        self.assertFalse(acceptance_clock_matches(94, 804, accepted, accepted + 94.9, accepted + 95.1))
+
     def test_configuration_identity_and_executables_without_secrets(self):
         out = self.run_ok()
         self.assertIn('resume_retirement_policy version=2 historical_helper_sha256=%s historical_provenance_sha256=empty '
@@ -684,7 +711,9 @@ class Qualification(QualificationFixture):
         a, _ = self.capture('a' * 32, self.now - 1800, self.now - 1795)
         b, gen = self.capture('b' * 32, self.now - 100, self.now - 95, helper=HELPER_B, epoch=2)
         self.capture('c' * 32, self.now - 50)  # capture without acceptance (in progress)
+        before = time.time()
         out = self.run_ok()
+        after = time.time()
         self.assertIn('captures_total=3 accepted_total=2 captures_without_acceptance=1 acceptances_without_capture=0 unreadable=0', out)
         cap = self.line(out, 'capture challenge=%s' % ('b' * 32))
         self.assertIn('mode=600 nlink=1', cap)
@@ -693,10 +722,19 @@ class Qualification(QualificationFixture):
         self.assertIn('  lane_generation=%s lane_hash_matches_receipt=yes receipt_sha256=%s provenance_sha256=%s' % (gen, 'd' * 64, b), out)
         acc = self.line(out, 'accepted challenge=%s' % ('b' * 32))
         self.assertIn('challenge_matches=yes epoch=2', acc)
-        self.assertRegex(acc, r'age_s=9[5-9] remaining_s=80[0-5] grant=present')
+        # iso() retains the whole second and supplies a fixed fraction. Use
+        # the timestamp actually written, even when setup crosses a second.
+        accepted_at = iso(self.now - 95)
+        accepted = int(self.now - 95) + float(accepted_at[19:-1])
+        self.assertIn('accepted_at=%s valid_until=%s' % (accepted_at, iso(self.now + 805)), acc)
+        counts = re.search(r' age_s=([0-9]+) remaining_s=([0-9]+) grant=present$', acc)
+        self.assertIsNotNone(counts, acc)
+        age, remaining = map(int, counts.groups())
+        self.assertTrue(acceptance_clock_matches(age, remaining, accepted, before, after), acc)
         self.assertIn('  node=%s generation_matches_capture=yes receipt_matches_capture=yes provenance_matches_capture=yes' % NODE, out)
         newest = self.line(out, 'newest_acceptance ')
         self.assertIn('challenge=%s epoch=2' % ('b' * 32), newest)
+        self.assertIn(' age_s=%d remaining_s=%d ' % (age, remaining), newest)
         self.assertIn('provenance_sha256=%s lane_helper=%s' % (b, HELPER_B), newest)
         self.assertNotIn('SIG-', out)
         self.assertNotIn('RECEIPT-', out)

@@ -398,20 +398,43 @@ func TestPublicationRestoreFailureAfterUserAbort(t *testing.T) {
 	if e := db.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1`, c.OperationID).Scan(&status); e != nil || status != "canceled" {
 		t.Fatal("user abort settled as", status, e)
 	}
-	if view, e := s.SnapshotRecovery(ctx, "operator", "project", PublicationBackend{}); e != nil || view.Restores[0].State != "aborted" || view.Restores[0].Failure == nil || view.Restores[0].Failure.Terminal {
+	if view, e := s.SnapshotRecovery(ctx, "operator", "project", PublicationBackend{}); e != nil || len(view.Restores) != 1 || view.Restores[0].State != "aborted" || view.Restores[0].Failure == nil || view.Restores[0].Failure.Terminal {
 		t.Fatal("view", view.Restores, e)
 	}
-	// After the release the released abort still owns the restore: a report
-	// is answered unchanged and records nothing.
-	if _, e := db.ExecContext(ctx, `DELETE FROM publication_restore_failures WHERE operation_id=$1`, c.OperationID); e != nil {
-		t.Fatal(e)
+	// The released abort still owns this restore. Keep the aggregate and
+	// every immutable attempt when another failure arrives.
+	want := PublicationRestoreFailureState{LastClass: "integrity_mismatch", TerminalFailures: 4}
+	if got := reportRestoreFailure(t, s, cert, c, 300, "store_missing"); got != want {
+		t.Fatal("late failure changed state", got)
 	}
-	if _, e := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(300), Class: "store_missing"}); e != nil {
-		t.Fatal("report after released user abort", e)
+	var reports int
+	var last, history string
+	if err := db.QueryRowContext(ctx, `SELECT f.reports,f.last_attempt_id,string_agg(a.attempt_id || ':' || a.class, ',' ORDER BY a.attempt_id)
+ FROM publication_restore_failures f JOIN publication_restore_attempts a USING(operation_id)
+ WHERE f.operation_id=$1 GROUP BY f.reports,f.last_attempt_id`, c.OperationID).Scan(&reports, &last, &history); err != nil {
+		t.Fatal(err)
 	}
-	var rows int
-	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM publication_restore_failures WHERE operation_id=$1`, c.OperationID).Scan(&rows); e != nil || rows != 0 {
-		t.Fatal("recorded after a released abort", rows, e)
+	var expected []string
+	for n := 1; n <= 4; n++ {
+		expected = append(expected, restoreFailureAttempt(n)+":integrity_mismatch")
+	}
+	if reports != 4 || last != restoreFailureAttempt(4) || history != strings.Join(expected, ",") {
+		t.Fatal("changed attempt history", reports, last, history)
+	}
+}
+
+func TestPublicationRestoreFailureAfterUserAbortWithoutHistory(t *testing.T) {
+	s, db, cert, m, c := restoreFailureCommand(t)
+	if _, _, err := s.AbortPublicationRestore(t.Context(), "operator", "project", m.ID, "user-abort"); err != nil {
+		t.Fatal(err)
+	}
+	releaseRestoreAbort(t, s, cert, c)
+	if got := reportRestoreFailure(t, s, cert, c, 300, "store_missing"); got != (PublicationRestoreFailureState{}) {
+		t.Fatal("late failure counted", got)
+	}
+	var recorded bool
+	if err := db.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM publication_restore_failures WHERE operation_id=$1) OR EXISTS(SELECT 1 FROM publication_restore_attempts WHERE operation_id=$1)`, c.OperationID).Scan(&recorded); err != nil || recorded {
+		t.Fatal("recorded after released abort", recorded, err)
 	}
 }
 
@@ -494,5 +517,48 @@ func TestPublicationRestoreFailureRebootFenced(t *testing.T) {
 	}
 	if _, e := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(3), Class: "store_missing"}); !errors.Is(e, ErrConflict) {
 		t.Fatal("started restore counted", e)
+	}
+}
+
+func TestPublicationRestoreDelayedFailures(t *testing.T) {
+	s, db, cert, m, c := restoreFailureCommand(t)
+	ctx := t.Context()
+	key := publicationRestoreTerminalKey(c.OperationID)
+	// Occupy the derived key with a different project-local request.
+	if _, err := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state)
+ VALUES(repeat('9',32),'project','machine.restore.abort',$1,decode(repeat('ff',32),'hex'),'{"machine_id":"other"}')`, key); err != nil {
+		t.Fatal(err)
+	}
+	reportRestoreFailure(t, s, cert, c, 1, "store_missing")
+	reportRestoreFailure(t, s, cert, c, 2, "integrity_mismatch")
+	want := reportRestoreFailure(t, s, cert, c, 3, "timeout")
+	reopened := NewStore(db)
+	for _, n := range []int{1, 2, 1, 2, 3} {
+		class := []string{"", "store_missing", "integrity_mismatch", "timeout"}[n]
+		if got := reportRestoreFailure(t, reopened, cert, c, n, class); got != want || got.TerminalFailures != 2 || got.Terminal {
+			t.Fatal("delayed replay changed count", got)
+		}
+	}
+	if _, err := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(1), Class: "timeout"}); !errors.Is(err, ErrConflict) {
+		t.Fatal("changed delayed replay", err)
+	}
+	for n := 4; n <= 6; n++ {
+		v := reportRestoreFailure(t, s, cert, c, n, "store_missing")
+		if v.TerminalFailures != n-1 || v.Terminal != (n == 6) || !restoreHoldsHeld(t, db, m.ID) {
+			t.Fatal(n, v)
+		}
+	}
+	var exact bool
+	if err := db.QueryRowContext(ctx, `SELECT f.reports=6 AND (SELECT count(*) FROM publication_restore_attempts WHERE operation_id=f.operation_id)=6
+ AND o.idempotency_key=$2||':'||o.id AND EXISTS(SELECT FROM operations WHERE id=repeat('9',32) AND idempotency_key=$2 AND status='pending')
+ FROM publication_restore_failures f JOIN operations o ON f.abort_operation_id=o.id WHERE f.operation_id=$1`, c.OperationID, key).Scan(&exact); err != nil || !exact || restoreAbortCount(t, db, c.OperationID) != 1 {
+		t.Fatal("attempt history or fallback", err)
+	}
+	releaseRestoreAbort(t, s, cert, c)
+	if err := db.QueryRowContext(ctx, `SELECT r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL
+ AND f.released_at IS NOT NULL AND o.status='failed'
+ FROM machine_reservations r JOIN publication_restore_references f USING(machine_id)
+ JOIN operations o ON o.id=f.operation_id WHERE r.machine_id=$1 AND f.operation_id=$2`, m.ID, c.OperationID).Scan(&exact); err != nil || !exact {
+		t.Fatal("release missing", err)
 	}
 }

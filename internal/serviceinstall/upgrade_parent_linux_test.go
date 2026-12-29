@@ -114,6 +114,7 @@ func TestInstalledParent(t *testing.T) {
 			root, err := os.Open(dir)
 			journalOK(t, err)
 			defer root.Close()
+			journalOK(t, os.WriteFile(root.Name()+"/"+upgradeOwnerAttemptName, nil, 0600))
 			pin, err := pinUpgradeOwner(root)
 			journalOK(t, err)
 			lease, err := acquireUpgradeOwnerLease(owner, root, pin, scope, lost, func(ctx context.Context) error {

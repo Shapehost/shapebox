@@ -2,14 +2,19 @@
 # Run in the package's existing Linux job with its normal temporary directory.
 set -euo pipefail
 case "${1:-}" in
+  nodeclient/cleanupwire)
+    pattern='^TestCleanupTransport$'
+    required=(TestCleanupTransport{,/cancel_body,/truncated,/grant,/progress,/report,/large_grant,/large_progress,/empty,/redirect,/see_other,/compressed,/wrong_type,/duplicate_type,/denied,/no_content,/unexpected_content})
+    ;;
   devcompose)
     pattern='^TestInitializationCanceledWithRealOwnership$'
     required=(TestInitializationCanceledWithRealOwnership{,/database,/config})
     ;;
   cprecovery)
-    pattern='^Test(RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
+    pattern='^Test(RecoveryConnectionIdentity|RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
     newest=TestRetentionNeverDeletesNewestVerified
     required=(
+      TestRecoveryConnectionIdentity{,/ambient_port,/socket_port,/socket_list,/empty_host,/connection_name}
       "$newest"
       "$newest/alone_over_the_size_bound"
       "$newest/size_bound_removes_older_kept_entries_only"
@@ -90,12 +95,16 @@ case "${1:-}" in
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     pattern+='|^Test(SecurityFloorLateUpgrade|SecurityFloorPendingUpgradeDefersRaise|RollbackHeartbeatEcho|HeldRollbackHeartbeat|InstalledRestartHeartbeat|UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     pattern+='|^TestPublicationDeferredHeadAllowsJournalProgress$'
+    pattern+='|^TestPublication(WorkerStorageFullRedactionAndRetry|StorageFullHeartbeatBudget)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
+    pattern+='|^TestDamage(RecoveryDispatch|StartupRoom|StartupJournal|StartupDiscovery|StartupSubmission|StartupReceipt|StopJournal|StopReplay|StopReplayProofChangedDuringRequest|StopDelivery|StopDispatch|StopBinding)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
-      TestPublicationDeferredHeadAllowsJournalProgress{,/success,/storage_full,/lookup_failure,/budget}
+      TestPublicationDeferredHeadAllowsJournalProgress{,/success,/storage_full,/lookup_failure,/mixed_lookup_failure,/budget}
+      TestPublicationWorkerStorageFullRedactionAndRetry{,/v1,/v2,/unavailable,/same_text}
+      TestPublicationStorageFullHeartbeatBudget
       TestDecoderRuntime{,/success,/wrong_reply,/wrong_seal,/short_write,/missing_ack,/helper_error,/reconciliation_error}
       TestDecoderSessionPinsAndOrdering{,/raw,/range,/negative,/changed,/early,/repeat,/wrong_status,/wrong_digest,/wrong_length,/complete,/caller_mutation}
       TestPublicationDecoderEvidenceContract{,/portable,/portable_lost_seal,/worker,/worker_unix,/worker_unix_missing_index,/worker_unix_bad_reply,/worker_unix_bad_seal,/lost_seal}
@@ -127,6 +136,18 @@ case "${1:-}" in
       TestFirstUpgradeHeartbeat/{exchange_before_send,send_error,sync_error_at_file_sync,sync_error_at_directory_sync,missing_sender}
       TestFirstUpgradeHeartbeat/{identity_before_post,identity_after_post}
       TestFirstUpgradeHeartbeat/{identity_changed,identity_missing,identity_replaced}_at_{file,directory}_sync
+      TestDamageRecoveryDispatch{,/valid,/lost,/changed,/unmanaged,/stop,/late_stop,/held,/foreign}
+      TestDamageStartupRoom
+      TestDamageStartupJournal
+      TestDamageStartupDiscovery
+      TestDamageStartupSubmission
+      TestDamageStartupReceipt
+      TestDamageStopJournal
+      TestDamageStopReplay
+      TestDamageStopReplayProofChangedDuringRequest
+      TestDamageStopDelivery
+      TestDamageStopDispatch
+      TestDamageStopBinding
       TestRuntimeReportStopBinding
       TestRuntimeReportStopBinding/{stop,drain,lookup}/{foreign_stop,different_timestamp,missing_shutdown}
       TestRuntimeReportStopBinding/{drain,lookup}/intent_only
@@ -147,6 +168,7 @@ case "${1:-}" in
       TestPublicationCollectionStopsWhenProgressRefused
       TestPublicationCollectionRunsWhenJournalIsFull
       TestPublicationCollectionRunsWhenFullJournalRefusesCancellation
+      TestPublicationCollectionDuringByteBackoff{,/success,/backend_error}
       TestPublicationFullJournalRefusalKeepsCollectionError
       TestPublicationCollectionStopsFetchingAtFirstGap
       TestPublicationObjectStoreOutageNeverMarksDurableAndResumes{,/before_first_put,/mid_upload,/at_manifest}
@@ -158,7 +180,7 @@ case "${1:-}" in
       TestPublicationImportExportContention{,/backoff,/cancellation}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements{,/damaged_gzip_v2}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements/{manifest,complete,lost_journal,release_reply,released}{,_v2}
-      TestPublicationWorkerLostManifestReplyWithDamagedData{,/missing_data,/corrupt_data,/missing_data_v2,/corrupt_data_v2}
+      TestPublicationWorkerLostManifestReplyWithDamagedData{,/missing_data,/corrupt_data,/missing_data_v2,/corrupt_data_v2,/manifest_drift,/manifest_drift_v2}
       Test{Rotation,CertificateRecovery}RequiresDurableIdentity{,/file_sync_retry,/directory_sync_retry,/file_sync_reopen,/directory_sync_reopen}
       "$capture" "$deletion" TestSnapshotRestartRotatesTwoFailedCaptures
       TestSnapshotRestartRecoversExactIntentOrSavedResult{,/lost_completion,/lost_helper}
@@ -187,7 +209,10 @@ case "${1:-}" in
     required+=(TestAuthorizedStopLifecyclePublicationFailure{,/cleanup_failure,/occupied_intent,/occupied_terminal,/visible_intent,/visible_terminal,/displaced_intent,/displaced_terminal}
               TestAuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown
               TestPersistentTerminalPublication{,/failed-start,/stop,/failed-inspect})
-    pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute)$'
+    pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute|StopVerificationPublish)$'
+    required+=(TestStopVerificationPublish{,/exact,/intent_readback,/terminal_readback}
+              TestStopVerificationPublish/late_{intent,terminal}_{shutdown,launch,disk}
+              TestStopVerificationPublish/{intent,terminal}_{create,write,fsync,dirfsync})
     required+=(TestLaunchArtifactCloneDirectorySync TestLaunchArtifactCloneDirectorySync/{root,data}/{cancel,eio}
               TestStopVerificationFleetRoute{,/exact,/unlock_before_challenge,/checkpoint_before_challenge})
     pattern+='|^TestSnapshotCaptureUsesQualificationLaneProfile$'
@@ -203,6 +228,13 @@ if [[ $1 == hostruntime ]]; then
   required+=(TestCandidateLimits TestCheckpointContextReaderCancellation
              TestCheckpointContextReaderAfterBlockedRead{,/data,/data_and_EOF,/EOF,/read_error,/data_and_read_error,/live_data_and_EOF})
 fi
+# Go selects the parent first, even when only a subtest pass is required.
+for name in "${required[@]}"; do
+  if ! [[ ${name%%/*} =~ $pattern ]]; then
+    echo "$1 selector excludes required test $name" >&2
+    exit 1
+  fi
+done
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 go test -count=1 -timeout 3m -v -run "$pattern" "./internal/$1" | tee "$log"

@@ -246,13 +246,12 @@ func cloneRetainedPair(ctx context.Context, p Profile, r restartRecord, clone fu
 			return e
 		}
 		out := os.NewFile(uintptr(fd), name)
-		e = clone(fd, int(src.Fd()))
+		if e = ctx.Err(); e == nil {
+			e = clone(fd, int(src.Fd()))
+		}
 		src.Close()
 		if e == nil {
-			e = out.Chown(int(p.UID), int(p.GID))
-		}
-		if e == nil {
-			e = out.Chmod(0600)
+			e = setArtifactOwnerAndMode(ctx, out, p.UID, p.GID, 0600)
 		}
 		if e == nil {
 			e = out.Sync()
@@ -261,6 +260,9 @@ func cloneRetainedPair(ctx context.Context, p Profile, r restartRecord, clone fu
 		if e != nil {
 			return e
 		}
+	}
+	if e = ctx.Err(); e != nil {
+		return e
 	}
 	if e = unix.Fsync(dest); e != nil {
 		return e
@@ -284,6 +286,9 @@ func prepareRestartHandoffWithClone(ctx context.Context, p Profile, phase restar
 			return e
 		}
 	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if !phase.Prepared {
 		// No launch boundary exists. Remove only this exact intent's owned partial
 		// staging tree and rebuild both images from the still-authoritative source.
@@ -293,6 +298,9 @@ func prepareRestartHandoffWithClone(ctx context.Context, p Profile, phase restar
 		if e := cloneRetainedPair(ctx, p, r, clone); e != nil {
 			return e
 		}
+		if e := ctx.Err(); e != nil {
+			return e
+		}
 		if e := writeRestartPhase(p.Workspace, s.OperationID+".prepared.json", r); e != nil {
 			return e
 		}
@@ -300,10 +308,16 @@ func prepareRestartHandoffWithClone(ctx context.Context, p Profile, phase restar
 	if e := verifyRestartPair(ctx, p, s.OperationID, r, false); e != nil {
 		return e
 	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if !phase.Committed {
 		if e := writeRestartPhase(p.Workspace, s.PreviousOperationID+".successor.json", r); e != nil {
 			return e
 		}
+	}
+	if e := ctx.Err(); e != nil {
+		return e
 	}
 	// The complete prepared pair is durable before ownership is consumed; the
 	// old tree is retired before a new process can mutate the successor images.

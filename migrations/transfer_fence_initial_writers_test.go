@@ -5,7 +5,8 @@ package migrations
 // reservations. Repeated entries are separate statements in the same writer.
 // I, U and D denote insert, update and delete. IU is an upsert.
 var transferInitialWriters = map[string]string{
-	"checkpoint_damage_fences":           "I:FenceCheckpointDamage U:CompleteCheckpointDamageFence U:deleteDamagedCheckpointMachine",
+	"checkpoint_cleanup_inspections":     "I:authorizeCleanupInspection U:recordCleanupDiagnosis",
+	"checkpoint_damage_fences":           "I:FenceCheckpointDamage U:AuthorizeDamageRecovery U:CompleteCheckpointDamageFence U:RecordDamageStartup U:deleteDamagedCheckpointMachine U:reserveDamageRecovery",
 	"checkpoint_ordinary_cleanup_grants": "I:AuthorizeOrdinaryCleanupRepair I:AuthorizeOrdinaryResumeCleanup",
 	"checkpoint_ordinary_cleanup_repairs": `
  I:RepairOrdinaryResumeCleanup U:PrepareOrdinaryCleanupRepair U:finishOrdinaryCleanupRepairs`,
@@ -81,7 +82,7 @@ var transferInitialWriters = map[string]string{
  U:cancelCheckpointTransition U:completeTransitionCleanup U:completeTransitionCollect
  U:completeTransitionResume U:requestOrdinaryResumeRecovery U:requestTransitionAmbiguous
  U:requestTransitionCleanup U:requestTransitionCollect U:requestTransitionTerminalRecovery U:resumeTx`,
-	"machine_command_receipts": "I:AckCommand I:AuthorizeCheckpointCold I:AuthorizeResume I:authorizeTransitionResume",
+	"machine_command_receipts": "I:AckCommand I:AuthorizeCheckpointCold I:AuthorizeResume I:applyDamageStartup I:authorizeTransitionResume",
 	"machine_deletions":        "I:Delete U:CompleteDelete",
 	"machine_exec_jobs": `
  I:AdmitExecJob U:AuthorizeExecJob U:CancelExecJob U:CancelExecJob U:PurgeExecJobPrivate
@@ -89,7 +90,7 @@ var transferInitialWriters = map[string]string{
 	"machine_execs": "D:CompleteExecRetirement I:admitExec U:CompleteExec U:PurgeExecPrivate",
 	"machine_files": "I:AdmitFile U:CompleteFile U:PurgeFilePrivate",
 	"machine_incarnations": `
- I:ColdRecoverCheckpoint I:RestoreSnapshot I:Start I:admitCheckpointTransitionTx I:createOnce
+ I:ColdRecoverCheckpoint I:RestoreSnapshot I:Start I:admitCheckpointTransitionTx I:applyDamageStartup I:createOnce
  I:restorePublicationOnce I:resumeTx U:RestoreSnapshot U:Start U:cancelCheckpointTransition
  U:createOnce U:restorePublicationOnce`,
 	"machine_reservations": `
@@ -101,7 +102,7 @@ var transferInitialWriters = map[string]string{
  U:CompleteOrdinaryResumeCleanup U:CompletePublicationRestoreAbort U:CompleteRebootCollection
  U:CompleteRebootRetirement U:CompleteStop U:CompleteSuspend U:ObserveRuntime U:Start
  U:admitCheckpointTransitionTx U:cancelCheckpointTransition U:completeTransitionAmbiguousDisposal
- U:completeTransitionCleanup U:completeTransitionDisposal U:resumeTx`,
+ U:completeTransitionCleanup U:completeTransitionDisposal U:reserveDamageRecovery U:resumeTx`,
 	"machine_stops": "I:Delete I:Stop U:CompleteStop",
 	"machines": `
  I:RestoreSnapshot I:createOnce I:restorePublicationOnce U:AdmitRebootRetirement
@@ -114,7 +115,7 @@ var transferInitialWriters = map[string]string{
  U:CompletePublicationRestoreAbort U:CompleteRebootRetirement U:CompleteResume U:CompleteSuspend
  U:Delete U:DeleteCheckpointMachine U:ObserveCheckpointRecovery U:ObserveCheckpointRefusal
  U:ObserveCheckpointSuspendRecovery U:ObserveRuntime U:RefuseCheckpointSuspendAbort U:Start U:Stop
- U:admitCheckpointTransitionTx U:cancelCheckpointTransition U:completeTransitionAmbiguous
+ U:admitCheckpointTransitionTx U:applyDamageStartup U:cancelCheckpointTransition U:completeTransitionAmbiguous
  U:completeTransitionCleanup U:completeTransitionResume U:completeTransitionTerminal
  U:deleteDamagedCheckpointMachine U:requestTransitionCleanup U:resumeTx U:suspendTx`,
 	"preview_routes": `

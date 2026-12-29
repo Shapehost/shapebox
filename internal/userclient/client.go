@@ -366,10 +366,8 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 			}
 			path += "snapshots/" + url.PathEscape(id)
 		case "operation":
-			if !identifier.MatchString(id) {
-				return nil, errors.New("operation ID required")
-			}
-			path += "operations/" + url.PathEscape(id)
+			op, err := c.readOperationSnapshot(ctx, project, id)
+			return op.raw, err
 		default:
 			return nil, errors.New("unknown read resource")
 		}
@@ -385,14 +383,6 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 	}
 	if e == nil && resource == "checkpoint-cold-status" && !validMachineAdmission(project, resource, id, data, nil) {
 		return nil, errors.New("cold recovery status does not match request")
-	}
-	if e == nil && resource == "operation" {
-		var op struct{ ID, ProjectID string }
-		// Operation fields are typed, but DesiredState and ObservedState
-		// are arbitrary JSON whose object keys are case-sensitive.
-		if !uniqueObjectKeys(data, false) || json.Unmarshal(data, &op) != nil || op.ID != id || op.ProjectID != project {
-			return nil, errors.New("operation response does not match request")
-		}
 	}
 	return data, e
 }

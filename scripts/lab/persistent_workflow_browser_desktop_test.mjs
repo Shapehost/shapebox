@@ -15,6 +15,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {mkdir,mkdtemp,realpath,chmod,writeFile,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {loadBrowser} from './snapshot_recovery_browser.mjs';
 import {BrowserAdapter,socketObserver,requiredChecks,changedCells,noiseMask,largestRegion,regionBox,sanitizeError,failureClassification,desktopTiming,launchStrategies,dockTerminal} from './persistent_workflow_browser.mjs';
 
@@ -73,7 +74,7 @@ async function fake(desktop){
  assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'}).status,0);
  const f={dir,project:hex(),foreign:hex(),machine:hex(),marker:hex(),users:{operator:hex(),viewer:hex(),foreign:hex()},content:randomBytes(65536)};
  await writeFile(join(dir,'fake.json'),JSON.stringify({project:f.project,foreign:f.foreign,machine:f.machine,template:hex(),node:hex(),users:f.users,fb:{w:1280,h:800},file_name:'workflow-'+f.marker,file_hex:f.content.toString('hex'),desktop}));
- const child=spawn(process.execPath,[new URL('./m3_browser_executor/memory_probe_fake.mjs',import.meta.url).pathname,key,cert,'0',join(dir,'fake.json')],{stdio:['pipe','pipe','inherit']});
+ const child=spawn(process.execPath,[fileURLToPath(new URL('./m3_browser_executor/memory_probe_fake.mjs',import.meta.url)),key,cert,'0',join(dir,'fake.json')],{stdio:['pipe','pipe','inherit']});
  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
  const port=JSON.parse((await lines.next()).value).listening;f.origin='https://127.0.0.1:'+port;
  f.command=async line=>{child.stdin.write(line+'\n');return JSON.parse((await lines.next()).value);};f.desktop=()=>f.command('desktop');
@@ -770,7 +771,8 @@ test('Chromium A1 binds foreign captures to the same login and document',{timeou
   assert.equal(captures,0);
   // Replace only the named endpoint after a real foreign response. Keep
   // the user ID stable when rotating CSRF to exercise session continuity.
-  for(const [path,json] of [
+  for(const [path,json,contentType] of [
+   ['/v1/projects',{projects:[{id:f.foreign}]},'text/plain'],
    ['/v1/session',{user:{id:f.users.foreign,platform_admin:false},csrf:'rotated'}],
    ['/v1/projects',{projects:[]}],
    ['/v1/projects',{projects:[{id:f.foreign},{id:f.project}]}]
@@ -778,7 +780,7 @@ test('Chromium A1 binds foreign captures to the same login and document',{timeou
    let served=false;
    captures=0;
    const url=f.origin+path;
-   const handler=async route=>{served=true;await route.fulfill({json});};
+   const handler=async route=>{served=true;await route.fulfill(contentType?{body:JSON.stringify(json),contentType}:{json});};
    try{
     await assert.rejects(observeA1Denials(page,scope,async(current,route)=>{
      const row=await capture(current,route);

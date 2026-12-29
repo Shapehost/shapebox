@@ -32,14 +32,16 @@ func nodePublicationCommand() hostruntime.ExportCommand {
 }
 
 type publicationTestBackend struct {
-	mu          sync.Mutex
-	objects     map[string][]byte
-	store       snapshotpublication.Backend
-	storedKeys  []string
-	ambiguous   bool
-	failRead    bool
-	puts        int
-	putAttempts int
+	mu            sync.Mutex
+	objects       map[string][]byte
+	store         snapshotpublication.Backend
+	storedKeys    []string
+	ambiguous     bool
+	failRead      bool
+	puts          int
+	putAttempts   int
+	firstManifest []byte
+	chunkOpens    int
 }
 
 func (b *publicationTestBackend) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
@@ -72,6 +74,14 @@ func (b *publicationTestBackend) PutIfAbsent(ctx context.Context, key string, bo
 func (b *publicationTestBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if strings.Contains(key, "/chunks/") {
+		b.chunkOpens++
+	}
+	if b.firstManifest != nil && strings.HasSuffix(key, "/manifest-v1.json") {
+		raw := b.firstManifest
+		b.firstManifest = nil
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
 	if b.failRead && strings.HasSuffix(key, "/manifest-v1.json") {
 		b.failRead = false
 		return nil, errors.New("readback unavailable")
@@ -112,7 +122,7 @@ func TestPublicationWorkerRecoversLostManifestAndAcknowledgements(t *testing.T) 
 }
 
 func TestPublicationWorkerLostManifestReplyWithDamagedData(t *testing.T) {
-	for _, fault := range []string{"missing_data", "corrupt_data", "missing_data_v2", "corrupt_data_v2"} {
+	for _, fault := range []string{"missing_data", "corrupt_data", "missing_data_v2", "corrupt_data_v2", "manifest_drift", "manifest_drift_v2"} {
 		t.Run(fault, func(t *testing.T) {
 			runPublicationRecovery(t, fault, nodePublicationCommand(), &publicationTestBackend{objects: map[string][]byte{}}, []byte("root"), []byte("data"))
 		})
@@ -142,7 +152,7 @@ func runPublicationRecovery(t *testing.T, failure string, command hostruntime.Ex
 	}
 	var fault string
 	switch failure {
-	case "damaged_gzip", "missing_data", "corrupt_data":
+	case "damaged_gzip", "missing_data", "corrupt_data", "manifest_drift":
 		fault, failure = failure, "manifest"
 	}
 	raw, e := executiongrant.GenerateKey()
@@ -386,8 +396,8 @@ func runPublicationRecovery(t *testing.T, failure string, command hostruntime.Ex
 	return records[command.PublicationID].Released.Decision.ManifestSHA256
 }
 
-// The manifest remains readable throughout. Only an independent read of
-// the stored extent can distinguish the damaged object from the original.
+// A readable manifest is insufficient. Verify its identity across reads
+// and distinguish damaged objects from the original before completion.
 func checkDamagedObjectRetry(t *testing.T, c *Client, backend *publicationTestBackend, command hostruntime.ExportCommand, fault string) string {
 	t.Helper()
 	engine, err := snapshotpublication.New(backend)
@@ -410,7 +420,23 @@ func checkDamagedObjectRetry(t *testing.T, c *Client, backend *publicationTestBa
 		t.Fatal("missing fixture object")
 	}
 	var damaged []byte
-	if fault == "missing_data" {
+	opens := backend.chunkOpens
+	if fault == "manifest_drift" {
+		// Both replies are canonical and name the same source. Only the first
+		// substitutes the equal-length root extent for the data extent.
+		if pub.V1 != nil {
+			pub.V1.Data.Extents[0].SHA256 = pub.V1.Root.Extents[0].SHA256
+			backend.firstManifest, err = pub.V1.Canonical()
+		} else {
+			pub.V2.Data.Extents[0] = pub.V2.Root.Extents[0]
+			pub.V2.Data.Extents[0].Role = "data"
+			backend.firstManifest, err = pub.V2.Canonical()
+		}
+		if err != nil || publicationHash(backend.firstManifest) == pub.ManifestSHA256 {
+			t.Fatal("expected distinct canonical manifest", err)
+		}
+		damaged = original
+	} else if fault == "missing_data" {
 		delete(backend.objects, key)
 	} else {
 		damaged = bytes.Clone(original)
@@ -424,6 +450,9 @@ func checkDamagedObjectRetry(t *testing.T, c *Client, backend *publicationTestBa
 	state := states[command.PublicationID]
 	if err != nil || len(states) != 1 || state.CommandSHA256 != command.SHA256() || !state.Intent || state.Prepared == nil || state.Result != nil || state.Completion != nil || state.HelperReleased != nil || state.Released != nil {
 		t.Fatal("damaged publication lost prepared state or advanced", err)
+	}
+	if fault == "manifest_drift" && (backend.firstManifest != nil || backend.chunkOpens != opens) {
+		t.Fatal("manifest drift must stop before chunk reads")
 	}
 	if got, present := backend.objects[key]; backend.putAttempts != 3 || present != (damaged != nil) || !bytes.Equal(got, damaged) {
 		t.Fatal("worker rewrote damaged publication")

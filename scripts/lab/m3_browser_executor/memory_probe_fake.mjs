@@ -39,10 +39,11 @@
 import https from 'node:https';
 import {readFileSync,existsSync} from 'node:fs';
 import {resolve,extname} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createHash,randomBytes} from 'node:crypto';
 
 const [keyFile,certFile,portArg,configFile]=process.argv.slice(2);
-const httpapi=resolve(new URL('../../../internal/httpapi',import.meta.url).pathname);
+const httpapi=fileURLToPath(new URL('../../../internal/httpapi',import.meta.url));
 const assetsGo=readFileSync(resolve(httpapi,'assets.go'),'utf8');
 const literal=name=>{const start=assetsGo.indexOf('const '+name+' = `')+('const '+name+' = `').length;return assetsGo.slice(start,assetsGo.indexOf('`',start));};
 const dashboard={'/':literal('page'),'/app.js':literal('script'),'/app.css':literal('styles')};

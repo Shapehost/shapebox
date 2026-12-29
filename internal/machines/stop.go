@@ -95,9 +95,12 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if (m.ObservedState != "running" && m.ObservedState != "stopped") || m.DesiredState != "running" {
 		return empty, false, ErrConflict
 	}
-	c, e := loadCommand(ctx, tx, m.NodeID, m.CurrentOperationID)
+	binding, e := loadRuntimeBinding(ctx, tx, m.NodeID, m.CurrentOperationID)
 	if e != nil {
 		return empty, false, e
+	}
+	if binding.startup != nil && !damageResumeAssigned(m, &binding.machine) {
+		return empty, false, ErrConflict
 	}
 	var held bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND released_at IS NULL)`, machine).Scan(&held); e != nil {
@@ -113,7 +116,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.stop',$3,$4,$5)`, op, project, key, hash[:], string(raw)); e != nil {
 		return empty, false, e
 	}
-	d, e := scanStop(tx.QueryRowContext(ctx, `INSERT INTO machine_stops(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+stopColumns, machine, op, m.CurrentOperationID, m.NodeID, c.SHA256()))
+	d, e := scanStop(tx.QueryRowContext(ctx, `INSERT INTO machine_stops(machine_id,operation_id,create_operation_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5) RETURNING `+stopColumns, machine, op, m.CurrentOperationID, m.NodeID, binding.digest))
 	if e != nil {
 		return empty, false, e
 	}
@@ -150,18 +153,19 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return empty, e
 	}
-	c, e := loadCommand(ctx, tx, node, operation)
+	binding, e := loadRuntimeBinding(ctx, tx, node, operation)
+	c := binding.machine
 	if e != nil {
 		return empty, e
 	}
-	if c.SHA256() != hash {
+	if binding.digest != hash {
 		return empty, ErrConflict
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))
 	if e != nil {
 		return empty, e
 	}
-	if m.CurrentOperationID != operation || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || (m.ObservedState != "running" && m.ObservedState != "stopped") {
+	if (binding.startup != nil && !damageResumeAssigned(m, &c)) || m.CurrentOperationID != operation || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || (m.ObservedState != "running" && m.ObservedState != "stopped") {
 		return empty, ErrConflict
 	}
 	d, e := scanStop(tx.QueryRowContext(ctx, `SELECT `+stopColumns+` FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2 AND node_id=$3`, m.ID, operation, node))
@@ -178,7 +182,18 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if status != "pending" && !(status == "succeeded" && m.ObservedState == "stopped") {
 		return empty, ErrConflict
 	}
+	// Renewing authority after restart requires the current retained proof.
+	// An exact replay of the historical completion never signs a new grant.
+	if binding.startup != nil && status == "succeeded" {
+		if e = verifyDamageStop(ctx, tx, m, binding, d.OperationID); e != nil {
+			return empty, e
+		}
+	}
 	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
+		return empty, e
+	}
+	// Rotation overlap may expire while waiting for machine or operation locks.
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return empty, e
 	}
 	g, e := s.signer.SignStop(hash, node, c.NodeGeneration, operation, d.OperationID, time.Now())
@@ -206,11 +221,12 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return empty, false, e
 	}
-	c, e := loadCommand(ctx, tx, node, r.Status.OperationID)
+	binding, e := loadRuntimeBinding(ctx, tx, node, r.Status.OperationID)
+	c := binding.machine
 	if e != nil {
 		return empty, false, e
 	}
-	if c.SHA256() != r.CommandSHA256 || !commandRuntimeProfileMatches(c, r.Status) {
+	if binding.digest != r.CommandSHA256 || !binding.matchesStatus(r.Status, true) {
 		return empty, false, ErrConflict
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND node_id=$2 FOR UPDATE`, c.MachineID, node))
@@ -237,7 +253,7 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 		}
 		return confirmedRelease(empty, true, tx.Commit())
 	}
-	if m.CurrentOperationID != c.OperationID || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || m.ObservedState != "stopped" {
+	if (binding.startup != nil && !damageResumeAssigned(m, &c)) || m.CurrentOperationID != c.OperationID || (m.DesiredState != "stopped" && m.DesiredState != "deleted") || m.ObservedState != "stopped" {
 		return empty, false, ErrConflict
 	}
 	var priorJSON []byte
@@ -250,7 +266,7 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	}
 	a, _ := json.Marshal(prior.Status)
 	b, _ := json.Marshal(r.Status)
-	if !bytes.Equal(a, b) {
+	if !bytes.Equal(a, b) || (binding.startup != nil && !damageStopReport(prior, r.StopOperationID)) {
 		return empty, false, ErrConflict
 	}
 	// Only the original pending operation can emit revisions one and two.
@@ -319,6 +335,11 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	encoded, _ := json.Marshal(result)
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_stops SET completed_at=$2,receipt_sha256=$3,runtime_receipt=$4,completion=$5 WHERE operation_id=$1`, d.OperationID, now, hash[:], string(raw), string(encoded)); e != nil {
 		return empty, false, e
+	}
+	if binding.startup != nil {
+		if e = verifyDamageStop(ctx, tx, m, binding, r.StopOperationID); e != nil {
+			return empty, false, e
+		}
 	}
 	return confirmedRelease(result, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, "machine.stop", m.ProjectID, m.ID, d.OperationID, hash[:])))
 }

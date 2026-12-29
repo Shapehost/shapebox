@@ -26,17 +26,16 @@ static int content(char *out, size_t cap, const char *pkg, int generation) {
     return n > 0 && (size_t)n < cap ? n : -1;
 }
 
-static int path(char *out, size_t cap, const char *dir, const char *name) {
-    int n = snprintf(out, cap, "%s/%s", dir, name);
-    return n > 0 && (size_t)n < cap ? 0 : -1;
-}
-
-static jint evaluate(const char *dir, const char *pkg) {
-    char file[512], want[MAX_RECORD + 1];
+static jint evaluate_at(int dir, const char *pkg) {
+    char want[MAX_RECORD + 1];
     unsigned char got[MAX_RECORD + 1];
-    if (path(file, sizeof file, dir, "record")) return BAD;
-    int fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = openat(dir, "record", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return errno == ENOENT ? 0 : BAD;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        close(fd);
+        return BAD;
+    }
     size_t total = 0;
     while (total < sizeof got) {
         ssize_t n = read(fd, got + total, sizeof got - total);
@@ -45,8 +44,7 @@ static jint evaluate(const char *dir, const char *pkg) {
         if (n == 0) break;
         total += (size_t)n;
     }
-    close(fd);
-    if (total == 0 || total > MAX_RECORD) return BAD;
+    if (close(fd) || total == 0 || total > MAX_RECORD) return BAD;
     int generation = 0;
     const char *prefix = "AC_DURABLE_V1 ";
     size_t pl = strlen(prefix), kl = strlen(pkg);
@@ -61,32 +59,62 @@ static jint evaluate(const char *dir, const char *pkg) {
     return (1 << 16) | (generation << 8) | (jint)(fnv1a(got, total) & 0xff);
 }
 
+static jint evaluate(const char *dir, const char *pkg) {
+    int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (d < 0) return errno == ENOENT ? 0 : BAD;
+    struct stat st;
+    jint result = BAD;
+    if (fstatat(d, "record.tmp", &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT) {
+        result = evaluate_at(d, pkg);
+        // Only a missing directory denotes a fresh installation.
+        if (result == 0) result = BAD;
+    }
+    return close(d) ? BAD : result;
+}
+
 static int write_all(int fd, const char *p, size_t n) {
     while (n > 0) {
         ssize_t w = write(fd, p, n);
         if (w < 0 && errno == EINTR) continue;
-        if (w <= 0) return -1;
+        if (w < 0) return -1;
+        if (w == 0) { errno = EIO; return -1; }
         p += w; n -= (size_t)w;
     }
     return 0;
 }
 
+static jint store_at(int d, const char *pkg, int generation, const char *body, size_t size) {
+    // Only the creator may use this temporary name. Recheck the predecessor
+    // here because the activity's earlier read may already be stale.
+    int fd = openat(d, "record.tmp", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return -errno;
+    jint previous = evaluate_at(d, pkg);
+    int result = 0;
+    if (previous == BAD || generation != ((previous >> 8) & 0xff) + 1) {
+        result = -EINVAL;
+    } else if (write_all(fd, body, size) || fsync(fd)) {
+        result = -errno;
+    }
+    if (close(fd) && !result) result = -errno;
+    if (!result && renameat(d, "record.tmp", d, "record")) result = -errno;
+    if (result) {
+        unlinkat(d, "record.tmp", 0);
+        return result;
+    }
+    return fsync(d) ? -errno : 0;
+}
+
 static jint store(const char *dir, const char *pkg, int generation) {
-    char tmp[512], file[512], body[MAX_RECORD + 1];
+    char body[MAX_RECORD + 1];
     if (generation < 1 || generation > MAX_GENERATION) return -EINVAL;
     int n = content(body, sizeof body, pkg, generation);
-    if (n < 0 || path(tmp, sizeof tmp, dir, "record.tmp") || path(file, sizeof file, dir, "record")) return -ENAMETOOLONG;
-    if (mkdir(dir, 0700) && errno != EEXIST) return -errno;
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return -errno;
-    if (write_all(fd, body, (size_t)n) || fsync(fd)) { int e = errno; close(fd); return -e; }
-    if (close(fd)) return -errno;
-    if (rename(tmp, file)) return -errno;
-    int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (n < 0) return -ENAMETOOLONG;
+    if (generation == 1 && mkdir(dir, 0700)) return -errno;
+    int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (d < 0) return -errno;
-    int r = fsync(d) ? -errno : 0;
-    close(d);
-    return r;
+    jint result = store_at(d, pkg, generation, body, (size_t)n);
+    if (close(d) && !result) return -errno;
+    return result;
 }
 
 JNIEXPORT jint JNICALL Java_com_agentscloud_jnidurable_Native_read(JNIEnv *env, jclass cls, jstring dir, jstring pkg) {

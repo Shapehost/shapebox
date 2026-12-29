@@ -93,8 +93,13 @@ class TransferInventory(unittest.TestCase):
                 directory.chmod(0o750)
                 self.refused()
                 directory.chmod(0o700)
-        (self.root / CLI).chmod(0o600)
-        self.refused()
+        baseline = transfer.inventory(self.root, REV, self.pin)
+        (self.root / CLI).chmod(0o755)
+        self.assertEqual(transfer.inventory(self.root, REV, self.pin), baseline)
+        for mode in (0o600, 0o775, 0o757, 0o1755, 0o2755, 0o4755):
+            with self.subTest(mode=oct(mode)):
+                (self.root / CLI).chmod(mode)
+                self.refused()
 
     def test_symlinked_root_subdirectory_and_file(self):
         alias = self.parent / 'alias'

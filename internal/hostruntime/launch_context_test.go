@@ -75,3 +75,61 @@ func TestPersistentLaunchBudgetNotRenewed(t *testing.T) {
 		})
 	}
 }
+
+type launchInspectionBackend struct {
+	during func()
+}
+
+func (*launchInspectionBackend) Stop() error { return nil }
+
+func (b *launchInspectionBackend) Inspect(ctx context.Context) (Evidence, error) {
+	if err := ctx.Err(); err != nil {
+		return Evidence{}, err
+	}
+	b.during()
+	return Evidence{VMState: "Running", GuestBootID: "late-boot"}, nil
+}
+
+func TestPersistentLaunchFinalInspection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"grant_deadline", context.DeadlineExceeded},
+		{"service_shutdown", context.Canceled},
+		{"caller_disconnect", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				service, shutdown := context.WithCancel(t.Context())
+				defer shutdown()
+				request, disconnect := context.WithTimeout(t.Context(), time.Second)
+				defer disconnect()
+				launch, _, release := persistentLaunchContexts(service, request)
+				defer release()
+				backend := &launchInspectionBackend{during: func() {
+					switch tc.name {
+					case "grant_deadline":
+						time.Sleep(time.Second)
+					case "service_shutdown":
+						shutdown()
+					case "caller_disconnect":
+						disconnect()
+					}
+					synctest.Wait()
+				}}
+				evidence, err := inspectLaunch(launch, backend)
+				if err != tc.want {
+					t.Fatal("inspection outcome", err)
+				}
+				if tc.want != nil {
+					if evidence.VMState != "" || evidence.GuestBootID != "" {
+						t.Fatal("published expired inspection")
+					}
+				} else if evidence.VMState != "Running" || evidence.GuestBootID != "late-boot" {
+					t.Fatal("disconnect lost successful inspection")
+				}
+			})
+		})
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/metrics"
 )
 
 // Check is one leak or health assertion.
@@ -50,6 +51,12 @@ type LatencyStats struct {
 	P50    float64           `json:"p50_seconds"`
 	P90    float64           `json:"p90_seconds"`
 	P99    float64           `json:"p99_seconds"`
+
+	// An overflow rank exceeds the recorded finite boundary. Keep the
+	// historical seconds field as that boundary, now a strict lower bound.
+	P50Overflow bool `json:"p50_overflow,omitempty"`
+	P90Overflow bool `json:"p90_overflow,omitempty"`
+	P99Overflow bool `json:"p99_overflow,omitempty"`
 }
 
 // Trend summarises one process gauge over the steady phase.
@@ -812,7 +819,12 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 	sort.Strings(names)
 	rep.Capacity = capacity(names, targets)
 	for _, n := range names {
-		rep.Latencies = append(rep.Latencies, latencies(n, targets[n])...)
+		rows, ok := latencies(n, targets[n])
+		if !ok {
+			rep.Checks = append(rep.Checks, Check{Name: "latency_evidence", Target: n, Status: "fail", Detail: "inconsistent retained histogram endpoints"})
+		} else {
+			rep.Latencies = append(rep.Latencies, rows...)
+		}
 		rep.Trends = append(rep.Trends, trends(n, targets[n], info)...)
 	}
 	add := func(c Check) { rep.Checks = append(rep.Checks, c) }
@@ -860,6 +872,10 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 		}
 		checkCapacityEvidence(n, t, add)
 		rep.Capacity.checkInodes(n, t, add)
+		helper := helperPIDCheck(n, t)
+		if helper != nil {
+			add(*helper)
+		}
 		proc := processEvidence(n, t)
 		add(proc)
 		add(ratioCheck("scrape_failure_ratio", n, float64(failed)/float64(len(t.all)), tol.ScrapeFailure, true, ""))
@@ -910,7 +926,9 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 			add(Check{Name: "gc_pause_p99", Target: n, Status: statusOf(f <= tol.GCPauseP99Second), Final: f, Limit: "<= " + strconv.FormatFloat(tol.GCPauseP99Second, 'g', -1, 64) + "s"})
 		}
 		// Node leaks.
-		notAbove("helper_processes", "shapebox_node_helper_cgroup_pids", nil, tol.HelperPids)
+		if helper != nil && helper.Status == "pass" {
+			notAbove("helper_processes", helperPIDs, nil, tol.HelperPids)
+		}
 		checkFilesystems(n, t, tol.DiskFreeBytes, add)
 	}
 	// Reservation and hold leak checks exist only for a target exporting the
@@ -1002,75 +1020,111 @@ func actionStats(events []Event) []ActionStats {
 
 // latencies computes per-series histogram quantiles from the bucket delta
 // between the first baseline sample and the last successful sample.
-func latencies(target string, t *targetSamples) []LatencyStats {
+func latencies(target string, t *targetSamples) ([]LatencyStats, bool) {
 	if t.firstBaseline == nil || t.lastObserved == nil || t.firstBaseline == t.lastObserved {
-		return nil
+		return nil, true
 	}
-	type hist struct {
+	base, end := t.firstBaseline.Values, t.lastObserved.Values
+	// Bucket retention is configurable. Count and sum alone do not imply
+	// that the operator requested quantiles for a family.
+	type histogram struct {
 		family string
 		labels map[string]string
-		bounds map[float64]float64
-		count  float64
-		sum    float64
+		keys   map[float64]string
 	}
-	hists := map[string]*hist{}
-	get := func(family string, labels map[string]string) *hist {
-		k := family + "|" + labelsKey(labels, "le")
-		h := hists[k]
-		if h == nil {
-			l := map[string]string{}
-			for a, b := range labels {
-				if a != "le" {
-					l[a] = b
-				}
+	hists := map[string]*histogram{}
+	for _, values := range []map[string]float64{base, end} {
+		for key := range values {
+			name, _, _ := strings.Cut(key, "{")
+			family, keep := strings.CutSuffix(name, "_bucket")
+			if !keep {
+				continue
 			}
-			h = &hist{family: family, labels: l, bounds: map[float64]float64{}}
-			hists[k] = h
-		}
-		return h
-	}
-	for key, end := range t.lastObserved.Values {
-		s := parseKey(key)
-		start := t.firstBaseline.Values[key]
-		delta := end - start
-		switch {
-		case strings.HasSuffix(s.name, "_bucket"):
-			le, err := strconv.ParseFloat(s.labels["le"], 64)
-			if s.labels["le"] == "+Inf" {
-				le, err = math.Inf(1), nil
+			labels := parseKey(key).labels
+			le := labels["le"]
+			b, err := strconv.ParseFloat(le, 64)
+			if err != nil || b < 0 || math.IsNaN(b) || (math.IsInf(b, 1) && le != "+Inf") || metrics.SeriesKey(name, labels) != key {
+				return nil, false
 			}
-			if err == nil {
-				get(strings.TrimSuffix(s.name, "_bucket"), s.labels).bounds[le] = delta
+			delete(labels, "le")
+			id := metrics.SeriesKey(family, labels)
+			h := hists[id]
+			if h == nil {
+				h = &histogram{family, labels, map[float64]string{}}
+				hists[id] = h
 			}
-		case strings.HasSuffix(s.name, "_count"):
-			get(strings.TrimSuffix(s.name, "_count"), s.labels).count = delta
-		case strings.HasSuffix(s.name, "_sum"):
-			get(strings.TrimSuffix(s.name, "_sum"), s.labels).sum = delta
+			if prior, ok := h.keys[b]; ok && prior != key {
+				return nil, false
+			}
+			h.keys[b] = key
 		}
 	}
 	var out []LatencyStats
 	for _, h := range hists {
-		if len(h.bounds) == 0 || h.count <= 0 {
-			continue
+		countKey, sumKey := metrics.SeriesKey(h.family+"_count", h.labels), metrics.SeriesKey(h.family+"_sum", h.labels)
+		start, seen := base[countKey]
+		initial, haveSum := base[sumKey]
+		total, haveCount := end[countKey]
+		sum, ok := end[sumKey]
+		if !ok || !haveCount || seen != haveSum || initial < 0 || sum < initial || math.IsNaN(sum-initial) || math.IsInf(sum, 0) || len(h.keys) < 2 || h.keys[math.Inf(1)] == "" {
+			return nil, false
 		}
-		bounds := make([]float64, 0, len(h.bounds))
-		for b := range h.bounds {
+		bounds := make([]float64, 0, len(h.keys))
+		for b := range h.keys {
 			bounds = append(bounds, b)
 		}
 		sort.Float64s(bounds)
-		q := func(p float64) float64 {
-			want := p * h.count
+		var previous, added, left, lower, upper float64
+		deltas := make(map[float64]float64, len(bounds))
+		for _, b := range bounds {
+			key := h.keys[b]
+			v, present := base[key]
+			w, exists := end[key]
+			if present != seen || !exists || v < previous || w-v < added || math.Trunc(v) != v || math.Trunc(w) != w || w >= 1<<53 {
+				return nil, false
+			}
+			// Bucket differences give the new observations in (left,b].
+			observations := w - v - added
+			if observations > 0 {
+				lower += observations * left
+				upper += observations * b
+			}
+			left = b
+			previous, added = v, w-v
+			deltas[b] = added
+		}
+		if previous != start || previous+added != total {
+			return nil, false
+		}
+		if added == 0 {
+			if sum != initial {
+				return nil, false
+			}
+			continue
+		}
+		// The cumulative sum can round once per observation. Allow
+		// rounding of the weighted bounds too, as in capacity-latency.
+		tolerance := (sum - math.Nextafter(sum, 0)) * (added + 2*float64(len(bounds)))
+		if sum-initial+tolerance < lower || sum-initial-tolerance > upper {
+			return nil, false
+		}
+		q := func(percent int64) (float64, bool) {
+			want := float64((percent*int64(added) + 99) / 100)
 			for _, b := range bounds {
-				if h.bounds[b] >= want {
+				if deltas[b] >= want {
 					if math.IsInf(b, 1) && len(bounds) > 1 {
-						return bounds[len(bounds)-2]
+						return bounds[len(bounds)-2], true
 					}
-					return b
+					return b, false
 				}
 			}
-			return bounds[len(bounds)-1]
+			return bounds[len(bounds)-1], false
 		}
-		out = append(out, LatencyStats{Target: target, Family: h.family, Labels: h.labels, Count: h.count, Mean: h.sum / h.count, P50: q(0.5), P90: q(0.9), P99: q(0.99)})
+		row := LatencyStats{Target: target, Family: h.family, Labels: h.labels, Count: added, Mean: (sum - initial) / added}
+		row.P50, row.P50Overflow = q(50)
+		row.P90, row.P90Overflow = q(90)
+		row.P99, row.P99Overflow = q(99)
+		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Family != out[j].Family {
@@ -1078,7 +1132,7 @@ func latencies(target string, t *targetSamples) []LatencyStats {
 		}
 		return labelsKey(out[i].Labels, "") < labelsKey(out[j].Labels, "")
 	})
-	return out
+	return out, true
 }
 
 var trendMetrics = []string{"shapebox_process_resident_memory_bytes", "shapebox_go_heap_objects_bytes", "shapebox_go_goroutines", "shapebox_process_open_fds", "shapebox_node_helper_cgroup_pids", "shapebox_node_helper_cgroup_memory_bytes"}
@@ -1233,6 +1287,7 @@ func Markdown(r Report) string {
 		}
 		fmt.Fprintf(&b, "\nLongest shared-window gap across all runs and targets is %s.\n", o.Longest)
 		browserCoverageMarkdown(&b, o.Browser)
+		checkpointCoverageMarkdown(&b, o.Checkpoints)
 	}
 	if len(r.SnapshotWaits) > 0 {
 		b.WriteString("\n## Client snapshot waits after admission\n\nOverlap counts time with at least two waits. These intervals cannot establish concurrent disk copies.\n\n| Scope | Run | Successful waits | Peak waits | Peak during pressure command | Overlap | Overlap during pressure | Max local clock difference | Evidence |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
@@ -1265,9 +1320,15 @@ func Markdown(r Report) string {
 		}
 		fmt.Fprintf(&b, "| %s | %d | %d | %s | %s | %s | %s | %v |\n", a.Action, a.Count, a.Failures, latency(a.P50), latency(a.P90), latency(a.P99), latency(a.Max), a.Errors)
 	}
-	b.WriteString("\n## Server-side latency (bucket upper bounds)\n\n| Target | Family | Labels | Count | Mean s | p50 s | p90 s | p99 s |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("\n## Server-side latency (bucket upper bounds, > marks overflow)\n\n| Target | Family | Labels | Count | Mean s | p50 s | p90 s | p99 s |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	bound := func(v float64, overflow bool) string {
+		if overflow {
+			return ">" + f3(v)
+		}
+		return f3(v)
+	}
 	for _, l := range r.Latencies {
-		fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %s | %s |\n", l.Target, l.Family, labelsKey(l.Labels, ""), l.Count, f3(l.Mean), f3(l.P50), f3(l.P90), f3(l.P99))
+		fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %s | %s |\n", l.Target, l.Family, labelsKey(l.Labels, ""), l.Count, f3(l.Mean), bound(l.P50, l.P50Overflow), bound(l.P90, l.P90Overflow), bound(l.P99, l.P99Overflow))
 	}
 	streamMarkdown(&b, r)
 	c := r.Capacity

@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// Reviewed SQL literals for the 25 additional FK candidates and one
+// Reviewed SQL literals for the 26 additional FK candidates and one
 // retained text ID in the schema 101 transfer inventory. Repeated entries
 // are distinct statements. IU means INSERT ... ON CONFLICT DO UPDATE.
 // sessionSurfaces holds child deletions executed by pruneSessionBatch.
@@ -27,7 +27,7 @@ var transferReviewWriters = map[string]string{
  U:CancelCheckpointDiscovery U:Suspend IU:suspendTx IU:SetIdlePolicy U:RecordActivity U:RecordTerminalInput
  U:RecordApplicationActivity U:wake U:CompleteCheckpointSuspendAbort U:ReconcileIdle
  U:reconcileIdleMachine U:reconcileIdleMachine U:AdmitExecJob U:admitExec`,
-	"machine_running_intervals":  "IU:recordRunningInterval",
+	"machine_running_intervals":  "IU:applyDamageStartup IU:recordRunningInterval",
 	"machine_keepalive_leases":   "D:AcquireKeepalive I:AcquireKeepalive U:changeKeepalive U:changeKeepalive",
 	"machine_activity_reporters": "D:RecordApplicationActivity IU:RecordApplicationActivity",
 	"desktop_attachments":        "D:sessionSurfaces U:retireMachineSessions I:ConsumeDesktopTicketFor U:desktopAttachment U:ReleaseDesktopAttachment U:RevokeDesktop",
@@ -48,8 +48,9 @@ var transferReviewWriters = map[string]string{
 	"checkpoint_damage_probes":                   "IU:CheckpointDamageProbe",
 	"checkpoint_resume_failures":                 "D:RecordCheckpointResumeFailure IU:RecordCheckpointResumeFailure",
 	"checkpoint_suspend_residue_disposals":       "I:DisposeCheckpointSuspendResidue U:CompleteCheckpointSuspendResidueDisposal",
-	"machine_runtime_observations":               "I:completeTransitionResume I:ObserveRuntime I:ObserveRuntime I:CompleteCheckpointCold I:CompleteResume",
+	"machine_runtime_observations":               "I:applyDamageStartup I:completeTransitionResume I:ObserveRuntime I:ObserveRuntime I:CompleteCheckpointCold I:CompleteResume",
 	"machine_vmm_exits":                          "D:RecordVMMExit IU:RecordVMMExit",
+	"publication_restore_attempts":               "I:ReportPublicationRestoreFailure",
 	"publication_restore_failures":               "I:ReportPublicationRestoreFailure U:ReportPublicationRestoreFailure",
 	"snapshot_publication_cancellation_refusals": "IU:RefusePublicationCancellation",
 	"snapshot_publication_journal_retirements":   "I:RetirePublicationJournal",

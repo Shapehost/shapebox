@@ -316,6 +316,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 		t.Fatal("restored issuer evidence or node fence", err)
 	}
 	for _, statement := range []string{
+		"DELETE FROM publication_restore_attempts", "UPDATE publication_restore_attempts SET class=class",
 		"DELETE FROM preview_customer_challenges", "DELETE FROM preview_customer_proofs",
 		"DELETE FROM preview_customer_withdrawals", "UPDATE preview_customer_withdrawals SET reason=reason",
 		"DELETE FROM preview_customer_sites", "UPDATE preview_customer_reservations SET origin=origin",

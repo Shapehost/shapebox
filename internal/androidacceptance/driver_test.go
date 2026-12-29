@@ -585,6 +585,12 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 	if a.w.on("fork_platform_kept") {
 		f.identity.OSMachineID = src.identity.OSMachineID
 	}
+	host := sha256.Sum256([]byte("ac-" + f.m.ID))
+	f.identity.Hostname = hex.EncodeToString(host[:])
+	if a.w.on("fork_hostname_foreign") {
+		other := sha256.Sum256([]byte("ac-" + src.m.ID))
+		f.identity.Hostname = hex.EncodeToString(other[:])
+	}
 	if a.w.on("fork_hostname_kept") {
 		f.identity.Hostname = src.identity.Hostname
 	}
@@ -935,6 +941,9 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 		if v.w.on("durable_bad:" + v.f.foreground) {
 			state = DurableBad
 		}
+		if generation == 2 && v.w.hit("single_bad:"+v.f.foreground) {
+			state, generation = DurableBad, 0
+		}
 		if generation == 2 && v.w.on("bad_then_ok:"+v.f.foreground) {
 			v.w.hits["bad_frames"]++
 			if v.w.hits["bad_frames"] <= 2 {
@@ -1110,6 +1119,9 @@ func (o fakeObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, err
 func (o fakeObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, error) {
 	if e := ctx.Err(); e != nil {
 		return ClockSample{}, e
+	}
+	if o.w.hit("clock_unavailable") {
+		return ClockSample{}, errFake
 	}
 	g := o.w.now.Unix()
 	if o.w.hit("clock_skew") {
@@ -1436,6 +1448,7 @@ var failureCases = []struct {
 	{"M6-03.platform_identity_reset", map[string]int{"identity_empty_hostname": 2}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_platform_kept": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_kept": -1}},
+	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_foreign": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_ssh_keys_kept": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 1}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 2}},
@@ -1459,7 +1472,8 @@ var failureCases = []struct {
 	{"M0-10.resume", map[string]int{"resume_foreign_checkpoint": 1}},
 	{"M0-10.binder_display_ready", map[string]int{"stuck:resume": -1}},
 	{"M0-10.binder_display_ready", map[string]int{"foreign_ready_container": 1}},
-	{"M0-10.same_incarnation", map[string]int{"resume_new_boot": 1}},
+	{"M0-10.binder_display_ready", map[string]int{"resume_new_boot": 1}},
+	{"M0-10.same_incarnation", map[string]int{"resume_agent_changed": 1}},
 	{"M0-10.adb_loopback_only", map[string]int{"exposure_wildcard": 2}},
 	{"M0-10.clock", map[string]int{"clock_skew": 1}},
 	{"M0-10.display", map[string]int{"viewer_geometry": 6}},
@@ -1722,6 +1736,48 @@ func TestIndependentFailuresDoNotSkipCycles(t *testing.T) {
 	r := run(t, map[string]int{"name:fork-delete": -1}, 2)
 	if len(r.Cycles) != 0 || len(r.Skipped) != 1 || !strings.HasPrefix(r.Skipped[0], "checkpoint_cycles") {
 		t.Fatalf("cycles ran with a leftover fork: %v", r.Skipped)
+	}
+}
+
+func TestColdBootMismatchStopsBeforeRelaunch(t *testing.T) {
+	w := newWorld()
+	w.faults["start_same_boot"] = -1
+	r := driver(w, 2).Run(t.Context())
+	if r.Passed || !failedIDs(r)["M0-10.cold_new_boot"] || w.hits["android_launch"] != 1 ||
+		len(r.Cycles) != 0 || r.Teardown["passed"] != true {
+		t.Fatalf("unexpected cold restart outcome: %v hits=%v teardown=%v", r.Failures, w.hits, r.Teardown)
+	}
+}
+
+func TestResumeMismatchStopsBeforeInteractionAndCollection(t *testing.T) {
+	for _, tc := range []struct {
+		fault, check string
+		at           int
+	}{
+		{"foreign_ready_container", "binder_display_ready", 2},
+		{"exposure_wildcard", "adb_loopback_only", 3}, // initial launch, then two resumes
+		{"clock_unavailable", "clock", 2},
+		{"clock_missing", "clock", 2},
+		{"clock_skew", "clock", 2},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[tc.fault] = tc.at
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || len(r.Cycles) != 2 || !r.Cycles[0].Passed || r.Cycles[1].Passed ||
+				len(r.Failures) != 1 || !failedIDs(r)["M0-10."+tc.check] || r.Teardown["passed"] != true {
+				t.Fatalf("unexpected failure or teardown: %v %v", r.Failures, r.Teardown)
+			}
+			var last Assertion
+			for _, a := range r.Assertions {
+				if a.Cycle == 2 {
+					last = a
+				}
+			}
+			if last.ID != "M0-10."+tc.check || last.Passed || w.hits["swipe_at:resume"] != 1 || w.hits["collect_backing_kept"] != 0 {
+				t.Fatalf("continued after failure: last=%+v hits=%v", last, w.hits)
+			}
+		})
 	}
 }
 
@@ -2056,5 +2112,49 @@ func TestExternalADBCoverage(t *testing.T) {
 		if ValidADBTargets(append([]string{bad}, good[1:]...)) {
 			t.Fatal("invalid address accepted", bad)
 		}
+	}
+}
+
+func TestPollDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		elapsed, interval time.Duration
+		readyAt           int
+		cancel            bool
+		want              error
+		calls             int
+	}{
+		{"on_time", 0, time.Second / 2, 2, false, nil, 2},
+		{"late_read", 2 * time.Second, time.Second, 1, false, context.DeadlineExceeded, 1},
+		{"at_deadline", time.Second, time.Second, 1, false, context.DeadlineExceeded, 1},
+		{"long_interval", 0, 2 * time.Second, 2, false, context.DeadlineExceeded, 1},
+		{"canceled", 0, time.Second, 1, true, context.Canceled, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			d := driver(w, 2)
+			d.Config.PollInterval = tc.interval
+			start := w.now
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			last, err := d.wait(ctx, time.Second, func(poll context.Context) (bool, string, error) {
+				if _, ok := poll.Deadline(); !ok {
+					t.Fatal("unbounded read")
+				}
+				calls++
+				w.now = w.now.Add(tc.elapsed)
+				if tc.cancel {
+					cancel()
+				}
+				return calls >= tc.readyAt, "observed", nil
+			})
+			if !errors.Is(err, tc.want) || last != "observed" || calls != tc.calls {
+				t.Fatalf("last=%q err=%v calls=%d", last, err, calls)
+			}
+			if tc.interval > time.Second && w.now.Sub(start) != time.Second {
+				t.Fatal("sleep exceeded remaining time")
+			}
+		})
 	}
 }

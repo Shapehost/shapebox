@@ -115,11 +115,15 @@ func (w retainedWitness) reviewHistoryLocked(ctx context.Context, env Environmen
 					PlanSHA256: pin.PlanSHA256, ReceiptSHA256: pin.ReceiptSHA256,
 					Installation: originals[i].expected.localInstallation(),
 				}
-				if !held() || !check(step, request) || !held() {
+				// A disclosure can block while another process replaces a
+				// journal or archive owner without taking DATA. Recheck
+				// the original stamps before requesting another disclosure
+				// or the closing witness challenge.
+				if !held() || !check(step, request) || !unchanged() {
 					return false
 				}
 			}
-			return unchanged()
+			return true
 		}) && unchanged()
 	})
 }
@@ -175,7 +179,7 @@ func withRetainedLock(ctx context.Context, env Environment, root *fsys, host Hos
 		original, e2 := mountIDAt(data, "")
 		return e == nil && e2 == nil && original == mount && strconv.FormatUint(mount, 10) == host.MountID &&
 			unix.Fstat(named, &now) == nil && now.Dev == st.Dev && now.Ino == st.Ino && now.Ctim == st.Ctim &&
-			fsidentity.ExclusiveFlockHeld(data, st.Ino)
+			fsidentity.ExclusiveFlockHeld(data, st.Ino) && checkpointLive(ctx)
 	}
 	return held() && review(ctx, fs, data, held, o) && held()
 }

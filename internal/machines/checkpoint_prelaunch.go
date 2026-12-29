@@ -16,6 +16,13 @@ import (
 )
 
 func checkpointPrelaunchCurrent(ctx context.Context, tx *sql.Tx, r CheckpointOperation) (Machine, error) {
+	if err := checkpointJournalClear(ctx, tx, r.ID); err != nil {
+		return Machine{}, err
+	}
+	return checkpointDiagnosisCurrent(ctx, tx, r)
+}
+
+func checkpointDiagnosisCurrent(ctx context.Context, tx *sql.Tx, r CheckpointOperation) (Machine, error) {
 	var zero Machine
 	c := r.ResumeCommand
 	if c == nil || !c.Valid() || c.Version != 5 || c.CheckpointResume == nil || r.ResumeReceipt != nil || r.SuspendReceipt == nil || r.CleanupCommand != nil || r.AbortReceipt != nil || (r.State != "resuming" && r.State != "aborting") {

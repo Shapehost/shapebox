@@ -14,15 +14,22 @@ import java.io.File;
 public final class MainActivity extends Activity {
     static { System.loadLibrary("jnidurable"); }
     private DurableScreen screen;
-    private final DurableModel.WriteStatus writes = new DurableModel.WriteStatus();
+    private static final String WRITE_FAILED = "write_failed";
+    private final DurableModel.WriteStatus writes = DurableModel.PROCESS_WRITES;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (saved != null) writes.restoreFailure(saved.getBoolean(WRITE_FAILED, false));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         screen = new DurableScreen(this, Color.rgb(60, 170, 170), "JNI x86_64 durable: tap the top band to write", new DurableScreen.Writer() {
             public void write() { MainActivity.this.write(); }
         });
         setContentView(screen);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean(WRITE_FAILED, writes.failed());
     }
 
     @Override protected void onResume() {
@@ -35,8 +42,14 @@ public final class MainActivity extends Activity {
     private DurableModel read() { return writes.read(Native.read(dir(), getPackageName())); }
 
     private void write() {
-        int next = read().next();
-        if (next > 0) writes.record(Native.write(dir(), getPackageName(), next));
+        DurableModel before = read();
+        int next = before.next();
+        if (next <= 0) {
+            // A second read could hide a transient failure on this tap.
+            screen.setModel(before);
+            return;
+        }
+        writes.record(Native.write(dir(), getPackageName(), next));
         screen.setModel(read());
     }
 }

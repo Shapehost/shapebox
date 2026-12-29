@@ -35,7 +35,7 @@ func observeActivatingHelper(ctx context.Context, pid int, digest, bootID string
 		if upgradeReviewExpired(ctx) || !rollbackRootMatches(releases, path) {
 			return activatingHelper{}, ErrRecoveryRequired
 		}
-		raw, err := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--all", "--no-pager", "--property="+activatingProperties)
+		raw, err := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--all", "--no-pager", "--property="+runningServiceProperties(helperUnitName))
 		if err != nil {
 			return activatingHelper{}, ErrRecoveryRequired
 		}
@@ -72,8 +72,6 @@ func observeActivatingHelper(ctx context.Context, pid int, digest, bootID string
 	return process, before, nil
 }
 
-const activatingProperties = activeServiceProperties + ",Type,NotifyAccess,User,Group,Delegate"
-
 type activatingHelper struct {
 	unit upgradeUnitObservation
 	job  string
@@ -84,22 +82,12 @@ func parseActivatingHelper(raw []byte, pid int) (activatingHelper, error) {
 	if pid <= 1 || pid > 1<<31-1 || len(raw) == 0 || len(raw) > 4096 || raw[len(raw)-1] != '\n' {
 		return zero, ErrRecoveryRequired
 	}
-	required := map[string]string{
-		"Type": "notify", "NotifyAccess": "main", "User": "root", "Group": "61002", "Delegate": "yes",
-	}
 	var common strings.Builder
 	var job string
 	for line := range strings.SplitSeq(string(raw[:len(raw)-1]), "\n") {
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
 			return zero, ErrRecoveryRequired
-		}
-		if want, special := required[key]; special {
-			if value != want {
-				return zero, ErrRecoveryRequired
-			}
-			delete(required, key)
-			continue
 		}
 		// The ordinary parser forbids all pending jobs. Save the exact
 		// ID for the separate start-job check and comparison across reads.
@@ -115,7 +103,7 @@ func parseActivatingHelper(raw []byte, pid int) (activatingHelper, error) {
 		common.WriteByte('\n')
 	}
 	u, err := parseUpgradeUnitState([]byte(common.String()), helperUnitName, true)
-	if err != nil || len(required) != 0 || job == "" || u.MainPID != pid || u.control != helperMemoryCgroup ||
+	if err != nil || job == "" || u.MainPID != pid || u.control != helperMemoryCgroup ||
 		u.LoadState != "loaded" || u.ActiveState != "activating" || u.SubState != "start" || u.FragmentPath != unitPath(helperUnitName) ||
 		(u.UnitFileState != "enabled" && u.UnitFileState != "disabled") {
 		return zero, ErrRecoveryRequired

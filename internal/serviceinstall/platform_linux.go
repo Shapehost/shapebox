@@ -4,10 +4,13 @@ package serviceinstall
 
 import (
 	"errors"
-	"golang.org/x/sys/unix"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/shapehost/shapebox/internal/fsidentity"
+	"golang.org/x/sys/unix"
 )
 
 // errUnprotectedPath is rootPath's refusal of a component that is not a
@@ -87,4 +90,26 @@ func readRegular(path string, limit int64) (*os.File, error) {
 		return nil, errors.New("bounded regular input required")
 	}
 	return f, nil
+}
+
+// Check identity and read at most one name on the same descriptor. An
+// unreadable directory or an uncertain identity is never evidence of absence.
+func emptyRecoveryRegistry(r record) bool {
+	fd, err := unix.Open(r.Path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	f := os.NewFile(uintptr(fd), r.Path)
+	defer f.Close()
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Ino != r.Inode || st.Uid != 0 || st.Gid != GID || st.Mode&07777 != 0700 {
+		return false
+	}
+	dev := uint64(st.Dev)
+	stamp, err := fsidentity.ObserveFD(fd, dev)
+	if err != nil || !r.Stamp.Matches(r.Device, dev, stamp) {
+		return false
+	}
+	names, err := f.Readdirnames(1)
+	return err == io.EOF && len(names) == 0
 }

@@ -81,8 +81,12 @@ func (h *runtimeHandler) serveSnapshot(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 	defer cancel()
 	result, err := manager.Snapshot(ctx, c)
-	if err != nil || result.ValidateFor(c) != nil {
+	if err != nil {
 		http.Error(w, "snapshot unavailable; inspect owned journal", 409)
+		return
+	}
+	if result.ValidateFor(c) != nil {
+		http.Error(w, "invalid snapshot receipt", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

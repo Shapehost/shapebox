@@ -2,11 +2,10 @@
 
 package hostruntime
 
-// SEC-82: the runtime hostile record cases SEC-65 did not reach. Three more
+// SEC-82: the runtime hostile record cases SEC-65 did not reach. Additional
 // helper readers go through hostpathtest.RunRecords: the ordinary cleanup's
-// pinned shard tree walk (as distinct from its journal records) and two
-// readers that share readJournalFile without their own fixture (the fleet
-// route records and the workspace base-profile binding). Every SEC-65 and
+// pinned shard tree walk, the fleet route records, the workspace base-profile
+// binding and the four history scans in sec82HistoryReaders. Every SEC-65 and
 // SEC-82 helper reader then goes through hostpathtest.RunAncestorRaces,
 // which exchanges each ancestor directory of the record, and the root, with a
 // symlink to a faithful copy while the reader runs.
@@ -118,11 +117,11 @@ func sec82WorkspaceBindingReader(t *testing.T) hostpathtest.Record {
 }
 
 func sec82Readers() []hostpathtest.Reader {
-	return []hostpathtest.Reader{
+	return append([]hostpathtest.Reader{
 		{Name: "ordinary-cleanup-shard-tree", NeedsRoot: true, Build: sec82CleanupShardTreeReader},
 		{Name: "fleet-route-records", Build: sec82FleetRoutesReader},
 		{Name: "workspace-base-profile-binding", Build: sec82WorkspaceBindingReader},
-	}
+	}, sec82HistoryReaders()...)
 }
 
 func TestSEC82HostileRecordsRefusedByMoreHelperReaders(t *testing.T) {
