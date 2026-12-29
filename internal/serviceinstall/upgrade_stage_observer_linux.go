@@ -41,9 +41,12 @@ type stageObserver struct {
 	state           restoredObserverState
 	reviewed        string
 	evidence        upgradePlanEvidence
+	initial         upgradeInitialInstall
 	protected       func(context.Context, bool) error
 	now             func() time.Time
 	clock           func() (uint64, error)
+	candidateFrom   uint64
+	lastTick        uint64
 	released        bool
 	previous        string
 	last            time.Time
@@ -145,12 +148,15 @@ func (o *stageObserver) fail() {
 
 // Bind the supervisor's own directory descriptors before any writer action.
 // The caller retains them and excludes namespace changes for the attempt.
-func newInstalledStageObserver(state restoredObserverState, reviewed, observation string, protected func(context.Context, bool) error, roots observationRoots) (*stageObserver, error) {
+func newInstalledStageObserver(state restoredObserverState, reviewed, observation string, protected func(context.Context, bool) error, roots observationRoots, initial upgradeInitialInstall) (*stageObserver, error) {
 	o, err := newStageObserver(state, reviewed, observation, protected)
 	if err != nil || !roots.intact() {
 		return nil, ErrRecoveryRequired
 	}
 	o.roots = &roots
+	// Each observer uses its own original catalog, bound at begin. These
+	// two immutable inputs reproduce both installed helper preflights.
+	o.initial = upgradeInitialInstall{Plan: initial.Plan, HelperPreflight: initial.HelperPreflight}
 	return o, nil
 }
 
@@ -177,6 +183,18 @@ func (o *stageObserver) scanFiles(ctx context.Context, stage string, current *up
 		release, err = o.roots.scanRelease(ctx, installed.Agent.SHA256, o.reviewed, current, stage == "staged")
 		if err != nil {
 			return false
+		}
+		if stage == "swapped" || stage == "candidate" || stage == "helper_started" || stage == "helper_verified" || (stage == "rollback_intent" && o.files.swapped) {
+			// scanRelease checked the reviewed tail. Require a completed
+			// swap before accepting replacement identities at any path.
+			records := current.records[current.attempts[len(current.attempts)-1]]
+			if records["swap_intent.json"] == "" || records["swapped.json"] == "" {
+				return false
+			}
+			proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
+			if _, err := compareUpgradeFileRecords(proof, records, o.initial, forms.files[0], forms.files[1], false); err != nil {
+				return false
+			}
 		}
 	}
 	return o.files.accept(stage, forms, release) && !upgradeReviewExpired(ctx)
@@ -240,7 +258,7 @@ func (o *stageObserver) sampleAt(ctx context.Context, stage string, remote time.
 		if n != 6 && n != 8 {
 			return refuse()
 		}
-	} else if n >= 8 || stage != upgradegrant.CompletedStages()[n] {
+	} else if n >= 8 || stage != upgradegrant.CompletedStages()[n] || (stage == "helper_started" && o.candidateFrom == 0) {
 		return refuse()
 	}
 	stopped := n >= 2
@@ -317,6 +335,9 @@ func (o *stageObserver) sampleAt(ctx context.Context, stage string, remote time.
 	if err != nil || !reflect.DeepEqual(current, confirm) || !intact() || upgradeReviewExpired(ctx) || o.failed.Load() {
 		return refuse()
 	}
+	if stage == "helper_started" && !o.dispatchTick(ctx, o.candidateFrom) {
+		return refuse()
+	}
 	o.journal = current
 	// The pre-append reservation is the actual intent timestamp. Confirmation
 	// checks the durable bytes and must never replace it with a later time.
@@ -332,8 +353,8 @@ func (o *stageObserver) sampleAt(ctx context.Context, stage string, remote time.
 	return stamp, nil
 }
 
-// Keep the same stopped identity and rollback journal through dispatch
-// and helper verification. Both calls run under the observer lock.
+// Keep the same stopped identity and journal through either dispatch
+// and helper verification. The caller holds the observer lock.
 func (o *stageObserver) stoppedIntact(ctx context.Context) bool {
 	owned := func() bool {
 		if o.failed.Load() || upgradeReviewExpired(ctx) || o.guard(ctx, true) != nil ||
@@ -350,13 +371,61 @@ func (o *stageObserver) stoppedIntact(ctx context.Context) bool {
 	return err == nil && reflect.DeepEqual(current, o.journal) && owned()
 }
 
-// boundary takes the sole monotonic timestamp before the restored helper
-// start. A refused or overlapping request invalidates the entire attempt.
-func (o *stageObserver) boundary(ctx context.Context) (uint64, error) {
-	return o.boundaryAt(ctx, 0)
+// Count all final file, owner and journal checks against the original
+// helper budget. Neither peer may move its monotonic clock backwards.
+func (o *stageObserver) dispatchTick(ctx context.Context, from uint64) bool {
+	if from == 0 || o.clock == nil || o.failed.Load() || upgradeReviewExpired(ctx) {
+		return false
+	}
+	now, err := o.clock()
+	if err != nil || now < from || now < o.lastTick || now-from >= helperBudgetUsec ||
+		!stagePeerLive(ctx) || o.failed.Load() || upgradeReviewExpired(ctx) {
+		return false
+	}
+	o.lastTick = now
+	return true
 }
 
-func (o *stageObserver) boundaryAt(ctx context.Context, remote uint64) (uint64, error) {
+// The installer rechecks its mirror inside the service gate. A different
+// phase or an elapsed observation cannot release the fleet lock.
+func (o *stageObserver) dispatchActive(ctx context.Context, op string) bool {
+	if o == nil || !o.mu.TryLock() {
+		return false
+	}
+	defer o.mu.Unlock()
+	if o.released || o.retired.Load() || !o.admissionClosed.Load() || o.journal == nil {
+		return false
+	}
+	switch op {
+	case "candidate":
+		return !o.complete && len(o.times) == 7 && o.helperFrom == 0 && o.dispatchTick(ctx, o.candidateFrom)
+	case "boundary":
+		return o.complete && o.dispatchTick(ctx, o.helperFrom)
+	}
+	return false
+}
+
+// A healthy helper and a durable append do not buy a new reply window.
+func (o *stageObserver) remainingCandidate(ctx context.Context, from uint64) time.Duration {
+	if o == nil || !o.mu.TryLock() {
+		return 0
+	}
+	defer o.mu.Unlock()
+	if o.complete || o.released || o.retired.Load() || !o.admissionClosed.Load() || o.journal == nil ||
+		len(o.times) != 8 || o.candidateFrom != from || !o.dispatchTick(ctx, from) {
+		return 0
+	}
+	return time.Duration(helperBudgetUsec-(o.lastTick-from)) * time.Microsecond
+}
+
+func (o *stageObserver) boundary(ctx context.Context) (uint64, error) {
+	return o.boundaryAt(ctx, "boundary", 0)
+}
+
+// A candidate starts from the swapped prefix. A restored helper starts
+// only from a rollback intent, either before swap completed or after
+// candidate startup. Only the restored time belongs to rollback readers.
+func (o *stageObserver) boundaryAt(ctx context.Context, op string, remote uint64) (uint64, error) {
 	if o == nil {
 		return 0, ErrRecoveryRequired
 	}
@@ -365,22 +434,32 @@ func (o *stageObserver) boundaryAt(ctx context.Context, remote uint64) (uint64, 
 		return 0, ErrRecoveryRequired
 	}
 	defer o.mu.Unlock()
-	if o.complete && o.helperFrom == 0 && !o.released && o.clock != nil && o.protected != nil && o.stoppedIntact(ctx) {
-		from, err := o.clock()
-		if remote != 0 {
-			if remote > from || from-remote >= helperBudgetUsec {
-				o.fail()
-				return 0, ErrRecoveryRequired
-			}
-			from = remote
-		}
-		if err == nil && from != 0 && o.observeFiles(ctx, "boundary", o.journal) && o.stoppedIntact(ctx) {
-			o.helperFrom = from
-			return from, nil
-		}
+	refuse := func() (uint64, error) { o.fail(); return 0, ErrRecoveryRequired }
+	candidate := op == "candidate" && !o.complete && len(o.times) == 7 && o.candidateFrom == 0
+	restored := op == "boundary" && o.complete && ((len(o.times) == 7 && o.candidateFrom == 0) || (len(o.times) == 9 && o.candidateFrom != 0))
+	if (!candidate && !restored) || o.helperFrom != 0 || o.released || !o.admissionClosed.Load() ||
+		o.journal == nil || o.clock == nil || o.protected == nil || !o.stoppedIntact(ctx) {
+		return refuse()
 	}
-	o.fail()
-	return 0, ErrRecoveryRequired
+	now, err := o.clock()
+	from := now
+	if remote != 0 {
+		from = remote
+	}
+	if err != nil || from == 0 || from < o.lastTick || now < from || now-from >= helperBudgetUsec ||
+		!stagePeerLive(ctx) || o.failed.Load() || upgradeReviewExpired(ctx) {
+		return refuse()
+	}
+	o.lastTick = now
+	if !o.observeFiles(ctx, op, o.journal) || !o.stoppedIntact(ctx) || !o.dispatchTick(ctx, from) {
+		return refuse()
+	}
+	if candidate {
+		o.candidateFrom = from
+	} else {
+		o.helperFrom = from
+	}
+	return from, nil
 }
 
 // release follows successful restored-helper verification. The supplied
@@ -394,17 +473,12 @@ func (o *stageObserver) release(ctx context.Context, from uint64) error {
 		return ErrRecoveryRequired
 	}
 	defer o.mu.Unlock()
-	if o.complete && from != 0 && o.helperFrom == from && !o.released && o.clock != nil && o.protected != nil && o.stoppedIntact(ctx) {
-		now, err := o.clock()
-		if err == nil && now >= from && now-from < helperBudgetUsec && o.observeFiles(ctx, "release", o.journal) && o.stoppedIntact(ctx) {
-			// Include the final journal scan and ownership checks in the budget.
-			end, err := o.clock()
-			if err == nil && end >= now && end-from < helperBudgetUsec && stagePeerLive(ctx) && !upgradeReviewExpired(ctx) && !o.failed.Load() {
-				o.released = true
-				o.signal()
-				return nil
-			}
-		}
+	if o.complete && from != 0 && o.helperFrom == from && !o.released && o.protected != nil &&
+		o.stoppedIntact(ctx) && o.dispatchTick(ctx, from) && o.observeFiles(ctx, "release", o.journal) &&
+		o.stoppedIntact(ctx) && o.dispatchTick(ctx, from) {
+		o.released = true
+		o.signal()
+		return nil
 	}
 	o.fail()
 	return ErrRecoveryRequired
@@ -503,8 +577,8 @@ func (o *stageObserver) verifyForwardAppend(ctx context.Context) bool {
 		return false
 	}
 	o.journal = current
-	// Helper verification retains the same post-swap file constraints.
-	return o.stoppedIntact(ctx) && o.observeFiles(ctx, "helper_started", current) && o.stoppedIntact(ctx)
+	return o.stoppedIntact(ctx) && o.observeFiles(ctx, "helper_verified", current) && o.stoppedIntact(ctx) &&
+		o.dispatchTick(ctx, o.candidateFrom)
 }
 
 // One packet stream owns the observer. The caller retains the socket.
@@ -527,8 +601,8 @@ func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid in
 			}
 			begun = true
 			return source.digest, nil
-		case "boundary":
-			start, err := o.boundary(step)
+		case "candidate", "boundary":
+			start, err := o.boundaryAt(step, op, 0)
 			if err != nil {
 				return "", ErrRecoveryRequired
 			}

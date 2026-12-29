@@ -54,8 +54,11 @@ func (d helperDispatch) run(ctx context.Context, installed Plan, boot string) (r
 		if err != nil || from < lower || !valid() || from > last {
 			return zero, 0, ErrRecoveryRequired
 		}
-		// The supervisor may block on a journal scan. Recheck stopped units
-		// and writer authority within the original window before systemctl.
+		// A supervisor scan can block. Repeat the read-only verification of
+		// the release, forms, journal and owner under the original deadline.
+		if d.prepare(step) != nil || !valid() {
+			return zero, 0, ErrRecoveryRequired
+		}
 		current, err := d.observe(step, installed)
 		if err != nil || current != first || !valid() {
 			return zero, 0, ErrRecoveryRequired

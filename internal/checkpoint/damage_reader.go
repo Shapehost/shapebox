@@ -385,3 +385,98 @@ func observeDamageOwnership(ctx context.Context, root int, m Manifest) (ObjectOb
 	o.State = ObjectIntact
 	return o, &owner, nil
 }
+
+// VerifyDamageSourceExit reopens the ownership journal after a grant wait.
+// The damaged publication itself may be unreadable. Compare the journal
+// against the pinned manifest, original observation and exact source exit
+// without running a sweep or rereading the large publication objects.
+func (s *Reader) VerifyDamageSourceExit(ctx context.Context, m Manifest, d DamageDiagnosis, exit ExitProof) error {
+	if !DamageSourceExitMatches(d, m, exit) {
+		return ErrInvalid
+	}
+	return s.withLockedNoSweep(ctx, func(fd int) error {
+		return verifyDamageSourceExitLocked(ctx, fd, m, d, exit)
+	})
+}
+
+func verifyDamageSourceExitLocked(ctx context.Context, fd int, m Manifest, d DamageDiagnosis, exit ExitProof) error {
+	if err := requireNoExportHold(fd, m.CheckpointID); err != nil {
+		return err
+	}
+	o, owner, err := observeDamageOwnership(ctx, fd, m)
+	if err != nil {
+		return err
+	}
+	if owner == nil || owner.SourceExit == nil || *owner.SourceExit != exit || o.State != ObjectIntact || o.Observed == nil || *o.Observed != *d.Objects[6].Observed {
+		return ErrRecoveryRequired
+	}
+	return ctx.Err()
+}
+
+// VerifyMissingManifestHold checks only the evidence needed to retain a fleet
+// reservation. It never authenticates payload contents or authorizes recovery.
+func (s *Reader) VerifyMissingManifestHold(ctx context.Context, m Manifest, d DamageDiagnosis, exit ExitProof) error {
+	if !DamageSourceExitMatches(d, m, exit) || d.Class != DamageD3 || d.Objects[4].State != ObjectMissing ||
+		d.Objects[5].State != ObjectIntact || len(d.Directory.Foreign) != 0 {
+		return ErrInvalid
+	}
+	for _, o := range d.Objects[:4] {
+		if o.State != ObjectIntact {
+			return ErrInvalid
+		}
+	}
+	return s.withLockedNoSweep(ctx, func(root int) error {
+		// A payload substituted for a record must not cause a full disk
+		// read during accounting. The observation helpers hash whole files.
+		for _, record := range d.Objects[5:] {
+			var st unix.Stat_t
+			if unix.Fstatat(root, m.CheckpointID+record.Name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+				st.Size > damageRecordKeep || !damageRecordMetadataValid(damageIdentity(&st)) {
+				return ErrRecoveryRequired
+			}
+		}
+		if err := verifyDamageSourceExitLocked(ctx, root, m, d, exit); err != nil {
+			return err
+		}
+		p, o, err := observeDamageProvenance(ctx, root, m.CheckpointID, m.SHA256())
+		if err != nil {
+			return err
+		}
+		if p == nil || o.Observed == nil || *o.Observed != *d.Objects[5].Observed {
+			return ErrRecoveryRequired
+		}
+		dir, err := unix.Openat(root, m.CheckpointID, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		defer unix.Close(dir)
+		st, err := collectionStat(dir)
+		if err != nil || !samePublicationDirectory(st, p.Directory) {
+			return ErrRecoveryRequired
+		}
+		// Check the four original files by metadata only. An exact count
+		// also excludes foreign entries and a reappearing manifest.
+		names, err := inventory(dir, 4)
+		if err != nil || len(names) != 4 {
+			return ErrRecoveryRequired
+		}
+		for i, name := range collectionNames[:4] {
+			var file unix.Stat_t
+			if unix.Fstatat(dir, name, &file, unix.AT_SYMLINK_NOFOLLOW) != nil {
+				return ErrRecoveryRequired
+			}
+			got := damageIdentity(&file)
+			want := *d.Objects[i].Observed
+			want.SHA256 = ""
+			if got != want || !linkedCollectionEntry(dir, name, p.Files[i]) {
+				return ErrRecoveryRequired
+			}
+		}
+		var manifest unix.Stat_t
+		if unix.Fstatat(dir, manifestFileName, &manifest, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT ||
+			!linkedCollectionEntry(root, m.CheckpointID, p.Directory) {
+			return ErrRecoveryRequired
+		}
+		return ctx.Err()
+	})
+}

@@ -19,8 +19,7 @@ import (
 	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
-// Only the disposable hosted VM runs these transient units. Use the runner's
-// unprivileged UID and a private loopback issuer, never installed node state.
+// The hosted runner and local KVM probe have separate admission checks.
 func TestRevokedAgentSystemd(t *testing.T) {
 	const opt = "SHAPEBOX_TEST_REVOKED_SERVICE"
 	if os.Getenv(opt) == "" {
@@ -30,6 +29,12 @@ func TestRevokedAgentSystemd(t *testing.T) {
 	if os.Getenv(opt) != "github-hosted-ubuntu-24.04" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("ImageOS") != "ubuntu24" || os.Geteuid() == 0 || os.Getegid() == 0 || err != nil || string(comm) != "systemd\n" {
 		t.Fatal("expected an unprivileged disposable Ubuntu runner")
 	}
+	checkRevokedAgentSystemd(t)
+}
+
+// Keep the observations identical in both disposable environments.
+func checkRevokedAgentSystemd(t *testing.T) {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

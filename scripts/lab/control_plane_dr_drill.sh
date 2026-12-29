@@ -193,16 +193,20 @@ EOF
   fi
 fi
 
-cat > "$work/secrets/test.env" <<EOF
-SHAPEBOX_TEST_DATABASE_URL=postgres://postgres:$src_pw@${src_host}:5432/agents_cloud?sslmode=disable
+cat > "$work/secrets/restore.env" <<EOF
 SHAPEBOX_TEST_RESTORE_DATABASE_URL=postgres://$restore_user:$dst_pw@${dst_host}:5432/postgres?sslmode=disable
 SHAPEBOX_DR_ROLE=$restore_role
+EOF
+cat > "$work/secrets/test.env" <<EOF
+SHAPEBOX_TEST_DATABASE_URL=postgres://postgres:$src_pw@${src_host}:5432/agents_cloud?sslmode=disable
 SHAPEBOX_TEST_POSTGRES_BIN=$pgbin
 SHAPEBOX_TEST_S3_ENDPOINT=http://127.0.0.1:8333
 SHAPEBOX_TEST_S3_BUCKET=acdr
 SHAPEBOX_TEST_S3_ACCESS_KEY=$s3_key
 SHAPEBOX_TEST_S3_SECRET_KEY=$s3_secret
 EOF
+
+cat "$work/secrets/restore.env" >> "$work/secrets/test.env"
 
 # Probe the private bucket without passing either database login.
 grep '^SHAPEBOX_TEST_S3_' "$work/secrets/test.env" > "$work/secrets/bucket.env"
@@ -239,7 +243,7 @@ docker rm -f -v "$src" >/dev/null
 note "source server removed; restoring into the separate target server"
 # docker cp cannot address tmpfs mounts; stream through exec instead.
 docker exec -i "$run" sh -c 'cat > /drill/inner.sh' < "$repo/scripts/lab/control_plane_dr_drill_inner.sh"
-docker exec --env-file "$work/secrets/test.env" "$run" bash /drill/inner.sh "$pin" 2>&1 | tee -a "$log"
+docker exec --env-file "$work/secrets/restore.env" "$run" bash /drill/inner.sh "$pin" 2>&1 | tee -a "$log"
 status=${PIPESTATUS[0]}
 if ! docker exec "$run" cat /drill/results.json > "$work/unverified-results.json" 2>/dev/null || [ ! -s "$work/unverified-results.json" ]; then
   rm -f "$work/unverified-results.json"

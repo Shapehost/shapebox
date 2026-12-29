@@ -65,7 +65,7 @@ json.dump(profile, sys.stdout)
 			t.Fatal(err)
 		}
 	}
-	if err := validateDiskArtifactBudget(p); err != nil {
+	if err := validateDiskArtifactBudget(p, os.Stat); err != nil {
 		t.Fatal(err)
 	}
 	if err := qualificationArtifactsFit(p, reserve.DiskMiB); err != nil {

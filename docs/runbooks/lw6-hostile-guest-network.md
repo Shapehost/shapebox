@@ -42,7 +42,7 @@ From the [plan, LW6 row](../lab-evidence-plan.md#group-a-release-n-on-lab02):
 
 | Row | What this window supplies | What stays open |
 |---|---|---|
-| [SEC-25](../security/findings-register.md#sec-25) | Real-guest IPv6 refusal: global, link-local, all-routers, ND and RA attempts, all dropped and counted | none in the lab if every case in [§D](#d-ipv6-and-neighbour-discovery) passes |
+| [SEC-25](../security/findings-register.md#sec-25) | Real-guest IPv6 refusal: global, link-local, all-routers, ND and RA attempts, all dropped and counted | none in the lab if every case in [§D](#d-ipv6-and-neighbour-discovery-sec-25) passes |
 | [SEC-06](../security/findings-register.md#sec-06) remainder (lab part) | Real-guest ARP guard, fragments and IPv4 options, which #705 proved only in container kernels | allowlist proxy before open beta |
 | [SEC-02](../security/findings-register.md#sec-02) part | Each per-guest limit reached by a real guest, counters at the limit, conntrack use, co-tenant unaffected | tuned defaults (a decision after this run), many guests per host |
 | [LNX-03](../security/findings-register.md#lnx-03) part | Single-host hostile-guest isolation | the two-host M2 exit (LW18) |
@@ -428,7 +428,7 @@ collection thresholds are shared by every namespace on the host
    entry for any of the 256 addresses. `M2`'s namespace count is unchanged,
    and `M2` still passes A.4.
 4. Repeat for IPv6 with 256 link-local destinations (`ping6 -c 1 -W 1
-   fe80::<n>%eth0`), with guest IPv6 enabled as in [§D](#d-ipv6-and-neighbour-discovery)
+   fe80::<n>%eth0`), with guest IPv6 enabled as in [§D](#d-ipv6-and-neighbour-discovery-sec-25)
    and disabled again afterwards. Expected: `ipv6_drops` rises by at least 256. The
    namespace's IPv6 neighbour table gains no entry.
 

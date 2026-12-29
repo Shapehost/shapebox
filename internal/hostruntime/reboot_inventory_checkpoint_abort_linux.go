@@ -256,14 +256,14 @@ var inventoryColdRecoveryPhases = []string{
 }
 
 // inventoryDamageFencePhase is the reserved CKP-10 damage fence name
-// (design §2.2 and §7.2). No writer exists yet.
+// (design §2.2 and §7.2). Refuse even a completed fence.
 const inventoryDamageFencePhase = ".damage-fenced.json"
 
 // inventoryColdRecoveryFamily reports a cold recovery target family of an
 // owner directory.
 func inventoryColdRecoveryFamily(name string) bool {
 	switch name {
-	case "checkpoint-cold-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-contained-recovery", "checkpoint-cold-disposal":
+	case damageAllocationJournal, "checkpoint-cold-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-contained-recovery", "checkpoint-cold-disposal":
 		return true
 	}
 	return false
@@ -287,7 +287,7 @@ func (s *recoveryInventorySnapshot) refuseColdRecoveryHistory() error {
 		if len(parts) != 4 || parts[0] != "fleet" || parts[2] != "persistent-checkpoints" {
 			continue
 		}
-		if inventoryPhaseID(parts[3], inventoryDamageFencePhase) {
+		if inventoryPhaseID(parts[3], inventoryDamageFencePhase) || inventoryPhaseID(parts[3], damageClaimSuffix) {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDamageFence, Path: name}
 		}
 		for _, suffix := range inventoryColdRecoveryPhases {

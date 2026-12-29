@@ -105,6 +105,35 @@ only `agents-cloud-cpu-pilot` and `agents-cloud-lab`. Never copy a long-lived PA
 or the shared SSH private key into the guest. Runner updates are deliberate:
 drain first and install the reviewed version before GitHub's update deadline.
 
+### Persistent lab checkout ownership
+
+The fresh-guest installer configures the same [job hook](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts)
+before and after each job on `agents-cloud-lab-1`. A root container can leave
+`.git/FETCH_HEAD` or `.git/index.lock` inaccessible to the next host checkout.
+The second opportunity to repair ownership covers an interrupted job. The
+pilot stays disabled. Hosted and single-job cloud runners use no such hook.
+
+The installer requires fresh application, tool-cache and hook directories and
+pulls the pinned Go image once. The hook runs as `runner` and uses only the
+guest's own Docker daemon. Its worker has no network, a read-only root, one
+CPU, 64 MiB of memory, 64 processes and a 90-second alarm inside a 120-second
+hook limit. Docker must support [nonrecursive bind mounts](https://docs.docker.com/engine/storage/bind-mounts/#recursive-mounts).
+The only writable bind is `/opt/actions-runner/_work/shapebox/shapebox`.
+
+The hook accepts an absent checkout, verifies the mounted directory's identity
+and changes only root-owned directories and regular files. It skips symlinks
+inside the tree and refuses symlinked path components, other mounts, hard-linked
+files, special files, depths over 64 and trees over 100,000 entries. Keep the
+guest dedicated to a single trusted runner with no concurrent workspace writers.
+The repair is not atomic. Drain and inspect the guest on failure. Do not widen
+the mount or bypass a refusal.
+
+Run `SHAPEBOX_RUNNER_FIXTURE=1 python3 -IB deploy/ci-runner/test_install_guest.py -v`
+as root in a disposable Linux container with only temporary storage and no Docker
+socket or network. The fixtures exercise actual ownership changes and mock Docker
+invocation. Live acceptance still requires a root container checkout followed by
+a successful host checkout on the isolated VM.
+
 ## Checkpoint test I/O
 
 The checkpoint job runs the full package with

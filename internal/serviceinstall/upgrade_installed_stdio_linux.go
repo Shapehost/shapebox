@@ -124,9 +124,9 @@ func installedPipeIO(ctx context.Context, f *os.File, forward time.Time, mode in
 	return nil
 }
 
-func readInstalledTicket(ctx context.Context, input *os.File, scope upgradeLaunchScope) ([]byte, error) {
-	want := scope.ticket()
-	if len(want) > 128<<10 {
+func readInstalledTicket(ctx context.Context, input *os.File, scope upgradeLaunchScope, trust string) ([]byte, error) {
+	want := scope.admissionTicket(trust)
+	if len(want) == 0 || len(want) > 128<<10 {
 		return nil, ErrRecoveryRequired
 	}
 	err := installedPipeIO(ctx, input, scope.forward, unix.O_RDONLY, func(pipe *os.File) error {

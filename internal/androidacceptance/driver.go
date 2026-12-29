@@ -535,7 +535,7 @@ func (d *Driver) Run(ctx context.Context) *Report {
 	d.r.minimumDwell = d.Config.SuspendDwell.Seconds()
 	d.r.ClockToleranceMS = d.Config.ClockTolerance.Milliseconds()
 	for k, v := range d.Identity {
-		if k != "runtime_acceptance_label" && k != "qualification_target_sha256" {
+		if k != "apk_sha256" && k != "runtime_acceptance_label" && k != "qualification_target_sha256" {
 			d.r.Identity[k] = v
 		}
 	}
@@ -553,6 +553,7 @@ func (d *Driver) Run(ctx context.Context) *Report {
 		d.r.finish(d.Now())
 		return d.r
 	}
+	d.r.Identity["apk_sha256"] = d.Config.APKSHA256
 	d.Config.ExternalADBTargets = slices.Clone(d.Config.ExternalADBTargets)
 	if d.Ports == nil || !ValidADBTargets(d.Config.ExternalADBTargets) {
 		d.check("config", "configuration", "both ADB ports on IPv4 and IPv6", false, "invalid external ADB coverage")

@@ -39,7 +39,7 @@ func (m *PersistentManager) recoverCheckpointExit(ctx context.Context, c Checkpo
 // descriptor (SEC-90 slice 3): its recovery and exit receipts are read and
 // written below j, the journal the caller read g from.
 func (m *PersistentManager) recoverCheckpointExitIn(ctx context.Context, j *checkpointJournal, c CheckpointCleanupCommand, g checkpointProjection, validate, drain persistentRecoveryProof) error {
-	if m.session != nil || m.lock == nil || !checkpointCleanupAuthorityMatches(c, profileHash(m.p), g) {
+	if m.session != nil || m.checkCleanupDirectory(j) != nil || !checkpointCleanupAuthorityMatches(c, profileHash(m.p), g) {
 		return ErrRecoveryRequired
 	}
 	// Interrupted guest shutdown needs its own terminal protocol reconciliation;

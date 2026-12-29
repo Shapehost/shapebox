@@ -17,7 +17,7 @@ func runningServiceProperties(name string) string {
 	return activeServiceProperties
 }
 
-const activePolicyProperties = "Type,NotifyAccess,User,Group,Delegate,Restart,RestartUSec,KillMode,SuccessExitStatus,RestartPreventExitStatus,RestartForceExitStatus,SendSIGKILL,KillSignal,RestartKillSignal,FinalKillSignal,SendSIGHUP,RemainAfterExit,TimeoutStopUSec"
+const activePolicyProperties = "Type,NotifyAccess,User,Group,Delegate,Restart,RestartUSec,StartLimitIntervalUSec,StartLimitBurst,KillMode,SuccessExitStatus,RestartPreventExitStatus,RestartForceExitStatus,SendSIGKILL,KillSignal,RestartKillSignal,FinalKillSignal,SendSIGHUP,RemainAfterExit,TimeoutStopUSec"
 
 // A manual start can reset NRestarts. Pin the invocation and start time
 // across both samples even if systemd reports zero automatic restarts.

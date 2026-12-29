@@ -89,7 +89,17 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	var out *os.File
+	var staged *damageStageFile
+	if stage, ok := ctx.Value(damageStageKey{}).(*damageStage); ok {
+		staged = stage.files[dest]
+		if len(stage.dirs) == 0 || staged == nil || staged.reader != nil || staged.artifact != a || staged.uid != uid || staged.gid != gid || staged.mode != uint32(mode) {
+			return ErrRecoveryRequired
+		}
+		out, err = staged.open(unix.O_CREAT | unix.O_EXCL | unix.O_WRONLY)
+	} else {
+		out, err = os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	}
 	if err != nil {
 		return err
 	}
@@ -99,7 +109,7 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	var total int64
 	for {
 		if err = ctx.Err(); err != nil {
-			if total == 0 {
+			if total == 0 && staged == nil {
 				return cancelEmptyArtifact(out, err)
 			}
 			return err
@@ -111,7 +121,7 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 			}
 			hash.Write(buffer[:n])
 			if err = ctx.Err(); err != nil {
-				if total == 0 {
+				if total == 0 && staged == nil {
 					return cancelEmptyArtifact(out, err)
 				}
 				return err
@@ -139,6 +149,11 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	}
 	if err = out.Sync(); err != nil {
 		return err
+	}
+	if staged != nil {
+		if err = staged.pin(out, total); err != nil {
+			return err
+		}
 	}
 	return ctx.Err()
 }

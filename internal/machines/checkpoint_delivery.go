@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
@@ -279,6 +280,9 @@ func (s *Store) AuthorizeResume(ctx context.Context, leaf *x509.Certificate, id,
 	if current != r.ResumeCommand.OperationID || desired != "running" {
 		return empty, ErrConflict
 	}
+	if e = checkpointJournalClear(ctx, tx, r.ID); e != nil {
+		return empty, e
+	}
 	if e = checkpointResumeEligible(ctx, tx, *r.ResumeCommand); e != nil {
 		return empty, e
 	}
@@ -323,6 +327,9 @@ func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, inpu
 			return empty, false, ErrConflict
 		}
 		return confirmedRelease(r, true, tx.Commit())
+	}
+	if e = checkpointJournalClear(ctx, tx, r.ID); e != nil {
+		return empty, false, e
 	}
 	if r.State != "resuming" && r.State != "aborting" {
 		return empty, false, ErrConflict
@@ -416,7 +423,9 @@ func (s *Store) NextCheckpoint(ctx context.Context, leaf *x509.Certificate) (*Ch
 		return nil, e
 	}
 	var id string
-	e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE node_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','suspend_aborting') AND (state<>'resuming' OR refusal_observation IS NULL) AND (state<>'discovering' OR discovery_expires_at>clock_timestamp()) AND (state<>'suspend_aborting' OR ($2 AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=$1 AND COALESCE(n.capabilities->$3 = '1'::jsonb,false)))) ORDER BY CASE WHEN state IN ('cleaning','aborting','collecting','resume_retiring','suspend_aborting') THEN 0 ELSE 1 END,created_at,id LIMIT 1`, node, s.suspendAbortEnabled, SuspendAbortCapability).Scan(&id)
+	e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE node_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','suspend_aborting')
+ AND (state<>'cleaning' OR `+checkpointCleanupUnheld+`)
+ AND (state<>'resuming' OR (refusal_observation IS NULL AND NOT EXISTS(SELECT 1 FROM checkpoint_damage_diagnoses d WHERE d.checkpoint_id=machine_checkpoints.id AND d.class=$4))) AND (state<>'discovering' OR discovery_expires_at>clock_timestamp()) AND (state<>'suspend_aborting' OR ($2 AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=$1 AND COALESCE(n.capabilities->$3 = '1'::jsonb,false)))) ORDER BY CASE WHEN state IN ('cleaning','aborting','collecting','resume_retiring','suspend_aborting') THEN 0 ELSE 1 END,created_at,id LIMIT 1`, node, s.suspendAbortEnabled, SuspendAbortCapability, checkpoint.DamageUnclassified).Scan(&id)
 	if e == sql.ErrNoRows {
 		return nil, tx.Commit()
 	}

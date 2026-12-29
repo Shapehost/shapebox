@@ -38,6 +38,18 @@ func NewUpgradeProcessFixture(t *testing.T, direction string) UpgradeHTTPFixture
 
 func (fixture *UpgradeHTTPFixture) enrollProcessNode(t *testing.T, db *sql.DB, ctx context.Context, node string) *x509.Certificate {
 	t.Helper()
+	identity := enrollProcessIdentity(t, db, ctx, node)
+	fixture.NodeCA, fixture.NodeCAKey, fixture.NodeTLS = identity.ca, identity.caKey, identity.pair
+	return identity.pair.Leaf
+}
+
+type processIdentity struct {
+	ca, caKey []byte
+	pair      tls.Certificate
+}
+
+func enrollProcessIdentity(t *testing.T, db *sql.DB, ctx context.Context, node string) processIdentity {
+	t.Helper()
 	ca, caKey, err := nodepki.GenerateCA()
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +94,5 @@ func (fixture *UpgradeHTTPFixture) enrollProcessNode(t *testing.T, db *sql.DB, c
  VALUES($1,$2,$3,$4,$5,$6,'active',$7)`, hash[:], node, leaf.SerialNumber.String(), cert, leaf.NotBefore, leaf.NotAfter, caHash[:]); err != nil {
 		t.Fatal(err)
 	}
-	fixture.NodeCA, fixture.NodeCAKey, fixture.NodeTLS = ca, caKey, pair
-	return leaf
+	return processIdentity{ca, caKey, pair}
 }
