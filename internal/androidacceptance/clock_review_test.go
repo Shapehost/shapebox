@@ -177,8 +177,42 @@ func checkLaunchEvidence(t *testing.T, r *Report) {
 		}
 		return i
 	}
+	for _, id := range []string{"M6-02.apk_upload", "M6-02.apk_install", "M6-02.apk_list", "M6-02.apk_launch", "M0-10.cold_package_retained", "M0-10.cold_relaunch"} {
+		t.Run(id, func(t *testing.T) {
+			i := find(id)
+			original := r.Assertions
+			defer func() { r.Assertions = original }()
+			r.Assertions = slices.Delete(slices.Clone(original), i, i+1)
+			checkReportEvidence(t, r, false)
+			r.Assertions = slices.Insert(slices.Clone(original), i, original[i])
+			checkReportEvidence(t, r, false)
+		})
+	}
+	t.Run("apk_identity", func(t *testing.T) {
+		saved := r.Identity["apk_sha256"]
+		defer func() { r.Identity["apk_sha256"] = saved }()
+		delete(r.Identity, "apk_sha256")
+		checkReportEvidence(t, r, false)
+		r.Identity["apk_sha256"] = strings.Repeat("e", 64)
+		checkReportEvidence(t, r, false)
+	})
+	t.Run("cold_launch_before_list", func(t *testing.T) {
+		i, j := find("M0-10.cold_package_retained"), find("M0-10.cold_relaunch")
+		a, b := r.Assertions[i], r.Assertions[j]
+		defer func() { r.Assertions[i], r.Assertions[j] = a, b }()
+		r.Assertions[i], r.Assertions[j] = b, a
+		r.Assertions[i].AtSecond, r.Assertions[j].AtSecond = a.AtSecond, b.AtSecond
+		checkReportEvidence(t, r, false)
+	})
 	tapped := r.Assertions[find("M6-02.input.tap")].Observed
 	for _, tc := range []struct{ name, id, observed string }{
+		{"upload_hash", "M6-02.apk_upload", "sha256=" + strings.Repeat("e", 64)},
+		{"install_hash", "M6-02.apk_install", ProbePackage + " " + strings.Repeat("d", 64)},
+		{"initial_package", "M6-02.apk_list", ProbePackage + ".other"},
+		{"initial_launcher", "M6-02.apk_launch", "com.example.other/.MainActivity"},
+		{"cold_package", "M0-10.cold_package_retained", ProbePackage + ".other"},
+		{"cold_duplicate", "M0-10.cold_package_retained", ProbePackage + "," + ProbePackage},
+		{"cold_launcher", "M0-10.cold_relaunch", "com.example.other/.MainActivity"},
 		{"initial_tap", "M6-02.input.tap", "button " + strings.Repeat("a", 64)},
 		{"cold_retained_tap", "M0-10.cold.probe_visible", "swipe none " + tapped},
 		{"initial_left_button", "M6-02.input.swipe_left", "swipe left button " + strings.Repeat("a", 64)},
@@ -224,7 +258,7 @@ func checkLaunchEvidence(t *testing.T, r *Report) {
 		checkReportEvidence(t, r, false)
 	})
 	t.Run("probe_before_binding", func(t *testing.T) {
-		i, j := find("M6-01.binding_matches_node"), find("M6-02.input.probe_visible")
+		i, j := find("M6-01.binding_matches_node"), find("M6-02.apk_upload")
 		a, b := r.Assertions[i], r.Assertions[j]
 		defer func() { r.Assertions[i], r.Assertions[j] = a, b }()
 		r.Assertions[i], r.Assertions[j] = b, a

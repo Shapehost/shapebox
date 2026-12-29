@@ -897,6 +897,24 @@ on other machines between these events. A separate restart verification
 or a peer’s cycle cannot fill the gap. Check RAM marker availability
 and planting failures separately before drawing conclusions about RAM.
 
+For a multi-run review choose a maximum checkpoint completion gap
+before the test. Pass `--checkpoint-max-gap DURATION` to `report` or
+`combine`. There is no default. The separate `checkpoint_coverage`
+check requires a checkpoint workload and evaluates each enabled runner
+individually. A successful cycle in another tenant cannot cover an idle
+runner. Keep the 72-hour scrape check and the canary requirements separate.
+
+The `checkpoints` rows in the observation window count distinct completion
+times. All results from suspend through resume and any required verification
+must fall within the shared interval, including its start and excluding
+its end. The timestamps measure completed actions, not submission time.
+The longest gap includes both boundaries. For example, completions at
+minutes 2 and 8 of a ten-minute interval give a longest gap of six minutes.
+A gap equal to the selected limit passes. No completions, a reused successful
+suspend or resume operation ID within a run, or backwards steady timestamps
+on one workload worker or machine fail this check. Different workers on
+different machines can finish in any order.
+
 ## Storage path comparison
 
 After drain, supply two private, regular JSON files in the run directory.

@@ -145,6 +145,36 @@ func openPersistentJournalIfExists(root *os.File, name string) (*os.File, error)
 	return d, nil
 }
 
+// openHistoryJournal pins the workspace and a private snapshot, export or
+// restart journal below it. Like the fleet reader, these scans also run
+// under the workspace owner's uid. A missing workspace or journal means
+// empty history. On success the caller closes both descriptors.
+func openHistoryJournal(workspace, family string) (root, dir *os.File, err error) {
+	if filepath.Clean(workspace) != workspace {
+		return nil, nil, ErrRecoveryRequired
+	}
+	root, err = openJournalRoot(workspace)
+	if os.IsNotExist(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, ErrRecoveryRequired
+	}
+	if checkFleetPin(root) != nil {
+		root.Close()
+		return nil, nil, ErrRecoveryRequired
+	}
+	dir, err = openPrivateJournalBeneath(root, family)
+	if err != nil {
+		root.Close()
+		if os.IsNotExist(err) {
+			return nil, nil, nil
+		}
+		return nil, nil, ErrRecoveryRequired
+	}
+	return root, dir, nil
+}
+
 // ensurePersistentJournal creates the journal name below the pinned
 // workspace if it does not exist and returns it opened and checked below
 // it. held is the journal the caller already opened (nil if it was

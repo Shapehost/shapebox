@@ -28,8 +28,9 @@ permitted ranges and matches each outer interface index to the active
 claim. Two claims cannot share a slot or link. Ordinary starts omit the
 TAP identity. When a restore supplies it, the MAC and index must both
 match the observed TAP. The new network digest was calculated from the
-literal substitutions. Hosted tests and independent regeneration are
-pending. The original runbook inputs and their pins remain unchanged.
+literal substitutions. The [hosted comparison](https://github.com/Shapehost/shapebox/actions/runs/52084376809/job/161048342049)
+at `53036fb67` regenerated the four rows and passed all six test files
+below. Independent regeneration remains pending. The original runbook inputs and their pins remain unchanged.
 
 ## Recheck before any publication
 

@@ -40,6 +40,7 @@ type fleetEntry struct {
 	ProfileSHA256         string                `json:"profile_sha256"`
 }
 type PersistentFleet struct {
+	damageAttempts                        map[string]*damageAttempt
 	ordinaryDisposalSessions              map[string]*ordinaryResumeDisposalSession
 	ordinaryCleanupSessions               map[string]*ordinaryResumeCleanupSession
 	transitionPredecessorDisposalSessions map[string]*checkpointTransitionPredecessorDisposalSession
@@ -245,6 +246,7 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 		return 0, 0, fleetResources{}, abortErr
 	}
 	checkpointOwners := map[string]checkpointProjection{}
+	var held damageReservationsUsage
 	checkpointDisk := int64(0)
 	active := map[string]bool{}
 	retained := map[string]bool{}
@@ -299,9 +301,16 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 		graph, seen := checkpointOwners[v.Owner]
 		if !seen {
 			var err error
-			graph, err = readCheckpointAccountingProjection(f.ctx, m.p)
+			graph, err = f.fleetCheckpointUsage(entries, v.Owner, m.p)
 			if err != nil {
 				return 0, 0, fleetResources{}, err
+			}
+			if claim := graph.damageClaim; claim != nil {
+				if err = held.add(entries, claim.Target); err != nil {
+					return 0, 0, fleetResources{}, err
+				}
+				// Restore the source compute bit on this accounting copy only.
+				graph.active = graph.damageSourceActive
 			}
 			checkpointOwners[v.Owner] = graph
 			if graph.present {
@@ -316,6 +325,9 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 					return 0, 0, fleetResources{}, err
 				}
 				if completed {
+					if graph.damageClaim != nil {
+						return 0, 0, fleetResources{}, ErrRecoveryRequired
+					}
 					deleted[v.Owner] = true
 				} else {
 					checkpointDisk += graph.diskMiB
@@ -411,7 +423,9 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 		}
 	}
 	resources.DiskMiB += snapshots + exports + checkpointDisk
-	return int64(len(active)), int64(len(retained)), resources, nil
+	resources.VCPUs += held.compute.VCPUs
+	resources.MemoryMiB += held.compute.MemoryMiB
+	return int64(len(active) + len(held.ids)), int64(len(retained) + len(held.ids)), resources, nil
 }
 
 // admission is the admission of an operation that holds no fleet directory:
@@ -513,7 +527,7 @@ func (f *PersistentFleet) releaseIdle() {
 
 // releaseIdleAt is releaseIdle below the fleet directory the caller holds.
 func (f *PersistentFleet) releaseIdleAt(fleet *os.File) {
-	if f.qualification != nil {
+	if f.qualification != nil || len(f.damageAttempts) != 0 {
 		return
 	}
 	entries, e := f.entriesAt(fleet)
@@ -561,11 +575,9 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 			return zero, e
 		}
 	}
-	uid := f.limits.UIDBase
-	for _, r := range entries {
-		if r.RuntimeUID >= uid {
-			uid = r.RuntimeUID + 1
-		}
+	uid, identityErr := f.routeIdentityAt(fleet, entries, id)
+	if identityErr != nil {
+		return zero, identityErr
 	}
 	if exists {
 		uid = v.RuntimeUID
@@ -643,6 +655,9 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	defer fleet.Close()
 	entries, e := f.entriesAt(fleet)
 	if e != nil {
+		return zero, e
+	}
+	if _, e = f.routeIdentityAt(fleet, entries, s.OperationID); e != nil {
 		return zero, e
 	}
 	previous, ok := entries[s.PreviousOperationID]
@@ -738,7 +753,7 @@ func (f *PersistentFleet) lookup(id string) (*PersistentManager, fleetEntry, err
 	if !ok {
 		return nil, zero, ErrNotFound
 	}
-	m, e := f.managerAt(fleet, v)
+	m, e := f.lookupManagerAt(fleet, entries, v)
 	return m, v, e
 }
 func (f *PersistentFleet) Inspect(ctx context.Context, id string) (PersistentStatus, error) {
@@ -835,6 +850,9 @@ func (f *PersistentFleet) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var result error
+	for _, attempt := range f.damageAttempts {
+		result = errors.Join(result, attempt.fence())
+	}
 	for _, m := range f.managers {
 		result = errors.Join(result, m.Close())
 	}
@@ -842,6 +860,10 @@ func (f *PersistentFleet) Close() error {
 		result = errors.Join(result, fmt.Errorf("qualification blocked (%s): %w", f.qualification.blockedAt, ErrRecoveryRequired))
 	}
 	if result == nil {
+		for id, attempt := range f.damageAttempts {
+			attempt.lock.Close()
+			delete(f.damageAttempts, id)
+		}
 		if f.runtimeLock != nil {
 			f.runtimeLock.Close()
 			f.runtimeLock = nil

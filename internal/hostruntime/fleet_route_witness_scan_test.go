@@ -27,7 +27,20 @@ import (
 //	acct accounting by owner route (R9)
 //	self the retired-route reader itself
 var fleetRouteIndexSites = map[string]string{
-	"stop_verification_route_linux.go pinStopRouteLocked id": "D", // Requires an unaliased owner, including retired routes.
+	"checkpoint_damage_cleanup_linux.go withCleanupDamageTarget c.StartOperationID":                 "C",
+	"fleet_damage_accounting.go fleetCheckpointUsage source.StartOperationID":                       "C",
+	"fleet_damage_accounting.go fleetCheckpointUsage resume.Identity.OperationID":                   "C",
+	"checkpoint_damage_lookup_linux.go inspectPreparedDamage source.StartOperationID":               "C",
+	"checkpoint_damage_lookup_linux.go inspectPreparedDamage resume.Identity.OperationID":           "C",
+	"checkpoint_damage_replay_linux.go checkHeldDamageAt source.StartOperationID":                   "C",
+	"checkpoint_damage_replay_linux.go checkHeldDamageAt resume.Identity.OperationID":               "C",
+	"fleet_journal.go checkFleetOwnersAt id":                                                        "C",
+	"fleet_damage_reservations.go damageReservationIn source.StartOperationID":                      "C",
+	"checkpoint_damage_claim_linux.go claimDamageSuccessor resume.Manifest.Source.StartOperationID": "C",
+	"checkpoint_damage_successor.go planDamageSuccessor id":                                         "B",
+	"checkpoint_damage_successor.go planDamageSuccessor source.StartOperationID":                    "C",
+	"checkpoint_damage_successor.go planDamageSuccessor resume.Identity.OperationID":                "C",
+	"stop_verification_route_linux.go pinStopRouteLocked id":                                        "D", // Requires an unaliased owner, including retired routes.
 	// This offline reader combines live and retired routes and rejects
 	// divergent copies. Its index is never used to authorize route reuse.
 	"teardown_absence_linux.go readUnpairedRoute id":                                                                     "self",
@@ -176,7 +189,7 @@ func routeMapNames(fn *ast.FuncDecl) map[string]bool {
 		if !ok {
 			return true
 		}
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "entries" && len(call.Args) == 0 || sel.Sel.Name == "entriesAt" && len(call.Args) == 1) {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "entries" && len(call.Args) == 0 || sel.Sel.Name == "entriesAt" && len(call.Args) >= 1) {
 			if id, ok := as.Lhs[0].(*ast.Ident); ok {
 				names[id.Name] = true
 			}
@@ -281,6 +294,9 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 			continue
 		}
 		calls := scanCalls(h.fn)
+		if !calls["routeIdentityAt"] {
+			t.Errorf("%s (%s) writes a route without checking damage reservations", key, w.name)
+		}
 		if !calls["refuseRetiredRouteReuse"] && !calls["retiredRouteReplay"] {
 			t.Errorf("%s (%s) writes a route without consulting the retired route", key, w.name)
 		}
@@ -418,5 +434,66 @@ func TestFleetRouteRetirementHasNoProductCaller(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// No ordinary route scan can provide its own exception for a held
+// workspace. Count constructors as well as calls to the staged reader.
+func damageStageSites(n ast.Node) (calls, constructors int) {
+	ast.Inspect(n, func(node ast.Node) bool {
+		switch v := node.(type) {
+		case *ast.CallExpr:
+			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "entriesAt" && len(v.Args) > 1 {
+				calls++
+			}
+		case *ast.CompositeLit:
+			if id, ok := v.Type.(*ast.Ident); ok && id.Name == "damageFleetStage" {
+				constructors++
+			}
+		}
+		return true
+	})
+	return
+}
+
+func TestDamageFleetStageCallerGuard(t *testing.T) {
+	snippet, err := parser.ParseExpr("f.entriesAt(dir, &damageFleetStage{})")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls, literals := damageStageSites(snippet); calls != 1 || literals != 1 {
+		t.Fatal("missed staged route reader")
+	}
+	want := map[string]string{
+		"checkpoint_damage_lookup_linux.go": "inspectPreparedDamage",
+		"checkpoint_damage_replay_linux.go": "checkHeldDamageAt",
+	}
+	for _, h := range hostruntimeFuncs(t) {
+		calls, literals := damageStageSites(h.fn.Body)
+		if calls == 0 && literals == 0 {
+			continue
+		}
+		if want[h.file] != h.fn.Name.Name || calls != 1 || literals != 1 || h.fn.Recv == nil {
+			t.Errorf("unexpected staged route reader in %s %s", h.file, h.fn.Name.Name)
+			continue
+		}
+		ptr, ok := h.fn.Recv.List[0].Type.(*ast.StarExpr)
+		if !ok || scanExprString(ptr.X) != "PersistentFleet" {
+			t.Errorf("unexpected staged route receiver in %s %s", h.file, h.fn.Name.Name)
+		}
+		retired := 0
+		ast.Inspect(h.fn.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok && scanExprString(call.Fun) == "f.refuseRetiredRouteReuse" {
+				retired++
+			}
+			return true
+		})
+		if retired != 1 {
+			t.Errorf("%s checked retired route reuse %d times, want 1", h.fn.Name.Name, retired)
+		}
+		delete(want, h.file)
+	}
+	for file, name := range want {
+		t.Errorf("missing staged route check in %s %s", file, name)
 	}
 }

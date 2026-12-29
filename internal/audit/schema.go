@@ -59,7 +59,9 @@ func tablesIn(schema string) tables {
 }
 
 // Require complete reads of both permanent tables. This also excludes
-// owner-defined views that could substitute a shorter history.
+// owner-defined views that could substitute a shorter history. Inherited
+// rows need not share the base table's sequence uniqueness or privileges.
+// Use ONLY on reads too, even if inheritance changes after the snapshot.
 func durableAuditTables(ctx context.Context, tx *sql.Tx, t tables) (bool, error) {
 	// PostgreSQL raises an error instead of silently filtering any rows.
 	if _, err := tx.ExecContext(ctx, "SET LOCAL row_security = off"); err != nil {
@@ -67,13 +69,15 @@ func durableAuditTables(ctx context.Context, tx *sql.Tx, t tables) (bool, error)
 	}
 	// Keep both schema-qualified names bound through the last page.
 	// ACCESS SHARE permits ordinary appends and blocks a concurrent rename.
-	if _, err := tx.ExecContext(ctx, "LOCK TABLE "+t.events+", "+t.head+" IN ACCESS SHARE MODE"); err != nil {
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE ONLY "+t.events+", ONLY "+t.head+" IN ACCESS SHARE MODE"); err != nil {
 		return false, err
 	}
 	var durable bool
 	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.count(*)=2
- FROM pg_catalog.pg_class WHERE oid IN (pg_catalog.to_regclass($1),pg_catalog.to_regclass($2))
- AND relkind='r' AND relpersistence='p'`, t.events, t.head).Scan(&durable); err != nil {
+ FROM pg_catalog.pg_class c WHERE c.oid IN (pg_catalog.to_regclass($1),pg_catalog.to_regclass($2))
+ AND relkind='r' AND relpersistence='p'
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i
+ WHERE i.inhparent OPERATOR(pg_catalog.=) c.oid OR i.inhrelid OPERATOR(pg_catalog.=) c.oid)`, t.events, t.head).Scan(&durable); err != nil {
 		return false, err
 	}
 	return durable, nil

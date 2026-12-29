@@ -47,6 +47,7 @@ class InnerCollationTest(unittest.TestCase):
     def run_inner(self, pin="a" * 64, **overrides):
         env = {'PATH': '/usr/bin:/bin', 'SHAPEBOX_DR_DRILL_DIR': str(self.d), 'SHAPEBOX_DR_BIN': str(self.bin), 'SHAPEBOX_DR_PG_BIN': str(self.pg),
                'SHAPEBOX_TEST_RESTORE_DATABASE_URL': 'postgres://u:p@127.0.0.1:5433/postgres?sslmode=disable'}
+        (self.d / 'source').mkdir(exist_ok=True)
         env.update(overrides)
         return subprocess.run([BASH, str(INNER), pin], env=env, capture_output=True, text=True, timeout=60)
 
@@ -54,6 +55,16 @@ class InnerCollationTest(unittest.TestCase):
         if not self.log.exists():
             return []
         return [l for l in self.log.read_text().splitlines() if l.startswith('CREATE DATABASE')]
+
+    @unittest.skipUnless(BASH, 'bash required')
+    def test_refuse_source_or_bucket_environment(self):
+        for key in ('SHAPEBOX_TEST_DATABASE_URL', 'SHAPEBOX_TEST_S3_SECRET_KEY', 'SHAPEBOX_TEST_S3_ENDPOINT'):
+            for value in ('', 'private-test-only'):
+                with self.subTest(key=key, empty=not value):
+                    r = self.run_inner(**{key: value})
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertEqual(r.stderr.strip(), 'unexpected source or bucket environment')
+                    self.assertFalse(self.log.exists())
 
     @unittest.skipUnless(BASH, 'bash required')
     def test_seed_and_target_must_agree(self):
@@ -146,11 +157,13 @@ esac
             check.update(scratch)
         self.fake(self.bin / 'control-plane-recovery', r"""
 printf '%s\n' "$1" >> "$LOG.commands"
+[ -z "${PGPASSWORD+x}${SHAPEBOX_TEST_RESTORE_DATABASE_URL+x}" ] || exit 35
+[ ! -e "$SHAPEBOX_DR_DRILL_DIR/source" ] || exit 36
 case "$1" in
   verify-restore)
     [ "$2" = --backup-manifest-sha256 ] && [ "$3" = "$PIN" ] &&
       [ "$4" = --backup ] && [ "$5" = "$SHAPEBOX_DR_DRILL_DIR/backups/backup-1" ] &&
-      [ "$6" = --scratch-database-url ] && [ "$(cat "$7")" = "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" ] &&
+      [ "$6" = --scratch-database-url ] && [ "$(cat "$7")" = "postgres://drill:private-test-only@127.0.0.1:5433/postgres?sslmode=disable" ] &&
       [ "$8" = --postgres-bin ] && [ "$9" = "$SHAPEBOX_DR_PG_BIN" ] || exit 33
     printf '%s\n' "$SCRATCH"
     exit "$SCRATCH_RC" ;;
@@ -432,6 +445,9 @@ docker() {
                 continue
             self.assertEqual(result.returncode, 0, result.stderr)
             env = dict(row.split('=', 1) for row in path.read_text().splitlines())
+            restore = (self.tmp / 'secrets/restore.env').read_text().splitlines()
+            self.assertEqual(restore, [name + '=' + env[name] for name in
+                                       ('SHAPEBOX_TEST_RESTORE_DATABASE_URL', 'SHAPEBOX_DR_ROLE')])
             sql = self.tmp / 'role.sql'
             if mode == 'drill-managed':
                 self.assertIn('CREATE ROLE drill LOGIN NOSUPERUSER NOCREATEROLE CREATEDB', sql.read_text())

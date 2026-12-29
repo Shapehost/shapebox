@@ -25,6 +25,8 @@ type upgradeOwnerLease struct {
 	root     *os.File
 	dir      upgradeJournalStamp
 	file     upgradeJournalStamp
+	scope    upgradeLaunchScope
+	attempt  ownerAttempt
 	until    time.Time
 	mu       sync.Mutex
 	held     *os.File
@@ -42,18 +44,18 @@ func ownerDirectoryStamp(root *os.File) (upgradeJournalStamp, bool) {
 	return interruptedStamp(st), true
 }
 
-func ownerFileStamp(fd int) (upgradeJournalStamp, bool) {
+func ownerFileStamp(fd int, size int64) (upgradeJournalStamp, bool) {
 	var st unix.Stat_t
 	if unix.Fstat(fd, &st) != nil || st.Mode != unix.S_IFREG|0600 || st.Uid != 0 || st.Gid != 0 ||
-		st.Nlink != 1 || st.Size != 0 || st.Ino == 0 {
+		st.Nlink != 1 || st.Size != size || st.Ino == 0 {
 		return upgradeJournalStamp{}, false
 	}
 	return interruptedStamp(st), true
 }
 
-func openOwnerFile(root *os.File, flags uint64) (int, error) {
+func openOwnerFile(root *os.File, name string, flags uint64) (int, error) {
 	defer runtime.KeepAlive(root)
-	return unix.Openat2(int(root.Fd()), upgradeOwnerLockName, &unix.OpenHow{
+	return unix.Openat2(int(root.Fd()), name, &unix.OpenHow{
 		Flags:   flags | unix.O_CLOEXEC | unix.O_NOFOLLOW,
 		Resolve: drainResolve | unix.RESOLVE_NO_XDEV,
 	})
@@ -65,8 +67,8 @@ func openOwnerFile(root *os.File, flags uint64) (int, error) {
 type upgradeOwnerPin struct {
 	// All copies held by one supervisor share this latch. Only a clean
 	// retirement may clear it. A lost flock leaves recovery to the owner.
-	occupied  *atomic.Bool
-	dir, file upgradeJournalStamp
+	occupied         *atomic.Bool
+	dir, file, empty upgradeJournalStamp
 }
 
 func pinUpgradeOwner(root *os.File) (upgradeOwnerPin, error) {
@@ -74,17 +76,18 @@ func pinUpgradeOwner(root *os.File) (upgradeOwnerPin, error) {
 	if !ok {
 		return upgradeOwnerPin{}, ErrRecoveryRequired
 	}
-	fd, err := openOwnerFile(root, unix.O_PATH)
+	fd, err := openOwnerFile(root, upgradeOwnerLockName, unix.O_PATH)
 	if err != nil {
 		return upgradeOwnerPin{}, ErrRecoveryRequired
 	}
 	defer unix.Close(fd)
-	file, ok := ownerFileStamp(fd)
+	file, ok := ownerFileStamp(fd, 0)
+	empty, vacant := readOwnerAttempt(root, "")
 	after, valid := ownerDirectoryStamp(root)
-	if !ok || !valid || after != dir {
+	if !ok || !vacant || !valid || after != dir || empty == file {
 		return upgradeOwnerPin{}, ErrRecoveryRequired
 	}
-	return upgradeOwnerPin{new(atomic.Bool), dir, file}, nil
+	return upgradeOwnerPin{occupied: new(atomic.Bool), dir: dir, file: file, empty: empty}, nil
 }
 
 // Borrow root until Close. Only the parent owns the fresh open file
@@ -101,20 +104,20 @@ func acquireUpgradeOwnerLease(owner context.Context, root *os.File, pin upgradeO
 	if !ok {
 		return nil, ErrRecoveryRequired
 	}
-	named, err := openOwnerFile(root, unix.O_PATH)
+	named, err := openOwnerFile(root, upgradeOwnerLockName, unix.O_PATH)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
 	defer unix.Close(named)
-	file, ok := ownerFileStamp(named)
+	file, ok := ownerFileStamp(named, 0)
 	if !ok || dir != pin.dir || file != pin.file {
 		return nil, ErrRecoveryRequired
 	}
-	fd, err := openOwnerFile(root, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
+	fd, err := openOwnerFile(root, upgradeOwnerLockName, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	current, ok := ownerFileStamp(fd)
+	current, ok := ownerFileStamp(fd, 0)
 	if !ok || current != file || pin.occupied == nil || !pin.occupied.CompareAndSwap(false, true) {
 		unix.Close(fd)
 		return nil, ErrRecoveryRequired
@@ -125,7 +128,7 @@ func acquireUpgradeOwnerLease(owner context.Context, root *os.File, pin upgradeO
 		return nil, ErrRecoveryRequired
 	}
 	p := &upgradeOwnerLease{occupied: pin.occupied, root: root, dir: dir, file: file, held: os.NewFile(uintptr(fd), upgradeOwnerLockName),
-		owner: owner, lost: lost, until: scope.until}
+		owner: owner, lost: lost, until: scope.until, scope: scope, attempt: ownerAttempt{stamp: pin.empty}}
 	p.self = p
 	if !p.intact() || !time.Now().Before(scope.forward) {
 		p.Close()
@@ -158,17 +161,21 @@ func (p *upgradeOwnerLease) intactLocked() bool {
 	if !ok || dir != p.dir {
 		return false
 	}
-	named, err := openOwnerFile(p.root, unix.O_PATH)
+	named, err := openOwnerFile(p.root, upgradeOwnerLockName, unix.O_PATH)
 	if err != nil {
 		return false
 	}
 	defer unix.Close(named)
-	current, ok := ownerFileStamp(named)
+	current, ok := ownerFileStamp(named, 0)
 	fd := int(p.held.Fd())
-	held, valid := ownerFileStamp(fd)
+	held, valid := ownerFileStamp(fd, 0)
 	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
 	if !ok || !valid || current != p.file || held != current || err != nil || flags&unix.FD_CLOEXEC == 0 ||
 		!fsidentity.ExclusiveFlockHeld(fd, p.file.Ino) {
+		return false
+	}
+	attempt, matches := readOwnerAttempt(p.root, p.attempt.raw)
+	if !matches || attempt != p.attempt.stamp {
 		return false
 	}
 	dir, ok = ownerDirectoryStamp(p.root)
@@ -251,6 +258,9 @@ func (p *upgradeOwnerLease) Close() error {
 	if file.Close() != nil || !ok {
 		return ErrRecoveryRequired
 	}
-	p.occupied.Store(false)
+	// Even a verified receipt does not settle a real installed attempt.
+	if p.attempt.raw == "" {
+		p.occupied.Store(false)
+	}
 	return nil
 }

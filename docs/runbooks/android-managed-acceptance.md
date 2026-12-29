@@ -859,7 +859,14 @@ collection assertions must fall within one cycle duration of the suspend
 assertion. Reports missing individual frame times cannot pass this review.
 
 Both the driver and offline reviewer compare the recorded observations
-with the pass verdict. Each cycle must report suspension, warm resume,
+with the pass verdict. Check `apk_sha256` against the separately reviewed
+probe bytes. The report must match that digest at upload and installation,
+list the exact probe package and launch its activity before initial input.
+After the new boot, the package must still be listed and its activity
+must launch before cold input. Additional apps may appear in the sorted
+list. Internal agreement alone cannot establish that the APK was approved.
+
+Each cycle must report suspension, warm resume,
 Binder and display readiness on the cold boot, a 720x1280 frame and
 no ADB exposure findings. The boot ID and container epoch must remain
 constant and the agent and profile comparisons must pass. From cycle

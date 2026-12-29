@@ -36,6 +36,7 @@ var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 var ErrInvalid = errors.New("invalid execution grant")
 
 type Payload struct {
+	DamageChallenge      string    `json:"damage_challenge,omitempty"`
 	PreviewRouteID       string    `json:"preview_route_id,omitempty"`
 	PreviewAttachmentID  string    `json:"preview_attachment_id,omitempty"`
 	FileTransferID       string    `json:"file_transfer_id,omitempty"`
@@ -135,6 +136,9 @@ func keyID(public ed25519.PublicKey) string {
 }
 func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([]byte(domain), raw...) }
 func validPayload(p Payload) bool {
+	if p.DamageChallenge != "" && (p.Scope != CheckpointDamageRecoveryScope || !ValidDamageChallenge(p.DamageChallenge)) {
+		return false
+	}
 	scoped := false
 	switch p.Scope {
 	case PreviewDiscoveryScope:
@@ -149,7 +153,7 @@ func validPayload(p Payload) bool {
 	case DesktopOpenScope, DesktopRenewScope:
 		scoped = hex32.MatchString(p.DesktopSessionID) && hex32.MatchString(p.DesktopAttachmentID) && desktopOnly(p)
 
-	case RebootPreparationScope, RebootPreparedRetirementScope, RebootRetirementScope, RebootCollectionScope, OrdinaryResumeCleanupPrepareScope, OrdinaryResumeCleanupScope, OrdinaryResumeDisposalPrepareScope, OrdinaryResumeDisposalScope, OrdinaryResumeRecoveryRepairPrepareScope, OrdinaryResumeRecoveryRepairScope, OrdinaryResumeRecoveryPrepareScope, OrdinaryResumeRecoveryScope, CheckpointTransitionCleanupScope, CheckpointTransitionOwnershipObservationScope, CheckpointTransitionPredecessorDisposalPrepareScope, CheckpointTransitionPredecessorDisposalScope, CheckpointTransitionCollectScope, CheckpointTransitionAmbiguousDisposalPrepareScope, CheckpointTransitionAmbiguousDisposalScope, CheckpointTransitionAmbiguousPrepareScope, CheckpointTransitionAmbiguousScope, CheckpointTransitionDisposalPrepareScope, CheckpointTransitionDisposalScope, CheckpointTransitionTerminalPrepareScope, CheckpointTransitionTerminalScope, QualificationProvenanceAcceptScope, CheckpointTransitionResumeScope, CheckpointTransitionPrepareScope, CheckpointResumeDisposalScope, CheckpointResumeDisposalPrepareScope, CheckpointCollectScope, CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointSuspendRecoveryProbeScope, CheckpointDamageProbeScope, CheckpointDamageFenceScope, CheckpointSuspendAbortScope, CheckpointSuspendResidueDisposalScope, CheckpointAbortScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope, PublicationRestoreAbortScope, PublicationRestoreBeginScope, PublicationRestoreWriteScope, PublicationRestoreSealScope, Scope, SnapshotCreateScope, SnapshotDeleteScope, SnapshotExportBeginScope, SnapshotExportReadScope, SnapshotExportReleaseScope:
+	case RebootPreparationScope, RebootPreparedRetirementScope, RebootRetirementScope, RebootCollectionScope, OrdinaryResumeCleanupPrepareScope, OrdinaryResumeCleanupScope, OrdinaryResumeDisposalPrepareScope, OrdinaryResumeDisposalScope, OrdinaryResumeRecoveryRepairPrepareScope, OrdinaryResumeRecoveryRepairScope, OrdinaryResumeRecoveryPrepareScope, OrdinaryResumeRecoveryScope, CheckpointTransitionCleanupScope, CheckpointTransitionOwnershipObservationScope, CheckpointTransitionPredecessorDisposalPrepareScope, CheckpointTransitionPredecessorDisposalScope, CheckpointTransitionCollectScope, CheckpointTransitionAmbiguousDisposalPrepareScope, CheckpointTransitionAmbiguousDisposalScope, CheckpointTransitionAmbiguousPrepareScope, CheckpointTransitionAmbiguousScope, CheckpointTransitionDisposalPrepareScope, CheckpointTransitionDisposalScope, CheckpointTransitionTerminalPrepareScope, CheckpointTransitionTerminalScope, QualificationProvenanceAcceptScope, CheckpointTransitionResumeScope, CheckpointTransitionPrepareScope, CheckpointResumeDisposalScope, CheckpointResumeDisposalPrepareScope, CheckpointCollectScope, CheckpointDiscoveryScope, CheckpointSuspendScope, CheckpointResumeScope, CheckpointCleanupScope, CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointSuspendRecoveryProbeScope, CheckpointDamageProbeScope, CheckpointDamageFenceScope, CheckpointDamageEvidenceScope, CheckpointCleanupInspectionScope, CheckpointDamageRecoveryScope, CheckpointSuspendAbortScope, CheckpointSuspendResidueDisposalScope, CheckpointAbortScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope, CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope, PublicationRestoreAbortScope, PublicationRestoreBeginScope, PublicationRestoreWriteScope, PublicationRestoreSealScope, Scope, SnapshotCreateScope, SnapshotDeleteScope, SnapshotExportBeginScope, SnapshotExportReadScope, SnapshotExportReleaseScope:
 		scoped = p.PTYSessionID == "" && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case StopScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.StopOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.DeleteOperationID == ""

@@ -30,7 +30,7 @@ func UpgradeLoginSession(ctx context.Context, tx *sql.Tx, actor, eventID string)
 	if !durable {
 		return "", zero, ErrSchema
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM `+t.events+`
+	rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM ONLY `+t.events+`
  WHERE event_id OPERATOR(pg_catalog.=) $1 LIMIT 2`, eventID)
 	if err != nil {
 		return "", zero, err

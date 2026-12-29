@@ -149,6 +149,7 @@ var authzNodeReceipts = map[string]string{
 	"resume-disposal-execution":                 "the retirement copy disposal's execution",
 	"resume-disposal-result":                    "the retirement copy disposal's receipt",
 	"refusal-result":                            "a prelaunch refusal observation of the resume retirement's resume",
+	"damage-startup":                            "a disk boot after fencing the resume retirement attempt",
 	"damage-observation":                        "a D1 damage diagnosis of the resume retirement's resume (CKP-10 S1)",
 	"damage-fence-result":                       "a damage fence receipt of the resume retirement's resume (CKP-10 S2)",
 	"abort-result":                              "the abort of that resume and its receipt",
@@ -322,6 +323,12 @@ var authzNodeRoutes = []authzNodeRoute{
 	// reaches the record and is refused there (409: not a pre-claim resume,
 	// or no pending probe).
 	{Path: "/v1/nodes/checkpoints/damage-probe", Body: bodyOp, Resource: "transition-resume"},
+	// An ordinary start has an owner but no applied recovery receipt.
+	{Path: "/v1/nodes/checkpoints/damage-startup-receipt", Body: `{"operation_id":"{id}","result_sha256":"{sha}"}`, Resource: "start"},
+	{Path: "/v1/nodes/checkpoints/damage-recovery-next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/checkpoints/damage-recovery-authorize", Body: `{"damage_challenge":"boot:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","checkpoint_id":"{id}","operation_id":"{key}","command_sha256":"{sha}"}`, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/damage-startup-next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/checkpoints/damage-startup", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-startup"},
 	{Path: "/v1/nodes/checkpoints/damage-observed", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-observation"},
 	// CKP-10 S2: the damage fence queue of the node, the fence grant of the
 	// victim's checkpoint and a fence receipt of the resume retirement's

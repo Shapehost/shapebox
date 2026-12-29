@@ -1854,3 +1854,12 @@ throughout each exchange.
 The direct handlers reopen the selected files in the SQL process. The
 other cases still exercise separate issuer processes. Neither path
 provisions an installed listener or authorizes teardown.
+
+### Supervisor record and reservation lifetime
+
+The reservation requires a live supervisor record outside the reservation
+directory. A missing or co-located record must leave the slot unused.
+After reservation the supervisor must keep both files pinned. If the
+record disappears during a successful flush, the recipient may already
+have a valid reply. The slot stays spent, the session retires and no
+subsequent challenge or pre-apply admission can use it.
