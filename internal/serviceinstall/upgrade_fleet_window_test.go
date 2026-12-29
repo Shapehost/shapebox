@@ -106,7 +106,7 @@ func TestUpgradeFleetWindow(t *testing.T) {
 				if !pin.held {
 					t.Fatal("missing lease after stop")
 				}
-				return window.start(ctx, start)
+				return window.start(ctx, func(context.Context) bool { return true }, start)
 			}
 			err := run()
 			if tc.name == "forward_and_rollback" {
@@ -138,8 +138,52 @@ func TestUpgradeFleetWindow(t *testing.T) {
 				t.Fatal("lost authority restored")
 			}
 			events = nil
-			if window.stop(fresh, stop) == nil || window.start(fresh, start) == nil || slices.Contains(events, "stop") || slices.Contains(events, "start") || slices.Contains(events, "claim") || slices.Contains(events, "release") {
+			if window.stop(fresh, stop) == nil || window.start(fresh, func(context.Context) bool { return true }, start) == nil || slices.Contains(events, "stop") || slices.Contains(events, "start") || slices.Contains(events, "claim") || slices.Contains(events, "release") {
 				t.Fatal("dispatched again after failure", events)
+			}
+		})
+	}
+}
+
+func TestUpgradeFleetSupervision(t *testing.T) {
+	for _, name := range []string{"missing", "before_dispatch", "before_unlock", "after_unlock", "after_dispatch"} {
+		t.Run(name, func(t *testing.T) {
+			live := true
+			guard := func(context.Context) bool { return live }
+			if name == "missing" {
+				guard = nil
+			}
+			checks, dispatches, releases := 0, 0, 0
+			pin := &testFleetPin{held: true, step: func(op string) error {
+				if op == "release" {
+					releases++
+				}
+				return nil
+			}}
+			window := upgradeFleetWindow{pin: pin, held: true, authority: func(context.Context) error {
+				checks++
+				if checks == 1 && name == "before_dispatch" || checks == 2 && name == "before_unlock" ||
+					checks == 3 && name == "after_unlock" || checks == 4 && name == "after_dispatch" {
+					live = false
+				}
+				return nil
+			}}
+			dispatch := func(ctx context.Context, release func(context.Context) error) error {
+				dispatches++
+				return release(ctx)
+			}
+			err := window.start(t.Context(), guard, dispatch)
+			wantDispatches, wantReleases := 1, 0
+			if name == "missing" || name == "before_dispatch" {
+				wantDispatches = 0
+			}
+			if name == "after_unlock" || name == "after_dispatch" {
+				wantReleases = 1
+			}
+			live = true
+			if err != ErrRecoveryRequired || !window.lost || !window.failed || window.start(t.Context(), guard, dispatch) == nil ||
+				dispatches != wantDispatches || releases != wantReleases || pin.held != (wantReleases == 0) {
+				t.Fatal("lost supervision allowed a dispatch or lease transfer", err, dispatches, releases)
 			}
 		})
 	}
@@ -151,7 +195,7 @@ func TestUpgradeFleetReleaseOnce(t *testing.T) {
 			pin := &testFleetPin{held: true, step: func(string) error { return nil }}
 			w := upgradeFleetWindow{pin: pin, held: true, authority: func(context.Context) error { return nil }}
 			var later func(context.Context) error
-			err := w.start(t.Context(), func(ctx context.Context, release func(context.Context) error) error {
+			err := w.start(t.Context(), func(context.Context) bool { return true }, func(ctx context.Context, release func(context.Context) error) error {
 				later = release
 				switch name {
 				case "repeated":

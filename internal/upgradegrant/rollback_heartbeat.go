@@ -1,6 +1,7 @@
 package upgradegrant
 
 import (
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"strings"
 	"time"
@@ -45,6 +46,30 @@ type RollbackHeartbeatConfirmation struct {
 	Registration RollbackHeartbeatRegistration
 	Invocation   string
 	AcceptedAt   time.Time
+}
+
+// OperatorConfirmationRecord is the version 1 operator archive format.
+// The control plane commits to its bytes without claiming operator custody.
+type OperatorConfirmationRecord struct {
+	Version      int
+	Confirmation RollbackHeartbeatConfirmation
+}
+
+// OperatorArchive returns exactly the bytes retained by the operator. Pin
+// instants in UTC so database and reviewed registration offsets cannot
+// change the digest. The caller must independently verify the restart.
+func (c RollbackHeartbeatConfirmation) OperatorArchive() ([]byte, bool) {
+	r := &c.Registration
+	r.Intent, r.RollbackIntent, r.Expires = r.Intent.UTC(), r.RollbackIntent.UTC(), r.Expires.UTC()
+	c.AcceptedAt = c.AcceptedAt.UTC()
+	if !c.Matches(*r, c.Invocation) {
+		return nil, false
+	}
+	raw, err := json.Marshal(OperatorConfirmationRecord{Version: 1, Confirmation: c})
+	if err != nil || len(raw) > 16<<10 {
+		return nil, false
+	}
+	return raw, true
 }
 
 // Matches requires the caller's independent observation of the invocation

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {compareA1Denials, observeA1Denials} from './m3_fm_a1_observer.mjs';
 
@@ -166,5 +167,46 @@ test('A1 binds masked owner success to the same generation and transport', () =>
       row.owner_control = {...owner, ...change};
       refused(scope, captures);
     }
+  }
+});
+
+test('A1 checks the identity responses and document through the last body read', async () => {
+  const {scope, captures} = fixture();
+  for (const mode of ['ok', 'controlled', 'wrongURL', 'wrongType', 'takeover', 'navigation', 'relogin']) {
+    let count = 0, disposed = 0;
+    const location = {origin: scope.origin};
+    const serviceWorker = {controller: mode === 'controlled' ? {} : null};
+    const sandbox = {location, navigator: {serviceWorker}, AbortSignal,
+      async fetch(url) {
+        const session = url === scope.origin + '/v1/session';
+        if (!session) assert.equal(url, scope.origin + '/v1/projects');
+        return {
+          status: 200, url: mode === 'wrongURL' ? scope.origin + '/other' : url,
+          headers: new Headers({'Content-Type': mode === 'wrongType' ? 'text/plain' : 'application/json'}),
+          async json() {
+            if (session) return {user: {id: scope.foreign_user_id, platform_admin: false},
+              csrf: mode === 'relogin' && count ? 'changed' : 'initial'};
+            if (count === captures.length) {
+              if (mode === 'takeover') serviceWorker.controller = {};
+              if (mode === 'navigation') location.origin = 'https://other.invalid';
+            }
+            return {projects: [{id: scope.foreign_project_id}]};
+          }
+        };
+      }
+    };
+    const page = {async evaluateHandle(fn, args) {
+      const bound = await runInNewContext('(' + fn.toString() + ')', sandbox)(args);
+      return {evaluate: check => check(bound), dispose() { disposed++; }};
+    }};
+    const result = observeA1Denials(page, scope, async (_, {path}) => {
+      count++;
+      return captures.find(row => row.path === path);
+    });
+    if (mode === 'ok') assert.deepEqual(await result, compareA1Denials(scope, captures));
+    else await assert.rejects(result, {message: 'A1 denial comparison failed'});
+    const early = ['controlled', 'wrongURL', 'wrongType'].includes(mode);
+    assert.equal(count, early ? 0 : mode === 'relogin' ? 1 : captures.length, mode);
+    assert.equal(disposed, early ? 0 : 1, mode);
   }
 });

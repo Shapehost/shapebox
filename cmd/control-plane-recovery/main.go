@@ -34,6 +34,7 @@ commands:
   verify-restore --backup DIR --scratch-database-url FILE --postgres-bin DIR [--timeout 30m]
   decrypt-backup --sealed FILE --encryption-key FILE --output NEW-DIR
   scheduled-backup --schedule FILE
+  prepare-source-key-compromise --config SERVER.json --output NEW-RECEIPT.json
   verify-key-bundle --backup DIR --keys FILE --wrapping-key FILE
   restore       --backup DIR --target-config SERVER.json --postgres-bin DIR
                 --mode fenced --source-execution-key retained|compromised
@@ -72,21 +73,32 @@ func main() {
 		}
 		os.Exit(1)
 	}
-	if os.Args[1] != "restore" {
+	emitSuccess(os.Args[1], result)
+}
+
+func emitSuccess(command string, result any) {
+	switch command {
+	case "restore":
+		emitCommittedRestore(result)
+	case "prepare-source-key-compromise":
+		emitAfterWrite(result, "candidate receipt written but summary output failed. Keep the installation offline and review the new file before changing configuration.")
+	default:
 		_ = emit(os.Stdout, result)
-		return
 	}
-	emitCommittedRestore(result)
 }
 
 func emitCommittedRestore(result any) {
+	emitAfterWrite(result, "restore committed but receipt output failed. Keep the target offline and follow the interrupted restore procedure.")
+}
+
+func emitAfterWrite(result any, failure string) {
 	// On stdout Go normally exits on SIGPIPE before Write returns EPIPE.
-	// Only change signal handling once the restore has already committed.
+	// Only change signal handling once the operation has committed.
 	signal.Ignore(syscall.SIGPIPE)
 	if err := emit(os.Stdout, result); err != nil {
 		// The operation may already have committed. A failed output is
 		// never a reason to run a restore or another mutation again.
-		fmt.Fprintln(os.Stderr, "control-plane-recovery: restore committed but receipt output failed. Keep the target offline and follow the interrupted restore procedure.")
+		fmt.Fprintln(os.Stderr, "control-plane-recovery:", failure)
 		os.Exit(1)
 	}
 }
@@ -107,6 +119,9 @@ func emit(out io.Writer, v any) error {
 }
 
 func run(ctx context.Context, command string, args []string) (any, error) {
+	if command == "prepare-source-key-compromise" {
+		return prepareSourceKeyCompromise(args)
+	}
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	var configPath, output, identityOutput, wrapping, postgres, backup, keys, target, mode, attestation, sourceExecutionKey, scratch, sealed, encryptionKey, schedule string
 	var backends, manifestPins repeated
@@ -284,6 +299,28 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		return r, nil
 	}
 	return nil, errors.New("unknown command")
+}
+
+// Only accept the two paths needed for offline preparation. A repeated
+// path must never silently select another installation or output file.
+func prepareSourceKeyCompromise(args []string) (any, error) {
+	fs := flag.NewFlagSet("prepare-source-key-compromise", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var configs, outputs repeated
+	fs.Var(&configs, "config", "installed control-plane JSON configuration")
+	fs.Var(&outputs, "output", "new protected receipt")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || len(configs) != 1 || len(outputs) != 1 || configs[0] == "" || outputs[0] == "" {
+		return nil, errors.New("prepare-source-key-compromise requires exactly one --config and one --output")
+	}
+	cfg, err := config.Load(configs[0])
+	if err != nil {
+		return nil, errors.New("invalid control-plane configuration")
+	}
+	change, err := cprecovery.PrepareSourceKeyCompromise(cfg, outputs[0])
+	if err != nil {
+		return nil, err
+	}
+	return change, nil
 }
 
 // loadBackends opens each protected publication destination and keys it by

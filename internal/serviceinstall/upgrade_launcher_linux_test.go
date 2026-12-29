@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 func TestUpgradeLauncher(t *testing.T) {
@@ -77,6 +79,9 @@ func TestUpgradeLauncher(t *testing.T) {
 	t.Run("malformed_order", func(t *testing.T) {
 		run(t, nil, false, "node", command, reviewed, flag)
 	})
+	t.Run("installed_child_refused", func(t *testing.T) {
+		run(t, nil, false, installedUpgradeChildCommand)
+	})
 	for _, name := range []string{"direct_child", "lost_channel", "wrong_parent", "missing_stage", "aliased_stage", "stage_file"} {
 		t.Run(name, func(t *testing.T) {
 			var files []*os.File
@@ -137,6 +142,51 @@ func TestUpgradeLauncher(t *testing.T) {
 	}
 }
 
+// Only the transport and process credentials are real here. Supply a
+// synthetic stopped mirror while checking the live stage socket, then
+// detach it before the next packet. No service is dispatched.
+func checkStageDispatchPeer(t *testing.T, ctx context.Context, c *stageClient, op, name string, from uint64) bool {
+	t.Helper()
+	o := &stageObserver{lastTick: from, clock: func() (uint64, error) { return from, nil }}
+	o.admissionClosed.Store(true)
+	o.journal = &upgradeJournalSnapshot{}
+	o.times = make([]time.Time, 7)
+	if op == "candidate" {
+		o.candidateFrom = from
+	} else {
+		o.complete, o.helperFrom = true, from
+	}
+	c.local = o
+	defer func() { c.local = nil }()
+	want := false
+	switch name {
+	case "candidate_closed", "boundary_closed":
+		journalOK(t, syscall.Shutdown(int(c.socket.Fd()), syscall.SHUT_RDWR))
+	case "candidate_late_close":
+		o.clock = func() (uint64, error) {
+			journalOK(t, syscall.Shutdown(int(c.socket.Fd()), syscall.SHUT_RDWR))
+			return from, nil
+		}
+	case "candidate_elapsed", "boundary_elapsed":
+		o.clock = func() (uint64, error) { return from + helperBudgetUsec, nil }
+	case "candidate_wrong_phase":
+		op = "boundary"
+	case "candidate_missing_mirror":
+		c.local = nil
+	case "candidate_retired":
+		o.retire()
+	case "candidate_overlap":
+		c.mu.Lock()
+		defer c.mu.Unlock()
+	default:
+		want = true
+	}
+	if c.dispatchLive(ctx, op) != want || c.failed.Load() == want {
+		t.Fatal("incorrect supervision after the dispatch boundary", op)
+	}
+	return want
+}
+
 // Exercise credentials on packets sent after exec. The launcher creates
 // both sockets, but only the direct child may request a stage observation.
 func TestUpgradeStageExec(t *testing.T) {
@@ -146,6 +196,18 @@ func TestUpgradeStageExec(t *testing.T) {
 	const childMode = "SHAPEBOX_TEST_UPGRADE_STAGE_EXEC"
 	const stamp = "2026-12-27T00:01:02.123456789Z"
 	const boundary = 1234567
+	// Drive the two rollback prefixes and the forward terminal over real
+	// authenticated sockets. The fixture supplies no installed authority.
+	operations := func(name string) []string {
+		ops := append([]string{"begin", "plan"}, upgradegrant.CompletedStages()[:6]...)
+		if strings.HasPrefix(name, "candidate_") {
+			ops = append(ops, "swapped", "candidate", "helper_started")
+			if name == "candidate_forward" {
+				return append(ops, "forward")
+			}
+		}
+		return append(ops, "rollback_intent", "boundary", "release")
+	}
 	reviewed := strings.Repeat("ab", 32)
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	journalOK(t, err)
@@ -159,7 +221,7 @@ func TestUpgradeStageExec(t *testing.T) {
 		c, err := newStageClient(ctx, stage, supervisor, reviewed, boot)
 		journalOK(t, err)
 		defer func() {
-			if err := c.close(); (name == "success" || name == "probe") && err != nil {
+			if err := c.close(); (name == "success" || name == "probe" || name == "candidate_forward" || name == "candidate_rollback") && err != nil {
 				t.Fatal("stage close", err)
 			}
 			journalOK(t, ctx.Err())
@@ -205,22 +267,47 @@ func TestUpgradeStageExec(t *testing.T) {
 		if at.Location() != time.UTC || at.Format(time.RFC3339Nano) != stamp {
 			t.Fatal("changed stage time")
 		}
-		from, err := c.boundary(ctx)
-		if name == "refused_boundary" {
-			if err != ErrRecoveryRequired || from != 0 {
-				t.Fatal("returned refused dispatch boundary", err)
+		for _, op := range operations(name)[2:] {
+			switch op {
+			case "candidate", "boundary":
+				read, want := c.boundary, uint64(boundary)
+				if op == "candidate" {
+					read, want = c.candidate, boundary-1
+				}
+				from, err := read(ctx)
+				if name == "refused_boundary" || name == "candidate_refused" {
+					if err != ErrRecoveryRequired || from != 0 {
+						t.Fatal("returned refused dispatch boundary", err)
+					}
+					return
+				}
+				if err != nil || from != want {
+					t.Fatal("changed dispatch boundary", op, from, err)
+				}
+				if !checkStageDispatchPeer(t, ctx, c, op, name, from) {
+					return
+				}
+			case "release":
+				journalOK(t, c.release(ctx, boundary))
+			case "forward":
+				_, err := c.exchange(ctx, op, 0)
+				journalOK(t, err)
+			default:
+				if got, err := c.sample(ctx, op); err != nil || got != at {
+					t.Fatal("unconfirmed stage", op, got, err)
+				}
 			}
-			return
 		}
-		journalOK(t, err)
-		if from != boundary {
-			t.Fatal("changed dispatch boundary")
-		}
-		journalOK(t, c.release(ctx, from))
 		return
 	}
 
-	for _, name := range []string{"success", "probe", "probe_to_installer", "installer_to_probe", "wrong_plan", "wrong_image", "wrong_source", "wrong_trust", "refused_boundary", "wrong_reply", "observer_unbound", "observer_dead_guard", "observer_missing_roots"} {
+	for _, name := range []string{
+		"success", "candidate_forward", "candidate_rollback", "candidate_refused", "candidate_closed",
+		"candidate_late_close", "candidate_elapsed", "candidate_wrong_phase", "candidate_missing_mirror",
+		"candidate_retired", "candidate_overlap", "boundary_closed", "boundary_elapsed",
+		"probe", "probe_to_installer", "installer_to_probe", "wrong_plan", "wrong_image", "wrong_source",
+		"wrong_trust", "refused_boundary", "wrong_reply", "observer_unbound", "observer_dead_guard", "observer_missing_roots",
+	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -256,7 +343,8 @@ func TestUpgradeStageExec(t *testing.T) {
 			}()
 			journalOK(t, channel.Close())
 			journalOK(t, stage.Close())
-			plan, want := reviewed, 4
+			ops := operations(name)
+			plan, want := reviewed, len(ops)
 			switch name {
 			case "probe", "probe_to_installer", "installer_to_probe":
 				want = 0
@@ -267,13 +355,14 @@ func TestUpgradeStageExec(t *testing.T) {
 				want = 0
 			case "wrong_source", "wrong_trust":
 				want = 1
-			case "refused_boundary":
-				want = 3
+			case "refused_boundary", "candidate_refused", "candidate_closed", "candidate_late_close", "candidate_elapsed",
+				"candidate_wrong_phase", "candidate_missing_mirror", "candidate_retired", "candidate_overlap",
+				"boundary_closed", "boundary_elapsed":
+				want = 10
 			case "wrong_reply":
 				want = 2
 			}
 			calls := 0
-			ops := []string{"begin", "plan", "boundary", "release"}
 			handle := func(step context.Context, op string, value uint64) (string, error) {
 				if step.Err() != nil || calls >= want || op != ops[calls] {
 					t.Fatal("unexpected stage request", calls, op)
@@ -296,13 +385,20 @@ func TestUpgradeStageExec(t *testing.T) {
 						return "not-a-time", nil
 					}
 					return stamp, nil
+				case "candidate":
+					if name == "candidate_refused" {
+						return "", ErrRecoveryRequired
+					}
+					return "1234566", nil
 				case "boundary":
 					if name == "refused_boundary" {
 						return "", ErrRecoveryRequired
 					}
 					return "1234567", nil
-				default:
+				case "release", "forward":
 					return "ok", nil
+				default:
+					return stamp, nil
 				}
 			}
 			if strings.HasPrefix(name, "observer_") {
@@ -347,7 +443,7 @@ func TestUpgradeStageExec(t *testing.T) {
 				t.Fatalf("stage child failed after %d requests (server error %v): %v", calls, err, childErr)
 			}
 			journalOK(t, ctx.Err())
-			if calls != want || (err == nil) != (name == "success" || name == "probe") {
+			if calls != want || (err == nil) != (name == "success" || name == "probe" || name == "candidate_forward" || name == "candidate_rollback") {
 				t.Fatal("unexpected stage exchange result", calls, err)
 			}
 		})

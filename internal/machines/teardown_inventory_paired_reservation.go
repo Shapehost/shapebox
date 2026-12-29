@@ -35,11 +35,10 @@ func pinPairedReservation(path string, e teardownproof.PairedRevalidation) (pair
 // Consume the entire export before accepting the first challenge. Neither
 // request bytes, phase, client identity nor response key select the slot.
 // The retained marker is never unlinked, even after an uncertain flush.
-func (a pairedReservationAuthority) reserve(ctx context.Context, e teardownproof.PairedRevalidation, client teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, *pairedPrivateFile, error) {
-	return a.reserveProvision(ctx, e, client, key, nil)
-}
-
 func (a pairedReservationAuthority) reserveProvision(ctx context.Context, e teardownproof.PairedRevalidation, client teardownproof.QualifiedClient, key [32]byte, provision *pairedPrivateFile) (*pairedServiceSession, *pairedPrivateFile, error) {
+	if !provision.intact() || provision.parent.dev == a.Device && provision.parent.ino == a.Inode {
+		return nil, nil, ErrConflict
+	}
 	s, err := newPairedServiceSession(ctx, e, client, key)
 	if err != nil {
 		return nil, nil, ErrConflict
@@ -93,7 +92,7 @@ func (a pairedReservationAuthority) reserveProvision(ctx context.Context, e tear
 // Those operations deliberately set failed until the entire step succeeds.
 // Check the pinned marker independently without reopening it by name.
 func (s *pairedServiceSession) reserved() bool {
-	if !s.windowLive() || !s.reservation.intact() {
+	if !s.windowLive() || s.provision == nil || !s.reservation.intact() {
 		return false
 	}
 	export := s.expected.ExportSHA256
