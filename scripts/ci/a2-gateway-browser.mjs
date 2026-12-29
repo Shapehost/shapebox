@@ -1,16 +1,17 @@
-// Isolated browser transport for TestA2GatewayBrowser. Only the ordinary
+// Isolated browser transport for the idle and dashboard A2 tests. Only the ordinary
 // login arrives on stdin. The administrator and both writes stay in Go.
 import assert from 'node:assert/strict';
 import {createInterface} from 'node:readline';
 import {loadBrowser} from '../lab/snapshot_recovery_browser.mjs';
-import {socketObserver} from '../lab/persistent_workflow_browser.mjs';
+import {BrowserAdapter, socketObserver} from '../lab/persistent_workflow_browser.mjs';
+import {observeMembershipRemoval} from '../lab/m3_fm_a2_browser.mjs';
 
 const lines = createInterface({input: process.stdin})[Symbol.asyncIterator]();
 const next = async () => JSON.parse((await lines.next()).value);
 const report = (stage, closedMS) => process.stdout.write(JSON.stringify({stage, closedMS}) + '\n');
 let browser, stage = 'configuration';
-try {
-  const {origin, pin, token, user, project, machine, surface, role} = await next();
+async function exercise() {
+  const {origin, pin, token, user, project, machine, surface, role, dashboard} = await next();
   assert.match(origin, /^https:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
   assert.equal(new URL(origin).origin, origin);
   assert.match(pin, /^[A-Za-z0-9+/]{43}=$/);
@@ -30,6 +31,12 @@ try {
   stage = 'navigation';
   const page = await context.newPage();
   await page.goto(origin, {timeout: 10000});
+  if (dashboard !== undefined) {
+    return await exerciseDashboard(page, {
+      origin, project_id: project, user_id: user, machine_id: machine, surface,
+      generation: dashboard.generation, receipt_id: dashboard.receipt_id, clock_error_ms: dashboard.clock_error_ms
+    }, role);
+  }
   stage = 'admission';
   const state = await page.evaluateHandle(async ({origin, user, project, machine, surface, role}) => {
     function check(ok) { if (!ok) throw Error(); }
@@ -143,6 +150,99 @@ try {
   await state.evaluate(value => value.restored());
   await state.dispose();
   report('verified');
+}
+
+// The Go coordinator owns the only two CLI writes. This browser can request
+// the preselected change once. It cannot supply any administrative arguments.
+async function exerciseDashboard(page, scope, role) {
+  stage = 'selection';
+  const {origin, project_id, user_id, machine_id, generation, surface} = scope;
+  const adapter = new BrowserAdapter();
+  await adapter.select(page, scope);
+  const name = surface === 'terminal' ? 'Terminal' : 'View desktop';
+  await adapter.row(page, scope).getByRole('button', {name, exact: true}).click();
+  // Keep the original login inside this document through restoration.
+  const login = await page.evaluateHandle(async ({origin, project_id, user_id, role}) => {
+    async function read(path) {
+      const r = await fetch(path, {credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+        signal: AbortSignal.timeout(5000)});
+      if (r.url !== origin + path || r.status !== 200 || r.headers.get('content-type') !== 'application/json') throw Error();
+      const result = await r.json();
+      if (location.origin !== origin || navigator.serviceWorker?.controller) throw Error();
+      return result;
+    }
+    const before = await read('/v1/session');
+    if (before.user.id !== user_id || before.user.platform_admin !== false ||
+        typeof before.csrf !== 'string' || !before.csrf) throw Error();
+    return async () => {
+      const session = await read('/v1/session');
+      const {projects} = await read('/v1/projects');
+      return session.user.id === user_id && session.user.platform_admin === false && session.csrf === before.csrf &&
+        projects.length === 1 && projects[0].id === project_id && projects[0].role === role;
+    };
+  }, {origin, project_id, user_id, role});
+  let requested = false, interrupted = false;
+  try {
+    stage = 'dashboard';
+    const result = await observeMembershipRemoval(page, scope, async target => {
+      assert.deepEqual(target, {project_id, user_id, expected_role: role});
+      assert(!requested);
+      requested = true;
+      if (surface === 'desktop') {
+        // Refresh, then wait for the next normal three-second inventory
+        // poll. This leaves time for the five-second gateway check before
+        // another refresh can dispose the panel. Keep replies and timers intact.
+        stage = 'inventory';
+        const prefix = origin + '/v1/projects/' + project_id + '/machines?view=';
+        const inventory = () => page.waitForResponse(r => r.frame() === page.mainFrame() &&
+          r.request().method() === 'GET' && r.url().startsWith(prefix), {timeout: 5000});
+        const [refresh] = await Promise.all([inventory(), page.locator('#refresh-machines').click()]);
+        for (const response of [refresh, await inventory()]) {
+          assert.equal(response.status(), 200);
+          assert(!response.fromServiceWorker());
+          const {machines} = await response.json();
+          assert.equal(machines.length, 1);
+          assert.equal(machines[0].project_id, project_id);
+          assert.equal(machines[0].id, machine_id);
+          assert.equal(machines[0].generation, generation);
+          assert.equal(machines[0].runtime_current, true);
+        }
+      }
+      stage = 'revocation';
+      assert(await login.evaluate(verify => verify()));
+      assert(await page.evaluate(protocol => {
+        const streams = window.__workflowSockets.filter(s => s.protocol === protocol);
+        const [s] = streams;
+        return streams.length === 1 && s.opened && !s.clientClose && !s.closed &&
+          s.socket.readyState === WebSocket.OPEN;
+      }, 'shapebox-' + surface + '-v1'));
+      report('ready');
+      const receipt = await next();
+      if (receipt === 'interrupted') {
+        interrupted = true;
+        throw Error();
+      }
+      return receipt;
+    });
+    stage = 'closure';
+    assert(requested && !interrupted && result.same_login);
+    assert.equal(result.close_code, 4401);
+    assert.equal(result.ticket_status, 403);
+    report('denied', Date.parse(result.started_at) + result.invocation_to_close_ms);
+    stage = 'restoration';
+    assert.equal(await next(), 'restored');
+    assert(await login.evaluate(verify => verify()));
+    report('verified');
+  } catch (error) {
+    if (!interrupted || error.message !== 'A2 removal failed') throw error;
+    report('interrupted');
+  } finally {
+    await login.dispose();
+  }
+}
+
+try {
+  await exercise();
 } catch {
   report('failed-' + stage);
   process.exitCode = 1;

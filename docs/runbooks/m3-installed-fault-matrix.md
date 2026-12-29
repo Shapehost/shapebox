@@ -231,6 +231,24 @@ dispose a panel before gateway reauthorization, and the terminal panel
 issues reads. A client close cannot demonstrate idle gateway revocation.
 The installed dashboard and administrator CLI rehearsal remains open.
 
+For a separate [dashboard and CLI regression](../../internal/httpapi/gateway_browser_membership_integration_test.go),
+use the [same private binary pair and browser setup](../../scripts/ci/README.md#customer-preview-browsersh)
+with disposable loopback PostgreSQL. From the repository root run
+
+```sh
+(cd internal/httpapi && SHAPEBOX_A2_DASHBOARD_BROWSER=1 "$BIN/httpapi.test" \
+  -test.v -test.timeout=3m -test.run='^TestA2DashboardBrowser$')
+```
+
+Require explicit passes for `terminal`, `desktop` and `interrupted`.
+The shipped dashboard issues terminal reads. For desktop, the observer
+waits for a successful inventory refresh and the next normal poll before
+removal. Both cases require a server close, ticket refusal and the same
+login after restoration. The interrupted case withholds the removal
+receipt from the observer and checks restoration independently.
+The node and guest are simulated. Keep these results separate from
+idle timing and installed acceptance.
+
 For A2 use the [browser observer](../../scripts/lab/m3_fm_a2_browser.mjs)
 only in an approved fixture window. Prepare a fresh dashboard page under
 W1 TLS and session checks with `socketObserver` installed before navigation.
