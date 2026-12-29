@@ -1,0 +1,192 @@
+"""Synthetic disposable cold-boot contracts. No KVM, network, guest or privileged operation."""
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import android_disposable_cold as d
+import lab_identity
+
+
+def uid(n):
+    return '00000000-0000-4000-8000-%012d' % n
+
+
+def example():
+    return dict(scope=d.SCOPE, qualified=False, host=d.HOST, smbios_uuid=uid(1),
+                builder_uuid=uid(2), data_uuid=uid(3), rev='a'*40, day='20261231',
+                candidate='candidate-ForTest1', pins={name: 'b'*64 for name in d.PINS},
+                sources={name: 'c'*64 for name in d.SOURCES})
+
+
+def minimum():
+    return dict(available_memory_bytes=8*d.GIB, free_bytes=16*d.GIB, vcpus=2)
+
+
+class Admission(unittest.TestCase):
+    def test_strict_scope_and_inventory(self):
+        plan = d.schema(example())
+        for changes in ({'qualified': 0}, {'qualified': True}, {'cycles': 2}, {'host': 'other'},
+                        {'candidate': '../candidate-X'}, {'candidate': 'candidate-HhKzHJPb'},
+                        {'smbios_uuid': uid(2)}, {'smbios_uuid': uid(3)}, {'rev': 'a'*8},
+                        {'sources': {}}, {'pins': dict(plan['pins'], initrd='0'*64)},
+                        {'pins': dict(plan['pins'], unrelated='b'*64)}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                d.schema(dict(plan, **changes))
+
+    def test_no_protected_guest_or_builder(self):
+        plan = d.schema(example())
+        d.guest_identity(plan, lab_identity.LABS, d.HOST, uid(1))
+        for name, identity in lab_identity.LABS.items():
+            for hostname, actual in ((name, identity), (d.HOST, identity), (name, uid(1))):
+                with self.assertRaises(ValueError):
+                    d.guest_identity(plan, lab_identity.LABS, hostname, actual)
+            with self.assertRaises(ValueError):
+                d.guest_identity(dict(plan, smbios_uuid=identity), lab_identity.LABS, d.HOST, identity)
+        with self.assertRaises(ValueError):
+            d.guest_identity(plan, lab_identity.LABS, d.HOST, uid(2))
+        with self.assertRaises(RuntimeError):
+            lab_identity.validate_identity(d.HOST, uid(1), 0)
+
+    def test_dip_at_either_sample(self):
+        for i in range(2):
+            for k, v in minimum().items():
+                for bad in (v - 1, float(v), True):
+                    samples = [minimum(), minimum()]
+                    samples[i][k] = bad
+                    with self.assertRaises(ValueError):
+                        d.admission(example(), 'e'*64, uid(4), samples)
+        with self.assertRaises(ValueError):
+            d.admission(example(), 'e'*64, uid(4), [minimum()])
+
+    def test_only_exact_first_admission_same_boot(self):
+        plan, pin, boot = example(), 'e'*64, uid(4)
+        record = d.admission(plan, pin, boot, [minimum(), minimum()])
+        first = d.encode(record)
+        proof = d.sha(first)
+        confirm = 'android-cold:' + uid(1) + ':' + boot
+        d.link(first, proof, plan, pin, boot, confirm)
+        for args in ((first, 'd'*64, plan, pin, boot, confirm),
+                     (first, proof, plan, pin, uid(5), confirm),
+                     (first, proof, plan, 'c'*64, boot, confirm),
+                     (first, proof, plan, pin, boot, ''),
+                     (first, proof, dict(plan, data_uuid=uid(6)), pin, boot, confirm)):
+            with self.assertRaises(ValueError):
+                d.link(*args)
+        for changes in ({'managed_cycles': 2}, {'qualified': True}, {'boot_id': uid(5)}):
+            wrong = d.encode(dict(record, **changes))
+            with self.assertRaises(ValueError):
+                d.link(wrong, d.sha(wrong), plan, pin, boot, confirm)
+
+    def test_changed_scripts_or_noncanonical_plan(self):
+        plan = dict(example(), sources={name: d.sha(name.encode()) for name in d.SOURCES})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in plan['sources']:
+                (root/name).write_text(name)
+            raw = d.encode(plan)
+            (root/'plan.json').write_bytes(raw)
+            with patch.object(d, 'HERE', root), patch.object(d, 'STAGE', root), \
+                    patch.object(d, 'directory'), patch.object(d, 'read', side_effect=lambda p, n: p.read_bytes()):
+                self.assertEqual(d.load_plan(d.sha(raw)), plan)
+                with self.assertRaisesRegex(ValueError, 'plan pin'):
+                    d.load_plan('f'*64)
+                (root/'lab_identity.py').write_text('different')
+                with self.assertRaisesRegex(ValueError, 'script pin'):
+                    d.load_plan(d.sha(raw))
+                (root/'plan.json').write_bytes(raw + b'\n')
+                with self.assertRaisesRegex(ValueError, 'noncanonical'):
+                    d.load_plan(d.sha(raw + b'\n'))
+
+    def test_initrd_pin_before_candidate_or_launch(self):
+        plan = example()
+        plan['pins']['kernel'] = d.sha(b'expected')
+        cold = SimpleNamespace(PINS={}, KERNEL=d.KERNEL, BASE=d.BASE, RUNTIME=d.RUNTIME, UID=61000,
+                               KERNEL_SHA=plan['pins']['kernel'], validate_candidate_manifest=Mock())
+        with patch.object(d, 'directory'), patch.object(Path, 'iterdir', return_value=[]), \
+                patch.object(d, 'read', side_effect=[b'expected', b'unexpected']):
+            with self.assertRaisesRegex(ValueError, 'boot input pin'):
+                d.artifacts(plan, cold)
+        cold.validate_candidate_manifest.assert_not_called()
+
+    def test_outer_nic_or_listener_refused(self):
+        with patch.object(d.os.path, 'samefile', return_value=True), \
+                patch.object(Path, 'iterdir', return_value=[Path('lo'), Path('eth0')]):
+            with self.assertRaisesRegex(ValueError, 'outer NIC'):
+                d.isolation()
+        with patch.object(d.os.path, 'samefile', return_value=True), \
+                patch.object(Path, 'iterdir', return_value=[Path('lo')]), \
+                patch.object(Path, 'glob', return_value=[]), patch.object(d, 'system', return_value='LISTEN'):
+            with self.assertRaisesRegex(ValueError, 'listener'):
+                d.isolation()
+
+
+class Boot(unittest.TestCase):
+    def test_normal_boot_only(self):
+        cfg = d.config()
+        self.assertEqual(set(cfg), {'boot-source', 'machine-config', 'drives', 'vsock'})
+        self.assertEqual(cfg['boot-source'], {'kernel_image_path': '/vmlinux', 'initrd_path': '/initrd',
+                          'boot_args': 'console=ttyS0 reboot=k panic=1 pci=off psi=1 root=/dev/vda rw init=/init ac.boot=normal'})
+        self.assertEqual(cfg['machine-config'], {'vcpu_count': 2, 'mem_size_mib': 4096})
+        self.assertEqual(cfg['vsock'], {'guest_cid': 3, 'uds_path': '/vsock.sock'})
+        self.assertEqual([(x['path_on_host'], x['is_root_device'], x['is_read_only']) for x in cfg['drives']],
+                         [('/root.ext4', True, False), ('/data.ext4', False, False)])
+
+    def test_no_skip_or_false_ack(self):
+        for failure in ('no-observation', 'shutdown', 'exit', 'changed', None):
+            cold, rt = Mock(), Mock()
+            rt.proc.returncode = 1 if failure == 'exit' else 0
+            cold.shutdown.return_value = dict(accepted=True, drained=True, synced=failure != 'shutdown')
+            cold.validate_observation.return_value = True
+            result = dict(stages=[] if failure == 'no-observation' else [dict(stage='ready')],
+                          config_sha256='e'*64)
+            with patch.object(d, 'jail_proof', return_value={}), patch.object(d, 'ready_check'), \
+                    patch.object(d, 'startup', side_effect=[1, 2 if failure == 'changed' else 1]):
+                if failure is None:
+                    d.exercise(rt, cold, result)
+                    cold.shutdown.assert_called_once()
+                else:
+                    with self.assertRaises(ValueError):
+                        d.exercise(rt, cold, result)
+
+    def test_launch_failure_no_false_success_or_free_form_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for name in ('runs', 'reports'):
+                (base/name).mkdir()
+            ctor = Mock()
+            with patch.object(d, 'BASE', base), patch.object(d, 'nested_probe'), \
+                    patch.object(d, 'bounded_runtime', return_value=ctor), \
+                    patch.object(d, 'stage', return_value='d'*64), patch.object(d, 'isolation'), \
+                    patch.object(d.signal, 'signal'), \
+                    patch.object(d, 'exercise', side_effect=RuntimeError('sensitive raw stdout')), \
+                    patch.object(d, 'release', side_effect=RuntimeError('uncertain stop')):
+                ctor.return_value.cg = base/'cg'
+                ctor.return_value.namespace = base/'ns'
+                cold = SimpleNamespace(PINS={}, require_cold_capacity=Mock())
+                summary = d.smoke(example(), 'b'*64, {}, 'c'*64, {}, cold)
+            raw = (base/'reports'/summary['id']/'result.json').read_text()
+            self.assertNotIn('sensitive raw stdout', raw)
+            result = json.loads(raw)
+            self.assertFalse(result['passed'])
+            self.assertFalse(result['qualified'])
+            self.assertFalse(result['cleanup_verified'])
+            self.assertTrue(result['work_retained'])
+            self.assertEqual(result['managed_cycles'], 0)
+            self.assertEqual(result['failed_phase'], 'launch')
+            self.assertIn('cleanup_error', result)
+
+    def test_unconfirmed_stop_never_retires_backing(self):
+        rt = Mock()
+        rt.stop.side_effect = RuntimeError('unconfirmed')
+        with patch.object(d.shutil, 'rmtree') as remove:
+            with self.assertRaises(RuntimeError):
+                d.release(rt, Path('/synthetic'), True)
+            remove.assert_not_called()
+            rt._remove_namespace.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
