@@ -157,35 +157,42 @@ func (p *upgradeOwnerLease) intactLocked() bool {
 		return false
 	}
 	p.failed = true
-	dir, ok := ownerDirectoryStamp(p.root)
-	if !ok || dir != p.dir {
+	if !ownerSlotIntact(p.root, int(p.held.Fd()), p.dir, p.file, p.attempt) {
 		return false
 	}
-	named, err := openOwnerFile(p.root, upgradeOwnerLockName, unix.O_PATH)
-	if err != nil {
-		return false
-	}
-	defer unix.Close(named)
-	current, ok := ownerFileStamp(named, 0)
-	fd := int(p.held.Fd())
-	held, valid := ownerFileStamp(fd, 0)
-	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
-	if !ok || !valid || current != p.file || held != current || err != nil || flags&unix.FD_CLOEXEC == 0 ||
-		!fsidentity.ExclusiveFlockHeld(fd, p.file.Ino) {
-		return false
-	}
-	attempt, matches := readOwnerAttempt(p.root, p.attempt.raw)
-	if !matches || attempt != p.attempt.stamp {
-		return false
-	}
-	dir, ok = ownerDirectoryStamp(p.root)
 	select {
 	case <-p.lost:
 		return false
 	default:
 	}
-	p.failed = !ok || dir != p.dir || upgradeReviewExpired(p.owner) || !time.Now().Before(p.until)
+	p.failed = upgradeReviewExpired(p.owner) || !time.Now().Before(p.until)
 	return !p.failed
+}
+
+// Shared by the launch lease and the read-only post-exit diagnostic.
+func ownerSlotIntact(root *os.File, fd int, directory, file upgradeJournalStamp, slot ownerAttempt) bool {
+	dir, ok := ownerDirectoryStamp(root)
+	if !ok || dir != directory {
+		return false
+	}
+	named, err := openOwnerFile(root, upgradeOwnerLockName, unix.O_PATH)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(named)
+	current, ok := ownerFileStamp(named, 0)
+	held, valid := ownerFileStamp(fd, 0)
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
+	if !ok || !valid || current != file || held != current || err != nil || flags&unix.FD_CLOEXEC == 0 ||
+		!fsidentity.ExclusiveFlockHeld(fd, file.Ino) {
+		return false
+	}
+	attempt, matches := readOwnerAttempt(root, slot.raw)
+	if !matches || attempt != slot.stamp {
+		return false
+	}
+	dir, ok = ownerDirectoryStamp(root)
+	return ok && dir == directory
 }
 
 // Check the local descriptor and path even while an owner callback, stage

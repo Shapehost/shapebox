@@ -71,6 +71,24 @@ func readOwnerAttempt(root *os.File, expected string) (upgradeJournalStamp, bool
 	return stamp, valid && after == stamp && err == nil && n == len(buf) && string(buf) == expected
 }
 
+// Reconstruct comparison bytes exclusively from the independently retained
+// pre-launch scope and pins. Never derive them by parsing the occupied slot.
+func (s upgradeLaunchScope) ownerRecord(trust string, dir, lock, empty upgradeJournalStamp) []byte {
+	ticket := s.admissionTicket(trust)
+	if len(ticket) == 0 || s.data.BootID != s.boot || !validHash(s.installation) || !validHash(s.generation) {
+		return nil
+	}
+	raw, err := json.Marshal(ownerAttemptRecord{
+		Version: 1, Plan: s.reviewed, Observation: s.observation, Admission: hash(ticket),
+		Node: s.node, Installation: s.installation, Generation: s.generation, DataDir: s.dataDir,
+		Data: s.data, Units: s.units, Forward: s.forward, Until: s.until, Directory: dir, Lock: lock, Slot: empty,
+	})
+	if err != nil || len(raw) > ownerAttemptLimit {
+		return nil
+	}
+	return raw
+}
+
 // Keep the same lock order as intact. There is no child to reap during
 // these syncs. Never call the external owner while holding the lease mutex.
 func (l *installedLifetime) reserveLaunch(trust string) error {
@@ -96,17 +114,8 @@ func (p *upgradeOwnerLease) reserveLocked(l *installedLifetime, trust string, sy
 		return false
 	}
 	p.failed = true
-	s := l.scope
-	ticket := s.admissionTicket(trust)
-	if len(ticket) == 0 || s.data.BootID != s.boot || !validHash(s.installation) || !validHash(s.generation) || syncFile == nil {
-		return false
-	}
-	raw, err := json.Marshal(ownerAttemptRecord{
-		Version: 1, Plan: s.reviewed, Observation: s.observation, Admission: hash(ticket),
-		Node: s.node, Installation: s.installation, Generation: s.generation, DataDir: s.dataDir,
-		Data: s.data, Units: s.units, Forward: s.forward, Until: s.until, Directory: p.dir, Lock: p.file, Slot: p.attempt.stamp,
-	})
-	if err != nil || len(raw) > ownerAttemptLimit {
+	raw := l.scope.ownerRecord(trust, p.dir, p.file, p.attempt.stamp)
+	if len(raw) == 0 || syncFile == nil {
 		return false
 	}
 	fd, err := openOwnerFile(p.root, upgradeOwnerAttemptName, unix.O_WRONLY|unix.O_APPEND|unix.O_NONBLOCK|unix.O_NOCTTY)

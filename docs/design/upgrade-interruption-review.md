@@ -1494,8 +1494,13 @@ and lifetimes. No archive operation can clear the pending attempt.
 
 The supervisor creates `<plan>.intent` exclusively, syncs the file and
 directory and sends a commitment to the exact bytes and file identity
-over the authenticated custody channel. An independently provisioned
-custodian selects the node, plan and `intent.` role. Its version 3
+over the authenticated custody channel. For an installed launch this
+commitment also covers the exact bytes and post-write identity of
+`service-attempt.pending`. The record itself identifies the empty slot.
+The occupied stamp detects a later change to the same inode, including
+a rewrite that preserves its contents but changes its metadata.
+An independently provisioned custodian selects the node, plan and
+`intent.` role. Its version 3
 `<plan>.intent.pin` has a separate name and operation from operator
 confirmation and rollback health. Use a dedicated authenticated peer
 for this role and grant publication only to the designated supervisor.
@@ -1508,9 +1513,18 @@ custodian before and after opening the protected file. A missing pin,
 uncertain sync, lost reply or changed evidence stops the exchange.
 Never recreate a pin from local evidence.
 
-For diagnosis after supervisor loss, supply the independently reviewed
-observation and admission commitment. The reader reconstructs the
-historical proof, checks the signed issuer and inventory histories,
+For same-boot diagnosis after supervisor loss, the independent owner
+must retain its original directory, lock and empty-slot pins, launch
+scope, trust digest and reviewed observation. Supply fresh exclusion
+checks and an irrevocable loss signal. The [occupied-slot reader](../../internal/serviceinstall/upgrade_owner_readback_linux.go)
+takes the service owner lock before DATA and refuses either busy lock.
+It reconstructs the expected claim from the original pins and checks the
+occupied record across the signed review. It never uses local bytes to
+select the installation or supply authority. An unbound intent pin cannot
+satisfy this review. A launch deadline cannot authorize a new attempt.
+
+The reader reconstructs the historical proof, checks the signed issuer
+and inventory histories,
 then confirms custody and the unchanged locked journal and releases.
 A reservation alone cannot prove that the writer appended intent.
 Only the existing interruption classifications are available. No
@@ -1523,8 +1537,12 @@ also ends the supervisor process after it acknowledges staging and
 reaps the simulated writer. A separate reader opens the archive,
 reacquires the DATA lock and checks the signed journal with an
 independently held pin. Withholding that pin prevents diagnosis.
-The drill uses fixture service ownership and private sockets. It covers
-neither an in-flight writer nor host power loss. Production custody
+The additional `signed_owner_exit` case needs a private disk-backed
+`/root` and `SHAPEBOX_TEST_STAGE_OWNER=1` in the same isolated harness.
+It uses the launch lease and persistent pending slot. It checks contention,
+lost exclusion, a copied slot and a same-byte rewrite. The drills use
+fixture service ownership and private sockets. They cover neither an
+in-flight writer at supervisor death nor host power loss. Production custody
 and persistent storage across host failure still need verification.
 Installed launch remains disabled pending owner exclusion, trusted
 provisioning and an installed recovery drill.

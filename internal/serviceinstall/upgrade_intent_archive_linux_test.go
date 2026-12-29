@@ -55,12 +55,12 @@ func intentArchiveFixture(t *testing.T, node, plan string, loseReply bool) (upgr
 			return upgradegrant.OpenCustodyStream(step, tls.Client(conn, clientTLS), serverPin)
 		}}
 	}
-	return upgradeIntentArchive{writer, client(true)}, upgradeIntentArchive{reader, client(false)}, custodian
+	return upgradeIntentArchive{dir: writer, pin: client(true)}, upgradeIntentArchive{dir: reader, pin: client(false)}, custodian
 }
 
 func TestUpgradeIntentArchive(t *testing.T) {
 	for _, name := range []string{"cold", "lost reply", "read only", "wrong role", "wrong observation", "wrong time", "file sync", "directory sync",
-		"missing pin", "copied pin", "truncated", "replacement", "during read", "changed pin"} {
+		"missing owner binding", "missing pin", "copied pin", "truncated", "replacement", "during read", "changed pin"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
@@ -129,6 +129,8 @@ func TestUpgradeIntentArchive(t *testing.T) {
 				journalOK(t, os.WriteFile(local, raw, 0600))
 			}
 			switch name {
+			case "missing owner binding":
+				reader.owner = hash([]byte("independent owner slot"))
 			case "missing pin":
 				journalOK(t, os.Remove(pin))
 			case "copied pin":

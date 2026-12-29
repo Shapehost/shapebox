@@ -159,7 +159,11 @@ func TestInstalledStageTransport(t *testing.T) {
 			}
 		})
 	}
-	t.Run("signed_supervisor_exit", func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked) })
+	t.Run("signed_supervisor_exit", func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, false) })
+	// The separate owner drill requires a private disk-backed /root.
+	if os.Getenv("SHAPEBOX_TEST_STAGE_OWNER") == "1" {
+		t.Run("signed_owner_exit", func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, true) })
+	}
 }
 
 func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, boot, mode string, checks *int, input *installedObservationInput) *stageObserver {

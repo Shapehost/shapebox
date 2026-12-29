@@ -193,14 +193,7 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 				return ErrRecoveryRequired
 			}
 			retain := func(step context.Context, at time.Time, historical string) error {
-				if !peer.intent.provisioned(life.scope, life.lease.root) {
-					return ErrRecoveryRequired
-				}
-				if peer.intent.retain(step, life.scope, hash(admission), at, historical, (*os.File).Sync) != nil ||
-					!rollbackRootMatches(peer.intent.dir, peer.intent.dir.Name()) {
-					return ErrRecoveryRequired
-				}
-				return nil
+				return life.retainOwnedIntent(step, peer.intent, hash(admission), at, historical)
 			}
 			return pinned.stages.serveStages(current, peer.socket, peer.pid, image, retain)
 		})
