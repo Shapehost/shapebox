@@ -65,6 +65,9 @@ func TestUpgradeMaintenanceNewRequest(t *testing.T) {
 			if !errors.Is(err, tc.want) || (err == nil && p.NodeID != "node-a") || (err != nil && p.NodeID != "") {
 				t.Fatalf("plan node %q, err %v, want %v", p.NodeID, err, tc.want)
 			}
+			if want := tc.name == "active" || tc.name == "draining"; (err == errUpgradeMaintenancePolicy) != want {
+				t.Fatalf("unexpected maintenance refusal classification: %v", err)
+			}
 			if tc.name == "unconfigured" {
 				var refusal *NodeMaintenanceRefusal
 				if !errors.As(err, &refusal) || refusal.Reason != NodeCapacityUnset {
@@ -96,8 +99,14 @@ func TestUpgradeMaintenanceRuntimeBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lock.assessNew(ctx, p.ReportedGenerationSHA256); !errors.Is(err, ErrConflict) {
-		t.Fatal("running machine did not block", err)
+	if _, err := lock.assessNew(ctx, p.ReportedGenerationSHA256); err != errUpgradeMaintenancePolicy || !errors.Is(err, ErrConflict) {
+		t.Fatal("running machine did not cause a maintenance refusal", err)
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE machines SET observed_at=clock_timestamp()-interval '3 minutes' WHERE id=$1", c.MachineID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lock.assessNew(ctx, p.ReportedGenerationSHA256); err != ErrConflict {
+		t.Fatal("ambiguous runtime should remain a generic conflict", err)
 	}
 }
 
@@ -155,8 +164,15 @@ func TestUpgradeMaintenanceRetainedState(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(err, ErrConflict) || got.NodeID != "" {
-				t.Fatal("checkpoint did not block assessment", err)
+			if err != ErrConflict || got.NodeID != "" {
+				t.Fatal("checkpoint should remain a generic conflict", err)
+			}
+			// A known reason must not mask a second, unclassified blocker.
+			if _, err := tx.ExecContext(ctx, "UPDATE node_capacities SET maintenance=false WHERE node_id=$1", c.NodeID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := lock.assessNew(ctx, plan.ReportedGenerationSHA256); err != ErrConflict {
+				t.Fatal("mixed checkpoint and maintenance reasons should remain a generic conflict", err)
 			}
 			m := planMachine(t, plan, suspended)
 			if m.Checkpoint == nil || m.Checkpoint.State != "suspended" || m.Checkpoint.Stranded != (state == "stranded") ||

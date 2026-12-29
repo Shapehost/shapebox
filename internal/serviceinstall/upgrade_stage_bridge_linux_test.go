@@ -43,15 +43,7 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 	write := func(path string, raw []byte, mode os.FileMode) {
 		t.Helper()
 		journalOK(t, exclusive(path, raw, mode))
-		stamp, err := os.Lstat(path)
-		journalOK(t, err)
-		t.Cleanup(func() {
-			current, err := os.Lstat(path)
-			if err != nil || !os.SameFile(stamp, current) {
-				t.Fatal("fixture file replaced", path)
-			}
-			journalOK(t, os.Remove(path))
-		})
+		trackBridgePath(t, path)
 	}
 	p := e.Installed
 	preflight, err := DeriveTeardownFile(p, configRoot+"/preflight.json", []byte(public.Initial.HelperPreflight))
@@ -105,6 +97,9 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 		public.Plan = string(upgradeJSON(t, bad))
 	}
 	provisionStageBridge(t, c.f.e, public)
+	if stagesBridgeRelease(name) {
+		provisionBridgeRelease(t, ctx, c)
+	}
 
 	input := admissionInputFixture(t, scope, next.Plan)
 	input.catalog, input.witness, input.prior, input.rows = c.s, c.w, c.prior, c.rows
@@ -124,6 +119,11 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 			case "signed_parent_loss":
 				injected = true
 				return ErrRecoveryRequired
+			case "signed_stage_parent_loss":
+				if len(peer.times) == 1 {
+					injected = true
+					return ErrRecoveryRequired
+				}
 			case "signed_replaced_plan":
 				// Replace the plan with identical bytes after the writer's
 				// final check, before the parent reopens the intent.
@@ -165,10 +165,20 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	}
 	dir := "0001-" + reviewed
 	binding := upgradeReplayBinding{FromReceiptSHA256: c.f.b.FromReceiptSHA256, PlanSHA256: reviewed, AuthorizationSHA256: c.f.b.AuthorizationSHA256}
-	intent := upgradeJournalStage{"intent", binding, reviewed}
-	if !reflect.DeepEqual(actual.attempts, []string{dir}) || len(actual.records[dir]) != 2 ||
-		actual.records[dir]["plan.json"] != next.Plan || actual.records[dir]["intent.json"] != string(upgradeJSON(t, intent)) {
-		t.Fatal("expected exactly the retained plan and intent")
+	intent := upgradeJSON(t, upgradeJournalStage{"intent", binding, reviewed})
+	want := map[string]string{"plan.json": next.Plan, "intent.json": string(intent)}
+	if name == "signed_staged" || name == "signed_stage_parent_loss" {
+		want["staged.json"] = string(upgradeJSON(t, upgradeJournalStage{"staged", binding, hash(intent)}))
+	}
+	if !reflect.DeepEqual(actual.attempts, []string{dir}) || !reflect.DeepEqual(actual.records[dir], want) {
+		t.Fatal("unexpected durable journal prefix")
+	}
+	if stagesBridgeRelease(name) {
+		if injected != (name == "signed_stage_parent_loss") {
+			t.Fatal("unexpected staging interruption")
+		}
+		reviewBridgeRelease(t, ctx, c, peer, actual, name)
+		return
 	}
 	if name == "signed_parent_loss" || name == "signed_replaced_plan" {
 		if !injected || peer.journal == nil || len(peer.times) != 0 || len(peer.journal.records[dir]) != 1 {
@@ -274,7 +284,7 @@ func runStageBridgeChild(t *testing.T, boot, name string) {
 	journalOK(t, client.begin(ctx, local.readySource.Load().digest))
 	checkStageBridgeWriter(t, ctx, client, public, name)
 	if client.close() != ErrRecoveryRequired || local.released || local.retired.Load() || local.admissionClosed.Load() {
-		t.Fatal("incomplete exchange escaped the pre-staging boundary")
+		t.Fatal("incomplete exchange reached admission closure")
 	}
 	if got, err := local.result(); err != ErrRecoveryRequired || !reflect.ValueOf(got).IsZero() {
 		t.Fatal("interruption released local evidence")
@@ -283,8 +293,8 @@ func runStageBridgeChild(t *testing.T, boot, name string) {
 	journalOK(t, supervisor.Close())
 }
 
-// Exercise the real durable publisher and mirrored timestamp checks, but
-// never acquire an installed fleet lease, stage a release or stop services.
+// Exercise durable publication and mirrored timestamp checks on fixture
+// files only. Never acquire an installed fleet lease or stop services.
 func checkStageBridgeWriter(t *testing.T, ctx context.Context, client *stageClient, public bridgePublicInput, name string) {
 	t.Helper()
 	o := client.local
@@ -348,9 +358,12 @@ func checkStageBridgeWriter(t *testing.T, ctx context.Context, client *stageClie
 		t.Fatal("writer lost the linked intent")
 	}
 	got, err := in.recordedTime(ctx, "intent", advanced, stable)
-	if name == "signed_intent" {
+	if name == "signed_intent" || stagesBridgeRelease(name) {
 		if err != nil || !got.Equal(at) || !reflect.DeepEqual(o.times, in.prior) || !reflect.DeepEqual(advanced, o.journal) {
 			t.Fatal("intent did not retain the supervisor's original reservation", err)
+		}
+		if stagesBridgeRelease(name) {
+			stageBridgeRelease(t, ctx, name, in, before, advanced, proof, plan, stable)
 		}
 	} else if err != ErrRecoveryRequired || !got.IsZero() || len(o.times) != 0 || !client.failed.Load() ||
 		o.failed.Load() != (name == "signed_mirror_loss" || name == "signed_replaced_backup") {
