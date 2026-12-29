@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/serviceinstall"
@@ -156,11 +155,10 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath,
 }
 
 func (p *planner) originalInstallerCheck(ctx context.Context, planFile *inventoryInputFile, original teardownproof.Installation) func() bool {
-	canonical, err := json.MarshalIndent(p.ip, "", "  ")
+	canonical, err := serviceinstall.PlanFileBytes(p.ip)
 	if err != nil {
 		return func() bool { return false }
 	}
-	canonical = append(canonical, '\n')
 	return func() bool {
 		raw, err := planFile.contents(ctx)
 		if err != nil || FileSHA256(raw) != original.PlanFile || !bytes.Equal(raw, canonical) {

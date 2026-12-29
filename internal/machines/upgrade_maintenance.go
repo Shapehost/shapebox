@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -39,6 +40,10 @@ func lockUpgradeMaintenance(ctx context.Context, tx *sql.Tx, actor, node string)
 	return upgradeMaintenanceLock{tx: tx, node: node, actor: actor, hasCapacity: err == nil}, nil
 }
 
+// The session issuer rechecks enrollment, witness and administrator
+// freshness before it can record this decision as a policy refusal.
+var errUpgradeMaintenancePolicy = fmt.Errorf("maintenance policy: %w", ErrConflict)
+
 // assessNew checks only the class (ii) maintenance prerequisite. The caller
 // must separately bind installation, target policy and release evidence.
 // Run this after other lock waits and before signing. Never reuse a plan
@@ -52,9 +57,21 @@ func (l upgradeMaintenanceLock) assessNew(ctx context.Context, generation string
 	if err != nil {
 		return zero, err
 	}
+	if !p.HeartbeatCurrent || !commandHash.MatchString(generation) || p.ReportedGenerationSHA256 != generation {
+		return zero, ErrConflict
+	}
+	// A blocked drain can also mean ambiguous runtime or checkpoint
+	// state. Only classify the reviewed set of maintenance decisions.
+	if len(p.Upgrade.Reasons) != 0 {
+		for _, reason := range p.Upgrade.Reasons {
+			if reason != UpgradeNodeNotCordoned && reason != UpgradeNodeDraining && reason != UpgradeRuntimeNotDrained {
+				return zero, ErrConflict
+			}
+		}
+		return zero, errUpgradeMaintenancePolicy
+	}
 	if !p.Cordoned || p.MaintenanceMode != NodeModeCordoned || !p.RuntimeDrained ||
-		!p.HeartbeatCurrent || !commandHash.MatchString(generation) || p.ReportedGenerationSHA256 != generation ||
-		!p.Upgrade.Allowed || len(p.Upgrade.Blockers) != 0 || len(p.Upgrade.Reasons) != 0 {
+		!p.Upgrade.Allowed || len(p.Upgrade.Blockers) != 0 {
 		return zero, ErrConflict
 	}
 	// The multi-query assessment may itself have waited. Check the clock

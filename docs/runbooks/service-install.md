@@ -42,6 +42,10 @@ shapebox node service-plan --config /etc/shapebox-input/services.json --output /
 
 Review the complete plan before applying: observed host and data directory, fixed account, source hashes, both unit texts, proposed paths, credential references and boot enablement. The plan is private mode 0600, exclusive and cannot overwrite an existing file. It contains no ticket contents or ticket hash. Protect the separate ticket source; do not paste it into a plan or report.
 
+The file and standard output contain identical JSON with a final newline. The 16,384-byte limit includes that newline. Plans use two-space indentation when it fits. If indentation would exceed the limit, the installer writes the complete plan as compact JSON. It refuses to create the file if the compact form is too large.
+
+Keep the original bytes for review, upgrade and teardown. Use a separate view for pretty printing. Reformatting changes the file SHA-256 even when the plan digest stays the same. Use the matching release reviewer for compact plans because older reviewers require indentation.
+
 After the operator has reviewed the concrete plan, apply that exact file:
 
 ```sh

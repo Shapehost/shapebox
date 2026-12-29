@@ -34,7 +34,6 @@ func nodeServices(mode string, args []string, out io.Writer) error {
 		}
 		return json.NewEncoder(out).Encode(map[string]string{"status": "rolled_back", "scope": "owned_same_boot_forwarding"})
 	}
-	var result any
 	if mode == "service-plan" {
 		if *cfgPath == "" || *output == "" || *planPath != "" {
 			return errors.New("service-plan requires --config FILE --output NEWFILE")
@@ -51,25 +50,20 @@ func nodeServices(mode string, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err = serviceinstall.WritePlan(*output, p); err != nil {
-			return err
-		}
-		result = p
-	} else {
-		if mode != "service-apply" || *planPath == "" || *cfgPath != "" || *output != "" {
-			return errors.New("service-apply requires only --plan FILE")
-		}
-		p, err := serviceinstall.LoadPlan(*planPath)
-		if err != nil {
-			return err
-		}
-		applied, err := serviceinstall.Apply(ctx, p)
-		if err != nil {
-			return err
-		}
-		result = applied
+		return serviceinstall.WritePlanAndReport(*output, p, out)
+	}
+	if mode != "service-apply" || *planPath == "" || *cfgPath != "" || *output != "" {
+		return errors.New("service-apply requires only --plan FILE")
+	}
+	p, err := serviceinstall.LoadPlan(*planPath)
+	if err != nil {
+		return err
+	}
+	applied, err := serviceinstall.Apply(ctx, p)
+	if err != nil {
+		return err
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
-	return encoder.Encode(result)
+	return encoder.Encode(applied)
 }

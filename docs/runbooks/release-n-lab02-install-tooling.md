@@ -790,6 +790,10 @@ The current verifier refuses the historical build record. See the
 [composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
 before replacing any pins. Any new installation
 needs its own current qualification and an independent plan review.
+The [29 December pilot](../reports/android-qualification-2026-12-29.md)
+verified the new plan and disk readback but stopped before enrollment.
+Keep the registration pins unchanged until a fresh receipt matches the
+reviewed candidate.
 
 | File | SHA-256 |
 | --- | --- |
