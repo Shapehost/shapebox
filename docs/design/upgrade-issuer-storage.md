@@ -254,10 +254,50 @@ use fresh logins. Existing pooled sessions can retain earlier defaults.
 A durable local commit still needs an independent witness to establish
 which history is current.
 
+## Administrator transport for class (ii)
+
+The [operator handler](../../internal/httpapi/upgrade_authorize.go) accepts
+`POST /v1/nodes/{node}/upgrade-authorize` only when explicitly provisioned
+through `NewWithUpgradeAuthorization` or `EnableUpgradeAuthorization`.
+A valid request on the default handler returns 404. Both require TLS, a signing store sharing
+the authentication database, one administrator ID and an independent
+[review source](../../internal/machines/upgrade_authorize.go). Keep one
+writer per administrator across replicas. Use the existing browser
+session, origin, CSRF and authentication age checks.
+
+For a dashboard with enrollment or relays, first assemble the complete
+handler. Before serving, call `EnableUpgradeAuthorization` once on that
+handler. Registration preserves the heartbeat review registry. A second
+registration fails and leaves the original operator, source and refusal
+window in place. The heartbeat observer cannot provide issuance approval.
+The control-plane binary leaves this registration disabled.
+
+The body is at most 16 KiB. Encode `UpgradeAuthorizationRequest` with
+`json.Marshal` and send the exact bytes without a trailing newline.
+In order, its fields are `key`, `class` (the string `ii`), `node_id`,
+`install_receipt_sha256`, `generation_sha256`, `manifest_sha256`,
+`policy_id` and `validity_seconds` (1 through 1800). The node ID must
+match the path. Additional fields, duplicate keys and alternate encodings
+fail canonical comparison.
+
+The review source independently authenticates the actor, request key
+digest, complete proposal, current head, installation and signed release.
+Its observation must have a deadline within 30 seconds. Cancel it on
+loss of continuity. Each retry needs another current review. The issuer
+rechecks the session and maintenance under the transaction locks. The
+earliest applicable request, review, certificate or session deadline
+limits the commit.
+
+A successful response contains the exact signed bytes committed with
+the audit event. A lost response or a review that expires during delivery
+can leave a committed grant. Reconcile with the original input and request
+key under a fresh review before taking further action. A grant alone
+cannot launch an installer, acknowledge completion or reopen admission.
+
 ## Remaining deployment work
 
-A production caller still needs authenticated administrator transport,
-protected installation observations, a trusted release catalog, independent
+A production caller still needs a single writer, an independently
+provisioned review source, protected installation observations, a trusted release catalog, independent
 witness publication and retention, signing-key rotation and completion
 reconciliation.
 
