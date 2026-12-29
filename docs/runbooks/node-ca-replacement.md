@@ -159,7 +159,7 @@ root: retention may delete it once newer entries exist
 custody, that the existing key bundle opens and matches B0
 (`control-plane-recovery verify-key-bundle --backup B0 --keys BUNDLE --wrapping-key WRAP`).
 B0's manifest names the old CA (`keys.node_ca_cert_sha256`,
-`internal/cprecovery/keys.go:42-44`).
+`internal/cprecovery/keys.go:43-45`).
 
 Keep a copy of the current configuration for rollback
 ([§8](#8-abort-and-rollback-points-what-is-irreversible)):
@@ -719,6 +719,9 @@ A control plane that `CONFIG` names a `recovery_receipt_file` for was created by
 `mode`, `keys.node_ca_cert_sha256` and whether `source_keys` is present (a v2
 receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:51-65`).
 
+- **Takeover during overlap.** If `keys.node_ca_verify_cert_sha256` is
+  present, preserve both recorded CA certificates. They may exchange
+  roles. Neither can leave the trust set under that receipt.
 - **Which date applies.** A fenced restore made a new CA on the target (K1):
   three years from the restore, or one year if the restore ran a release from
   before the K3 lifetime change. A takeover kept the source's CA, and with it the source's date. Check
@@ -740,11 +743,11 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:51-65
   before the switch. No margin is left.
 - **After a fenced restore, never load the source installation's CA**, active
   or verify-only, nor any CA with its key, when the receipt records
-  `node_ca_spki_sha256`. Startup refuses it (`internal/cprecovery/receipt.go:307-313`,
-  `internal/cprecovery/receipt_ca_set.go:39-41`). A CA made by `node-ca-init`
+  `node_ca_spki_sha256`. Startup refuses it (`internal/cprecovery/receipt.go:314-322`,
+  `internal/cprecovery/receipt_ca_set.go:42-47`). A CA made by `node-ca-init`
   has a fresh key.
 - **The execution key does not change.** It must stay the receipt's
-  (`internal/cprecovery/receipt.go:304`).
+  (`internal/cprecovery/receipt.go:310`).
 - **A restored `REV_S3` control plane cannot replace its CA at all.** It
   requires the loaded CA to equal the receipt's ([§9](#9-rev_s3-control-planes-and-nodes)).
   Upgrade the control plane first.

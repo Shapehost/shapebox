@@ -22,11 +22,11 @@ func TestUpgradeActivatingHelperLive(t *testing.T) {
 		os.Getenv("ImageOS") != "ubuntu24" || os.Geteuid() != 0 || err != nil || string(comm) != "systemd\n" {
 		t.Fatal("expected root on a disposable GitHub-hosted Ubuntu 24.04 runner with systemd")
 	}
-	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName) })
-	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName) })
+	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName, false) })
+	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName, false) })
 }
 
-func probeServicePolicy(t *testing.T, service string) {
+func probeServicePolicy(t *testing.T, service string, skipStart bool) {
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	name := "notifyprobe" + hex.EncodeToString(nonce[:]) + ".service"
@@ -51,6 +51,12 @@ TimeoutStopSec=40s
 [Install]
 WantedBy=multi-user.target
 `
+	if skipStart {
+		if service != helperUnitName {
+			t.Fatal("only the temporary notify helper can test a skipped start")
+		}
+		unit = strings.Replace(unit, "ExecStart=", "ExecCondition=/usr/bin/false\nExecStart=", 1)
+	}
 	if service == nodeUnitName {
 		// The hosted fixture provisions the helper group only. Load the
 		// node policy without ever starting a process under the numeric UID.
@@ -163,6 +169,10 @@ ExecStart=/usr/bin/sleep 60
 		return
 	}
 	started = true
+	if skipStart {
+		probeSkippedHelper(t, ctx, name)
+		return
+	}
 	if _, err := command(ctx, ctl, "--no-block", "--job-mode=fail", "start", name); err != nil {
 		t.Fatal("temporary unit start failed")
 	}

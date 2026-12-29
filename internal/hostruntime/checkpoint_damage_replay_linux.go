@@ -416,6 +416,11 @@ func (f *PersistentFleet) readHeldDamageTarget(root *os.File, claim damageRecove
 	if err = l.checkStartedDisks(); err != nil {
 		return err
 	}
+	if history != nil && (history.exited || history.complete) {
+		if err = history.verifyDisks(l.pins); err != nil {
+			return err
+		}
+	}
 	*out = r
 	return nil
 }

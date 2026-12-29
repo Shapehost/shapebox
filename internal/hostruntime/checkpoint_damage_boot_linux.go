@@ -64,13 +64,24 @@ func (l *damageLaunch) intact(count int) error {
 	if _, pin, e := readDamageRecord(l.journal, "launch.json"); e != nil || pin != l.marker {
 		return ErrRecoveryRequired
 	}
-	if len(l.records) != 6 {
+	// Both live handoff and replay must derive paths from the journal layout.
+	// Use decoded records only for pin comparisons.
+	names := [...]string{
+		"intent.json", "directories.json",
+		checkpoint.RootFileName + ".create.json", checkpoint.RootFileName + ".created.json",
+		checkpoint.DataFileName + ".create.json", checkpoint.DataFileName + ".created.json",
+	}
+	if len(l.records) != len(names) {
 		return ErrRecoveryRequired
 	}
 	if _, pin, e := readDamageRecord(l.journal, "prepared.json"); e != nil || pin != l.prepared {
 		return ErrRecoveryRequired
 	}
-	for name, want := range l.records {
+	for _, name := range names {
+		want, ok := l.records[name]
+		if !ok {
+			return ErrRecoveryRequired
+		}
 		if _, pin, e := readDamageRecord(l.journal, name); e != nil || pin != want {
 			return ErrRecoveryRequired
 		}

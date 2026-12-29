@@ -12,6 +12,8 @@ func launchScopeFixture(t *testing.T, forwarding bool) (reviewed, plan, observat
 	return launchScopeBootFixture(t, forwarding, hiBootA)
 }
 
+const admissionFixtureCA = "fixture node CA"
+
 // The supervised pipe probe binds the real boot before signing.
 func launchScopeBootFixture(t *testing.T, forwarding bool, boot string) (reviewed, plan, observation string, forward time.Time) {
 	t.Helper()
@@ -19,6 +21,7 @@ func launchScopeBootFixture(t *testing.T, forwarding bool, boot string) (reviewe
 	f.e.Installed.Snapshot.BootID, f.e.Host.BootID, f.e.Generation.BootID = boot, boot, boot
 	now := time.Now().UTC().Truncate(time.Second)
 	p := &f.e.Installed
+	p.NodeCA.SHA256 = hash([]byte(admissionFixtureCA))
 	p.Config.ResourceEnvelope = false
 	p.Snapshot.DataDevice = 7
 	if forwarding {

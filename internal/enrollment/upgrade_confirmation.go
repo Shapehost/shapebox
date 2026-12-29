@@ -103,7 +103,7 @@ func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 	return func(step context.Context) (upgradegrant.HeartbeatConfirmation, error) {
 		at, err := wait(step, func(armed []byte) []byte {
 			return heartbeatSlot(committedPost, int64(binary.BigEndian.Uint64(armed[1:])), int64(binary.BigEndian.Uint64(armed[9:])), a)
-		}, func(raw []byte) bool { return a.Pending.MatchesCapabilities(raw, a.Generation) })
+		}, func(raw []byte) (string, bool) { return "", a.Pending.MatchesCapabilities(raw, a.Generation) })
 		if err != nil {
 			return upgradegrant.HeartbeatConfirmation{}, err
 		}
@@ -111,10 +111,18 @@ func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 	}, nil
 }
 
+// HeartbeatObservation is empty at registration. Consumption supplies the
+// locked heartbeat time and, only for rollback, the invocation compared
+// with the independent observation and the original POST commitment.
+type HeartbeatObservation struct {
+	AcceptedAt time.Time
+	Invocation string
+}
+
 // HeartbeatCommit atomically records the operator action and commits the
 // transaction. The database clock must remain in [from, until) through
 // the audit chain update. Pending observations never call this function.
-type HeartbeatCommit func(ctx context.Context, tx *sql.Tx, confirmed bool, from, until time.Time) error
+type HeartbeatCommit func(ctx context.Context, tx *sql.Tx, observation HeartbeatObservation, from, until time.Time) error
 
 type heartbeatTarget struct {
 	Node        string
@@ -123,7 +131,8 @@ type heartbeatTarget struct {
 	Sequence    int64
 	Generation  string
 }
-type heartbeatWait func(context.Context, func([]byte) []byte, func([]byte) bool) (time.Time, error)
+type heartbeatMatch func([]byte) (invocation string, ok bool)
+type heartbeatWait func(context.Context, func([]byte) []byte, heartbeatMatch) (time.Time, error)
 
 // Both protocols claim the same bounded slot. Authorize locks the user
 // and session before the node and rechecks them in the same transaction
@@ -182,7 +191,7 @@ func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, record Hear
 	if err := authorize(ctx, tx); err != nil {
 		return nil, err
 	}
-	if err = record(ctx, tx, false, now, time.UnixMicro(deadline)); err != nil {
+	if err = record(ctx, tx, HeartbeatObservation{}, now, time.UnixMicro(deadline)); err != nil {
 		return nil, err
 	}
 	// A late commit can leave an orphaned slot. Never grant startup
@@ -190,7 +199,7 @@ func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, record Hear
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return func(step context.Context, commit func([]byte) []byte, matches func([]byte) bool) (time.Time, error) {
+	return func(step context.Context, commit func([]byte) []byte, matches heartbeatMatch) (time.Time, error) {
 		var zero time.Time
 		accepted := commit(armed)
 		if len(accepted) != slotSize {
@@ -227,7 +236,7 @@ func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, record Hear
 // A zero time with no error means the original registration is still pending.
 // Take the row lock before sampling the clock so a blocked reader cannot
 // consume a confirmation using a timestamp from before the lock wait.
-func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, armed, accepted []byte, baseline int64, from, until time.Time, matches func([]byte) bool, record HeartbeatCommit, authorize func(context.Context, *sql.Tx) error) (time.Time, error) {
+func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, armed, accepted []byte, baseline int64, from, until time.Time, matches heartbeatMatch, record HeartbeatCommit, authorize func(context.Context, *sql.Tx) error) (time.Time, error) {
 	var zero time.Time
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -277,7 +286,8 @@ func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, 
 	if err != nil {
 		return zero, err
 	}
-	if !matches(raw) {
+	invocation, ok := matches(raw)
+	if !ok || at.IsZero() {
 		return zero, ErrConflict
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET upgrade_heartbeat=NULL WHERE id=$1", a.Node); err != nil {
@@ -286,7 +296,7 @@ func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, 
 	if err := authorize(ctx, tx); err != nil {
 		return zero, err
 	}
-	if err = record(ctx, tx, true, now, until); err != nil {
+	if err = record(ctx, tx, HeartbeatObservation{AcceptedAt: at, Invocation: invocation}, now, until); err != nil {
 		return zero, err
 	}
 	return at, nil

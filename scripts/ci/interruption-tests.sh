@@ -2,6 +2,10 @@
 # Run in the package's existing Linux job with its normal temporary directory.
 set -euo pipefail
 case "${1:-}" in
+  nodeclient/cleanupwire)
+    pattern='^TestCleanupTransport$'
+    required=(TestCleanupTransport{,/cancel_body,/truncated,/grant,/progress,/report,/large_grant,/large_progress,/empty,/redirect,/see_other,/compressed,/wrong_type,/duplicate_type,/denied,/no_content,/unexpected_content})
+    ;;
   devcompose)
     pattern='^TestInitializationCanceledWithRealOwnership$'
     required=(TestInitializationCanceledWithRealOwnership{,/database,/config})
@@ -94,7 +98,7 @@ case "${1:-}" in
     pattern+='|^TestPublication(WorkerStorageFullRedactionAndRetry|StorageFullHeartbeatBudget)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
-    pattern+='|^TestDamage(RecoveryDispatch|StartupRoom|StartupJournal|StartupDiscovery|StartupSubmission|StartupReceipt|StopJournal|StopReplay|StopDelivery|StopDispatch|StopBinding)$'
+    pattern+='|^TestDamage(RecoveryDispatch|StartupRoom|StartupJournal|StartupDiscovery|StartupSubmission|StartupReceipt|StopJournal|StopReplay|StopReplayProofChangedDuringRequest|StopDelivery|StopDispatch|StopBinding)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
@@ -140,6 +144,7 @@ case "${1:-}" in
       TestDamageStartupReceipt
       TestDamageStopJournal
       TestDamageStopReplay
+      TestDamageStopReplayProofChangedDuringRequest
       TestDamageStopDelivery
       TestDamageStopDispatch
       TestDamageStopBinding
@@ -223,6 +228,13 @@ if [[ $1 == hostruntime ]]; then
   required+=(TestCandidateLimits TestCheckpointContextReaderCancellation
              TestCheckpointContextReaderAfterBlockedRead{,/data,/data_and_EOF,/EOF,/read_error,/data_and_read_error,/live_data_and_EOF})
 fi
+# Go selects the parent first, even when only a subtest pass is required.
+for name in "${required[@]}"; do
+  if ! [[ ${name%%/*} =~ $pattern ]]; then
+    echo "$1 selector excludes required test $name" >&2
+    exit 1
+  fi
+done
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 go test -count=1 -timeout 3m -v -run "$pattern" "./internal/$1" | tee "$log"
