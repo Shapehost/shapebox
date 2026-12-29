@@ -98,7 +98,10 @@ func TestInstalledStageTransport(t *testing.T) {
 		fmt.Println(checked + name)
 		return
 	}
-	for _, name := range []string{"signed_intent", "signed_invalid", "signed_trust", "signed_parent_loss", "signed_mirror_loss", "signed_replaced_plan", "signed_replaced_backup"} {
+	for _, name := range []string{
+		"signed_intent", "signed_invalid", "signed_trust", "signed_parent_loss", "signed_mirror_loss", "signed_replaced_plan", "signed_replaced_backup",
+		"signed_staged", "signed_stage_sync_failure", "signed_stage_parent_loss",
+	} {
 		t.Run(name, func(t *testing.T) {
 			checkStageBridge(t, boot, name, checked+name+"\nPASS\n")
 		})
@@ -191,6 +194,17 @@ func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, 
 	source.installation, source.reviewed = e.Installed.Digest, reviewed
 	source.generation, source.boot = e.Generation.SHA256(), boot
 	source.capacity, source.process.digest = e.Installed.Config.Runtime.Capacity, e.Installed.Agent.SHA256
+	if stagesBridgeRelease(mode) {
+		// The processes are simulated, but both observers independently
+		// bind the actual installed fixture inode into the begin exchange.
+		next, ok := upgradedPlan(e.Installed, e.Manifest)
+		if !ok {
+			t.Fatal("invalid fixture target")
+		}
+		pins, err := upgradeDestination(ctx, roots.opt, e.Installed, next.Agent.SHA256, true)
+		journalOK(t, err)
+		source.process.executable = pins.installed[1]
+	}
 	u := stageUnitsFixture()
 	u.bootID = boot
 	u.process = source.process

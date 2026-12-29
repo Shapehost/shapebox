@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+func TestPersistentFleetArtifactReads(t *testing.T) {
+	limits := FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}
+	testPolicyArtifactReads(t, func(ctx context.Context, p Profile, _ PolicyObserver) (GenerationObservation, error) {
+		fleet, err := NewPersistentFleet(ctx, p, limits)
+		if fleet != nil {
+			fleet.Close()
+			t.Fatal("fleet accepted synthetic executables")
+		}
+		return GenerationObservation{}, err
+	})
+}
+
 func TestPersistentManagerArtifactReads(t *testing.T) {
 	testPolicyArtifactReads(t, func(ctx context.Context, p Profile, _ PolicyObserver) (GenerationObservation, error) {
 		m, err := NewPersistentManager(ctx, p)

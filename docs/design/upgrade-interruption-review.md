@@ -1557,10 +1557,21 @@ The launcher checks the signed fixture against the issuer and inventory
 before exec. The child reads a separate public copy, checks the admission
 ticket and takes the fixture DATA lock. It publishes the plan, backs up
 the original units and preflight, then records intent. Both observers
-reopen those files and check the same reserved time. The child closes
-the channel before staging a release. The parent verifies that only
-the plan and intent remain in the attempt directory before fixture
-cleanup. Neither observer releases rollback evidence.
+reopen those files and check the same reserved time. The intent-only
+case closes the channel there. The [staging cases](../../internal/serviceinstall/upgrade_stage_bridge_release_linux_test.go)
+extract both signed fixture agents and bind the original executable
+identity before the initial exchange. No fixture agent is executed.
+
+The child copies and syncs the candidate before appending `staged.json`.
+Both observers check the release files and the linked journal record.
+A forced failure of the final releases directory sync leaves a complete
+candidate file and only the plan and intent records. A lost supervisor
+reply after the append leaves all three records, with both observers
+still at intent. After child exit the parent reacquires DATA and checks
+the interrupted attempt against the signed histories. A missing stage
+record requires inspection of staging. A recorded stage requires inspection
+of admission, even when the acknowledgement was lost. All cases stop
+before closing admission and withhold rollback evidence.
 
 The test uses disposable files, a synthetic service owner and a simulated
 running helper. Installed launch, independent operator and listener access
