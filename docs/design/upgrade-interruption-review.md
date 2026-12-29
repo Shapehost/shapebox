@@ -1690,6 +1690,19 @@ restart on a verified node revocation under the reviewed policy. An
 installed revocation and restart drill remains necessary. Delegation enabled alone cannot identify
 the controllers or prove exclusive service ownership.
 
+The [notify helper dispatcher](../../internal/serviceinstall/upgrade_gate_dispatch.go)
+also refuses an observed start completion before the second process and
+authority check succeeds. On systemd 255 a skipped `ExecCondition` can
+return zero from a blocking start while the service remains inactive.
+Cancel a waiting admission even on that successful exit. Otherwise the
+installer could wait for an unrelated later start. The
+[disposable guest probe](../testing/upgrade-systemd-guest.md) exercises
+this case on a temporary unit. The installed units have no such condition.
+This check concerns the helper, which waits for permission before it can
+signal readiness. The simple node service can become active before it
+performs any work. A compatible job can also merge into the requested
+start, so a successful dispatch cannot identify the original caller.
+
 The effective stop timeout must match the installed unit, 30 seconds
 for the node and 40 seconds for the helper. Require `SendSIGKILL=yes`
 and `RemainAfterExit=no`. Stop and restart must send SIGTERM (15)
