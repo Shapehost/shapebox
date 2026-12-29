@@ -90,12 +90,17 @@ type occupiedReadback struct {
 	replacements map[string]bool
 }
 
-func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback) (result occupiedReadback, err error) {
+func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback) (occupiedReadback, error) {
+	return r.inspectOutcome(ctx, opt, w, s, prior, rows, observation, a, rollback, nil)
+}
+
+func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback, completed *occupiedCompletion) (result occupiedReadback, err error) {
 	refuse := func() (occupiedReadback, error) {
 		return occupiedReadback{}, ErrRecoveryRequired
 	}
 	scope := r.scope
-	if upgradeReviewExpired(ctx) || r.check == nil || r.lost == nil || r.root == nil || opt == nil ||
+	if upgradeReviewExpired(ctx) || r.check == nil || r.lost == nil || r.root == nil ||
+		completed == nil && opt == nil || completed != nil && (opt != nil || rollback != nil) ||
 		len(w.Key) != ed25519.PublicKeySize || !s.boundedPins() || rows == nil || len(rows) > 1024 ||
 		s.NodeID != scope.node || len(observation) > 128<<10 || hash([]byte(observation)) != scope.observation ||
 		!scope.until.Equal(scope.forward.Add(upgradeCleanupGrace)) || r.pin.empty.Size != 0 {
@@ -189,6 +194,12 @@ func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgr
 		return open(step)
 	}
 	admission := hash(scope.admissionTicket(r.trust))
+	if completed != nil {
+		if completed.compare(ctx, data, w, s, prior, rows, observation, admission, a, scope.forward, intact) != nil {
+			return refuse()
+		}
+		return occupiedReadback{}, nil
+	}
 	if rollback == nil {
 		d, present, err := w.reviewReservedReleasesLocked(ctx, data, opt, s, prior, rows, scope.reviewed, observation, admission, a)
 		if err != nil {
