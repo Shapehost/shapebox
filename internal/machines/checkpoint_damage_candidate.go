@@ -118,6 +118,9 @@ func validateDamageCandidate(ctx context.Context, tx *sql.Tx, project string, re
 	if err = checkpointDamageFenceBound(ctx, tx, r, f); err != nil {
 		return zero, err
 	}
+	if _, err = checkpointDamageHistory(ctx, tx, f); err != nil {
+		return zero, err
+	}
 	if r.State != "damage_fenced" || r.MachineID != m.ID || r.ProjectID != m.ProjectID || r.NodeID != m.NodeID || !damageResumeAssigned(m, r.ResumeCommand) ||
 		r.ResumeReceipt != nil || r.AbortCommand != nil || r.AbortReceipt != nil || r.RefusalObservation != nil || r.CleanupCommand != nil || r.CleanupReceipt != nil ||
 		r.SuspendCommand == nil || r.SuspendReceipt == nil || !r.SuspendReceipt.ValidFor(*r.SuspendCommand) ||

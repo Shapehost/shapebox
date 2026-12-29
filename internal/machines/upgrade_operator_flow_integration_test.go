@@ -295,6 +295,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					}
 				}
 			}
+			var archived string
 			switch name {
 			case "forward", "observer_forward":
 				if confirmErr != nil || operatorErr != nil || got.Forward == nil || got.Rollback != nil || !got.Forward.Matches(f.Request.Forward.HeartbeatAttempt) || !got.Forward.AcceptedAt.Equal(accepted) {
@@ -304,7 +305,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				if confirmErr != nil || operatorErr != nil || got.Forward != nil || got.Rollback == nil || !got.Rollback.Matches(*f.Request.Rollback, f.Invocation) || !got.Rollback.AcceptedAt.Equal(accepted) {
 					t.Fatal("rollback", confirmErr, operatorErr)
 				}
-				checkUpgradeReviewArchive(t, directory, *got.Rollback)
+				archived = checkUpgradeReviewArchive(t, directory, *got.Rollback)
 			default:
 				if confirmErr == nil || operatorErr == nil || got != (upgradegrant.CoordinationResult{}) {
 					t.Fatal("unexpected release")
@@ -341,10 +342,21 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				if beforeConsumption && action == "confirm" {
 					want = 0
 				}
-				err := f.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action=$1 AND actor_id=$2 AND auth_session_id=$3 AND target_id=$4 AND details->>'direction'=$5`,
-					"node.upgrade.heartbeat."+action, principal.User.ID, principal.SessionID, f.Request.Node(), direction).Scan(&events)
+				var digest string
+				err := f.DB.QueryRowContext(ctx, `SELECT count(*), coalesce(max(details->>'confirmation_sha256'),'') FROM audit_events
+ WHERE action=$1 AND actor_id=$2 AND auth_session_id=$3 AND target_id=$4 AND details->>'direction'=$5`,
+					"node.upgrade.heartbeat."+action, principal.User.ID, principal.SessionID, f.Request.Node(), direction).Scan(&events, &digest)
 				if err != nil || events != want {
 					t.Fatal(action, "audit count", events, err)
+				}
+				if action == "confirm" && direction == "rollback" && want == 1 {
+					// Consumption precedes archive publication. A later refusal
+					// leaves the commitment even when no pin can be published.
+					if len(digest) != 64 || success && digest != archived {
+						t.Fatal("confirmation digest missing or different from operator archive")
+					}
+				} else if digest != "" {
+					t.Fatal("unexpected confirmation digest")
 				}
 			}
 		})

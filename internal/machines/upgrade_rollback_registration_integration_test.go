@@ -174,6 +174,22 @@ func TestRollbackRegistration(t *testing.T) {
 			t.Fatal("single pending rollback poll", err)
 		}
 		f.postHeartbeat(t, []byte(`{"host_generation_sha256":"`+req.Generation+`","service_invocation_id":"`+id+`"}`))
+		if count == 6 {
+			// Audit refusal must preserve the committed POST and the unresolved
+			// grant. Only a later authorized poll may consume that same slot.
+			if _, err := f.db.ExecContext(f.ctx, `ALTER TABLE audit_events ADD CONSTRAINT refuse_rollback_digest
+ CHECK (NOT (details ? 'confirmation_sha256')) NOT VALID`); err != nil {
+				t.Fatal(err)
+			}
+			before := f.settlementSnapshot(t)
+			got, err := wait(enrollment.WithHeartbeatPoll(f.ctx), id)
+			if err == nil || got != (upgradegrant.CoordinationResult{}) || f.settlementSnapshot(t) != before {
+				t.Fatal("audit refusal changed the rollback slot, history or audit chain")
+			}
+			if _, err := f.db.ExecContext(f.ctx, "ALTER TABLE audit_events DROP CONSTRAINT refuse_rollback_digest"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
 		if count == 8 {
 			if _, err := f.db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id=$1", actor); err != nil {
@@ -192,6 +208,13 @@ func TestRollbackRegistration(t *testing.T) {
 		if err != nil || got == nil || result.Forward != nil || !got.Matches(req, id) || !got.AcceptedAt.Equal(f.review.HeartbeatAt) {
 			t.Fatal("unconfirmed rollback", err)
 		}
+		want := upgradegrant.RollbackHeartbeatConfirmation{Registration: req, Invocation: id, AcceptedAt: f.review.HeartbeatAt}
+		raw, ok := want.OperatorArchive()
+		var matches int
+		if !ok || f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM audit_events WHERE action='node.upgrade.heartbeat.confirm'
+ AND target_id=$1 AND details->>'confirmation_sha256'=$2`, f.node, upgradeHistoryHash(raw)).Scan(&matches) != nil || matches != 1 {
+			t.Fatal("audit did not pin the original accepted heartbeat")
+		}
 	}
 	for _, action := range []string{"node.upgrade.heartbeat.register", "node.upgrade.heartbeat.confirm"} {
 		var total, matched int
@@ -203,7 +226,7 @@ func TestRollbackRegistration(t *testing.T) {
 		}
 	}
 	req.Sequence++
-	if err := f.db.QueryRowContext(f.ctx, "SELECT voided_at FROM node_upgrade_outcomes WHERE node_id=$1 AND sequence=1", f.node).Scan(&req.Intent); err != nil {
+	if err := f.db.QueryRowContext(f.ctx, "SELECT voided_at FROM node_upgrade_outcomes WHERE node_id=$1 AND sequence=1 AND reported_at IS NULL", f.node).Scan(&req.Intent); err != nil {
 		t.Fatal(err)
 	}
 	req.RollbackIntent = time.Now().UTC()

@@ -347,7 +347,19 @@ func DamageRecoverySourceForManifest(d DamageDiagnosis, m Manifest) (string, boo
 // to the actual suspend receipt even when the publication manifest on disk
 // could not be decoded. Only revision one is eligible for this recovery.
 func DamageSourceExitMatches(d DamageDiagnosis, m Manifest, exit ExitProof) bool {
-	if !d.Valid() || !m.Valid() || !DamagePreclaimOwnership(d) || d.CheckpointID != m.CheckpointID || d.ManifestSHA256 != m.SHA256() {
+	return DamagePreclaimOwnership(d) && damageJournalExitMatches(d, m, exit)
+}
+
+// CleanupDamageSourceExitMatches checks an unclaimed publication against
+// its original suspend receipt. A cleanup observation cannot stand in for
+// a preclaim diagnosis, even when both refer to the same journal.
+func CleanupDamageSourceExitMatches(d DamageDiagnosis, m Manifest, exit ExitProof) bool {
+	return d.Trigger == DamageTriggerCleanup && d.Objects[6].State == ObjectIntact &&
+		d.OwnershipPhase == "source_exited" && d.OwnershipRevision == 1 && damageJournalExitMatches(d, m, exit)
+}
+
+func damageJournalExitMatches(d DamageDiagnosis, m Manifest, exit ExitProof) bool {
+	if !d.Valid() || !m.Valid() || d.CheckpointID != m.CheckpointID || d.ManifestSHA256 != m.SHA256() {
 		return false
 	}
 	o := Ownership{Version: 1, CheckpointID: m.CheckpointID, ManifestSHA256: d.ManifestSHA256, Revision: 1, Phase: "source_exited", SourceExit: &exit}

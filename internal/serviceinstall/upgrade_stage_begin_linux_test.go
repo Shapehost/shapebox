@@ -99,7 +99,7 @@ func checkInstalledStageBegin(t *testing.T, name string) {
 			*checks++
 			return nil
 		}
-		o, err := newInstalledStageObserver(state, source.reviewed, raw, guard, roots)
+		o, err := newInstalledStageObserver(state, source.reviewed, raw, guard, roots, upgradeInitialInstall{})
 		journalOK(t, err)
 		sample := source
 		source.captured++

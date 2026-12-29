@@ -70,6 +70,9 @@ func (s *Store) reserveDamageRecovery(ctx context.Context, actor, project, key s
 	if err != nil {
 		return "", false, err
 	}
+	if !envelope.Recovery.FitsDamageJournal() {
+		return "", false, ErrConflict
+	}
 	op = candidate.Identity.OperationID
 	digest := envelope.Recovery.SHA256()
 	body, err := json.Marshal(envelope)

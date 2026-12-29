@@ -1,6 +1,7 @@
 package nodeclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,24 @@ func (c *Client) flushDamageStopLocked(ctx context.Context, r hostruntime.Checkp
 	if s.Completion != nil {
 		return nil
 	}
+	// Either network call can outlive the local proof. Recheck the
+	// canonical record before requesting compute release and again
+	// before replacing the proof with the completion receipt.
+	proof, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	confirm := func() error {
+		current, present, err := c.readDamageStop(r, stop)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(current)
+		if !present || err != nil || !bytes.Equal(raw, proof) {
+			return errors.New("changed recovery stop proof")
+		}
+		return nil
+	}
 	report := machines.RuntimeObservation{ReportKey: stop, OperationID: s.OperationID, CommandSHA256: s.CommandSHA256, ObservedAt: *s.Status.StoppedAt, Status: *s.Status}
 	var observed struct {
 		Receipt machines.ObservationReceipt `json:"receipt"`
@@ -44,6 +63,9 @@ func (c *Client) flushDamageStopLocked(ctx context.Context, r hostruntime.Checkp
 		a.ObservedState != "stopped" || a.ReceivedAt.IsZero() || !a.Applied || !a.ReservationsHeld {
 		return errors.New("invalid recovered stop observation receipt")
 	}
+	if err = confirm(); err != nil {
+		return err
+	}
 	result := machines.StopResult{StopOperationID: stop, CommandSHA256: s.CommandSHA256, Status: *s.Status}
 	var completed struct {
 		Receipt machines.StopCompletion `json:"receipt"`
@@ -54,6 +76,9 @@ func (c *Client) flushDamageStopLocked(ctx context.Context, r hostruntime.Checkp
 	s.Completion = &completed.Receipt
 	if !validDamageStopState(s, r, stop) {
 		return errors.New("invalid recovered stop completion")
+	}
+	if err = confirm(); err != nil {
+		return err
 	}
 	return c.saveStop(s)
 }

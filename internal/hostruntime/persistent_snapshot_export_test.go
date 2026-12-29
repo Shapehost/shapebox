@@ -241,7 +241,7 @@ func TestSnapshotExportCorruptJournalsKeepDeletionFenced(t *testing.T) {
 			c := exportTestCommand()
 			workspace := t.TempDir()
 			s := ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "preparing"}
-			dir, err := exportDirectory(workspace, true)
+			dir, err := exportDirectory(workspace)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -388,7 +388,7 @@ func TestSnapshotExportAbsentCancellationRejectsContextUnsafeAndCollidingState(t
 func TestSnapshotExportAbsentCancellationRetainedIdentityBound(t *testing.T) {
 	workspace := t.TempDir()
 	f := &PersistentFleet{p: Profile{Workspace: workspace}}
-	dir, err := exportDirectory(workspace, true)
+	dir, err := exportDirectory(workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
