@@ -590,6 +590,9 @@ func (s *Store) deleteDamagedCheckpointMachine(ctx context.Context, tx *sql.Tx, 
 	if err := checkpointDamageFenceBound(ctx, tx, r, f); err != nil {
 		return zero, "", err
 	}
+	if _, err := checkpointDamageHistory(ctx, tx, f); err != nil {
+		return zero, "", err
+	}
 	if !damageResumeAssigned(m, r.ResumeCommand) || r.State != "damage_fenced" || r.MachineID != m.ID || r.ProjectID != project || f.Notice.DiskDataPreserved != (m.ObservedState == "checkpoint_damaged") {
 		return zero, "", ErrConflict
 	}
@@ -628,6 +631,13 @@ func (s *Store) checkpointDamageView(ctx context.Context, tx *sql.Tx, m *Machine
 	}
 	f, e := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE machine_id=$1 AND resume_operation_id=$2`, m.ID, m.CurrentOperationID))
 	if e == nil {
+		if _, err := checkpointDamageHistory(ctx, tx, f); err != nil {
+			if errors.Is(err, ErrConflict) {
+				m.CheckpointDamage = nil
+				return nil
+			}
+			return err
+		}
 		operator := f.OperatorDisposal
 		v := &MachineCheckpointDamage{State: "fencing", Reason: f.Notice.Reason, DiskDataPreserved: f.Notice.DiskDataPreserved, OperatorDisposal: operator, QuotaAttribution: "project", FenceOperationID: f.OperationID}
 		switch {

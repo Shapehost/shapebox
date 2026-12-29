@@ -46,7 +46,15 @@ func checkDamageApplication(t *testing.T, s *Store, db *sql.DB, parent context.C
 		}
 	}()
 	if lost {
-		check(unconfirmedRelease(t, ctx, s, true), h, false, errReleaseCommit)
+		next, err := unconfirmedRelease(t, ctx, s, true).reconcileNextDamageStartup(ctx, "")
+		if next != op || !errors.Is(err, errReleaseCommit) {
+			t.Fatal("uncertain startup application", next, err)
+		}
+		for _, after := range []string{next, ""} {
+			if cursor, err := s.reconcileNextDamageStartup(ctx, after); err != nil || cursor != "" {
+				t.Fatal("completed startup selected", cursor, err)
+			}
+		}
 	} else {
 		type answer struct {
 			replay bool

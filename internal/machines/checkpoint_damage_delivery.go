@@ -120,12 +120,12 @@ func (s *Store) NextDamageRecovery(ctx context.Context, leaf *x509.Certificate, 
 
 // AuthorizeDamageRecovery repeats eligibility checks inside the signing
 // transaction. Request a new grant only at a helper verification boundary.
-func (s *Store) AuthorizeDamageRecovery(ctx context.Context, leaf *x509.Certificate, checkpointID, operation, hash string) (executiongrant.Grant, error) {
+func (s *Store) AuthorizeDamageRecovery(ctx context.Context, leaf *x509.Certificate, checkpointID, operation, hash, challenge string) (executiongrant.Grant, error) {
 	var zero executiongrant.Grant
 	if s.signer == nil {
 		return zero, ErrNoCapacity
 	}
-	if !commandID.MatchString(checkpointID) || !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
+	if !commandID.MatchString(checkpointID) || !commandID.MatchString(operation) || !commandHash.MatchString(hash) || !executiongrant.ValidDamageChallenge(challenge) {
 		return zero, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -154,7 +154,7 @@ func (s *Store) AuthorizeDamageRecovery(ctx context.Context, leaf *x509.Certific
 	if err != nil {
 		return zero, err
 	}
-	if e.Recovery.Candidate.Fence.Command.Resume().Manifest.CheckpointID != checkpointID || e.Recovery.SHA256() != hash {
+	if !e.Recovery.FitsDamageJournal() || e.Recovery.Candidate.Fence.Command.Resume().Manifest.CheckpointID != checkpointID || e.Recovery.SHA256() != hash {
 		return zero, ErrConflict
 	}
 	// lockedDamageRecovery already holds the fence row. A retry may
@@ -175,7 +175,7 @@ func (s *Store) AuthorizeDamageRecovery(ctx context.Context, leaf *x509.Certific
 	if first.Valid && (first.Time.Before(e.Recovery.Candidate.IssuedAt) || first.Time.After(now)) {
 		return zero, ErrConflict
 	}
-	g, err := s.signer.SignCheckpoint(executiongrant.CheckpointDamageRecoveryScope, hash, e.Machine.NodeID, e.Machine.NodeGeneration, operation, now, now.Add(executiongrant.CheckpointMaxLifetime))
+	g, err := s.signer.SignDamageRecovery(hash, e.Machine.NodeID, e.Machine.NodeGeneration, operation, challenge, now, now.Add(executiongrant.CheckpointMaxLifetime))
 	if err != nil {
 		return zero, err
 	}

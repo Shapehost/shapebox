@@ -245,6 +245,9 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 		return z, e
 	}
 	defer j.Close()
+	if e = m.checkCleanupDirectory(j); e != nil {
+		return z, e
+	}
 	g, e := readCheckpointProjectionIn(ctx, j, m.p)
 	if e != nil {
 		return z, e
@@ -517,6 +520,39 @@ func checkpointCleanupInventory(workspace, name string, allowed map[string]bool)
 		if !allowed[entry] {
 			return ErrRecoveryRequired
 		}
+	}
+	return nil
+}
+
+func (m *PersistentManager) cleanupLockMatches(j *checkpointJournal) bool {
+	if m.lock == nil || j.root == nil {
+		return false
+	}
+	lock, err := m.lock.Stat()
+	root, statErr := j.root.Stat()
+	return err == nil && statErr == nil && os.SameFile(lock, root)
+}
+
+func (m *PersistentManager) checkCleanupDirectory(j *checkpointJournal) error {
+	// Reject unknown entries, including any inspection hold, before exit
+	// recovery can write intent or stop the session under an older grant.
+	if !m.cleanupLockMatches(j) {
+		return ErrRecoveryRequired
+	}
+	deletions, err := openPrivateJournalBeneath(j.root, "checkpoint-deletions")
+	if err == nil {
+		names, readErr := listJournalAt(deletions, 3)
+		deletions.Close()
+		if readErr != nil || len(names) > 2 {
+			return ErrRecoveryRequired
+		}
+		for _, name := range names {
+			if name != "intent.json" && name != "completed.json" {
+				return ErrRecoveryRequired
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return ErrRecoveryRequired
 	}
 	return nil
 }

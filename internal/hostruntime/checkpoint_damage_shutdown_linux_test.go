@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
@@ -62,6 +63,25 @@ func checkDamageShutdown(t *testing.T, f, fresh *PersistentFleet, r CheckpointDa
 	var cleanupErr error
 	calls := 0
 	dir := filepath.Join(f.dir, id, damageAllocationJournal)
+	diskDir := filepath.Join(f.dir, id, filepath.Join(coldDiskComponents(id)...))
+	changeDisk := func(name string) {
+		t.Helper()
+		path := filepath.Join(diskDir, name)
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changeIntegrityByte(t, path)
+		// Force a visible timestamp change even on coarse filesystems.
+		later := before.ModTime().Add(2 * time.Second)
+		if err = os.Chtimes(path, later, later); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(path)
+		if err != nil || !os.SameFile(before, after) || after.Size() != before.Size() {
+			t.Fatal("disk identity or length changed", err)
+		}
+	}
 	child.shutdown = func(e ShutdownEvidence, record func(string, ShutdownEvidence) error) (ShutdownEvidence, error) {
 		calls++
 		if !f.mu.TryLock() {
@@ -70,6 +90,10 @@ func checkDamageShutdown(t *testing.T, f, fresh *PersistentFleet, r CheckpointDa
 		f.mu.Unlock()
 		if _, err := os.Stat(filepath.Join(dir, "stop-intent.json")); err != nil || !damageLockHeld(attempt.lock) {
 			t.Fatal("shutdown before intent or without lock", err)
+		}
+		if kind == "launch_boot_stop_disk" {
+			// Guest writes remain valid through the shutdown request.
+			changeDisk(checkpoint.DataFileName)
 		}
 		if kind == "launch_boot_stop_cleanup" {
 			stopped, err := (&scriptedShutdown{script: "request-cleanup-failure"}).Shutdown(ctx, e, record)
@@ -111,6 +135,9 @@ func checkDamageShutdown(t *testing.T, f, fresh *PersistentFleet, r CheckpointDa
 			}
 			if op.Kind == "fsync" && op.Label == "exclusive:stop-completed.json" {
 				terminal = true
+				if kind == "launch_boot_stop_disk_commit" {
+					changeDisk(checkpoint.RootFileName)
+				}
 			}
 			if terminal && kind == "launch_boot_stop_dirsync" && op.Kind == "dirfsync" && op.Label == "dir:"+damageAllocationJournal {
 				return fault
@@ -142,14 +169,15 @@ func checkDamageShutdown(t *testing.T, f, fresh *PersistentFleet, r CheckpointDa
 		expected = 0
 	case "launch_boot_stop_dirsync":
 		want = fault
-	case "launch_boot_stop_missing_fallback":
+	case "launch_boot_stop_disk_commit", "launch_boot_stop_missing_fallback":
 		want = ErrRecoveryRequired
 	}
 	if !errors.Is(err, want) || calls != expected || manager.stop.complete != (want == nil) {
 		t.Fatal("shutdown", err, want, calls)
 	}
 	if want != nil {
-		if _, e := os.Stat(filepath.Join(dir, "stop-completed.json")); kind == "launch_boot_stop_dirsync" && e != nil || kind != "launch_boot_stop_dirsync" && !os.IsNotExist(e) {
+		residue := kind == "launch_boot_stop_dirsync" || kind == "launch_boot_stop_disk_commit"
+		if _, e := os.Stat(filepath.Join(dir, "stop-completed.json")); residue && e != nil || !residue && !os.IsNotExist(e) {
 			t.Fatal("unexpected terminal residue", e)
 		}
 		failed(f, stop, grant)
@@ -168,6 +196,14 @@ func checkDamageShutdown(t *testing.T, f, fresh *PersistentFleet, r CheckpointDa
 	again, e := f.stopDamageRuntime(ctx, r, stop, sign(stop, r.Status.CommandSHA256), trust)
 	if e != nil || snapshotHash(again) != snapshotHash(status) || calls != 1 || child.inspections != n {
 		t.Fatal("stop replay", e)
+	}
+	if kind == "launch_boot_stop_disk" {
+		changeDisk(checkpoint.DataFileName)
+		failed(f, stop, sign(stop, r.Status.CommandSHA256))
+		if calls != 1 || !damageLockHeld(attempt.lock) {
+			t.Fatal("lost hold or repeated shutdown after disk change")
+		}
+		return
 	}
 	path := filepath.Join(dir, "stop-completed.json")
 	raw, e := os.ReadFile(path)

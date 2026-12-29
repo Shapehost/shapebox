@@ -114,6 +114,7 @@ func helperRoutes() []helperRoute {
 	add(envelope, newOf[RuntimeSuspendRecoveryProbeRequest](), ckp+"suspend-recovery-probe")
 	add(envelope, newOf[hostruntime.DamageStartupRef](), ckp+"damage-startup-lookup")
 	add(envelope, newOf[hostruntime.CheckpointDamageRecoveryResult](), ckp+"damage-startup-manage")
+	add(envelope, newOf[hostruntime.CheckpointDamageRecoveryCommand](), damagePath)
 	add(transient, newOf[damageStopRequest](), ckp+"damage-stop")
 	add(transient, newOf[RuntimeCheckpointDamageProbeRequest](), ckp+"damage-probe")
 	add(512*kib, newOf[RuntimeCheckpointDamageFenceRequest](), ckp+"damage-fence")

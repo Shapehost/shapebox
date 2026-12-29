@@ -42,14 +42,14 @@ func (c *Client) nextDamageRecovery(ctx context.Context, after string) (string, 
 // Bind the callback to the original command before crossing the helper
 // boundary. A substituted challenge must not reach the signer. Each
 // invocation fetches a fresh grant. Only the helper verifies live trust.
-func (c *Client) damageGrantRequester(cmd hostruntime.CheckpointDamageRecoveryCommand) func(context.Context, string, string) (executiongrant.Grant, error) {
+func (c *Client) damageGrantRequester(cmd hostruntime.CheckpointDamageRecoveryCommand) func(context.Context, string, string, string) (executiongrant.Grant, error) {
 	hash := cmd.SHA256()
 	id := cmd.Candidate.Identity
 	m := cmd.Candidate.Fence.Command.Resume().Manifest
 	issued := cmd.Candidate.IssuedAt
-	return func(ctx context.Context, operation, digest string) (executiongrant.Grant, error) {
+	return func(ctx context.Context, operation, digest, challenge string) (executiongrant.Grant, error) {
 		var zero executiongrant.Grant
-		if hash == "" || operation != id.OperationID || digest != hash || m.Source.NodeID != c.nodeID() {
+		if !executiongrant.ValidDamageChallenge(challenge) || hash == "" || operation != id.OperationID || digest != hash || m.Source.NodeID != c.nodeID() {
 			return zero, executiongrant.ErrInvalid
 		}
 		ctx, cancel := context.WithTimeout(ctx, executiongrant.CheckpointMaxLifetime)
@@ -57,7 +57,7 @@ func (c *Client) damageGrantRequester(cmd hostruntime.CheckpointDamageRecoveryCo
 		var out struct {
 			Grant executiongrant.Grant `json:"grant"`
 		}
-		in := map[string]string{"checkpoint_id": m.CheckpointID, "operation_id": operation, "command_sha256": hash}
+		in := map[string]string{"damage_challenge": challenge, "checkpoint_id": m.CheckpointID, "operation_id": operation, "command_sha256": hash}
 		if err := c.post(ctx, "/v1/nodes/checkpoints/damage-recovery-authorize", in, &out, true); err != nil {
 			return zero, err
 		}
@@ -65,7 +65,7 @@ func (c *Client) damageGrantRequester(cmd hostruntime.CheckpointDamageRecoveryCo
 			return zero, err
 		}
 		p := out.Grant.Payload
-		expected := executiongrant.Payload{Version: 1, Scope: executiongrant.CheckpointDamageRecoveryScope, KeyID: p.KeyID, CommandSHA256: hash, NodeID: m.Source.NodeID, NodeGenerationSHA256: id.NodeGenerationSHA256, OperationID: operation, IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}
+		expected := executiongrant.Payload{DamageChallenge: challenge, Version: 1, Scope: executiongrant.CheckpointDamageRecoveryScope, KeyID: p.KeyID, CommandSHA256: hash, NodeID: m.Source.NodeID, NodeGenerationSHA256: id.NodeGenerationSHA256, OperationID: operation, IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}
 		now := time.Now()
 		if p != expected || !qualificationHex64.MatchString(p.KeyID) || out.Grant.Signature == "" || p.IssuedAt.Before(issued) || now.Before(p.IssuedAt) || !now.Before(p.ExpiresAt) || p.ExpiresAt.Sub(p.IssuedAt) > executiongrant.CheckpointMaxLifetime {
 			return zero, executiongrant.ErrInvalid

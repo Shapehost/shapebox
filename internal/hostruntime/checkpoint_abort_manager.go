@@ -303,18 +303,7 @@ func (f *PersistentFleet) checkpointPrelaunchManagerWith(ctx context.Context, c 
 		// like a live one.
 		return nil, nil, nil, err
 	}
-	m := f.managers[source.Owner]
-	if m == nil {
-		p := f.p
-		p.RuntimeProfile = cloneRuntimeProfile(source.RuntimeProfile)
-		p.RuntimeProfileSHA256 = source.RuntimeProfileSHA256
-		p.Workspace = filepath.Join(f.dir, source.Owner)
-		p.UID = source.RuntimeUID
-		p.GID = source.RuntimeGID
-		p.PersistentNetworkMode = source.NetworkMode
-		p.networkWorkspace = f.p.Workspace
-		m = &PersistentManager{ctx: f.ctx, p: p}
-	}
+	m := f.borrowCheckpointSourceLocked(source)
 	if f.checkpointActivities[source.Owner] != nil {
 		return nil, nil, nil, ErrBusy
 	}
@@ -488,4 +477,21 @@ func checkpointUnlaunchedAbsent(workspace, id string) error {
 		}
 	}
 	return persistentDeleteResourcesAbsent(id)
+}
+
+// borrowCheckpointSourceLocked never opens or sweeps the owner's store.
+func (f *PersistentFleet) borrowCheckpointSourceLocked(source fleetEntry) *PersistentManager {
+	m := f.managers[source.Owner]
+	if m == nil {
+		p := f.p
+		p.RuntimeProfile = cloneRuntimeProfile(source.RuntimeProfile)
+		p.RuntimeProfileSHA256 = source.RuntimeProfileSHA256
+		p.Workspace = filepath.Join(f.dir, source.Owner)
+		p.UID = source.RuntimeUID
+		p.GID = source.RuntimeGID
+		p.PersistentNetworkMode = source.NetworkMode
+		p.networkWorkspace = f.p.Workspace
+		m = &PersistentManager{ctx: f.ctx, p: p}
+	}
+	return m
 }

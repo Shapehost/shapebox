@@ -38,7 +38,8 @@ func TestInstalledChild(t *testing.T) {
 					},
 				},
 			}
-			ticket := scope.ticket()
+			trust := hash([]byte("observer"))
+			ticket := scope.admissionTicket(trust)
 			if len(ticket) == 0 {
 				t.Fatal("missing launch ticket")
 			}
@@ -55,7 +56,7 @@ func TestInstalledChild(t *testing.T) {
 				other := scope
 				other.forward = forward.Add(-time.Second)
 				other.until = other.forward.Add(upgradeCleanupGrace)
-				ticket = other.ticket()
+				ticket = other.admissionTicket(trust)
 			case "other_path":
 				c.path += "-other"
 			case "other_node":
@@ -66,13 +67,13 @@ func TestInstalledChild(t *testing.T) {
 				c.next.Observation += " "
 			case "other_units":
 				c.scope.units[0], c.scope.units[1] = c.scope.units[1], c.scope.units[0]
-				ticket = c.scope.ticket()
+				ticket = c.scope.admissionTicket(trust)
 			case "other_installation":
 				c.scope.installation = hash(nil)
-				ticket = c.scope.ticket()
+				ticket = c.scope.admissionTicket(trust)
 			case "other_cleanup":
 				c.scope.until = c.scope.until.Add(time.Second)
-				ticket = c.scope.ticket()
+				ticket = c.scope.admissionTicket(trust)
 			case "short_deadline":
 				deadline = forward.Add(-time.Second)
 			case "extended_deadline":
@@ -86,13 +87,13 @@ func TestInstalledChild(t *testing.T) {
 			if name == "canceled" {
 				cancel()
 			}
-			if c != nil && (c.matches(ctx, ticket) != wantMatch || c.used.Load()) {
+			if c != nil && (c.matches(ctx, ticket, trust) != wantMatch || c.used.Load()) {
 				t.Fatal("incorrect ticket binding or premature consumption")
 			}
 			if name == "extended_deadline" {
 				step, stop := context.WithDeadline(ctx, c.scope.forward)
 				defer stop()
-				if !c.matches(step, ticket) {
+				if !c.matches(step, ticket, trust) {
 					t.Fatal("cleanup allowance should be capped to the forward deadline")
 				}
 			}
@@ -150,7 +151,7 @@ func TestInstalledChild(t *testing.T) {
 			}
 			refuse(ticket)
 			if name == "retry" {
-				refuse(scope.ticket())
+				refuse(scope.admissionTicket(trust))
 			}
 		})
 	}
@@ -163,6 +164,12 @@ func TestInstalledResponse(t *testing.T) {
 	want := "shapebox/installed-upgrade/v1\n" + reviewed + "\n" + s.boot + "\n" + hash([]byte(obs)) + "\n" + forward.UTC().Format("2006-01-02T15:04:05") + ".000000123Z\n"
 	if string(s.ticket()) != want {
 		t.Fatal("ticket format")
+	}
+	const domain = "shapebox/installed-admission/v1"
+	trust := hash([]byte("observer"))
+	admission := domain + "\n" + hash([]byte(domain+"\x00"+trust+want)) + "\n"
+	if string(s.admissionTicket(trust)) != admission || s.admissionTicket("") != nil || s.admissionTicket("invalid") != nil {
+		t.Fatal("incorrect admission comparison")
 	}
 	var p upgradeJournalPlan
 	journalOK(t, decode([]byte(plan), &p))

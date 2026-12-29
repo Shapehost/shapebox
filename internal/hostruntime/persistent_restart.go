@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/shapehost/shapebox/internal/runtimeprofile"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,29 +73,21 @@ func restartDirectory(workspace string) (string, error) {
 }
 func readRestartLineage(workspace string) (restartLineage, error) {
 	out := restartLineage{Records: map[string]restartPhase{}, Successors: map[string]string{}}
-	dir := filepath.Join(workspace, "persistent-lineage")
-	st, e := os.Lstat(dir)
-	if os.IsNotExist(e) {
-		return out, nil
-	}
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return out, ErrRecoveryRequired
-	}
-	f, e := os.Open(dir)
+	root, dir, e := openHistoryJournal(workspace, "persistent-lineage")
 	if e != nil {
 		return out, e
 	}
-	entries, e := f.ReadDir(5121)
-	f.Close()
-	if e != nil && e != io.EOF {
-		return out, e
+	if dir == nil {
+		return out, nil
 	}
-	if len(entries) > 5120 {
+	defer root.Close()
+	defer dir.Close()
+	names, e := listJournalAt(dir, 5121)
+	if e != nil || len(names) > 5120 {
 		return out, ErrRecoveryRequired
 	}
 	records := map[string]map[string]restartRecord{}
-	for _, entry := range entries {
-		name := entry.Name()
+	for _, name := range names {
 		suffix := ""
 		for _, kind := range []string{".intent.json", ".prepared.json", ".successor.json", ".retired.json", ".launch.json"} {
 			if strings.HasSuffix(name, kind) {
@@ -108,7 +99,7 @@ func readRestartLineage(workspace string) (restartLineage, error) {
 		if suffix == "" || !operationPattern.MatchString(id) {
 			return out, ErrRecoveryRequired
 		}
-		raw, e := readJournalFile(filepath.Join(dir, name), true)
+		raw, e := readJournalAt(dir, name, true)
 		if e != nil {
 			return out, e
 		}
@@ -172,10 +163,10 @@ func readRestartLineage(workspace string) (restartLineage, error) {
 			return out, ErrRecoveryRequired
 		}
 	}
-	if e = syncDir(workspace); e != nil {
+	if e = syncJournalDir(root); e != nil {
 		return out, e
 	}
-	return out, syncDir(dir)
+	return out, syncJournalDir(dir)
 }
 func writeRestartPhase(workspace, name string, r restartRecord) error {
 	dir, e := restartDirectory(workspace)

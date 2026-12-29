@@ -355,7 +355,7 @@ in draft #772. BRW-36 has a docs-only (A) part. BRW-37 goes with BRW-80.
 | [INS-22](../security/findings-register.md#ins-22) | low | accepted-risk-proposed | C | accept or reject the proposed risk |
 | [INS-37](../security/findings-register.md#ins-37) | high | open | C | Decide default rendering for the next upgrade slice (map option 4); installed-host OOM drill confirms the unit |
 | [INS-40](../security/findings-register.md#ins-40) | medium | open | C | Remainder: whether a recorded exit may release compute (or set a `runtime_lost` observed state) before a stop  |
-| [LNX-01](../security/findings-register.md#lnx-01) | high | needs-lab-evidence | C (lab window) | installed-host run of the create family on real XFS, cgroups, netns and Firecracker; [LNX-17](#lnx-17) to [LNX |
+| [LNX-01](../security/findings-register.md#lnx-01) | high | needs-lab-evidence | C (lab window) | installed-host run of the create family on real XFS, cgroups, netns and Firecracker; [LNX-17](../security/findings-register.md#lnx-17) to [LNX |
 | [LNX-02](../security/findings-register.md#lnx-02) | medium | open | C | separate qualification scope |
 | [LNX-03](../security/findings-register.md#lnx-03) | high | needs-lab-evidence | C (lab window) | full two-host M2 exit; lab hostile-guest runs (see M7-03) |
 | [LNX-04](../security/findings-register.md#lnx-04) | medium | needs-lab-evidence | C (lab window) | exercise host-side validation on real node |

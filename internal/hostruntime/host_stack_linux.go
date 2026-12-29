@@ -21,10 +21,12 @@ func ObserveHostStack(ctx context.Context, p Profile) (hoststack.Stack, error) {
 		return hoststack.Stack{}, errors.New("Firecracker/jailer v1.16.0 pins required")
 	}
 	for _, a := range []Artifact{p.Firecracker, p.Jailer} {
-		if e := trusted(a.Path, false); e != nil {
+		f, e := openProfileArtifact(a.Path)
+		if e != nil {
 			return hoststack.Stack{}, e
 		}
-		if e := verifyArtifact(ctx, a, artifactLimit(p, a)); e != nil {
+		defer f.Close()
+		if e := verifyProfileArtifact(ctx, a, f, artifactLimit(p, a)); e != nil {
 			return hoststack.Stack{}, e
 		}
 	}

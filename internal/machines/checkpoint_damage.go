@@ -245,6 +245,7 @@ type CheckpointDamageSummary struct {
 
 // CheckpointDamageReport is the operator read of one machine's diagnoses.
 type CheckpointDamageReport struct {
+	CleanupHold *CheckpointCleanupHold    `json:"cleanup_hold,omitempty"`
 	MachineID   string                    `json:"machine_id"`
 	Policy      checkpoint.DamagePolicy   `json:"policy"`
 	Checkpoints []CheckpointDamageSummary `json:"checkpoints"`
@@ -256,6 +257,7 @@ type CheckpointDamageReport struct {
 
 // CheckpointDamageFenceSummary is the operator's view of one fence.
 type CheckpointDamageFenceSummary struct {
+	RetentionReasons    []string   `json:"retention_reasons,omitempty"`
 	CheckpointID        string     `json:"checkpoint_id"`
 	OperationID         string     `json:"operation_id"`
 	ChallengeID         string     `json:"challenge_id"`
@@ -285,8 +287,9 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	if limit < 1 || limit > checkpointDamageReadLimit || !text(actor, 128) || !commandID.MatchString(machine) {
 		return out, ErrInvalid
 	}
-	// Not read-only: admin() locks the administrator's row FOR SHARE.
-	tx, e := s.db.BeginTx(ctx, nil)
+	// Read diagnoses, applications and retained references in one snapshot.
+	// admin() also takes a share lock on the administrator row.
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
@@ -297,6 +300,10 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1`, machine).Scan(&out.MachineID); errors.Is(e, sql.ErrNoRows) {
 		return out, ErrUnauthorized
 	} else if e != nil {
+		return CheckpointDamageReport{}, e
+	}
+	out.CleanupHold, e = s.readCheckpointCleanupHold(ctx, tx, machine)
+	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
 	// A machine-wide page may omit an older Q10 observation. Check the
@@ -338,7 +345,17 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	if e = rows.Err(); e != nil {
 		return CheckpointDamageReport{}, e
 	}
-	fences, e := tx.QueryContext(ctx, `SELECT `+checkpointDamageFenceColumns+`,requested_at,completed_at FROM checkpoint_damage_fences WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, limit)
+	// Verify historical applications after closing the rows. A successful
+	// startup says nothing about whether the process is still alive.
+	type application struct {
+		fence  CheckpointDamageFenceOperation
+		digest string
+	}
+	applied := make(map[int]application)
+	fences, e := tx.QueryContext(ctx, `SELECT `+checkpointDamageFenceColumns+`,requested_at,completed_at,
+ COALESCE(recovery_sha256,''),COALESCE((SELECT o.status FROM operations o WHERE o.id=f.recovery_operation_id
+ AND o.project_id=f.project_id AND o.action='machine.checkpoint.damage-recover'),'')
+ FROM checkpoint_damage_fences f WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, limit)
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
@@ -346,12 +363,13 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	for fences.Next() {
 		var f CheckpointDamageFenceSummary
 		var completed sql.NullTime
-		stored, err := scanCheckpointDamageFence(fences, &f.RequestedAt, &completed)
+		var digest, recoveryStatus string
+		stored, err := scanCheckpointDamageFence(fences, &f.RequestedAt, &completed, &digest, &recoveryStatus)
 		if err != nil {
 			fences.Close()
 			return CheckpointDamageReport{}, err
 		}
-		if completed.Valid != (stored.Result != nil) {
+		if completed.Valid != (stored.Result != nil) || (stored.recoveryOperation != "" && (!completed.Valid || stored.Deletion != "")) {
 			fences.Close()
 			return CheckpointDamageReport{}, ErrConflict
 		}
@@ -366,7 +384,13 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 			f.CompletedAt, f.State = &at, "fenced"
 		}
 		if stored.recoveryOperation != "" {
-			f.State, f.RecoveryOperationID = "recovery_pending", stored.recoveryOperation
+			f.State, f.RecoveryOperationID = "recovery_unverified", stored.recoveryOperation
+			switch recoveryStatus {
+			case "pending":
+				f.State = "recovery_pending"
+			case "succeeded":
+				applied[len(out.Fences)] = application{fence: stored, digest: digest}
+			}
 		}
 		if f.DeletionOperationID != "" {
 			f.State, f.QuotaAttribution = "awaiting_operator_disposal", "platform"
@@ -377,6 +401,27 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	fences.Close()
 	if e != nil {
 		return CheckpointDamageReport{}, e
+	}
+	for index, target := range applied {
+		if _, err := checkpointDamageHistory(ctx, tx, target.fence); err != nil {
+			if errors.Is(err, ErrConflict) {
+				continue
+			}
+			return CheckpointDamageReport{}, err
+		}
+		op := target.fence.recoveryOperation
+		if err := verifyDamageApplication(ctx, tx, target.fence.Command.Resume().Manifest.Source.ProjectID, op, target.digest); err != nil {
+			if errors.Is(err, ErrConflict) {
+				continue
+			}
+			return CheckpointDamageReport{}, err
+		}
+		f := &out.Fences[index]
+		f.State = "recovery_applied"
+		f.RetentionReasons, e = damageRetentionReasons(ctx, tx, machine, f.CheckpointID, op)
+		if e != nil {
+			return CheckpointDamageReport{}, e
+		}
 	}
 	policy := s.checkpointDamagePolicy()
 	out.Policy = policy

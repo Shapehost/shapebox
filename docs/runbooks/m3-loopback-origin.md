@@ -865,8 +865,8 @@ Two offline W1 packages matched byte for byte.
 
 ### Current executor pins
 
-For the next drill, use these files from PR #1264 merge
-`8e128dd4278543c2ade6931c96e0cae32364c23a`. Check all source hashes before staging.
+The current executor source is reviewed at merge
+`953b800164b65cf0332da5dcc30ca24ba6a388db`. Check all source hashes before staging.
 Compare the seven staged files with the manifest, then repeat validation
 in a fresh directory. The staging script and memory probe run from source.
 These pins establish file identity only. They do not qualify a live session.
@@ -881,7 +881,7 @@ adding any configuration. Use the canonical absolute path for `STAGE_DIR`.
 Stop if any command fails.
 
 ```sh
-merge=8e128dd4278543c2ade6931c96e0cae32364c23a
+merge=953b800164b65cf0332da5dcc30ca24ba6a388db
 python3 -IB scripts/lab/m3_executor_review.py --merge "$merge"
 python3 -IB scripts/lab/m3_browser_executor/stage.py --output "$STAGE_DIR"
 python3 -IB scripts/lab/m3_executor_review.py --merge "$merge" --stage "$STAGE_DIR"
@@ -904,7 +904,7 @@ drill prerequisites still apply.
 | `scripts/lab/persistent_workflow_browser.mjs` | `f2ff145c7b22cc8683924d1f38866113f1bbb32e29bb5fef86b63b07ae79aae8` |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `0a089b59b1710a73b1d3077c11d6e65cbee5974494068d7d947d525a62282ff3` |
 | `scripts/lab/m3_browser_executor/memory_probe.py` | `a75c10e4945109ea076fb1752b3ef6d0f3f5749a0f1e1c1e31282bb70df0a2d9` |
-| `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `3cb89ac21c52a57cfd7992c7d58437fbdf990ffa1a9c81182d9e7bf31d4e68c7` |
+| `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `4be5e75464fd4e5074686922fb0f738c4c11311d3965ba25a7b58d34bee5e399` |
 
 Two offline W1 packages matched byte for byte. Check the template and
 manifest against these SHA-256 values before creating a live configuration.
