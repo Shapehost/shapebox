@@ -54,7 +54,7 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		return audit.WithRequest(ctx, audit.Request{UserID: actor, AuthnMethod: audit.AuthnSession, AuthSessionID: p.SessionID})
 	}
 	first, second := session(t), session(t)
-	noGrant := func(t *testing.T) {
+	noGrant := func(t *testing.T, issuer *sessionUpgradeIssuer) {
 		t.Helper()
 		var empty bool
 		if err := db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT FROM node_upgrade_heads)
@@ -85,7 +85,7 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 				t.Fatal("unverified session reached issuance", err)
 			}
 		}
-		noGrant(t)
+		noGrant(t, issuer)
 		unchanged(t, ctx, db, before, "invalid session")
 	})
 
@@ -96,9 +96,20 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		if raw, err := issuer.issue(request(first), first, "missing", req, missing); raw != nil || !errors.Is(err, ErrConflict) {
 			t.Fatal("missing genesis proof", err)
 		}
-		noGrant(t)
+		noGrant(t, issuer)
 		unchanged(t, ctx, db, before, "missing genesis proof")
 	})
+
+	checkRefusal := func(t *testing.T, operator auth.Principal) {
+		t.Helper()
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events
+ WHERE action='node.upgrade.authorize' AND outcome='refused' AND reason_code='conflict'
+ AND actor_id=$1 AND platform_admin AND auth_session_id=$2 AND target_kind='node' AND target_id=$3
+ AND operation_id='' AND details='{"suppressed":0}'::jsonb`, actor, operator.SessionID, req.NodeID).Scan(&n); err != nil || n != 1 {
+			t.Fatal("missing attributed policy refusal", n, err)
+		}
+	}
 
 	t.Run("policy_conflict", func(t *testing.T) {
 		before := auditCount(t, ctx, db)
@@ -121,7 +132,7 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 			if raw, err := issuer.issue(request(first), first, "stale", mismatch, stale); raw != nil || !errors.Is(err, ErrConflict) {
 				t.Fatal("accepted invalid installation evidence", err)
 			}
-			noGrant(t)
+			noGrant(t, issuer)
 			unchanged(t, ctx, db, before, "invalid installation evidence")
 		}
 		for i, p := range []auth.Principal{first, second} {
@@ -129,17 +140,90 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 			if raw, err := issuer.issue(request(p), p, key, mismatch, e); raw != nil || !errors.Is(err, ErrConflict) {
 				t.Fatal("mismatched target policy", err)
 			}
-			noGrant(t)
+			noGrant(t, issuer)
 			unchanged(t, ctx, db, before+1, "suppression across administrator sessions")
 		}
-		var n int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events
- WHERE action='node.upgrade.authorize' AND outcome='refused' AND reason_code='conflict'
- AND actor_id=$1 AND platform_admin AND auth_session_id=$2 AND target_kind='node' AND target_id=$3
- AND operation_id='' AND details='{"suppressed":0}'::jsonb`, actor, first.SessionID, req.NodeID).Scan(&n); err != nil || n != 1 {
-			t.Fatal("missing attributed policy refusal", n, err)
-		}
+		checkRefusal(t, first)
 	})
+
+	for _, mode := range []string{NodeModeActive, NodeModeDraining} {
+		t.Run("maintenance_"+mode, func(t *testing.T) {
+			// Give each first refusal a fresh window and distinct sessions.
+			issuer := newSessionUpgradeIssuer(s, actor, time.Minute)
+			a, b := session(t), session(t)
+			before := auditCount(t, ctx, db)
+			update := func(query string, args ...any) {
+				t.Helper()
+				result, err := db.ExecContext(ctx, query, args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					t.Fatal("expected one fixture row", n, err)
+				}
+			}
+			const capacity = "UPDATE node_capacities SET maintenance=$2,drain_only=$3 WHERE node_id=$1"
+			update(capacity, req.NodeID, mode != NodeModeActive, mode == NodeModeDraining)
+			defer update(capacity, req.NodeID, true, false)
+
+			// These conflicts must leave the window available to the first
+			// authenticated, fully reviewed maintenance refusal.
+			refuse := func(key string, evidence upgradeIssueEvidence, want error) {
+				t.Helper()
+				if raw, err := issuer.issue(request(a), a, key, req, evidence); raw != nil || !errors.Is(err, want) {
+					t.Fatal(key, err)
+				}
+				noGrant(t, issuer)
+				unchanged(t, ctx, db, before, key)
+			}
+			const privilege = "UPDATE auth_users SET platform_admin=$2 WHERE id=$1"
+			func() {
+				update(privilege, actor, false)
+				defer update(privilege, actor, true)
+				refuse("lost-admin", e, ErrUnauthorized)
+			}()
+
+			failed := e
+			unavailable := errors.New("fixture witness unavailable")
+			failed.VerifyGenesis = func(context.Context) (upgradegrant.GenesisLease, error) {
+				return nil, unavailable
+			}
+			refuse("witness-unavailable", failed, unavailable)
+			// Even an identical error value from a witness cannot stand
+			// in for the locked maintenance decision.
+			failed.VerifyGenesis = func(context.Context) (upgradegrant.GenesisLease, error) {
+				return nil, errUpgradeMaintenancePolicy
+			}
+			refuse("witness-error", failed, errUpgradeMaintenancePolicy)
+			failed.VerifyGenesis = func(step context.Context) (upgradegrant.GenesisLease, error) {
+				return &fixtureGenesisLease{ctx: step, proof: fixtureGenesisProof(req, prior), drift: true}, nil
+			}
+			refuse("witness-drift", failed, ErrConflict)
+
+			const observation = `UPDATE nodes SET reported_generation=$2,
+ last_heartbeat_at=clock_timestamp()-CASE WHEN $3 THEN interval '2 minutes' ELSE interval '0' END,
+ cert_not_after=clock_timestamp()+CASE WHEN $4 THEN interval '29 minutes' ELSE interval '1 hour' END WHERE id=$1`
+			func() {
+				defer update(observation, req.NodeID, req.GenerationSHA256, false, false)
+				update(observation, req.NodeID, strings.Repeat("a", 64), false, false)
+				refuse("generation-drift", e, ErrConflict)
+				update(observation, req.NodeID, req.GenerationSHA256, true, false)
+				refuse("stale-heartbeat", e, ErrConflict)
+				update(observation, req.NodeID, req.GenerationSHA256, false, true)
+				refuse("short-certificate", e, ErrConflict)
+			}()
+
+			for i, p := range []auth.Principal{a, b} {
+				key := []string{"maintenance-first", "maintenance-second"}[i]
+				if raw, err := issuer.issue(request(p), p, key, req, e); raw != nil || err != ErrConflict {
+					t.Fatal("expected ordinary maintenance conflict", err)
+				}
+				noGrant(t, issuer)
+				unchanged(t, ctx, db, before+1, "maintenance suppression across sessions")
+				checkRefusal(t, a)
+			}
+		})
+	}
 
 	waitThroughAudit := func(t *testing.T, operator auth.Principal, shorten func(context.Context) (time.Time, error), issue func(context.Context) ([]byte, error)) {
 		t.Helper()
@@ -223,7 +307,7 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		}, func(step context.Context) ([]byte, error) {
 			return issuer.issue(step, operator, "age-at-audit", req, e)
 		})
-		noGrant(t)
+		noGrant(t, issuer)
 		unchanged(t, ctx, db, before, "session aged during audit wait")
 	})
 

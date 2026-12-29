@@ -422,6 +422,18 @@ for B.1. For the Darwin ARM64 verifier profile on the Mac, omit
 `--linux-go "$LINUX_GO"` throughout. The guest runs its own
 `candidate-verify` without any coordinator flags.
 
+Keep a private replay record outside the builder. Record the coordinator
+host, checkout revision, UTC build day, absolute `TOOLS` and `BUNDLE` paths,
+verifier profile and tool paths. Keep the
+[19 release files](release-n-format4.md#relocate-a-linux-amd64-build)
+and both bundle files available for replay. Retain the sender inventory,
+original build and prepare stdout and their digests separately.
+After the build, record the candidate name from the build log and keep its
+manifest and receipt with their digests. A fresh B.1 build cannot replace
+the original record for an existing candidate, even when both guest agents
+match. The [29 December replay](../reports/android-builder-2026-12-29.md#earlier-candidate-replay)
+shows how the coordinator rejected the mismatched plan and manifest.
+
 ```sh
 python3 -IB scripts/lab/android_disposable_builder.py prepare --linux-go "$LINUX_GO" \
   --rev "$REV" --day "$DAY" --tools "$TOOLS" \
@@ -778,6 +790,10 @@ The current verifier refuses the historical build record. See the
 [composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
 before replacing any pins. Any new installation
 needs its own current qualification and an independent plan review.
+The [29 December pilot](../reports/android-qualification-2026-12-29.md)
+verified the new plan and disk readback but stopped before enrollment.
+Keep the registration pins unchanged until a fresh receipt matches the
+reviewed candidate.
 
 | File | SHA-256 |
 | --- | --- |

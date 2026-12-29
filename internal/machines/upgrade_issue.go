@@ -184,7 +184,7 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 		return nil, ErrConflict
 	}
 	plan, artifacts, err := l.assessBinaryUpgrade(ctx, e.Source, req.PolicyID, target.HelperSHA256)
-	if err == errUpgradeTargetPolicy {
+	if err == errUpgradeTargetPolicy || err == errUpgradeMaintenancePolicy {
 		if e.session != nil {
 			now, err := l.issueTime(ctx)
 			if err != nil {
