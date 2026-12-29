@@ -26,7 +26,7 @@ func coldOpenDirectories(p Profile, id string) ([]int, error) {
 	}
 	fds := []int{root}
 	for _, name := range coldDiskComponents(id) {
-		next, e := unix.Openat(fds[len(fds)-1], name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		next, e := deleteOpen(fds[len(fds)-1], name)
 		if e != nil {
 			coldCloseDirectories(fds)
 			return nil, e

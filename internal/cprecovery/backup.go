@@ -182,14 +182,14 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 	if free, err := freeBytes(filepath.Dir(o.Output)); err != nil || free < 1<<30 {
 		return m, refuse("preflight", "output parent needs at least 1 GiB free")
 	}
-	_, keys, err := loadInstallationKeys(o.Config)
+	receipt, err := pinBackupReceipt(&o.Config)
 	if err != nil {
 		return m, refuse("preflight", err.Error())
 	}
-	// Restore always requires a wrapped key bundle whose identity equals the
-	// manifest's, and export-keys refuses an installation without authority
-	// keys. A key-less backup would seal but could never be restored, so it is
-	// refused before any output exists (OPS-15).
+	_, keys, err := loadInstallationAuthority(o.Config)
+	if err != nil {
+		return m, refuse("preflight", err.Error())
+	}
 	if keys.empty() {
 		return m, refuse("preflight", "installation configures no authority keys; a backup without them cannot be restored")
 	}
@@ -245,6 +245,9 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 		return m, refuse("snapshot", "database URL must select one durable lowercase application schema")
 	}
 	m.Source.Schema = schema.String
+	if receipt != nil && receipt.CheckDatabaseTx(ctx, tx) != nil {
+		return m, refuse("snapshot", "database does not match the recovery receipt")
+	}
 
 	clock.begin("migrations")
 	rows, err := readMigrations(ctx, tx, schema.String)
@@ -317,6 +320,11 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 			return m, refuse("seal", err.Error())
 		}
 		m.Files[name] = FileDigest{sum, n}
+	}
+	// Do not publish a complete manifest if authority changed during pg_dump
+	// or hashing. This also rechecks the exact receipt bytes pinned above.
+	if _, current, err := loadInstallationAuthority(o.Config); err != nil || current != keys {
+		return m, refuse("seal", "authority or recovery receipt changed during backup")
 	}
 	clock.end()
 	m.Stages = clock.stages

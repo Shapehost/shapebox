@@ -273,8 +273,12 @@ func TestDamageReaderLeavesOrphanTemporaries(t *testing.T) {
 	if e := os.WriteFile(orphan, []byte("partial"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if d := diagnose(t, s, m); d.Class != DamageIntact {
+	d := diagnose(t, s, m)
+	if d.Class != DamageIntact {
 		t.Fatal("class", d.Class)
+	}
+	if e := s.VerifyDamageSourceExit(t.Context(), m, d, sourceProof(m)); e != nil {
+		t.Fatal("journal recheck", e)
 	}
 	if _, e := os.Lstat(orphan); e != nil {
 		t.Fatal("the diagnosis swept an orphan temporary", e)
@@ -328,4 +332,158 @@ func TestDamageReaderProvenancePinAndLegacyLinks(t *testing.T) {
 			t.Fatalf("a legacy object with a second link: %+v", o)
 		}
 	})
+}
+
+func TestDamageRecoverySourceForManifest(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("production checkpoint files belong to root")
+	}
+	cases := map[string]string{
+		"flip-memory": DamageSourceCheckpointDisks, "flip-manifest": DamageSourceCheckpointDisks,
+		"extra-entry": DamageSourceCheckpointDisks, "delete-provenance": DamageSourceCheckpointDisks,
+		"flip-data-and-memory": "", "replace-state-inode": "", "corrupt-provenance": "",
+	}
+	for _, k := range damageKinds() {
+		want, ok := cases[k.name]
+		if !ok {
+			continue
+		}
+		delete(cases, k.name)
+		t.Run(k.name, func(t *testing.T) {
+			s, root, m := publishedDamageFixture(t)
+			k.inject(t, root, m)
+			d := diagnose(t, s, m)
+			exit := sourceProof(m)
+			if !DamageSourceExitMatches(d, m, exit) {
+				t.Fatal("original source exit")
+			}
+			exit.ReceiptSHA256 = strings.Repeat("b", 64)
+			if DamageSourceExitMatches(d, m, exit) {
+				t.Fatal("substituted source exit")
+			}
+			if got, ok := DamageRecoverySourceForManifest(d, m); !ok || got != DamageSourceOwnerDisks {
+				t.Fatal("owner pair", got, ok)
+			}
+			d.SourceRoot = SourceDiskObservation{Status: SourceDiskDiffers}
+			if got, ok := DamageRecoverySourceForManifest(d, m); !ok || got != want {
+				t.Fatal("checkpoint fallback", got, ok)
+			}
+			if want == "" {
+				return
+			}
+			reject := func(name string, x DamageDiagnosis) {
+				t.Helper()
+				if !x.Valid() {
+					t.Fatal("invalid fixture", name)
+				}
+				if got, ok := DamageRecoverySourceForManifest(x, m); ok || got != "" {
+					t.Fatal("accepted", name, got)
+				}
+			}
+			wrong := d
+			wrong.ManifestSHA256 = strings.Repeat("a", 64)
+			reject("manifest", wrong)
+			for i := 0; i < 2; i++ {
+				for name, change := range map[string]func(*ObjectIdentity){
+					"digest":    func(id *ObjectIdentity) { id.SHA256 = strings.Repeat("b", 64) },
+					"size":      func(id *ObjectIdentity) { id.Bytes++ },
+					"owner":     func(id *ObjectIdentity) { id.UID++ },
+					"mode":      func(id *ObjectIdentity) { id.Mode |= 0040 },
+					"links":     func(id *ObjectIdentity) { id.Links++ },
+					"device":    func(id *ObjectIdentity) { id.Device = 0 },
+					"duplicate": func(id *ObjectIdentity) { id.Inode = d.Objects[1-i].Observed.Inode },
+				} {
+					x := d
+					id := *x.Objects[i].Observed
+					change(&id)
+					x.Objects[i].Observed = &id
+					if d.Class != DamageD6 {
+						x.Objects[i].Expected = id
+						x.Objects[i].Expected.MTimeNS = 0
+					}
+					reject(name, x)
+				}
+				x := d
+				x.Objects[i].Expected.Inode++
+				reject("incorrect or invented provenance", x)
+			}
+		})
+	}
+	if len(cases) != 0 {
+		t.Fatal("missing corpus cases", cases)
+	}
+}
+
+func TestDamageSourceExitRefusesIdenticalJournalReplacement(t *testing.T) {
+	s, root, m := publishedDamageFixture(t)
+	d := diagnose(t, s, m)
+	name := filepath.Join(root, m.CheckpointID+OwnershipObjectName)
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(name, name+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(name, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.VerifyDamageSourceExit(t.Context(), m, d, sourceProof(m)); err != ErrRecoveryRequired {
+		t.Fatal("replaced journal", err)
+	}
+}
+
+func TestVerifyMissingManifestHold(t *testing.T) {
+	for _, kind := range []string{"missing", "returned", "foreign", "directory", "payload", "ownership", "provenance", "export", "original"} {
+		t.Run(kind, func(t *testing.T) {
+			s, root, m := publishedDamageFixture(t)
+			manifest := objectPath(root, m, manifestFileName)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(os.WriteFile(filepath.Join(root, ".checkpoint-owner-"+strings.Repeat("a", 32)), []byte("partial"), 0600))
+			if kind != "original" {
+				must(os.Remove(manifest))
+			}
+			d := diagnose(t, s, m)
+			dir := filepath.Dir(manifest)
+			want := ErrRecoveryRequired
+			switch kind {
+			case "missing":
+				want = nil
+			case "original":
+				must(os.Remove(manifest))
+				want = ErrInvalid
+			case "returned":
+				must(os.WriteFile(manifest, nil, 0600))
+			case "foreign":
+				must(os.WriteFile(filepath.Join(dir, "extra"), nil, 0600))
+			case "directory":
+				must(os.Rename(dir, dir+".held"))
+				must(os.Mkdir(dir, 0700))
+				for _, name := range collectionNames[:4] {
+					must(os.Rename(filepath.Join(dir+".held", name), filepath.Join(dir, name)))
+				}
+			case "payload":
+				replaceInode(DataFileName)(t, root, m)
+			case "ownership":
+				replaceInode(OwnershipObjectName)(t, root, m)
+			case "provenance":
+				replaceInode(ProvenanceObjectName)(t, root, m)
+			case "export":
+				must(os.WriteFile(filepath.Join(root, exportName(m.CheckpointID)), nil, 0600))
+				want = ErrBusy
+			}
+			before := storeTree(t, root)
+			if err := s.VerifyMissingManifestHold(t.Context(), m, d, sourceProof(m)); err != want {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+			if !equalTrees(before, storeTree(t, root)) {
+				t.Fatal("accounting changed the store")
+			}
+		})
+	}
 }

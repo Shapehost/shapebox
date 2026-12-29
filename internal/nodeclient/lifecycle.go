@@ -42,6 +42,16 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 	}
 	receiveCancel()
 	c.lifecycleMu.Lock()
+	// Accepted recovery owners have no ordinary inbox entry. Replay
+	// durable proof even with an empty inbox, without invoking shutdown
+	// or consuming the reserved probe budget.
+	if c.runtimeDamageStop != nil {
+		replay, cancelReplay := context.WithTimeout(ordinary, min(10*time.Second, time.Until(deadline.Add(-reserve))/4))
+		if err := c.retryDamageStopsLocked(replay); err != nil {
+			failures = append(failures, fmt.Errorf("replay recovery stops: %w", err))
+		}
+		cancelReplay()
+	}
 	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
 	if e == nil {
 		c.pruneVMMExits(commands)

@@ -6,6 +6,7 @@ import (
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/runtimeprofile"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -58,10 +59,11 @@ type checkpointProjection struct {
 	// probe admission could not read (CKP-117); only
 	// readCheckpointDamageProjection sets it.
 	damaged string
-	// damageFenced holds the CKP-10 S2 damage fence receipts, keyed by the
-	// fenced resume operation. Any fence closes the owner to every legacy
-	// mutation (readCheckpointProjectionBound) and to resume claims.
-	damageFenced map[string]CheckpointDamageFenceResult
+	// CKP-10 S2 fences are keyed by resume operation. Each fence closes
+	// the owner to legacy mutation (readCheckpointProjectionBound) and resume claims.
+	damageFenced       map[string]CheckpointDamageFenceResult
+	damageClaim        *damageRecoveryClaim
+	damageSourceActive bool // compute held independently of the claimed successor
 
 	// suspendAborts and suspendAborted are the CKP-105 S3 abort records of
 	// a suspend that failed after its intent, keyed by the suspend
@@ -98,7 +100,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 // holds: a writer reads the projection through the descriptor it then
 // writes below (SEC-90 slice 3).
 func readCheckpointProjectionIn(ctx context.Context, j *checkpointJournal, p Profile) (checkpointProjection, error) {
-	g, err := readCheckpointAccountingProjectionIn(ctx, j, p.Workspace, profileHash(p), p.RuntimeShape(), nil)
+	g, err := readCheckpointAccountingProjectionIn(ctx, j, p.Workspace, profileHash(p), p.RuntimeShape(), nil, fullCheckpointHistory)
 	return legacyCheckpointProjection(g, err)
 }
 
@@ -130,7 +132,7 @@ func readCheckpointAccountingProjection(ctx context.Context, p Profile) (checkpo
 // readCheckpointAccountingProjectionJ is readCheckpointAccountingProjection
 // from the journal j holds (SEC-90 slice 3).
 func readCheckpointAccountingProjectionJ(ctx context.Context, j *checkpointJournal, p Profile) (checkpointProjection, error) {
-	return readCheckpointAccountingProjectionIn(ctx, j, p.Workspace, profileHash(p), p.RuntimeShape(), nil)
+	return readCheckpointAccountingProjectionIn(ctx, j, p.Workspace, profileHash(p), p.RuntimeShape(), nil, fullCheckpointHistory)
 }
 
 func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
@@ -168,8 +170,12 @@ func readCheckpointDamageProjection(ctx context.Context, p Profile, c ResumeComm
 // read-only as before (the store under checkpoint.ReadOnlyContext; the
 // journal's own read barriers only).
 func readCheckpointDamageProjectionIn(ctx context.Context, j *checkpointJournal, p Profile, c ResumeCommand) (checkpointProjection, error) {
-	tol := &checkpointDamageTolerance{suspendID: c.Manifest.Source.SuspendOperationID, checkpointID: c.Manifest.CheckpointID, pin: c.ManifestSHA256}
-	g, err := readCheckpointAccountingProjectionIn(checkpoint.ReadOnlyContext(ctx), j, p.Workspace, profileHash(p), p.RuntimeShape(), tol)
+	return readDamagePublicationIn(ctx, j, p, c.Manifest, c.ManifestSHA256)
+}
+
+func readDamagePublicationIn(ctx context.Context, j *checkpointJournal, p Profile, m checkpoint.Manifest, pin string) (checkpointProjection, error) {
+	tol := &checkpointDamageTolerance{suspendID: m.Source.SuspendOperationID, checkpointID: m.CheckpointID, pin: pin}
+	g, err := readCheckpointAccountingProjectionIn(checkpoint.ReadOnlyContext(ctx), j, p.Workspace, profileHash(p), p.RuntimeShape(), tol, fullCheckpointHistory)
 	if err != nil {
 		return g, err
 	}
@@ -223,17 +229,25 @@ func (tol *checkpointDamageTolerance) damageTolerated(g checkpointProjection, id
 func readCheckpointAccountingProjectionWith(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape, tol *checkpointDamageTolerance) (checkpointProjection, error) {
 	j, e := openCheckpointJournal(workspace)
 	if e != nil {
-		g, _ := readCheckpointAccountingProjectionIn(ctx, &checkpointJournal{}, workspace, profile, shape, tol)
+		g, _ := readCheckpointAccountingProjectionIn(ctx, &checkpointJournal{}, workspace, profile, shape, tol, fullCheckpointHistory)
 		return g, ErrRecoveryRequired
 	}
 	defer j.Close()
-	return readCheckpointAccountingProjectionIn(ctx, j, workspace, profile, shape, tol)
+	return readCheckpointAccountingProjectionIn(ctx, j, workspace, profile, shape, tol, fullCheckpointHistory)
 }
 
+type checkpointProjectionScope uint8
+
+const (
+	fullCheckpointHistory checkpointProjectionScope = iota
+	settledSuspendsOnly
+)
+
 // readCheckpointAccountingProjectionIn reads the projection from the
-// journal j holds (SEC-90 slice 3); workspace names the owner's other
-// families, which the projection still verifies by path.
-func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJournal, workspace, profile string, shape runtimeprofile.Shape, tol *checkpointDamageTolerance) (checkpointProjection, error) {
+// journal j holds (SEC-90 slice 3). The full projection also consults
+// families under workspace by path. The settled-only drain instead requires
+// those families absent below j.root and never reopens the workspace.
+func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJournal, workspace, profile string, shape runtimeprofile.Shape, tol *checkpointDamageTolerance, scope checkpointProjectionScope) (checkpointProjection, error) {
 	g := checkpointProjection{ordinaryDisposed: map[string]OrdinaryResumeDisposalResult{}, ordinaryExecutions: map[string]OrdinaryResumeRecoveryExecution{}, ordinaryRepairExecutions: map[string]OrdinaryResumeRecoveryRepairExecution{}, ordinaryTerminalIntents: map[string]OrdinaryResumeRecoveryCommand{}, ordinaryTerminals: map[string]OrdinaryResumeRecoveryResult{}, transitionPredecessorDisposed: map[string]TransitionPredecessorDisposalResult{}, transitionAmbiguousDisposed: map[string]TransitionAmbiguousDisposalResult{}, transitionAuthorizations: map[string]TransitionExecutionAuthorization{}, transitionAmbiguousIntents: map[string]TransitionAmbiguousCommand{}, transitionAmbiguousResults: map[string]TransitionAmbiguousResult{}, transitionDisposed: map[string]TransitionDisposalResult{}, transitionResumes: map[string]TransitionResumeCommand{}, transitionResumed: map[string]TransitionResumeResult{}, transitionTerminals: map[string]TransitionTerminalCommand{}, transitionTerminated: map[string]TransitionTerminalResult{}, transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, damageFenced: map[string]CheckpointDamageFenceResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, suspendAborts: map[string]SuspendAbortCommand{}, suspendAborted: map[string]SuspendAbortResult{}, settledSuspends: map[string]SuspendCommand{}, suspendDisposals: map[string]SuspendResidueDisposalCommand{}, suspendFailed: map[string]SuspendResidueDisposalResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	// SEC-90 slice 3: the journal is listed and every record read below
 	// the descriptor j holds, opened beneath the pinned workspace; a writer
@@ -248,6 +262,13 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 	g.present = len(names) > 0
 	if !g.present {
 		return g, nil
+	}
+	if scope == settledSuspendsOnly {
+		// Filter the very listing used below, before any record can
+		// dispatch to a verifier for a different family.
+		if _, ok := settledSuspendNameSets(names); !ok {
+			return g, ErrRecoveryRequired
+		}
 	}
 	// Every record below is evidence for a replay, a lookup that reports
 	// success, or a later launch or deletion. Each file's bytes are fsynced as
@@ -396,6 +417,12 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 			g.coldCompleted[r.Command.Abort.Command.Resume.Identity.OperationID] = r
 		// CKP-10 S2. A REV_S3 or S1 projection knows no such name and
 		// refuses the journal (fail closed on downgrade).
+		case strings.HasSuffix(name, damageClaimSuffix):
+			var claim damageRecoveryClaim
+			if g.damageClaim != nil || decode(raw, &claim) != nil || !claim.valid() || name != claim.Command.Candidate.Fence.Command.Resume().Identity.OperationID+damageClaimSuffix {
+				return g, ErrRecoveryRequired
+			}
+			g.damageClaim = &claim
 		case strings.HasSuffix(name, checkpointDamageFenceSuffix):
 			var r CheckpointDamageFenceResult
 			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Resume().Identity.OperationID+checkpointDamageFenceSuffix || r.Command.Resume().ProfileSHA256 != profile {
@@ -419,7 +446,11 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 			if decode(raw, &c) != nil || !c.Valid() || name != c.Source.SuspendOperationID+".suspend-intent.json" || c.Source.ProfileSHA256 != profile || c.Resources != shape {
 				return g, ErrRecoveryRequired
 			}
-			if err = checkColdOrigin(ctx, workspace, profile, c.ColdOrigin); err != nil {
+			if scope == settledSuspendsOnly {
+				if c.ColdOrigin != nil {
+					return g, ErrRecoveryRequired
+				}
+			} else if err = checkColdOrigin(ctx, workspace, profile, c.ColdOrigin); err != nil {
 				return g, err
 			}
 			g.suspends[c.Source.SuspendOperationID] = c
@@ -634,7 +665,26 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 			}
 		}
 	}
+	if claim := g.damageClaim; claim != nil {
+		candidate := claim.Command.Candidate
+		resume := candidate.Fence.Command.Resume()
+		fence, ok := g.damageFenced[resume.Identity.OperationID]
+		if !ok || len(g.damageFenced) != 1 || fence.SHA256() != candidate.FenceSHA256 {
+			return g, ErrRecoveryRequired
+		}
+	}
 	g.present = len(names) != g.settledNames
+	if scope == settledSuspendsOnly {
+		if g.present || len(g.settledSuspends) == 0 {
+			return g, ErrRecoveryRequired
+		}
+		for _, name := range settledSuspendForeignFamilies {
+			if _, err := lstatJournalAt(j.root, name); !os.IsNotExist(err) {
+				return g, ErrRecoveryRequired
+			}
+		}
+		return g, nil
+	}
 	sourceSeen := map[string]bool{}
 	for id, c := range g.suspends {
 		if sourceSeen[c.Source.StartOperationID] {
@@ -1092,6 +1142,11 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 		return g, ErrRecoveryRequired
 	}
 	g.diskMiB -= released + typedReleased
+	// An unresolved damage target cannot offset an earlier over-release.
+	if claim := g.damageClaim; claim != nil {
+		g.damageSourceActive, g.active = g.active, true
+		g.diskMiB += claim.Command.Candidate.Fence.Command.Resume().Manifest.Resources.DiskBudgetMiB()
+	}
 	for _, owner := range g.transitionOwners {
 		disposed, done := g.transitionDisposed[owner.Resume.OperationID]
 		terminalCopyGone := done && owner.UnlaunchedRetirement != nil && disposed.Command.Retirement.StoreRetirement() == *owner.UnlaunchedRetirement

@@ -1099,9 +1099,18 @@
           },
           "expr": "shapebox_node_ca_rotation_phase{job=\"shapebox-control-plane\", instance=~\"$instance\"} == 1",
           "legendFormat": "rotation {{phase}}"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "shapebox_authority_rotation_due{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "takeover rotation due {{instance}}"
         }
       ],
-      "description": "can issue: ShapeboxNodeCACannotIssue pages at 0. not after: the node CA expiry date. authority key info: SHA-256 prefixes of the loaded node CA file and execution key_id. rotation: the current node CA rotation phase (steady, staged, cut_over; OPS-05 K2b).",
+      "description": "can issue: ShapeboxNodeCACannotIssue pages at 0. not after: the node CA expiry date. authority key info: SHA-256 prefixes of the loaded node CA file and execution key_id. rotation: the current node CA rotation phase (steady, staged, cut_over; OPS-05 K2b). A takeover rotation value of 1 means retained keys need attention.",
       "options": {
         "showHeader": true
       }

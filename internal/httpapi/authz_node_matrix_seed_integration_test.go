@@ -69,6 +69,9 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 		return transitiontest.ResumeDisposalResult(admissiontest.ResumeDisposal())
 	},
 	"refusal-result": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.Refusal(authzOrdinaryResume()) },
+	"damage-startup": func(*authzNodeMatrix, authzNodeValues) any {
+		return transitiontest.DamageStartup(authzOrdinaryResume())
+	},
 	"damage-observation": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.DamageObservation(authzOrdinaryResume(), strings.Repeat("e", 32))
 	},

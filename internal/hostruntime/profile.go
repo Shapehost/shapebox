@@ -101,17 +101,6 @@ func validateProfileArtifacts(ctx context.Context, p Profile, workspace func(Pro
 	if !validAndroidBootProfile(p) {
 		return ErrInvalid
 	}
-	if p.AndroidBoot != nil {
-		for _, item := range []struct {
-			path string
-			size int64
-		}{{p.RootFS.Path, 4 << 30}, {p.DataDisk.Path, 8 << 30}} {
-			st, e := os.Stat(item.path)
-			if e != nil || st.Size() != item.size {
-				return ErrInvalid
-			}
-		}
-	}
 	if !validPreviewPorts(p.PreviewPorts) {
 		return ErrInvalid
 	}
@@ -137,35 +126,58 @@ func validateProfileArtifacts(ctx context.Context, p Profile, workspace func(Pro
 	if e := workspace(p); e != nil {
 		return e
 	}
-	seen := map[string]bool{}
+	return verifyProfileInputs(ctx, p, pairDisks, openProfileArtifact)
+}
+
+func verifyProfileInputs(ctx context.Context, p Profile, pairDisks bool, open func(string) (*os.File, error)) error {
 	artifacts := profileArtifacts(p)
 	if pairDisks && (len(artifacts) <= dataDiskRole || artifacts[rootDiskRole] != p.RootFS || artifacts[dataDiskRole] != p.DataDisk) {
 		return ErrInvalid
 	}
+	// Keep the checked files (at most six) through the last size check.
+	// Both disk workers finish before the next map entry is added.
+	opened := make(map[string]*os.File, len(artifacts))
+	verify := func(ctx context.Context, role int) error {
+		a := artifacts[role]
+		return verifyProfileArtifact(generationArtifactContext(ctx, role), a, opened[a.Path], artifactLimit(p, a))
+	}
 	for role, a := range artifacts {
-		if !digestPattern.MatchString(a.SHA256) || seen[a.Path] {
+		if !digestPattern.MatchString(a.SHA256) || opened[a.Path] != nil {
 			return errors.New("distinct pinned artifact paths required")
 		}
-		seen[a.Path] = true
-		if e := trusted(a.Path, false); e != nil {
+		f, e := open(a.Path)
+		if e != nil {
 			return e
+		}
+		defer f.Close()
+		opened[a.Path] = f
+		if p.AndroidBoot != nil && (role == rootDiskRole || role == dataDiskRole) {
+			want := int64(4 << 30)
+			if role == dataDiskRole {
+				want = 8 << 30
+			}
+			if st, err := f.Stat(); err != nil || st.Size() != want {
+				return ErrInvalid
+			}
 		}
 		if pairDisks && role == rootDiskRole {
 			// Check both paths and digest formats before either worker starts.
 			continue
 		}
 		if pairDisks && role == dataDiskRole {
-			if e := verifyObservationDisks(ctx, p); e != nil {
+			if e := joinDiskChecks(ctx, verify); e != nil {
 				return e
 			}
 			continue
 		}
-		if e := verifyArtifact(generationArtifactContext(ctx, role), a, artifactLimit(p, a)); e != nil {
+		if e := verify(ctx, role); e != nil {
 			return e
 		}
 	}
 	if p.RuntimeProfile != nil {
-		if e := validateDiskArtifactBudget(p); e != nil {
+		if e := validateDiskArtifactBudget(p, func(path string) (os.FileInfo, error) {
+			return opened[path].Stat()
+		}); e != nil {
 			return e
 		}
 	}
@@ -199,22 +211,44 @@ func profileWorkspace(p Profile) error {
 const firecrackerSHA = "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
 const jailerSHA = "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
 
-func verifyArtifact(ctx context.Context, a Artifact, limits ...int64) (resultErr error) {
+func measureArtifactRead(ctx context.Context, read func(*int64) error) (resultErr error) {
 	var total int64
 	// An abnormal exit must not count as a successful verification.
 	resultErr = errDiskCheckAborted
 	finish := beginGenerationArtifact(ctx)
 	defer func() { finish(total, resultErr) }()
-	maximum, e := artifactBound(limits)
-	if e != nil {
-		return e
-	}
-	fd, e := syscall.Open(a.Path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-	if e != nil {
-		return e
-	}
-	f := os.NewFile(uintptr(fd), a.Path)
-	defer f.Close()
+	return read(&total)
+}
+
+func verifyProfileArtifact(ctx context.Context, a Artifact, f *os.File, limit int64) error {
+	return measureArtifactRead(ctx, func(total *int64) error {
+		maximum, e := artifactBound([]int64{limit})
+		if e != nil {
+			return e
+		}
+		return verifyArtifactFile(ctx, a, f, maximum, total)
+	})
+}
+
+// verifyArtifact also serves copies owned by the runtime user. Protected
+// profile inputs use openProfileArtifact and pass their held file directly.
+func verifyArtifact(ctx context.Context, a Artifact, limits ...int64) error {
+	return measureArtifactRead(ctx, func(total *int64) error {
+		maximum, e := artifactBound(limits)
+		if e != nil {
+			return e
+		}
+		fd, e := syscall.Open(a.Path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		if e != nil {
+			return e
+		}
+		f := os.NewFile(uintptr(fd), a.Path)
+		defer f.Close()
+		return verifyArtifactFile(ctx, a, f, maximum, total)
+	})
+}
+
+func verifyArtifactFile(ctx context.Context, a Artifact, f *os.File, maximum int64, total *int64) error {
 	s, e := f.Stat()
 	if e != nil {
 		return e
@@ -229,8 +263,8 @@ func verifyArtifact(ctx context.Context, a Artifact, limits ...int64) (resultErr
 			return e
 		}
 		n, e := f.Read(buf)
-		total += int64(n)
-		if total > maximum {
+		*total += int64(n)
+		if *total > maximum {
 			return errors.New("artifact exceeds bound")
 		}
 		h.Write(buf[:n])

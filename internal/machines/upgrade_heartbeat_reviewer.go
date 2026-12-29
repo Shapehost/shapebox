@@ -10,6 +10,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
@@ -148,8 +149,9 @@ func (r UpgradeHeartbeatReviewer) Register(ctx context.Context, p auth.Principal
 		direction = "rollback"
 		grant, plan, generation, expiry = a.Binding.AuthorizationSHA256, a.Binding.PlanSHA256, a.Generation, a.Expires
 	}
-	record := func(ctx context.Context, tx *sql.Tx, confirmed bool, from, until time.Time) error {
+	record := func(ctx context.Context, tx *sql.Tx, observation enrollment.HeartbeatObservation, from, until time.Time) error {
 		action := "node.upgrade.heartbeat.register"
+		confirmed := !observation.AcceptedAt.IsZero()
 		if confirmed {
 			action = "node.upgrade.heartbeat.confirm"
 		}
@@ -172,6 +174,20 @@ func (r UpgradeHeartbeatReviewer) Register(ctx context.Context, p auth.Principal
 		}
 		event := audit.Admin(p.User.ID, action, audit.OutcomeSucceeded).Target("", node).Authn(audit.AuthnSession, p.SessionID).With(
 			"direction", direction, "authorization_sha256", grant, "plan_sha256", plan, "generation_sha256", generation).WithCommitWindow(from, until)
+		if confirmed && r.rollback != nil {
+			// Commit to the reviewed registration and the exact accepted POST
+			// before releasing the slot. Neither form of evidence is custody.
+			c := upgradegrant.RollbackHeartbeatConfirmation{
+				Registration: r.rollback.Registration, Invocation: observation.Invocation, AcceptedAt: observation.AcceptedAt,
+			}
+			raw, ok := c.OperatorArchive()
+			if !ok {
+				return ErrConflict
+			}
+			event = event.With("confirmation_sha256", upgradeHistoryHash(raw))
+		} else if observation.Invocation != "" {
+			return ErrConflict
+		}
 		if err := r.live(ctx); err != nil {
 			return err
 		}

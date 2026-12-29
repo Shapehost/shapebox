@@ -423,7 +423,9 @@ func (s *Store) NextCheckpoint(ctx context.Context, leaf *x509.Certificate) (*Ch
 		return nil, e
 	}
 	var id string
-	e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE node_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','suspend_aborting') AND (state<>'resuming' OR (refusal_observation IS NULL AND NOT EXISTS(SELECT 1 FROM checkpoint_damage_diagnoses d WHERE d.checkpoint_id=machine_checkpoints.id AND d.class=$4))) AND (state<>'discovering' OR discovery_expires_at>clock_timestamp()) AND (state<>'suspend_aborting' OR ($2 AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=$1 AND COALESCE(n.capabilities->$3 = '1'::jsonb,false)))) ORDER BY CASE WHEN state IN ('cleaning','aborting','collecting','resume_retiring','suspend_aborting') THEN 0 ELSE 1 END,created_at,id LIMIT 1`, node, s.suspendAbortEnabled, SuspendAbortCapability, checkpoint.DamageUnclassified).Scan(&id)
+	e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE node_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','suspend_aborting')
+ AND (state<>'cleaning' OR `+checkpointCleanupUnheld+`)
+ AND (state<>'resuming' OR (refusal_observation IS NULL AND NOT EXISTS(SELECT 1 FROM checkpoint_damage_diagnoses d WHERE d.checkpoint_id=machine_checkpoints.id AND d.class=$4))) AND (state<>'discovering' OR discovery_expires_at>clock_timestamp()) AND (state<>'suspend_aborting' OR ($2 AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=$1 AND COALESCE(n.capabilities->$3 = '1'::jsonb,false)))) ORDER BY CASE WHEN state IN ('cleaning','aborting','collecting','resume_retiring','suspend_aborting') THEN 0 ELSE 1 END,created_at,id LIMIT 1`, node, s.suspendAbortEnabled, SuspendAbortCapability, checkpoint.DamageUnclassified).Scan(&id)
 	if e == sql.ErrNoRows {
 		return nil, tx.Commit()
 	}

@@ -163,6 +163,6 @@ CREATE CONSTRAINT TRIGGER refuse_confirmation_commit AFTER UPDATE ON nodes
 
 // The enrollment fixture isolates slot semantics. Machines integration
 // tests exercise the operator event and the real audit head lock.
-func testHeartbeatCommit(_ context.Context, tx *sql.Tx, _ bool, _, _ time.Time) error {
+func testHeartbeatCommit(_ context.Context, tx *sql.Tx, _ HeartbeatObservation, _, _ time.Time) error {
 	return tx.Commit()
 }

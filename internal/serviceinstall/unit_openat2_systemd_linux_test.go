@@ -231,9 +231,10 @@ func parseUnitProbeMounts(raw []byte) (unitProbeMounts, error) {
 	return mounts, nil
 }
 
-// An overmount names the covered mount as its parent. Require a single
-// chain at the queried point, independent of mountinfo row order. Other
-// paths need no resolution for a descriptor lookup or a narrower probe.
+// Follow the kernel's parent IDs, never the order of the mountinfo rows.
+// A mount on an ancestor can hide a whole subtree. For example systemd can
+// mount /proc/sys over a /proc that already has a binfmt_misc child, then
+// mount a second binfmt_misc under the new /proc/sys.
 func (mounts unitProbeMounts) topAt(point string) (unitProbeMount, error) {
 	ids := mounts.ids[point]
 	if len(ids) == 0 {
@@ -242,23 +243,60 @@ func (mounts unitProbeMounts) topAt(point string) (unitProbeMount, error) {
 	if len(ids) == 1 {
 		return mounts.byID[ids[0]], nil
 	}
-	child := make(map[string]string, len(ids))
-	var base string
-	for _, id := range ids {
-		parent := mounts.byID[id].parent
-		child[parent] = id
-		if mounts.byID[parent].point != point {
-			base = parent
+	// Only inspect the requested path and its ancestors. Preserve the
+	// original spelling of escaped paths, including non-ASCII whitespace.
+	var chain []string
+	for p := point; ; p = filepath.Dir(p) {
+		if len(mounts.ids[p]) != 0 {
+			chain = append(chain, p)
+		}
+		if p == "/" {
+			break
 		}
 	}
-	// A fork, disconnected stack or cycle cannot reach every ID from base.
-	for range ids {
-		base = child[base]
-		if base == "" {
-			return unitProbeMount{}, fmt.Errorf("ambiguous stacked mount at %q", point)
+	slices.Reverse(chain)
+	visible := ""
+	ancestors := make(map[string]bool)
+	for _, p := range chain {
+		children := make(map[string]string)
+		var bases []string
+		for _, id := range mounts.ids[p] {
+			parent := mounts.byID[id].parent
+			if children[parent] != "" {
+				return unitProbeMount{}, fmt.Errorf("forked mount at %q", p)
+			}
+			children[parent] = id
+			if mounts.byID[parent].point != p {
+				bases = append(bases, parent)
+			}
 		}
+		if visible == "" && len(bases) == 1 {
+			// A root's parent may be outside the namespace.
+			visible = bases[0]
+		}
+		// Each stack must be attached either to the visible parent or
+		// to an ancestor that was demonstrably covered along this path.
+		// Walk hidden stacks too so a disconnected cycle cannot disappear.
+		top := ""
+		count := 0
+		for _, base := range bases {
+			if base != visible && !ancestors[base] {
+				return unitProbeMount{}, fmt.Errorf("unknown mount parent at %q", p)
+			}
+			for id := children[base]; id != ""; id = children[id] {
+				count++
+				if base == visible {
+					top = id
+					ancestors[id] = true
+				}
+			}
+		}
+		if top == "" || count != len(children) {
+			return unitProbeMount{}, fmt.Errorf("ambiguous stacked mount at %q", p)
+		}
+		visible = top
 	}
-	return mounts.byID[base], nil
+	return mounts.byID[visible], nil
 }
 
 func readUnitProbeMounts(path string) (unitProbeMounts, error) {
@@ -1012,5 +1050,54 @@ func TestINS42MountInfoStack(t *testing.T) {
 		if err := ins42WritableExec(io.Discard, mounts); err == nil {
 			t.Errorf("accepted ambiguous /tmp stack: %s", name)
 		}
+	}
+}
+
+// Ubuntu 24.04 with the shipped unit's protected /proc/sys. The two
+// binfmt_misc entries belong to different mount trees at the same path.
+func TestINS42MountInfoCoveredParent(t *testing.T) {
+	const point = "/proc/sys/fs/binfmt_misc"
+	const root = "399 84 253:1 / / ro,nosuid,noexec,relatime - ext4 root ro\n"
+	const proc = "402 399 0:46 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw\n"
+	const original = "403 402 0:34 / " + point + " rw - binfmt_misc misc rw\n"
+	const cover = "433 402 0:46 /sys /proc/sys ro,nosuid,nodev,noexec,relatime - proc proc rw\n"
+	const overlay = "434 433 0:34 / " + point + " ro,nosuid,nodev,noexec,relatime - binfmt_misc misc rw\n"
+	const writable = "435 434 0:35 / " + point + " rw - tmpfs tmpfs rw\n"
+	const hidden = "436 403 0:36 / " + point + " rw - tmpfs tmpfs rw\n"
+
+	for _, tc := range []struct{ name, raw, want string }{
+		{"protected", root + proc + original + cover + overlay, ""},
+		{"reordered", overlay + hidden + original + cover + proc + root, ""},
+		{"writable_top", writable + overlay + cover + root + proc + original, ins42ProbeMarker + "writable-exec " + point + " rw\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mounts, err := parseUnitProbeMounts([]byte(tc.raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			if err := ins42WritableExec(&out, mounts); err != nil || out.String() != tc.want {
+				t.Fatalf("writable mounts %q, want %q, error %v", out.String(), tc.want, err)
+			}
+			if m := mounts.byID["403"]; m.point != point || m.options != "rw" {
+				t.Fatal("covered descriptor's mount was lost")
+			}
+		})
+	}
+	for name, extra := range map[string]string{
+		"unrelated": "450 399 0:5 / /other ro - tmpfs tmpfs ro\n451 450 0:5 / " + point + " ro - tmpfs tmpfs ro\n",
+		"orphan":    "450 777 0:5 / " + point + " ro - tmpfs tmpfs ro\n",
+		"fork":      "450 433 0:5 / " + point + " ro - tmpfs tmpfs ro\n",
+		"cycle":     "450 451 0:5 / " + point + " ro - tmpfs tmpfs ro\n451 450 0:5 / " + point + " ro - tmpfs tmpfs ro\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			mounts, err := parseUnitProbeMounts([]byte(root + proc + original + cover + overlay + extra))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mounts.topAt(point); err == nil {
+				t.Fatal("accepted uncertain mount ancestry")
+			}
+		})
 	}
 }

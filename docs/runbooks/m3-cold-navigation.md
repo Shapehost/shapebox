@@ -156,7 +156,7 @@ A match establishes package identity only. Keep the W1 package separate.
 
 ## Reviewed cold package
 
-Use PR #1264 merge `8e128dd4278543c2ade6931c96e0cae32364c23a`.
+Use PR #1710 merge `953b800164b65cf0332da5dcc30ca24ba6a388db`.
 The [stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
 generates a separate entry point, executor and validator for BRW-27.
 Check the source column before staging and the staged column afterward.

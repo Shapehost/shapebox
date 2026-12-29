@@ -134,7 +134,7 @@ type startupTiming struct {
 	refusalChecks                                      time.Duration
 }
 
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config, disposition string) startupTiming {
+func scheduledStartup(t *testing.T, binary, recovery string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config, disposition string) startupTiming {
 	t.Helper()
 	cfg, roots, now := prepareScheduledStartup(t, fresh)
 	refusalStart := time.Now()
@@ -277,6 +277,34 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		enrolled = time.Now()
 	})
 	checked := time.Now()
+	if attempt == 1 {
+		t.Run("source_compromise", func(t *testing.T) {
+			candidate := filepath.Join(privateDir(t), "review.json")
+			result, err := exec.CommandContext(t.Context(), recovery, "prepare-source-key-compromise", "--config", fresh.configPath, "--output", candidate).Output()
+			var change SourceKeyChange
+			if err != nil || strictJSON(result, &change) != nil || change.PreviousSHA256 != cfg.RecoveryReceiptSHA256 {
+				t.Fatal("receipt preparation", err)
+			}
+			next := cfg
+			next.RecoveryReceiptFile = candidate
+			refuseScheduledStartup(t, binary, next, scheduledReceiptRefusal)
+			next.RecoveryReceiptSHA256 = change.ProposedSHA256
+			r, err := LoadConfiguredReceipt(next)
+			if err != nil || r.SourceExecutionKey != SourceExecutionKeyCompromised || r.CheckDatabase(t.Context(), db) != nil {
+				t.Fatal("replacement receipt", err)
+			}
+			bad := next
+			bad.ExecutionRetiredPublicKeys = []string{r.SourceKeys.ExecutionSigningPublicKey}
+			refuseScheduledStartup(t, binary, bad, warning+"control plane failed: restored installation retired execution keys conflict with the restore receipt\n")
+			path := filepath.Join(privateDir(t), "reviewed.json")
+			raw, err := json.Marshal(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeSecret(t, path, raw)
+			probeScheduledStartup(t, binary, path, next, roots, time.Now(), floor, func(context.Context, *http.Client, *http.Transport) {})
+		})
+	}
 	t.Run("ca_switch_"+strconv.Itoa(attempt), func(t *testing.T) {
 		scheduledCASwitch(t, binary, fresh, db, prior, original, floor, warning)
 	})
@@ -285,6 +313,14 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 
 func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config, roots *x509.CertPool, now time.Time, floor int, probe func(context.Context, *http.Client, *http.Transport)) (started, ready time.Time) {
 	t.Helper()
+	receipt, err := LoadConfiguredReceipt(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := 0
+	if receipt.Mode == ModeTakeover {
+		due = 1
+	}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp4", cfg.Listen)
@@ -319,6 +355,9 @@ func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config,
 		}
 		// Wait joined the stderr copier. Never print child diagnostics.
 		log := stderr.String()
+		if strings.Count(log, "#shapeboxauthorityrotationdue") != due {
+			t.Error("wrong takeover startup warning count")
+		}
 		want := 0
 		if floor > securityepoch.Current {
 			want = 1
@@ -360,7 +399,7 @@ func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config,
 			if ready.IsZero() {
 				ready = time.Now()
 			}
-			if !restoredFloorMetrics(t, ctx, cfg.Metrics.Listen, floor, now) {
+			if !restoredFloorMetrics(t, ctx, cfg.Metrics.Listen, floor, now, due) {
 				continue
 			}
 			probe(ctx, client, transport)
@@ -371,7 +410,7 @@ func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config,
 
 // The initial gauges are zero. Require a completed database snapshot even
 // when both expected values are zero. Retry only while the snapshot is pending.
-func restoredFloorMetrics(t *testing.T, ctx context.Context, address string, floor int, started time.Time) bool {
+func restoredFloorMetrics(t *testing.T, ctx context.Context, address string, floor int, started time.Time, due int) bool {
 	t.Helper()
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/metrics", nil)
@@ -396,6 +435,9 @@ func restoredFloorMetrics(t *testing.T, ctx context.Context, address string, flo
 	stamp, err := strconv.ParseFloat(values["shapebox_observability_snapshot_timestamp_seconds"], 64)
 	if err != nil || !(stamp >= float64(started.Unix()) && stamp <= float64(time.Now().Unix())) {
 		return false
+	}
+	if values["shapebox_authority_rotation_due"] != strconv.Itoa(due) {
+		t.Fatal("wrong takeover rotation gauge")
 	}
 	if values["shapebox_release_security_epoch"] != strconv.Itoa(securityepoch.Current) || values["shapebox_release_security_floor"] != strconv.Itoa(floor) {
 		t.Fatal("restored release metrics differ from binary or archived floor")
