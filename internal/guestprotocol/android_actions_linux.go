@@ -5,8 +5,6 @@ package guestprotocol
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -20,6 +18,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/androidops"
 	"github.com/shapehost/shapebox/internal/androidorientation"
+	"github.com/shapehost/shapebox/internal/androidruntime"
 	"github.com/shapehost/shapebox/internal/androidtext"
 	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/guestfilestreamidentity"
@@ -286,13 +285,11 @@ func verifyInstalledAndroidAPK(ctx context.Context, run func(context.Context, st
 // A same-ID restart is a distinct signed product incarnation. This is separate
 // from the control and file-stream service epochs and is checked around actions.
 func androidContainerEpoch(c androidContainer) (string, error) {
-	started, e := time.Parse(time.RFC3339Nano, c.State.StartedAt)
-	if e != nil || started.IsZero() || !c.State.Running || c.State.Pid <= 1 || !androidDigest.MatchString(c.ID) {
+	epoch, err := androidruntime.ContainerEpoch(c.ID, c.State.Running, c.State.Pid, c.State.StartedAt)
+	if err != nil {
 		return "", errAndroid
 	}
-	raw := c.ID + "\n" + strconv.Itoa(c.State.Pid) + "\n" + c.State.StartedAt
-	h := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(h[:]), nil
+	return epoch, nil
 }
 
 // Return a UTF-8 suffix only; never reinterpret invalid bytes or split a rune.

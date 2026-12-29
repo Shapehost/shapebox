@@ -85,6 +85,7 @@ func (f *fakeRunner) Run(_ context.Context, bin string, args ...string) ([]byte,
 	case "start":
 		f.c.State.Running = true
 		f.c.State.Pid = 42
+		f.c.State.StartedAt = "2026-11-16T01:00:00.123456789Z"
 		if f.fail == "start" {
 			return nil, errors.New("lost reply")
 		}
@@ -282,7 +283,11 @@ func TestTextSetupRunnerFencesCurrentIncarnation(t *testing.T) {
 			f.c.State.Running = true
 			f.c.State.Pid = 100
 			f.c.State.StartedAt = "2026-11-16T01:00:00Z"
-			id, run, e := textStartupRunner(context.Background(), f)
+			epoch, e := ContainerEpoch(f.c.ID, true, f.c.State.Pid, f.c.State.StartedAt)
+			if e != nil {
+				t.Fatal(e)
+			}
+			id, run, e := textStartupRunner(context.Background(), f, epoch)
 			if e != nil || id != f.c.ID {
 				t.Fatal(e)
 			}
