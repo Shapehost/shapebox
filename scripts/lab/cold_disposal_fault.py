@@ -48,6 +48,38 @@ def claim_command_digest(raw, command):
     return hashlib.sha256(b'agents-cloud/checkpoint-cold-recovery-command/v1\0' + raw).hexdigest()
 
 
+def wait_root_allocation(journal, deadline):
+    # Both source disks are already pinned when the root receipt is written.
+    # An exclusive writer can expose an empty or partial record before close.
+    while time.monotonic() < deadline:
+        try:
+            return read_private(journal / 'root.ext4.created.json')
+        except (FileNotFoundError, json.JSONDecodeError):
+            time.sleep(.002)
+    raise RuntimeError('Root allocation did not arrive before the fault deadline')
+
+
+def verify_root_boundary(target, command, digest, allocation):
+    operation = command['identity']['operation_id']
+    journal = target / 'checkpoint-cold-recovery'
+    jail = target / 'persistent-disks' / operation / 'jails/firecracker' / operation / 'root'
+    check(target.name == operation and allocation == read_private(journal / 'root.ext4.created.json')
+          and allocation['version'] == 1 and allocation['command_sha256'] == digest
+          and allocation['name'] == 'root.ext4'
+          and allocation['artifact'] == command['abort']['command']['resume']['manifest']['artifacts']['root'],
+          'Cold root allocation does not match the admitted command')
+    info = (jail / 'root.ext4').lstat()
+    check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+          and allocation['object'] == {'device': info.st_dev, 'inode': info.st_ino},
+          'Cold root allocation identity changed')
+    for path in (journal / 'data.ext4.create.json', journal / 'data.ext4.created.json',
+                 jail / 'data.ext4', journal / 'prepared.json', journal / 'launch.json',
+                 journal / 'completed.json', target / 'persistent' / (operation + '.intent.json'),
+                 target / 'persistent-ownership' / (operation + '.prepared.json'),
+                 target / 'persistent-ownership' / (operation + '.launched.json')):
+        check(not path.exists() and not path.is_symlink(), 'Fault missed partial root boundary')
+
+
 class PinnedProcess:
     def __init__(self, unit):
         self.identity = process_identity(int(call('systemctl', 'show', unit, '--property=MainPID', '--value').strip()))
@@ -177,20 +209,19 @@ class PrivatePreparationFault:
                     check(not mask & 0x00004000, 'Fault watcher overflowed')
                     if name != claim.name or not mask & 0x00000008:
                         continue
-                    self.helper.pause()
+                    check(read_private(claim) == cold_command, 'Closed claim does not match admitted cold command')
+                    claim_pin = file_pin(claim)
+                    allocation = wait_root_allocation(target / 'checkpoint-cold-recovery', deadline)
                     try:
-                        check(read_private(claim) == cold_command, 'Closed claim does not match admitted cold command')
-                        claim_pin = file_pin(claim)
+                        self.helper.pause()
                         self.claim_sha256 = claim_command_digest(claim.read_bytes(), cold_command)
                         check(file_pin(claim) == claim_pin, 'Protected claim changed during digest read')
-                        operation = cold_command['identity']['operation_id']
-                        for p in [target / 'checkpoint-cold-recovery/launch.json', target / 'persistent' / (operation + '.intent.json'), target / 'persistent-ownership' / (operation + '.prepared.json'), target / 'persistent-ownership' / (operation + '.launched.json')]:
-                            check(not p.exists() and not p.is_symlink(), 'Fault missed prelaunch boundary')
+                        verify_root_boundary(target, cold_command, self.claim_sha256, allocation)
                         check(file_pin(self.source) == self.original and file_pin(self.fault) == self.fault_pin, 'Fault inputs changed')
                         self.ns_command('mount', '--bind', self.fault, self.source)
                         self.mounted = True
                         self.pin_private_fault_mount()
-                        self.progress.update(closed_claim_verified=True, fault_mount_id=self.mount_id, host_source_unchanged_during_fault=True)
+                        self.progress.update(closed_claim_verified=True, root_allocation_verified=True, fault_mount_id=self.mount_id, host_source_unchanged_during_fault=True)
                     finally:
                         self.helper.resume()
                     return

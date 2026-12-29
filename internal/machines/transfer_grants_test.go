@@ -27,7 +27,7 @@ var transferGrantReview = map[string]string{
  AuthorizeCheckpointSuspendResidueDisposal AuthorizeCheckpointTransitionOwnershipObservation
  AuthorizeSuspend AuthorizeRebootRetirement AuthorizeRebootPreparation AuthorizePreparedReboot`,
 	"launch receipts and historical launch lookup": `
- AuthorizeResume AuthorizeCheckpointCold AuthorizeCheckpointTransitionResume
+ AuthorizeResume AuthorizeCheckpointCold AuthorizeCheckpointTransitionResume AuthorizeDamageRecovery
  LookupCheckpointTransitionAuthorization`,
 	"challenge or preparation reuse": `
  CheckpointDamageProbe CheckpointRecoveryProbe CheckpointRefusalProbe CheckpointSuspendRecoveryProbe

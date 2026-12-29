@@ -89,6 +89,9 @@ func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s 
 	}
 	f.mu.Lock()
 	entries, err := f.entries()
+	if err == nil {
+		_, err = f.routeIdentityAt(nil, entries, c.Resume.Identity.OperationID)
+	}
 	source, exists := entries[c.Resume.Manifest.Source.StartOperationID]
 	if err == nil && (!exists || source.Owner != c.Resume.Manifest.Source.DiskOwnerOperationID || source.CommandSHA256 != c.Resume.Manifest.Source.StartCommandSHA256) {
 		err = ErrRecoveryRequired

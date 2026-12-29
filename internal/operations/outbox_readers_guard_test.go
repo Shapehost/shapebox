@@ -36,6 +36,16 @@ type outboxStatement struct {
 const runtimeAgePrebuild = "CREATE INDEX CONCURRENTLY outbox_runtime_age ON outbox_events(created_at) WHERE event_type = 'machine.runtime_observed';"
 
 var knownOutboxStatements = []outboxStatement{
+	{"internal/machines/checkpoint_damage_cleanup.go", `SELECT o.id FROM machine_checkpoints c
+ JOIN operations o ON o.id=c.cleanup_operation_id AND o.project_id=c.project_id
+ JOIN outbox_events e ON e.operation_id=o.id AND e.event_type='operation.requested' AND e.operation_revision=0
+ JOIN nodes n ON n.id=c.node_id
+ WHERE c.id=$1 AND c.source_operation_id=$2 AND c.suspend_operation_id=$3 AND o.id=$4
+ AND o.action='machine.checkpoint.delete' AND o.status='pending' AND o.desired_state->>'machine_id'=c.machine_id
+ AND e.payload=c.cleanup_command AND n.reported_generation=$5 AND c.resume_operation_id IS NULL
+ AND NOT EXISTS(SELECT FROM checkpoint_resume_attempts a WHERE a.checkpoint_id=c.id)
+ AND NOT EXISTS(SELECT FROM checkpoint_damage_fences f WHERE f.checkpoint_id=c.id)
+ FOR UPDATE OF o`, "pending checkpoint delete command identity (F7)", true},
 	{"migrations/upgrade_check.go", "outbox_events", "upgrade relation size from catalog only", true},
 	{"migrations/upgrade_check.go", runtimeAgePrebuild, "0101 index advice only", true},
 	{"internal/machines/teardown_assignment_read.go", `SELECT a.id,c.node_id,o.operation_id,d.operation_id

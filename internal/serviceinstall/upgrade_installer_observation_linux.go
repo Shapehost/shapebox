@@ -19,6 +19,11 @@ type installerObservation struct {
 	protect  func(context.Context, bool) error
 }
 
+func (setup *installerObservation) matchesLaunch(reviewed, node string) bool {
+	return setup != nil && setup.protect != nil && setup.input.protected != nil &&
+		setup.channels.plan == reviewed && setup.channels.node == node && setup.channels.enrolled == setup.input.enrolled
+}
+
 // Each reader can have its own paths and fetch functions. Both must trust
 // the same keys, release identities and ordered issuer history.
 func (in installedObservationInput) matchesInstaller(w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string) bool {
@@ -83,7 +88,7 @@ func (in installedObservationInput) trustDigest(expectedCA string) string {
 
 func (setup installerObservation) bind(ctx context.Context, supervisor *upgradeSupervisor, intact func(context.Context) error, reviewed string, next upgradeProposal, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string) (*installedOperator, error) {
 	in := setup.input
-	if setup.protect == nil || in.protected == nil || setup.channels.plan != reviewed || setup.channels.node != s.NodeID ||
+	if !setup.matchesLaunch(reviewed, s.NodeID) ||
 		!in.matchesInstaller(w, s, prior, rows) || supervisor.check(ctx) != nil {
 		return nil, ErrRecoveryRequired
 	}
@@ -95,7 +100,7 @@ func (setup installerObservation) bind(ctx context.Context, supervisor *upgradeS
 		return nil
 	}
 	var err error
-	in.stages, err = newInstalledStageObserver(in.state, reviewed, next.Observation, setup.protect, in.roots)
+	in.stages, err = newInstalledStageObserver(in.state, reviewed, next.Observation, setup.protect, in.roots, in.catalog.Initial)
 	if err != nil || !in.stages.acceptsProposal(next.Plan, s.NodeID, time.Now()) {
 		return nil, ErrRecoveryRequired
 	}

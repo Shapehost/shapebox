@@ -99,7 +99,7 @@ stop application bugs, not the role that owns the table.
 |---|---|---|---|---|
 | Machine create | `internal/machines/admission.go:270`, `:274` | `operations` row `machine.create` (desired state is only the template ID, `:87-89`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
 | Machine stop, start, delete | stop `internal/machines/stop.go:48` (operation `machine.stop`, `:113`); start `restart.go:15` (`Start`, operation `machine.start`, `:169`; there is no separate restart action); delete `internal/machines/deletion.go:49` (operation `machine.delete`, `:131`; a running machine also gets a `machine.stop` at `:147`; `machine_deletions` at `:163`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
-| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:18` (operation `machine.checkpoint.cancel`, `:115`); resume abort `internal/machines/checkpoint_prelaunch.go:148` (`machine.checkpoint.abort`, `:225`); checkpoint machine delete `internal/machines/checkpoint_cleanup.go:19` (`machine.checkpoint.delete`, `:252`); publication-restore abort `internal/machines/publication_restore_abort.go:134` (`machine.restore.abort`, `:230`); exec job cancel `internal/machines/guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
+| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:18` (operation `machine.checkpoint.cancel`, `:115`); resume abort `internal/machines/checkpoint_prelaunch.go:155` (`machine.checkpoint.abort`, `:225`); checkpoint machine delete `internal/machines/checkpoint_cleanup.go:19` (`machine.checkpoint.delete`, `:252`); publication-restore abort `internal/machines/publication_restore_abort.go:134` (`machine.restore.abort`, `:230`); exec job cancel `internal/machines/guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
 | Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
 | Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:261`, `:300`, `:321`) |
@@ -236,11 +236,14 @@ for the first release, keyed to §1:
   an observation and `node.upgrade.heartbeat.confirm` when the administrator
   consumes it. Each successful mutation requires its event in the same
   transaction. Pending polls are reads. Both actions require a platform
-  administrator session and target the node. The four required details are
+  administrator session and target the node. The four shared details are
   `direction` (`forward` or `rollback`), `authorization_sha256`, `plan_sha256`
   and `generation_sha256`. The generation identifies the expected running
-  target or restored source. Keep handles, invocation IDs and credentials
-  out of the details. Neither event certifies readiness or a terminal outcome.
+  target or restored source. New rollback confirmations also require
+  `confirmation_sha256`, the digest of the [version 1 operator archive](upgrade-report.md#independent-custody-of-rollback-confirmation-digests).
+  Registrations and forward confirmations forbid this field. Historical
+  rows retain their original bytes. Keep handles, invocation IDs and credentials
+  out of the details. Neither event certifies custody, readiness or a terminal outcome.
 - **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
   `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
   `checkpoint.resume.abort`, `checkpoint.damage.fence`, `checkpoint.machine.delete`,
@@ -600,7 +603,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:517`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:553`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail

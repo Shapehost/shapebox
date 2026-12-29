@@ -157,11 +157,9 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 		if e = f.admissionAt(fleet, entries, s.Restore.OperationID, true, s.Restore.RuntimeProfile); e != nil {
 			return z, e
 		}
-		uid := f.limits.UIDBase
-		for _, entry := range entries {
-			if entry.RuntimeUID >= uid {
-				uid = entry.RuntimeUID + 1
-			}
+		uid, identityErr := f.routeIdentityAt(fleet, entries, s.Restore.OperationID)
+		if identityErr != nil {
+			return z, identityErr
 		}
 		if uid >= f.limits.UIDBase+1024 {
 			return z, ErrBusy
