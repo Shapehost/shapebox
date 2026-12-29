@@ -706,10 +706,12 @@ the [capacity plan](../design/android-host-capacity-plan.md#template-promotion-d
 
 ### Prepare format 4 Android registration offline
 
-**Hold registration.** These offline commands prepare private files for review.
-They perform no enrollment, policy change, quota change or template registration.
-The Android pin PR must supply the qualifying node's actual initrd digest for
-this managed restore path. An empty initrd pin refuses.
+**Require a current qualification before registration.** These offline
+commands only prepare private files for review. Check the installed initrd
+against the reviewed pin and the current node receipt on the same boot.
+The managed restore path refuses an empty initrd pin. The
+[two-cycle pilot](../reports/android-qualification-amd-2026-12-29.md)
+confers no authority to reuse a reservation, receipt or template.
 
 Use the complete [format 4 review](release-n-format4.md) with Android service
 inputs, a verified service plan and the required cycle count (2 or 100).
@@ -779,21 +781,19 @@ separately. No output establishes runtime qualification.
 
 ### Pins of the release-N Android files (M6-S5)
 
-The [B.3a build](../reports/android-builder-2026-12-16.md#replacement-disk-verification)
-provided candidate `candidate-1USfkXJO` and its four file digests.
-The [installed smoke receipt](../reports/android-qualification-2026-12-26.md)
-confirmed the rendered initrd. The offline commands require the exact
-format 4 build record for `099cfea86`, even when another build shares
-the guest agent. Historical `specs` and `template` still refuse while
-G-N1 pins remain unfilled. Keep registration on hold.
-The current verifier refuses the historical build record. See the
-[composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
-before replacing any pins. Any new installation
-needs its own current qualification and an independent plan review.
-The [29 December pilot](../reports/android-qualification-2026-12-29.md)
-verified the new plan and disk readback but stopped before enrollment.
-Keep the registration pins unchanged until a fresh receipt matches the
-reviewed candidate.
+The [29 December B.3a build](../reports/android-builder-2026-12-29.md)
+provided candidate `candidate-HhKzHJPb` and its four file digests.
+The [first attempt](../reports/android-qualification-2026-12-29.md)
+ended before enrollment. The [replacement node](../reports/android-qualification-amd-2026-12-29.md#qualification)
+confirmed the installed initrd and passed the independent smoke comparison.
+The format 4 commands require the exact build record for `4328c71c1`,
+even when another build shares the guest agent. Historical `specs` and
+`template` still refuse while G-N1 pins remain unfilled.
+
+Use the [composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+before replacing any pins. Each installation needs a new service plan,
+an independent replay, and a current qualification bound to that node,
+generation and boot. Template promotion remains on hold.
 
 | File | SHA-256 |
 | --- | --- |

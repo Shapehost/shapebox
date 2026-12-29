@@ -266,10 +266,12 @@ machine on the strength of a replay. Admission checks current eligibility
 for the selected placement. A later qualification on the same generation
 can change the receipt, so verify the receipt independently.
 
-**Installed Android qualification remains open.** Obtain a current receipt
-from an authorized installation and compare it with the approved service
-review and staged artifacts before the separate Android pin review. The
-synthetic tests grant no readiness and change no pins.
+**Each installation needs a current receipt.** The
+[29 December pilot](../reports/android-qualification-amd-2026-12-29.md#qualification)
+compared an installed node's Linux smoke receipt with the approved service
+review and staged artifacts before the separate Android pin review. That
+comparison covers one boot and generation. Repeat it on every new target.
+The synthetic tests grant no readiness and change no pins.
 
 The [separate S03 and S08 issuer requirements](../plans/completion/execution.md#next-dispatch)
 also remain open. Live issuance and apply stay disabled pending an
