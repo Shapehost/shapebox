@@ -103,7 +103,11 @@ The second admission repeats the measurements and verifies the source
 pins. A new report directory and durable intent precede the nested KVM
 probe. The jailed VMM receives two vCPUs, 4096 MiB RAM, two distinct
 reflink clones, vsock and no network device. The guest must reach a
-720 × 1280 ready display. Two fixed startup observations must agree
+720 × 1280 ready display. During startup the display can be landscape
+while the service installs the input method and sets orientation. The
+observer waits within the original deadline and requires a fresh portrait
+sample between two successful active service checks on the same container.
+Two fixed startup observations must agree
 across a fresh readiness query. Acknowledgment must include drain and
 sync, followed by a clean VMM exit.
 

@@ -210,20 +210,35 @@ def decode_startup_observation(result, first, last):
     return binding, value
 
 
-def validate_observation(value, binding):
+def observation_stage(value, binding):
     require(isinstance(value, dict) and value.get('version') == 1 and value.get('binding') == binding
             and value.get('image_id') == IMAGE_ID, 'Foreign Android observation')
     stage = value.get('stage')
     require(stage in ('container', 'storage', 'android', 'binder', 'adb', 'display', 'ready'),
             'Invalid Android readiness stage')
     require(value.get('ready') is (stage == 'ready'), 'Inconsistent readiness stage')
+    return stage
+
+
+def validate_observation(value, binding):
+    stage = observation_stage(value, binding)
     if stage == 'ready':
         require(value.get('width') == 720 and value.get('height') == 1280, 'Unexpected display geometry')
     return stage == 'ready'
 
 
+def startup_active(runtime):
+    state = runtime.command('/usr/bin/systemctl', 'show', 'agents-cloud-android.service',
+                            '--property=ActiveState', '--property=Result')['stdout'].splitlines()
+    require(len(state) == 2 and 'Result=success' in state and
+            ('ActiveState=active' in state or 'ActiveState=activating' in state),
+            'Product Android startup not successful')
+    return 'ActiveState=active' in state
+
+
 def observe(runtime, ready, deadline, evidence):
     last_stage = None
+    pending = None
     while time.monotonic() < deadline:
         runtime.alive()
         container = runtime.command('/usr/bin/docker', 'inspect', '--format', '{{.Id}}',
@@ -232,22 +247,33 @@ def observe(runtime, ready, deadline, evidence):
         # daemon. A bounded inspect timeout is startup evidence, not readiness.
         if not container.get('timed_out') and container['exit_code'] == 0:
             binding = readiness_binding(ready, container['stdout'].strip())
+            require(pending is None or binding == pending, 'Container changed during startup')
+            # ADB can already see a live landscape display while the oneshot
+            # is installing the IME and setting portrait mode. Only a fresh
+            # observation bracketed by successful startup can count as ready.
+            active = startup_active(runtime)
             reply = runtime.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe',
                                      'android': binding})
             if reply.get('error') == 'android_observation_unconfirmed':
                 time.sleep(2)
                 continue
             value = reply.get('android')
+            if not active and observation_stage(value, binding) == 'ready':
+                require((value.get('width'), value.get('height')) in ((720, 1280), (1280, 720)),
+                        'Unexpected display geometry')
+                pending = binding
+                time.sleep(2)
+                continue
             passed = validate_observation(value, binding)
+            if passed:
+                require(startup_active(runtime), 'Product Android startup changed')
+                if time.monotonic() >= deadline:
+                    break
             if value['stage'] != last_stage:
                 require(len(evidence) < 64, 'Readiness stage transition bound exceeded')
                 evidence.append(value)
                 last_stage = value['stage']
             if passed:
-                state = runtime.command('/usr/bin/systemctl', 'show', 'agents-cloud-android.service',
-                                        '--property=ActiveState', '--property=Result')['stdout']
-                require(set(state.strip().splitlines()) == {'ActiveState=active', 'Result=success'},
-                        'Product Android startup not successful')
                 return binding
         time.sleep(2)
     raise TimeoutError('Product Android readiness deadline exceeded')
