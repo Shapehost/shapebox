@@ -129,7 +129,7 @@ foreign unit or drop-in exists (`internal/serviceinstall/apply.go:186-194`). It 
 `intent.json` with only the plan digest and the account IDs
 (`internal/serviceinstall/apply.go:210-212,289-297`). From that point on, "any error intentionally
 retains intent and owned resources" (`internal/serviceinstall/apply.go:213-214`). Files are
-created `O_EXCL` (`internal/serviceinstall/plan.go:380`) and recorded in memory
+created `O_EXCL` (`internal/serviceinstall/plan.go:411`) and recorded in memory
 (`internal/serviceinstall/apply.go:360-383`). They reach disk only in `complete.json`, after
 `daemon-reload`, start and health (`internal/serviceinstall/apply.go:252-284`).
 

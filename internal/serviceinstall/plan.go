@@ -346,19 +346,50 @@ func ValidatePlan(p Plan) error {
 	}
 	return nil
 }
-func WritePlan(path string, p Plan) error {
-	if e := ValidatePlan(p); e != nil {
-		return e
+
+// PlanFileBytes returns the exact protected file encoding, including its
+// final newline. Preserve old file pins whenever the indented form fits.
+func PlanFileBytes(p Plan) ([]byte, error) {
+	if err := ValidatePlan(p); err != nil {
+		return nil, err
 	}
-	b, e := json.MarshalIndent(p, "", "  ")
-	if e != nil {
-		return e
+	b, err := json.MarshalIndent(p, "", "  ")
+	if err == nil && len(b) >= maxJSON {
+		b, err = json.Marshal(p)
 	}
-	if len(b)+1 > maxJSON {
-		return errors.New("plan exceeds protected file bound")
+	if err != nil {
+		return nil, err
 	}
-	return exclusive(path, append(b, '\n'), 0600)
+	if len(b) >= maxJSON {
+		return nil, errors.New("plan exceeds protected file bound")
+	}
+	return append(b, '\n'), nil
 }
+
+func WritePlan(path string, p Plan) error {
+	return WritePlanAndReport(path, p, io.Discard)
+}
+
+// WritePlanAndReport writes the protected file first, then reports its exact
+// bytes. A reporting error leaves the exclusive file in place for review.
+func WritePlanAndReport(path string, p Plan, out io.Writer) error {
+	if out == nil {
+		return errors.New("missing plan output")
+	}
+	b, err := PlanFileBytes(p)
+	if err != nil {
+		return err
+	}
+	if err := exclusive(path, b, 0600); err != nil {
+		return err
+	}
+	n, err := out.Write(b)
+	if err == nil && n != len(b) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 func LoadPlan(path string) (Plan, error) {
 	var p Plan
 	if e := rootPath(path, false); e != nil {
