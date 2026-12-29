@@ -412,7 +412,44 @@ tests:
               description: "The control plane's database session is in recovery or defaults transactions to read-only, so every mutation fails while reads (and the metrics snapshot) still succeed."
               runbook_url: "docs/runbooks/alerts.md#shapeboxdatabasereadonly"
 
-  # Node CA expiry (OPS-05 K0). Without a node CA every authority gauge is
+  # OPS-05 K6. Only a takeover with retained authorities needs rotation.
+  - interval: 30s
+    input_series:
+      - series: 'shapebox_authority_rotation_due{job="shapebox-control-plane",instance="takeover"}'
+        values: '1x6 0x4'
+      - series: 'shapebox_authority_rotation_due{job="shapebox-control-plane",instance="ordinary"}'
+        values: '0x11'
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: ShapeboxAuthorityRotationDue
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: ShapeboxAuthorityRotationDue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: shapebox-control-plane
+              instance: takeover
+            exp_annotations:
+              summary: "Plan authority key rotation after takeover"
+              description: "The takeover retained authority keys. Keep the source fenced and coordinate rotation of all retained keys. This warning does not block enrollment."
+              runbook_url: "docs/runbooks/alerts.md#shapeboxauthorityrotationdue"
+      - eval_time: 4m
+        alertname: ShapeboxAuthorityRotationDue
+        exp_alerts: []
+
+  # A scrape without the takeover metric does not trigger this alert.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="shapebox-control-plane",instance="older"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ShapeboxAuthorityRotationDue
+        exp_alerts: []
+
+  # Node CA expiry (OPS-05 K0). Without a node CA each expiry gauge is
   # NaN, which never fires; a CA with a year left is quiet too.
   - interval: 30s
     input_series:

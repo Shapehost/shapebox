@@ -83,7 +83,7 @@ func writeUpgradeReview(t *testing.T, origin string, registration upgradegrant.C
 	return dir, hex.EncodeToString(digest[:])
 }
 
-func checkUpgradeReviewArchive(t *testing.T, directory string, want upgradegrant.RollbackHeartbeatConfirmation) {
+func checkUpgradeReviewArchive(t *testing.T, directory string, want upgradegrant.RollbackHeartbeatConfirmation) string {
 	t.Helper()
 	path := filepath.Join(directory, "archive", want.Registration.Binding.PlanSHA256+".confirmation")
 	raw, err := os.ReadFile(path)
@@ -97,6 +97,8 @@ func checkUpgradeReviewArchive(t *testing.T, directory string, want upgradegrant
 	if json.Unmarshal(raw, &record) != nil || record.Version != 1 || record.Confirmation != want {
 		t.Fatal("operator archive differs from released confirmation")
 	}
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:])
 }
 
 // Reopen the profile in a separate process. The child needs only its

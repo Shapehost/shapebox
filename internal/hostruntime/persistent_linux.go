@@ -195,13 +195,13 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			// recovery. Only the owned child is stopped and reaped here.
 			if beforeSpawn != nil {
 				_, preparedErr := os.Lstat(filepath.Join(p.Workspace, "persistent-ownership", id+".prepared.json"))
-				if !os.IsNotExist(preparedErr) {
+				if containment || !os.IsNotExist(preparedErr) {
 					// CKP-108: while the unspawned record exists no child
 					// ever existed (the guard or the call refused), so the
 					// preparation is drained to the state never_launched
 					// accepts. A failed settlement keeps the record and the
 					// pins; never_launched completes it.
-					if s.unspawned && s.command != nil && s.command.Process == nil {
+					if !containment && s.unspawned && s.command != nil && s.command.Process == nil {
 						settleErr := s.settleUnspawnedBoot(ctx)
 						if settleErr == nil {
 							result = nil
@@ -224,6 +224,19 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			}
 		}
 	}()
+	var files *damageStage
+	original := ctx
+	if containment && beforeSpawn != nil {
+		if !prepared || restore != nil {
+			return nil, ErrRecoveryRequired
+		}
+		files, e = newDamageStage(p, id)
+		if e != nil {
+			return nil, e
+		}
+		defer files.close()
+		ctx = files.copyContext(ctx)
+	}
 	stage = launch.enter("runtime_artifacts")
 	launch.artifactBudget(ctx)
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
@@ -269,6 +282,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
+	ctx = original
 	launch.artifact(artifactSync, itemDirectories)
 	if e = syncLaunchDirectories(ctx, s.jail, p.Workspace); e != nil {
 		return nil, e
@@ -366,9 +380,13 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		return nil, e
 	}
 	if containment {
-		if e = s.recordContainment(cgFile); e != nil {
+		var attestation PersistentContainment
+		if e = s.recordContainment(cgFile, &attestation); e != nil {
 			cgFile.Close()
 			return nil, e
+		}
+		if beforeSpawn != nil {
+			beforeSpawn = s.guardDamageSpawn(attestation, files, beforeSpawn)
 		}
 	}
 
@@ -385,8 +403,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		// CKP-108: a failed spawn commit or command.Start left no child, so
 		// the launch is still unspawned; re-record that before the deferred
-		// settlement runs. A failure here leaves the ambiguous state.
-		if beforeSpawn != nil && !s.unspawned && s.unspawnedRecord != nil && s.command.Process == nil {
+		// settlement runs. Contained attempts instead retain the launch
+		// hold and never recreate evidence by reopening a workspace path.
+		if !containment && beforeSpawn != nil && !s.unspawned && s.unspawnedRecord != nil && s.command.Process == nil {
 			e = errors.Join(e, s.restoreUnspawnedAfterFailedStart())
 		}
 		return nil, e

@@ -345,7 +345,7 @@ func (s *persistentSession) ownershipNetworkClaim(ctx context.Context) (string, 
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func (s *persistentSession) recordContainment(cgroupFD *os.File) error {
+func (s *persistentSession) recordContainment(cgroupFD *os.File, written *PersistentContainment) error {
 	if s.command == nil || s.command.SysProcAttr == nil || cgroupFD == nil || !s.command.SysProcAttr.UseCgroupFD || s.command.SysProcAttr.CgroupFD != int(cgroupFD.Fd()) || s.command.Process != nil {
 		return ErrRecoveryRequired
 	}
@@ -373,5 +373,9 @@ func (s *persistentSession) recordContainment(cgroupFD *os.File) error {
 	}
 	defer work.Close()
 	defer dir.Close()
-	return ownershipWrite(dir, s.id+".containment.json", a)
+	if e = ownershipWrite(dir, s.id+".containment.json", a); e != nil {
+		return e
+	}
+	*written = a
+	return nil
 }

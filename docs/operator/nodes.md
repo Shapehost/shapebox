@@ -1110,6 +1110,10 @@ restore. RAM checkpoints never move. No live migration exists.
 
 ## Node CA rotation
 
+After a takeover, administrator status can include `rotation_due: true`.
+It covers retained execution signing keys as well as the node CA. A CA
+phase change alone cannot clear the [warning](../runbooks/alerts.md#shapeboxauthorityrotationdue).
+
 OPS-05 K2b ([design](../design/authority-key-rotation.md) §2.2, §2.7) keeps
 the control plane's node CA rotation state in its database (migration 0079):
 a phase, the two CA identities, who staged it and when, and the list of

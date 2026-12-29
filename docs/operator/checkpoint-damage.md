@@ -207,8 +207,21 @@ diagnoses, newest first, and one summary per checkpoint:
 | `checkpoints[].d5_persistent` | Whether a read failure is persistent under the configured rule (§6 Q4e) |
 | `checkpoints[].recovery_source` | `owner_disks` when the source owner's pair matches the manifest, `checkpoint_disks` when the checkpoint's own root and data were read intact and the class is not a tamper signal, empty when no authentic pair exists |
 | `checkpoints[].tenant_notice` | What the tenant is shown: the class-level `reason` and `disk_data_preserved` |
-| `fences[]` | The machine's damage fences: class, reason, state (`fencing`, `fenced`, `awaiting_operator_disposal`) and `quota_attribution` |
+| `fences[]` | The machine's damage fences with class, reason, state and quota attribution. See [recovery history](#recovery-history-after-a-restart) for startup states. |
+| `fences[].retention_reasons` | Current database references for an applied recovery. Omitted when none are reported. |
 | `policy` | The configured periods below |
+| `cleanup_hold` | A separate hold for a direct delete, if present. It identifies the checkpoint and delete operation and gives the inspection deadline. |
+
+For `cleanup_hold`, `pending` means the control plane is waiting for
+an observation. `expired` means the reply window closed without one.
+Both states retain the disks. A recorded observation adds its class
+and recording time. The state is `journal_hold` for a damaged ownership
+journal and `recorded` for other damage. Journal damage requires
+operator review. None of these states permits disposal or a restart.
+The resume diagnosis page limit does not hide this hold.
+If the retained suspension command, receipt or operation IDs disagree,
+the report returns a conflict. Preserve the checkpoint and its reservations
+while investigating the discrepancy. A failed report cannot clear a hold.
 
 The design's tenant-visible reasons are `artifact_damaged` (D1, D2), `artifact_missing`
 (D3 with a missing object), `artifact_unreadable` (D5), `legacy_checkpoint` (D6) and
@@ -243,3 +256,76 @@ plane refuses to start with a value outside the bounds.
 
 Typed damaged collection has no minimum age (Q4a), so it has no key. The D5 rule and the
 spacing act in S1 and S2; the other periods are read by the later slices named above.
+
+## Pending recovery
+
+A node that supports fencing may be unable to recover a machine.
+Current clients omit `checkpoint_damage_recovery`. Never add it manually
+to a heartbeat. The control plane requires numeric version 1 for both
+admission and preparation. A lost capability keeps an admitted operation
+pending with its reservations intact. Keep the existing assignment
+suspended and preserve its records. There is no installed launch action.
+
+## Recovery history after a restart
+
+The administrator report keeps the fence and its recovery operation ID.
+Use the fence state to interpret the startup history.
+
+| State | Meaning |
+| --- | --- |
+| `recovery_pending` | The recovery operation is pending. This includes a startup result awaiting application. |
+| `recovery_applied` | The control plane verified the recorded startup and applied it. This history remains after shutdown. Check current machine state separately. |
+| `recovery_unverified` | The operation or its application evidence could not be verified. Preserve the records and reservations for operator review. |
+
+A renewed grant for a completed recovery stop requires the original
+request, applied report, matching runtime times, completion and retained
+disk charges. An existing receipt can still replay without issuing a new
+grant. If local evidence changes during a retry, keep both sides of the
+record for investigation. The server may already have completed the stop.
+None of these states authorizes deletion or overrides a journal hold.
+
+The private direct-delete inspection retains disk reservations even if
+the inspection times out. A damaged ownership journal requires operator
+review. Preserve the journal and the original records. There is no
+automated disposal path for this hold. Live inspection delivery remains
+disabled.
+
+### Why disks remain held
+
+A verified recovery can still have an unfinished earlier resume. If
+`resume_receipt_missing` appears, keep the checkpoint and source disks.
+An accepted fence, successful recovery startup and completed stop do
+not supply the original resume receipt. Never manufacture a receipt.
+
+`stop_unconfirmed` means the current machine lacks a matching completed
+stop in the report. `owner_changed` means the recovery no longer matches
+the current assignment. Other entries identify activity such as a
+snapshot or publication restore, transfer, terminal session, transition,
+recovery, reboot registration or qualification. Check both ends of a
+restore before investigating a retained reference. The report shows
+no peer identifiers.
+
+Check earlier checkpoints on the same machine for `resume_retirement`,
+`resume_disposal`, `ordinary_disposal` and `ordinary_cleanup`. A successful
+recovery can leave these operations unfinished. A recorded refusal ends
+the pending retirement. It does not release the checkpoint.
+
+`publication_collection` identifies an active collection of a publication
+from this machine. `stop_pending` and `delete_pending` identify unfinished
+machine operations. `exec_retirement` means the helper has yet to
+acknowledge retirement of an execution. Check the original operation
+records before retrying any work.
+
+An empty list cannot authorize collection. The helper must independently
+check its live work, pinned objects and ownership journal. Preserve every
+operator and forensic hold.
+
+Compare the assignment ID, epoch, machine generation and node generation
+when investigating `owner_changed`. The recovery operation ID can stay
+the same even when the assignment changes. A missing or malformed reboot
+registration expiry keeps the `reboot` reason visible. Use the original
+UTC registration record for review.
+
+If the helper refuses a stop retry after a disk change, preserve both
+disks and the original journal. Keep the machine held. Restarting the
+helper cannot recreate the evidence it held in memory.

@@ -142,7 +142,7 @@ func usageWhere(ctx context.Context, tx *sql.Tx, where string, args ...any) (Quo
 	}
 	if e == nil {
 		var held int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(source_disk_mib),0) FROM machine_checkpoint_cold_recoveries WHERE `+where+` AND source_disk_released_at IS NULL`, args...).Scan(&held)
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(source_disk_mib),0) FROM (SELECT project_id,node_id,source_disk_mib FROM machine_checkpoint_cold_recoveries WHERE source_disk_released_at IS NULL UNION ALL SELECT project_id,node_id,recovery_source_disk_mib FROM checkpoint_damage_fences WHERE recovery_operation_id IS NOT NULL) cold WHERE `+where+``, args...).Scan(&held)
 		q.DiskMiB += held
 	}
 	if e == nil {

@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -26,6 +27,12 @@ func (g *testHelperStartGate) Admit(ctx context.Context, before, after func(cont
 		return ErrRecoveryRequired
 	}
 	close(g.ready)
+	if g.mode == "finishing" {
+		// The peer has permission. Let the command complete before
+		// the gate finishes processing the final acknowledgement.
+		synctest.Wait()
+		return ctx.Err()
+	}
 	return nil
 }
 func (g *testHelperStartGate) Abort() { g.aborted = true }
@@ -77,6 +84,77 @@ func TestUpgradeGatedDispatch(t *testing.T) {
 			}
 			if (err == nil) != (name == "success") || !joined || checks != want || g.closed != (name == "success" || name == "close") || g.aborted == g.closed || ctx.Err() != nil {
 				t.Fatal("unexpected gate cleanup or progress", err, joined, checks, g.closed, g.aborted)
+			}
+		})
+	}
+}
+
+func TestUpgradeGatedDispatchApprovedCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &testHelperStartGate{mode: "finishing", running: make(chan struct{}), ready: make(chan struct{})}
+		run := func(step context.Context) error {
+			close(g.running)
+			select {
+			case <-g.ready:
+				return nil
+			case <-step.Done():
+				return step.Err()
+			}
+		}
+		check := func(ctx context.Context, pid int) error { return ctx.Err() }
+		if err := dispatchGatedHelper(t.Context(), g, run, check, check); err != nil || g.aborted || !g.closed {
+			t.Fatal("approved command interrupted its own admission", err)
+		}
+	})
+}
+
+// A skipped condition can make systemctl exit successfully without a
+// helper. Its completion must interrupt both a waiting socket and either
+// observation, without waiting for the outer start budget to expire.
+func TestUpgradeGatedDispatchEarlySuccess(t *testing.T) {
+	for _, phase := range []string{"waiting", "before", "after"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			g := &testHelperStartGate{running: make(chan struct{}), ready: make(chan struct{})}
+			waiting := make(chan struct{})
+			if phase == "waiting" {
+				g.mode = "job"
+				close(waiting)
+			}
+			joined := false
+			run := func(step context.Context) error {
+				defer func() { joined = true }()
+				close(g.running)
+				select {
+				case <-waiting:
+					return nil
+				case <-step.Done():
+					return step.Err()
+				}
+			}
+			var checks int
+			check := func(at string) func(context.Context, int) error {
+				return func(step context.Context, pid int) error {
+					checks++
+					if at == phase {
+						close(waiting)
+						<-step.Done()
+						// A stale, positive observation must not open the gate.
+						return nil
+					}
+					return step.Err()
+				}
+			}
+			err := dispatchGatedHelper(ctx, g, run, check("before"), check("after"))
+			want := map[string]int{"waiting": 0, "before": 1, "after": 2}[phase]
+			if err != ErrRecoveryRequired || ctx.Err() != nil || checks != want || !g.aborted || g.closed || !joined {
+				t.Fatal("late start admitted or command not joined", err, ctx.Err(), checks, g.aborted, g.closed, joined)
+			}
+			select {
+			case <-g.ready:
+				t.Fatal("gate signalled readiness after the job had finished")
+			default:
 			}
 		})
 	}

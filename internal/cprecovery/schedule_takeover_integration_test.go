@@ -61,9 +61,15 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeSecret(t, cfg.ExecutionSigningKeyFile, signing)
+		cfg.ExecutionRetiredPublicKeys = []string{previous.ExecutionSigningPublicKey}
+		serverBytes, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeSecret(t, server, serverBytes)
 		identity := filepath.Join(privateDir(t), "identity.json")
 		expected, err = ExportKeysWithIdentity(cfg, wrap, current, identity)
-		if err != nil || previous.NodeCACertSHA256 != expected.NodeCACertSHA256 || previous.ExecutionSigningPublicKey == expected.ExecutionSigningPublicKey {
+		if err != nil || expected.RetiredExecutionKeys != previous.ExecutionSigningPublicKey || previous.NodeCACertSHA256 != expected.NodeCACertSHA256 || previous.ExecutionSigningPublicKey == expected.ExecutionSigningPublicKey {
 			t.Fatal("rotation", err)
 		}
 		sourceDB := s.open(s.url(name, "", "", ""))
@@ -146,6 +152,13 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 	writeSecret(t, opts.AttestationPath, append([]byte(`{"no_writes_after_backup":false,`), evidence[1:]...))
 	refuseUntouched("identity")
 	writeSecret(t, opts.AttestationPath, evidence)
+	// Even a valid attestation cannot replace missing verification history.
+	refuseUntouched("target_configuration")
+	fresh.cfg.ExecutionRetiredPublicKeys = []string{expected.RetiredExecutionKeys}
+	raw, err = json.Marshal(fresh.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	premature := fresh.cfg
 	premature.RecoveryReceiptSHA256 = strings.Repeat("a", 64)
 	pinned, err := json.Marshal(premature)
@@ -201,7 +214,7 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 		receipt.CheckDatabase(t.Context(), db) != nil {
 		t.Fatal("takeover receipt", err)
 	}
-	_, keys, err := loadInstallationKeys(fresh.cfg)
+	_, keys, err := loadInstallationAuthority(fresh.cfg)
 	if err != nil || keys != expected {
 		t.Fatal("restored key identity", err)
 	}
@@ -235,6 +248,11 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 		changed.RecoveryReceiptFile = check.RecoveryReceiptFile
 		changed.RecoveryReceiptSHA256 = check.RecoveryReceiptSHA256
 		refuseScheduledStartup(t, binary, changed, scheduledReceiptRefusal)
+	})
+	t.Run("missing_history", func(t *testing.T) {
+		changed := cfg
+		changed.ExecutionRetiredPublicKeys = nil
+		refuseScheduledStartup(t, binary, changed, "control plane failed: restored installation retired execution keys conflict with the restore receipt\n")
 	})
 	t.Run("wrong_signer", func(t *testing.T) {
 		mixed := cfg

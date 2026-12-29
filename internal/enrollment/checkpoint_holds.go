@@ -37,7 +37,7 @@ type CheckpointHoldQuery struct{ Kind, Query string }
 func CheckpointHoldQueries(nodeWhere string) []CheckpointHoldQuery {
 	q := []CheckpointHoldQuery{
 		{"checkpoint", `SELECT count(*),COALESCE(sum(r.disk_mib),0) FROM machine_checkpoint_reservations r JOIN nodes n ON n.id=r.node_id WHERE r.released_at IS NULL AND (NODE)`},
-		{"cold_source", `SELECT count(*),COALESCE(sum(c.source_disk_mib),0) FROM machine_checkpoint_cold_recoveries c JOIN nodes n ON n.id=c.node_id WHERE c.source_disk_released_at IS NULL AND (NODE)`},
+		{"cold_source", `SELECT count(*),COALESCE(sum(c.source_disk_mib),0) FROM (SELECT node_id,source_disk_mib FROM machine_checkpoint_cold_recoveries WHERE source_disk_released_at IS NULL UNION ALL SELECT node_id,recovery_source_disk_mib FROM checkpoint_damage_fences WHERE recovery_operation_id IS NOT NULL) c JOIN nodes n ON n.id=c.node_id WHERE (NODE)`},
 		{"resume_copy", `SELECT count(*),COALESCE(sum(a.additional_disk_mib),0) FROM checkpoint_resume_attempts a JOIN nodes n ON n.id=a.node_id WHERE a.additional_disk_mib>0 AND (NODE) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id) AND NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)`},
 	}
 	for i := range q {
