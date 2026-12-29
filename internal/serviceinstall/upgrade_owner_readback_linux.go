@@ -71,16 +71,15 @@ func (r occupiedUpgradeReview) review(ctx context.Context, opt *os.File, w upgra
 
 // A rollback intent requires a different diagnosis. Only identify files
 // still matching the target. Do not infer restored health or grant a retry.
-func (r occupiedUpgradeReview) reviewRollback(ctx context.Context, opt, cgroups *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, files upgradeFormFiles) (map[string]bool, error) {
-	rollback := occupiedRollback{cgroups, files, stoppedRollbackServices(cgroups)}
+func (r occupiedUpgradeReview) reviewRollback(ctx context.Context, opt, cgroups, units, config *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive) (map[string]bool, error) {
+	rollback := occupiedRollback{cgroups, units, config, stoppedRollbackServices(cgroups)}
 	out, err := r.inspect(ctx, opt, w, s, prior, rows, observation, a, &rollback)
 	return out.replacements, err
 }
 
 type occupiedRollback struct {
-	cgroups  *os.File
-	files    upgradeFormFiles
-	services rollbackServices
+	cgroups, units, config *os.File
+	services               rollbackServices
 }
 
 // The zero value always means unknown. A failed final lock check must
@@ -113,6 +112,10 @@ func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgr
 	}
 	// The first owner callback can change the supplied public inputs.
 	w.Key, s, rows = slices.Clone(w.Key), s.clonePins(), slices.Clone(rows)
+	var stopped occupiedRollback
+	if rollback != nil {
+		stopped = *rollback
+	}
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -197,10 +200,20 @@ func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgr
 	if err != nil || reservation.confirm == nil || !intact() {
 		return refuse()
 	}
-	services := rollback.services
+	// Derive the only admissible backup directory from the independent
+	// launch scope and locked DATA, never from an interrupted record.
+	roots := observationRoots{opt: opt, units: stopped.units, config: stopped.config}
+	if !roots.intact() {
+		return refuse()
+	}
+	files, err := roots.openForms(data, scope.reviewed, scope.units[2] != "")
+	if err != nil {
+		return refuse()
+	}
+	services := stopped.services
 	services.confirmReservation = reservation.confirm
-	forms, err := services.reviewLocked(ctx, w, data, opt, rollback.cgroups, s, prior, rows, scope.reviewed, reservation.historical, rollback.files)
-	if err != nil || len(forms) == 0 {
+	forms, err := services.reviewLocked(ctx, w, data, opt, stopped.cgroups, s, prior, rows, scope.reviewed, reservation.historical, files)
+	if files.backups.Close() != nil || err != nil || len(forms) == 0 || !roots.intact() {
 		return refuse()
 	}
 	return occupiedReadback{replacements: forms}, nil

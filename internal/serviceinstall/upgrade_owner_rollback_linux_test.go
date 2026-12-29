@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
 
@@ -227,11 +228,11 @@ func checkOccupiedRollback(t *testing.T, ctx context.Context, r occupiedUpgradeR
 	if d, p, err := r.review(ctx, opt, c.w, c.s, c.prior, c.rows, observation, a); err != ErrRecoveryRequired || d != upgradeRetainUnknown || p {
 		t.Fatal("forward diagnosis admitted a rollback intent")
 	}
-	if got, err := r.reviewRollback(ctx, opt, groups, c.w, c.s, c.prior, c.rows, observation, a, files); got != nil || err != ErrRecoveryRequired {
+	if got, err := r.reviewRollback(ctx, opt, groups, files.units, files.config, c.w, c.s, c.prior, c.rows, observation, a); got != nil || err != ErrRecoveryRequired {
 		t.Fatal("installed diagnosis needs a service manager")
 	}
 	calls := 0
-	rb := occupiedRollback{cgroups: groups, files: files, services: rollbackServices{
+	rb := occupiedRollback{cgroups: groups, units: files.units, config: files.config, services: rollbackServices{
 		units: func(step context.Context, p Plan) (rollbackUnits, error) {
 			if p.Digest != c.f.e.Installed.Digest || step.Err() != nil {
 				t.Fatal("wrong stopped installation")
@@ -250,6 +251,32 @@ func checkOccupiedRollback(t *testing.T, ctx context.Context, r occupiedUpgradeR
 	out, err := r.inspect(ctx, opt, c.w, c.s, c.prior, c.rows, observation, a, &rb)
 	if err != nil || calls != 4 || *c.reads != reads+4 || !maps.Equal(out.replacements, want) || out.present || out.disposition != upgradeRetainUnknown {
 		t.Fatal("wrong occupied rollback diagnosis", out, err, calls, *c.reads-reads)
+	}
+	// A competing service operation must keep both file observations
+	// and signed history private, even with a valid owner reservation.
+	for _, root := range []*os.File{files.units, files.config} {
+		calls, reads = 0, *c.reads
+		journalOK(t, unix.Flock(int(root.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+		out, err = r.inspect(ctx, opt, c.w, c.s, c.prior, c.rows, observation, a, &rb)
+		journalOK(t, unix.Flock(int(root.Fd()), unix.LOCK_UN))
+		if err != ErrRecoveryRequired || out.replacements != nil || calls != 0 || *c.reads != reads {
+			t.Fatal("busy service root yielded a diagnosis", root.Name(), err)
+		}
+	}
+	// Withhold only the last of the two pairs of custody challenges.
+	// A successful first read cannot justify exposing the comparison.
+	withheld := a
+	opens := 0
+	withheld.pin.Open = func(step context.Context) (*upgradegrant.CustodyStream, error) {
+		opens++
+		if opens == 4 {
+			return nil, ErrRecoveryRequired
+		}
+		return a.pin.Open(step)
+	}
+	out, err = r.inspect(ctx, opt, c.w, c.s, c.prior, c.rows, observation, withheld, &rb)
+	if err != ErrRecoveryRequired || out.replacements != nil || calls != 2 || opens != 4 {
+		t.Fatal("last custody failure yielded forms", out, calls, opens, err)
 	}
 	// Lose ownership during the independent confirmation after both
 	// initial service observations. No partial comparison can escape.
