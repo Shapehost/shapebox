@@ -376,7 +376,7 @@ func TestPrivilegeVerdictFlagsEachViolation(t *testing.T) {
 func TestExternalObserverPrivilegeEnvelope(t *testing.T) {
 	ref := MachineRef{ID: "m1", OperationID: strings.Repeat("a", 32), CurrentOperationID: strings.Repeat("b", 32)}
 	body := func(over string) string {
-		return `{"version":1,"verb":"privilege","machine_id":"m1","owner_operation":"` + ref.OperationID + `","current_operation":"` + ref.CurrentOperationID + `","runtime_uid":70000,"runtime_gid":80000,"runtime_network_mode":"isolated_no_nic","ownership_verified":true,"vmm_pid":42,"vmm_exe":"firecracker","vmm_cgroup":"x","vmm_threads":[],"helper_cgroup_members":[],"host_container_runtimes":[],"host_android_processes":[],"guest_container_id":"","guest_container_privileged":false` + over + `}`
+		return `{"version":1,"verb":"privilege","machine_id":"m1","owner_operation":"` + ref.OperationID + `","current_operation":"` + ref.CurrentOperationID + `","runtime_uid":70000,"runtime_gid":80000,"runtime_network_mode":"isolated_no_nic","ownership_verified":true,"vmm_pid":42,"vmm_exe":"firecracker","vmm_cgroup":"x","vmm_threads":[],"helper_cgroup_members":[],"host_container_runtimes":[],"host_android_processes":[],"guest_container_id":"` + strings.Repeat("c", 64) + `","guest_container_privileged":false,"startup":{"binding_sha256":"` + strings.Repeat("d", 64) + `","before_bytes":65536,"after_bytes":8192}` + over + `}`
 	}
 	ok := observerScript(t, `test "$1 $2 $3 $5 $7" = "privilege --machine m1 `+ref.OperationID+` `+ref.CurrentOperationID+`" || exit 9; echo '`+body("")+`'`)
 	if r, e := ok.Privilege(context.Background(), ref); e != nil || r.VMMPID != 42 || r.RuntimeUID != 70000 {
@@ -388,6 +388,12 @@ func TestExternalObserverPrivilegeEnvelope(t *testing.T) {
 		"foreign owner":    `echo '` + strings.Replace(body(""), ref.OperationID, strings.Repeat("c", 32), 1) + `'`,
 		"foreign current":  `echo '` + strings.Replace(body(""), ref.CurrentOperationID, strings.Repeat("c", 32), 1) + `'`,
 		"wrong verb":       `echo '` + strings.Replace(body(""), `"privilege"`, `"identity"`, 1) + `'`,
+		"missing count":    `echo '` + strings.Replace(body(""), `"before_bytes":65536,`, "", 1) + `'`,
+		"duplicate count":  `echo '` + strings.Replace(body(""), `"after_bytes":8192`, `"after_bytes":0,"after_bytes":8192`, 1) + `'`,
+		"count overflow":   `echo '` + strings.Replace(body(""), "65536", "65537", 1) + `'`,
+		"null count":       `echo '` + strings.Replace(body(""), "8192", "null", 1) + `'`,
+		"alias":            `echo '` + strings.Replace(body(""), "before_bytes", "BEFORE_BYTES", 1) + `'`,
+		"duplicate sample": `echo '` + body(`,"startup":{}`) + `'`,
 		"wrong version":    `echo '` + strings.Replace(body(""), `"version":1`, `"version":2`, 1) + `'`,
 		"observer refused": `echo refused >&2; exit 3`,
 	} {
