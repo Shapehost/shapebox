@@ -1547,6 +1547,36 @@ and persistent storage across host failure still need verification.
 Installed launch remains disabled pending owner exclusion, trusted
 provisioning and an installed recovery drill.
 
+### Identifying an interrupted rollback under an occupied slot
+
+The [owner reader](../../internal/serviceinstall/upgrade_owner_readback_linux.go)
+keeps forward and rollback diagnosis separate. The forward reader
+refuses a rollback intent. The rollback reader recovers the original
+observation time under independent custody, opens the backup directory
+for the reviewed plan under locked DATA, then locks the unit and
+configuration directories. Its installed path needs stopped-service
+observations and a stable cgroup hierarchy.
+
+The [rollback comparison](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+checks issuer history, the linked rollback intent, both agent releases,
+the original backups and the installed files. It repeats the custody
+challenge after the first service observations. Service states, groups,
+files, executable identities, journal and locks are checked again before
+return. A true entry means that the target file remains. A false entry
+means the live bytes match the original. A failure discards the entire
+map. Neither result authorizes a restart or release of the slot.
+
+The opt-in [writer interruption test](../../internal/serviceinstall/upgrade_owner_rollback_linux_test.go)
+uses the `signed_owner_rollback` case in the same disposable harness.
+It preserves the staged writer's signed plan, releases, timestamp and
+backups. It simulates the intervening service journal entries, swaps
+the actual fixture files and exits a separate restore writer after
+the helper rename. A fresh read must identify the original helper and
+the two remaining target files. The installed reader refuses without
+a service manager. Only the diagnostic with fixture unit and cgroup
+observations may return the expected comparison. This leaves real
+service transitions, restored health, reboot and power loss open.
+
 ### Delivery to independent readers
 
 The installed supervisor observes backups and original files with the
