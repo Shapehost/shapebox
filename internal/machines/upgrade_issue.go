@@ -238,8 +238,14 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 	if genesis != nil && genesis.reviewUntil().Before(until) {
 		until = genesis.reviewUntil()
 	}
-	if e.session != nil && sessionEnd.Before(until) {
-		until = sessionEnd
+	if e.session != nil {
+		if sessionEnd.Before(until) {
+			until = sessionEnd
+		}
+		// Waiting for the audit head cannot extend the caller's review.
+		if end, ok := ctx.Deadline(); ok && end.Before(until) {
+			until = end
+		}
 	}
 	return l.appendUpgrade(ctx, e.Head, key, digest, signed, until)
 }

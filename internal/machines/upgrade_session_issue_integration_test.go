@@ -313,10 +313,40 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 
 	t.Run("success_and_replay", func(t *testing.T) {
 		// Isolate this assertion from the prior refusal suppression window.
-		issuer := newSessionUpgradeIssuer(s, actor, time.Minute)
 		before := auditCount(t, ctx, db)
 		const key = "session-success"
-		raw, err := issuer.issue(request(first), first, key, req, e)
+		proposal := UpgradeAuthorizationRequest{Key: key, Class: "ii", UpgradeAuthorizationInput: req}
+		observer, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		current := e
+		reviews := 0
+		authorizer, err := s.NewUpgradeAuthorizer(actor, time.Minute, func(context.Context) (UpgradeAuthorizationReview, error) {
+			reviews++
+			return UpgradeAuthorizationReview{
+				Actor: actor, KeySHA256: upgradeHistoryHash([]byte(key)), Proposal: req, Observer: observer,
+				Head: current.Head, VerifyGenesis: current.VerifyGenesis, Refresh: current.Refresh,
+				Source: current.Source, Pins: current.Pins, Manifest: current.Manifest, Signature: current.Signature, Archive: current.Archive,
+			}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		issuer := authorizer.issuer
+		if got, err := authorizer.Authorize(request(second), first, proposal); got != nil || err != ErrUnauthorized || reviews != 0 {
+			t.Fatal("mismatched audit context reached independent review", err)
+		}
+		changed := proposal
+		changed.ValiditySeconds++
+		wrongKey := proposal
+		wrongKey.Key = "different-key"
+		for _, bad := range []UpgradeAuthorizationRequest{changed, wrongKey} {
+			if got, err := authorizer.Authorize(request(first), first, bad); got != nil || err != ErrConflict {
+				t.Fatal("changed proposal or retry key reached issuer", err)
+			}
+		}
+		noGrant(t, issuer)
+		unchanged(t, ctx, db, before, "unreviewed requests")
+		raw, err := authorizer.Authorize(request(first), first, proposal)
 		if err != nil || len(raw) == 0 {
 			t.Fatal("reviewed issuance", err)
 		}
@@ -346,13 +376,31 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		}
 		for _, head := range []upgradeAppendHead{prior, next} {
 			retry.Head = head
-			replayed, err := issuer.issue(request(second), second, key, req, retry)
+			current = retry
+			replayed, err := authorizer.Authorize(request(second), second, proposal)
 			if err != nil || !bytes.Equal(raw, replayed) {
 				t.Fatal("session retry did not return the original grant", err)
 			}
 		}
-		if refreshes != 1 || issuer.refusals.Failures() != 0 {
-			t.Fatal("unexpected refresh or audit failure", refreshes)
+		if reviews != 5 || refreshes != 1 || issuer.refusals.Failures() != 0 {
+			t.Fatal("unexpected reviews, refreshes or audit failure", reviews, refreshes)
+		}
+		current.Head = prior
+		current.Refresh = func(step context.Context, old upgradeAppendHead) (upgradeAppendHead, error) {
+			cancel()
+			select {
+			case <-step.Done():
+				return next, nil
+			case <-time.After(time.Second):
+				t.Fatal("review cancellation did not reach refresh")
+				return upgradeAppendHead{}, ErrConflict
+			}
+		}
+		if got, err := authorizer.Authorize(request(second), second, proposal); err == nil || got != nil || observer.Err() == nil {
+			t.Fatal("lost observation released a grant", err)
+		}
+		if got, err := authorizer.Authorize(request(second), second, proposal); err != ErrConflict || got != nil {
+			t.Fatal("reused expired review", err)
 		}
 		unchanged(t, ctx, db, before+1, "successful grant and retries")
 
