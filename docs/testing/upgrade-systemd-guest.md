@@ -3,9 +3,10 @@
 The [guest test](../../internal/serviceinstall/upgrade_activating_vm_linux_test.go)
 uses the same [systemd probes](../../internal/serviceinstall/upgrade_activating_live_linux_test.go)
 as the hosted activation fixture. It reads a temporary node unit while
-inactive. The only process it starts as a service is a temporary helper
-running `/usr/bin/sleep`. This checks how a real manager reports policy,
-activation and cleanup. An installed upgrade, a real helper handoff and
+inactive. A temporary helper runs `/usr/bin/sleep`. A separate helper runs
+`/usr/bin/false` as an `ExecCondition` so its main process never starts.
+This checks how a real manager reports policy, activation, skipped starts
+and cleanup. An installed upgrade, a real helper handoff and
 rollback each need independent evidence.
 
 ## Prepare a fresh guest
@@ -43,8 +44,12 @@ env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
   -test.run '^Test(ActivationVMIdentity|UpgradeActivatingDisposableVM)$'
 ```
 
-Require explicit passes for both top-level tests and the `node_policy`
-and `helper_activation` subtests. A skip is inconclusive. Confirm there
+Require explicit passes for both top-level tests and the `node_policy`,
+`helper_activation` and `skipped_helper` subtests. In the last case the
+blocking start command must return zero, the waiting gate must abort
+before its deadline and the service must remain inactive without a main
+process, pending job or restart. The test uses a gate with no peer.
+A skip is inconclusive. Confirm there
 is no temporary `notifyprobe*.service` fragment or running sleeper after
 the probe. Record the kernel, systemd version and result. Power down the
 VM and retire its disposable storage even if the test fails. Leave the
