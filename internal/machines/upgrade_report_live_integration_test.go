@@ -187,3 +187,49 @@ func TestUpgradeLiveReport(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgradeSettlementReadbackInventory(t *testing.T) {
+	f := upgradeSettlementFixture(t)
+	if err := f.settle(); err != nil {
+		t.Fatal(err)
+	}
+	r := f.review
+	reader, err := NewStore(f.db).NewUpgradeSettlementReader(f.node, r.Head.InstallSHA256, r.Head.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := enrollment.NewStore(f.db, nil)
+	seq := r.LastSequence + 1
+	n, err := nodes.Heartbeat(f.ctx, f.leaf, seq, r.Capabilities)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.settlementSnapshot(t)
+	ack, err := reader.Confirm(f.ctx, f.leaf, n, seq, r.Capabilities)
+	if err != nil || !ack.Matches(f.node, upgradegrant.Terminal(r.Report)) {
+		t.Fatal("retained receipt not found", err)
+	}
+	refuse := func(ctx context.Context, node enrollment.Node, raw []byte) {
+		t.Helper()
+		if ack, err := reader.Confirm(ctx, f.leaf, node, seq, raw); err == nil || ack != (upgradegrant.SettlementAck{}) {
+			t.Fatal("unconfirmed inventory acknowledged", err)
+		}
+	}
+	canceled, stop := context.WithCancel(f.ctx)
+	stop()
+	refuse(canceled, n, r.Capabilities)
+	wrong := n
+	at := n.LastHeartbeat.Add(time.Microsecond)
+	wrong.LastHeartbeat = &at
+	refuse(f.ctx, wrong, r.Capabilities)
+	// JSONB would collapse the first report. Use the actual request bytes.
+	refuse(f.ctx, n, []byte(`{"service_upgrade":null,`+string(r.Capabilities[1:])))
+	refuse(f.ctx, n, []byte(`{"extra":true,`+string(r.Capabilities[1:])))
+	if f.settlementSnapshot(t) != before {
+		t.Fatal("readback changed stored state")
+	}
+	if _, err := nodes.Heartbeat(f.ctx, f.leaf, seq+1, r.Capabilities); err != nil {
+		t.Fatal(err)
+	}
+	refuse(f.ctx, n, r.Capabilities)
+}

@@ -67,15 +67,24 @@ func acceptUpgradeReport(ctx context.Context, db *sql.DB, leaf *x509.Certificate
 	if err != nil {
 		return enrollment.Node{}, zero, err
 	}
+	ack, err := compareAcceptedUpgradeReport(ctx, db, peer, n, seq, raw, install, publicKey, review)
+	return n, ack, err
+}
+
+// Both paths compare the authenticated heartbeat that already committed.
+// Keep the original capability bytes separate from the normalized inventory.
+func compareAcceptedUpgradeReport(ctx context.Context, db *sql.DB, peer *x509.Certificate, n enrollment.Node, seq int64, raw []byte, install, publicKey string, review upgradeReportReviewer) (upgradegrant.SettlementAck, error) {
+	var zero upgradegrant.SettlementAck
+	var err error
 	terminal, generation, body, ok := upgradegrant.ParseTerminalCapabilities(raw)
 	if !ok {
-		return n, zero, ErrInvalid
+		return zero, ErrInvalid
 	}
 	if n.LastHeartbeat == nil || n.Sequence != seq {
-		return n, zero, ErrConflict
+		return zero, ErrConflict
 	}
 	if ctx.Err() != nil {
-		return n, zero, ctx.Err()
+		return zero, ctx.Err()
 	}
 	pin := upgradeInventoryPin{seq, *n.LastHeartbeat, generation, raw}
 	report := upgradeReportRetry(terminal)
@@ -95,12 +104,12 @@ func acceptUpgradeReport(ctx context.Context, db *sql.DB, leaf *x509.Certificate
 		})
 	}
 	if err != nil {
-		return n, zero, err
+		return zero, err
 	}
 	if ctx.Err() != nil {
-		return n, zero, errors.Join(errUpgradeReportUnconfirmed, ctx.Err())
+		return zero, errors.Join(errUpgradeReportUnconfirmed, ctx.Err())
 	}
-	return n, upgradegrant.SettlementAck{Node: n.ID, Report: terminal}, nil
+	return upgradegrant.SettlementAck{Node: n.ID, Report: terminal}, nil
 }
 
 // The reviewer must keep its observation valid until commit returns, then

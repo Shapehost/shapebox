@@ -273,10 +273,34 @@ The installer retains the marker. A fresh authenticated heartbeat without
 a reviewer can only confirm a matching retained outcome. This path
 rechecks inventory and issuer history without emitting a second event.
 
-No public handler uses this comparison. The authenticated channel joining
-the installed inspector to the control plane, delivery of the result to
-the agent and installed marker retirement remain open. No result grants
-Ready.
+### Reading a recorded settlement on a later heartbeat
+
+Before serving, a trusted caller can register `EnableUpgradeSettlementReadback`
+on the [final HTTPS handler](../../internal/httpapi/nodes.go) once per node.
+The caller supplies the independently verified node ID, installation
+receipt digest and execution public key. Authentication, enrollment and
+machine storage must share one database pool. Neither an upgrade observer
+nor an issuer registration enables readback. The control-plane executable
+leaves it disabled.
+
+On `POST /v1/nodes/heartbeat` the existing handler authenticates the
+node certificate and commits the heartbeat once. The optional
+[reader](../../internal/machines/upgrade_report_readback.go) then checks
+the original request and accepted inventory against the retained outcome.
+The comparison has one second from the start of heartbeat storage or the
+earlier request deadline. An absent, pending, malformed or conflicting
+report, unavailable history or timeout omits the optional field. A
+successful ordinary heartbeat still returns HTTP 200 with its inventory.
+Enrollment refusals retain their original status.
+
+An exact match adds `service_upgrade_settlement` at the top level of the
+response alongside `id` and `sequence`. Its four fields are
+`authorization_sha256`, `plan_sha256`, `receipt_sha256` and `outcome`.
+The inventory echo in `capabilities` cannot stand in for this field.
+Readback records no new outcome or event. First acceptance still needs
+an authenticated channel between the installed inspector and control
+plane. Agent consumption and installed marker retirement remain open.
+No result grants Ready.
 
 ### Completion receipt checks
 
