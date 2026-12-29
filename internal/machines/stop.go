@@ -182,6 +182,13 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if status != "pending" && !(status == "succeeded" && m.ObservedState == "stopped") {
 		return empty, ErrConflict
 	}
+	// Renewing authority after restart requires the current retained proof.
+	// An exact replay of the historical completion never signs a new grant.
+	if binding.startup != nil && status == "succeeded" {
+		if e = verifyDamageStop(ctx, tx, m, binding, d.OperationID); e != nil {
+			return empty, e
+		}
+	}
 	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
 		return empty, e
 	}
@@ -259,7 +266,7 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	}
 	a, _ := json.Marshal(prior.Status)
 	b, _ := json.Marshal(r.Status)
-	if !bytes.Equal(a, b) {
+	if !bytes.Equal(a, b) || (binding.startup != nil && !damageStopReport(prior, r.StopOperationID)) {
 		return empty, false, ErrConflict
 	}
 	// Only the original pending operation can emit revisions one and two.
@@ -328,6 +335,11 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	encoded, _ := json.Marshal(result)
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_stops SET completed_at=$2,receipt_sha256=$3,runtime_receipt=$4,completion=$5 WHERE operation_id=$1`, d.OperationID, now, hash[:], string(raw), string(encoded)); e != nil {
 		return empty, false, e
+	}
+	if binding.startup != nil {
+		if e = verifyDamageStop(ctx, tx, m, binding, r.StopOperationID); e != nil {
+			return empty, false, e
+		}
 	}
 	return confirmedRelease(result, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, "machine.stop", m.ProjectID, m.ID, d.OperationID, hash[:])))
 }

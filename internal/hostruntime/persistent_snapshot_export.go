@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/shapehost/shapebox/internal/snapshotexport"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -91,55 +90,43 @@ func (c *ExportChunk) Close() error {
 	return nil
 }
 
-func exportDirectory(workspace string, create bool) (string, error) {
-	dir := filepath.Join(workspace, "snapshot-exports")
-	if create {
-		if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
-			return "", e
-		}
+func exportDirectory(workspace string) (string, error) {
+	dir := filepath.Join(workspace, snapshotExportDirectory)
+	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+		return "", e
 	}
 	st, e := os.Lstat(dir)
-	if os.IsNotExist(e) && !create {
-		return dir, nil
-	}
 	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
 		return "", ErrRecoveryRequired
 	}
-	if create {
-		return dir, syncDir(workspace)
-	}
-	return dir, nil
+	return dir, syncDir(workspace)
 }
 func readExports(workspace string) (map[string]ExportStatus, error) {
 	out := map[string]ExportStatus{}
-	dir, e := exportDirectory(workspace, false)
+	root, dir, e := openHistoryJournal(workspace, snapshotExportDirectory)
 	if e != nil {
 		return nil, e
 	}
-	handle, e := os.Open(dir)
-	if os.IsNotExist(e) {
+	if dir == nil {
 		return out, nil
 	}
-	if e != nil {
-		return nil, ErrRecoveryRequired
-	}
-	fs, e := handle.ReadDir(5121)
-	closeErr := handle.Close()
-	if (e != nil && e != io.EOF) || closeErr != nil || len(fs) > 5120 {
+	defer root.Close()
+	defer dir.Close()
+	names, e := listJournalAt(dir, 5121)
+	if e != nil || len(names) > 5120 {
 		return nil, ErrRecoveryRequired
 	}
 	records := map[string]map[string]ExportStatus{}
 	seals := map[string]exportSeal{}
-	for _, f := range fs {
-		n := f.Name()
-		if f.IsDir() || len(n) < 33 || !operationPattern.MatchString(n[:32]) {
+	for _, n := range names {
+		if len(n) < 33 || !operationPattern.MatchString(n[:32]) {
 			return nil, ErrRecoveryRequired
 		}
 		id := n[:32]
 		state := strings.TrimSuffix(n[33:], ".json")
 		if n[32:] == ".seal.json" {
 			var seal exportSeal
-			raw, err := readJournalFile(filepath.Join(dir, n), true)
+			raw, err := readJournalAt(dir, n, true)
 			if err != nil || decode(raw, &seal) != nil || !digestPattern.MatchString(seal.CommandSHA256) || seal.Root.Inode == 0 || seal.Data.Inode == 0 {
 				return nil, ErrRecoveryRequired
 			}
@@ -149,7 +136,7 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 		// A cancellation before Begin is one atomic terminal record. A preparing
 		// intermediate would allow a delayed Begin to reopen after a crash.
 		if n[32:] == ".canceled-before-begin.json" {
-			raw, err := readJournalFile(filepath.Join(dir, n), true)
+			raw, err := readJournalAt(dir, n, true)
 			var terminal ExportStatus
 			if err != nil || decode(raw, &terminal) != nil || !terminal.ValidFor(terminal.Command) || terminal.Command.PublicationID != id || terminal.State != "released" || terminal.Decision == nil || terminal.Decision.Outcome != "canceled" {
 				return nil, ErrRecoveryRequired
@@ -163,7 +150,7 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 		if n[32] != '.' || n != id+"."+state+".json" || (state != "preparing" && state != "prepared" && state != "closing" && state != "released") {
 			return nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalFile(filepath.Join(dir, n), true)
+		raw, e := readJournalAt(dir, n, true)
 		var s ExportStatus
 		if e != nil || decode(raw, &s) != nil || !s.ValidFor(s.Command) || s.State != state || s.Command.PublicationID != id {
 			return nil, ErrRecoveryRequired
@@ -174,7 +161,7 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 		records[id][state] = s
 	}
 	// One directory barrier for every record read above (see scanJournal).
-	if e := syncDir(dir); e != nil {
+	if e := syncJournalDir(dir); e != nil {
 		return nil, e
 	}
 	if len(records) > 1024 {
@@ -236,7 +223,7 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 	return out, nil
 }
 func writeExport(workspace string, s ExportStatus) error {
-	dir, e := exportDirectory(workspace, true)
+	dir, e := exportDirectory(workspace)
 	if e != nil {
 		return e
 	}
@@ -418,7 +405,7 @@ func (f *PersistentFleet) ReleaseSnapshotExport(ctx context.Context, c ExportCom
 		if err = ctx.Err(); err != nil {
 			return z, err
 		}
-		dir, err := exportDirectory(f.p.Workspace, true)
+		dir, err := exportDirectory(f.p.Workspace)
 		if err != nil {
 			return z, err
 		}

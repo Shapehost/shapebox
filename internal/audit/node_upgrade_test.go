@@ -6,6 +6,8 @@ import (
 	"maps"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 func TestUpgradeAuditContract(t *testing.T) {
@@ -159,6 +161,9 @@ func TestUpgradeHeartbeatAuditContract(t *testing.T) {
 				"plan_sha256", strings.Repeat("b", 64), "generation_sha256", strings.Repeat("c", 64))
 			for _, direction := range []string{"forward", "rollback"} {
 				e := base.With("direction", direction)
+				if action == "node.upgrade.heartbeat.confirm" && direction == "rollback" {
+					e = e.With("confirmation_sha256", strings.Repeat("d", 64))
+				}
 				for _, filled := range []Event{e.fill(ctx), e.Authn(AuthnSession, "session").fill(t.Context())} {
 					spec, err := validate(filled)
 					if err != nil || spec.TargetKind != "node" || filled.AuthSessionID != "session" {
@@ -175,6 +180,18 @@ func TestUpgradeHeartbeatAuditContract(t *testing.T) {
 			refuse("no session", base.fill(t.Context()))
 			refuse("foreign session", base.fill(WithRequest(t.Context(), Request{UserID: "other", AuthnMethod: AuthnSession, AuthSessionID: "session"})))
 			valid := base.fill(ctx)
+			digest := strings.Repeat("d", 64)
+			refuse("forward archive", valid.With("confirmation_sha256", digest))
+			rollback := valid.With("direction", "rollback")
+			if action == "node.upgrade.heartbeat.register" {
+				refuse("registration archive", rollback.With("confirmation_sha256", digest))
+			} else {
+				refuse("missing archive", rollback)
+				for _, value := range []any{1, "", digest[1:], strings.ToUpper(digest)} {
+					refuse("invalid archive", rollback.With("confirmation_sha256", value))
+				}
+				refuse("raw invocation", rollback.With("confirmation_sha256", digest, "invocation", "private"))
+			}
 			for k := range valid.Details {
 				missing := valid
 				missing.Details = maps.Clone(valid.Details)
@@ -212,5 +229,70 @@ func TestUpgradeHeartbeatAuditContract(t *testing.T) {
 			wrong.Outcome = OutcomeRefused
 			refuse("refused", wrong.Reason("conflict"))
 		})
+	}
+}
+
+func TestHistoricalRollbackConfirmationAudit(t *testing.T) {
+	// Older rows commit only to the four original fields. Verification must
+	// preserve those bytes even though new events require the archive digest.
+	r := chain(1)[0]
+	r.Action, r.ReasonCode = "node.upgrade.heartbeat.confirm", ""
+	d := strings.Repeat("a", 64)
+	r.Details = []byte(`{"authorization_sha256":"` + d + `","direction":"rollback","generation_sha256":"` + d + `","plan_sha256":"` + d + `"}`)
+	r.RowHash = Hash(r, r.PrevHash)
+	if got := verifyRows([]Row{r}, 1, 1, r.RowHash); got.Result != ResultPassUnanchoredTail || got.Events != 1 {
+		t.Fatal("historical confirmation unreadable")
+	}
+}
+
+func TestRollbackAuditEvent(t *testing.T) {
+	p := RollbackAuditPins{Actor: strings.Repeat("a", 32), Session: strings.Repeat("b", 32)}
+	r := upgradegrant.RollbackHeartbeatRegistration{Node: strings.Repeat("c", 32), Generation: strings.Repeat("1", 64),
+		Binding: upgradegrant.ReplayBinding{AuthorizationSHA256: strings.Repeat("2", 64), PlanSHA256: strings.Repeat("3", 64)}}
+	digest := strings.Repeat("4", 64)
+	details := map[string]any{"direction": "rollback", "authorization_sha256": r.Binding.AuthorizationSHA256,
+		"plan_sha256": r.Binding.PlanSHA256, "generation_sha256": r.Generation, "confirmation_sha256": digest}
+	encode := func(d map[string]any) []byte {
+		t.Helper()
+		raw, err := canonicalDetails(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	row := Row{ActorKind: "user", ActorID: p.Actor, PlatformAdmin: true, AuthnMethod: "session", AuthSessionID: p.Session,
+		Action: "node.upgrade.heartbeat.confirm", Outcome: "succeeded", TargetKind: "node", TargetID: r.Node, Details: encode(details)}
+	if !p.matches(row, r, digest) {
+		t.Fatal("refused exact confirmation")
+	}
+	for name, change := range map[string]func(*Row){
+		"wrong target":   func(v *Row) { v.TargetID = p.Actor },
+		"ordinary user":  func(v *Row) { v.PlatformAdmin = false },
+		"wrong method":   func(v *Row) { v.AuthnMethod = "password" },
+		"node principal": func(v *Row) { v.NodeCertFingerprint = make([]byte, 32) },
+		"refusal":        func(v *Row) { v.Outcome = "refused" },
+		"wrong action":   func(v *Row) { v.Action = "node.upgrade.heartbeat.register" },
+	} {
+		v := row
+		change(&v)
+		if p.matches(v, r, digest) {
+			t.Fatal("accepted", name)
+		}
+	}
+	for field, value := range map[string]string{
+		"invocation": "unexpected", "direction": "forward", "generation_sha256": digest,
+		"plan_sha256": digest, "authorization_sha256": digest, "confirmation_sha256": r.Generation,
+	} {
+		modified := maps.Clone(details)
+		modified[field] = value
+		row.Details = encode(modified)
+		if p.matches(row, r, digest) {
+			t.Fatal("accepted mismatched", field)
+		}
+	}
+	delete(details, "confirmation_sha256")
+	row.Details = encode(details)
+	if p.matches(row, r, digest) {
+		t.Fatal("historical confirmation without commitment satisfied review")
 	}
 }

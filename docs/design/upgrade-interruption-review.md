@@ -1526,10 +1526,46 @@ observer releases only its own readers. Once the parent publishes,
 loss of the reply or a failed local check requires recovery. Neither
 side can retract evidence seen by the other.
 
-The exec test exercises the transport with a fixture handler. Installed
-launch, independent operator and listener access to the observed files,
-continuous service exclusion, trust provisioning and the interruption
-drill remain open. Keep the installed restrictions in place.
+At `swapped` both [observers](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+use the original plan and helper preflight from their own catalog to
+check every backup and replacement against the reviewed release. They
+retain the [file and directory identities](../../internal/serviceinstall/upgrade_form_files_linux.go)
+through `helper_started` and either `helper_verified` or the rollback
+intent. Replacing a unit or preflight with identical bytes during that
+window requires recovery. A failed swap before the `swapped` record
+can still leave a mixture of original and replacement files. The
+restored helper requires the complete original inventory at its start
+boundary. These observations still require continuous service exclusion.
+
+After `swapped`, the supervisor records a separate monotonic start time
+for the candidate. The installer checks that time against its own clock
+and rechecks the owner, files, journal and stopped units before dispatch.
+The [fleet gate](../../internal/serviceinstall/upgrade_fleet_window.go)
+requires live supervision before and after releasing its lock and again
+when dispatch returns. Both observers charge the start, health checks
+and final `helper_verified` acknowledgement to the same 60 seconds.
+
+The private channel finishes in 12 exchanges on forward completion,
+11 on rollback before a completed swap and 14 on rollback after a
+candidate start. Rollback readers receive only the restored helper's
+start time. A stale boundary, missing observer, lost supervisor or
+out-of-order request requires recovery.
+
+The [signed transport test](../../internal/serviceinstall/upgrade_stage_bridge_linux_test.go)
+executes two Linux processes with independent observer descriptors.
+The launcher checks the signed fixture against the issuer and inventory
+before exec. The child reads a separate public copy, checks the admission
+ticket and takes the fixture DATA lock. It publishes the plan, backs up
+the original units and preflight, then records intent. Both observers
+reopen those files and check the same reserved time. The child closes
+the channel before staging a release. The parent verifies that only
+the plan and intent remain in the attempt directory before fixture
+cleanup. Neither observer releases rollback evidence.
+
+The test uses disposable files, a synthetic service owner and a simulated
+running helper. Installed launch, independent operator and listener access
+to the observed files, continuous service exclusion, trust provisioning
+and the installed interruption drill remain open.
 
 ## Parent supervision on 27 December
 
@@ -1553,6 +1589,30 @@ an independent owner that can prevent competing starts and notify the
 launcher immediately if its authority is lost. No installed command
 or external enforcement mechanism is enabled by these changes.
 
+The [private Linux child](../../internal/serviceinstall/upgrade_installed_child_linux.go)
+requires independent provisioning. The parent and child each derive a
+fixed-size [admission ticket](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+from the reviewed scope and their own [observer trust](../../internal/serviceinstall/upgrade_installer_observation_linux.go).
+It covers the node CA, enrollment, catalog and issuer history. Stdin
+carries only the version and comparison digest. A bare scope, extra
+byte or missing EOF fails admission. The ticket cannot supply keys,
+select a path, grant service authority or extend a deadline.
+
+The child checks the executable on descriptor 3,
+the direct launcher on descriptor 4 and a separate, idle stage socket
+on descriptor 5. It checks the trust digest again after the blocking
+exchange and compares its own reader and writer before consulting a
+TLS signer or the service owner. It rechecks the stage connection after
+each review and requires owner approval before inspecting DATA. The
+later `begin` exchange still compares the live helper and fleet identity.
+Reused close-on-exec descriptors stay with their local owners.
+
+The [pipe tests](../../internal/serviceinstall/upgrade_installed_pipe_probe_linux_test.go)
+use synthetic identities and stop at admission. A refusal sends neither
+a stage request nor a receipt. The CLI exposes only the supervisor
+rehearsal. Independent service exclusion, rollback observation and
+control-plane settlement still require installed verification.
+
 For forward completion the parent retains the journal observed through
 `helper_verified` and the eight times it issued through `helper_started`.
 After child exit it compares the installation, prior attempts, directory
@@ -1573,6 +1633,30 @@ directory. It takes an exclusive nonblocking lock and keeps the descriptor
 out of the child across exec. The parent holds the lease through reap and
 terminal receipt checks. Independent owner cancellation and authority
 checks remain mandatory. A lost lease invalidates the outcome.
+
+Before starting an installed child, the supervisor also claims the
+[host attempt record](../../internal/serviceinstall/upgrade_owner_attempt_linux.go).
+The independent owner must provision a separate empty, single-link,
+root-owned 0600 file named `service-attempt.pending` beside the lock
+on persistent storage. The supervisor never creates or truncates that
+file. It refuses tmpfs and ramfs at dispatch. The owner must verify the
+mount and persistence across boots, including for a replacement supervisor.
+
+Under the lease, append the reviewed plan and observation digests,
+the admission commitment, node, installation, generation, DATA identity,
+units, deadlines and original directory, lock and slot identities.
+Sync the file and directory. Reopen by name and compare the entire
+record and its identity before exec and on subsequent lease checks.
+A missing slot, partial record, failed sync or changed identity requires
+recovery. Releasing the kernel lock on process death leaves a written
+record in place. A fresh supervisor must refuse it for every plan.
+
+Keep the record through reap, receipt verification and retirement.
+Neither deadline expiry nor a successful local receipt permits reuse.
+A later attempt requires independent reconciliation of the previous
+outcome against control-plane evidence, including the recorded restart
+for rollback, and explicit owner provisioning of the next slot.
+No automatic reset or reconciliation command is available.
 
 While the lifetime is active a separate goroutine checks the descriptor,
 path and exclusive lock every 100 ms. It can cancel the child and signal
@@ -1605,6 +1689,19 @@ Missing fields prevent confirmation. These settings prevent an automatic
 restart on a verified node revocation under the reviewed policy. An
 installed revocation and restart drill remains necessary. Delegation enabled alone cannot identify
 the controllers or prove exclusive service ownership.
+
+The [notify helper dispatcher](../../internal/serviceinstall/upgrade_gate_dispatch.go)
+also refuses an observed start completion before the second process and
+authority check succeeds. On systemd 255 a skipped `ExecCondition` can
+return zero from a blocking start while the service remains inactive.
+Cancel a waiting admission even on that successful exit. Otherwise the
+installer could wait for an unrelated later start. The
+[disposable guest probe](../testing/upgrade-systemd-guest.md) exercises
+this case on a temporary unit. The installed units have no such condition.
+This check concerns the helper, which waits for permission before it can
+signal readiness. The simple node service can become active before it
+performs any work. A compatible job can also merge into the requested
+start, so a successful dispatch cannot identify the original caller.
 
 The effective stop timeout must match the installed unit, 30 seconds
 for the node and 40 seconds for the helper. Require `SendSIGKILL=yes`

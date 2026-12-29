@@ -160,6 +160,8 @@ type Client struct {
 	runtimeExec             RuntimeExec
 	lifecycleCursor         string
 	lifecyclePriorityCursor string
+	damageRecoveryMu        sync.Mutex
+	damageRecoveryCursor    string           // damageRecoveryMu
 	damageStopCursor        string           // lifecycleMu
 	damageStopQueue         []damageStopHint // lifecycleMu
 	damageStartupCursor     string           // lifecycleMu
@@ -191,7 +193,8 @@ type Client struct {
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
 	// holding one listed below it. The worker locks above (publicationRestoreMu,
-	// checkpointMu, snapshotMu, publicationMu, fileMu, execMu, execJobMu) rank
+	// checkpointMu, snapshotMu, publicationMu, fileMu, execMu, execJobMu,
+	// damageRecoveryMu) rank
 	// above lifecycleMu: a worker may enter lifecycle bookkeeping (for example
 	// prepareCheckpointResume) but lifecycle code never takes a worker lock.
 	//
@@ -543,6 +546,8 @@ func (c *Client) publishNodeIDLocked() {
 // work, so the state-directory lock is never released under a running
 // operation.
 func (c *Client) Close() {
+	c.damageRecoveryMu.Lock()
+	defer c.damageRecoveryMu.Unlock()
 	c.lifecycleMu.Lock()
 	defer c.lifecycleMu.Unlock()
 	c.identityMu.Lock()

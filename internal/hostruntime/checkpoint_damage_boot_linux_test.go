@@ -232,7 +232,7 @@ func checkHeldDamageReplay(t *testing.T, f damageFenceFixture, cmd CheckpointDam
 	refused(fresh, cmd)
 	if !bootFixtureConfirmed(kind) {
 		refused(f.fleet, cmd)
-		if got, e := f.fleet.bootPreparedDamage(ctx, cmd, nil, nil); !errors.Is(e, ErrRecoveryRequired) || got.Version != 0 {
+		if got, e := f.fleet.RecoverDamage(ctx, cmd, nil, nil, nil); !errors.Is(e, ErrRecoveryRequired) || got.Version != 0 {
 			t.Fatal("failed attempt fell through to launch", e)
 		}
 		return
@@ -246,7 +246,7 @@ func checkHeldDamageReplay(t *testing.T, f damageFenceFixture, cmd CheckpointDam
 	accepted := func() {
 		t.Helper()
 		n := child.inspections
-		got, e := f.fleet.bootPreparedDamage(ctx, cmd, nil, nil)
+		got, e := f.fleet.RecoverDamage(ctx, cmd, nil, nil, nil)
 		encoded, marshalErr := json.Marshal(got)
 		if e != nil || marshalErr != nil || !bytes.Equal(raw, encoded) || child.inspections != n+1 || child.starts != 1 || child.fences != 0 {
 			t.Fatal("held result replay", e, marshalErr, child.inspections, n)

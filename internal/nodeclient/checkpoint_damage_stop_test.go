@@ -442,3 +442,87 @@ func TestDamageStartupDiscovery(t *testing.T) {
 		t.Fatal("implicitly accepted startup", err)
 	}
 }
+
+func TestDamageStopReplayProofChangedDuringRequest(t *testing.T) {
+	r := damageStopFixture(t)
+	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
+	stop := strings.Repeat("de", 16)
+	end := r.CompletedAt.Add(time.Second)
+	v := r.Status
+	v.State, v.StoppedAt, v.Evidence.CleanupVerified = "stopped", &end, true
+	v.Shutdown = damageStopShutdown(v, stop)
+	s := stopState{Version: 2, RecoveryResultSHA256: r.SHA256(), OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, StopOperationID: stop, Status: &v}
+	other := v
+	later := end.Add(time.Nanosecond)
+	other.StoppedAt = &later
+	changed := s
+	changed.Status = &other
+	replacement, err := json.Marshal(changed)
+	if err != nil || !validDamageStopState(changed, r, stop) {
+		t.Fatal("invalid alternate proof", err)
+	}
+	for _, stage := range []string{"observe", "stopped"} {
+		for _, mode := range []string{"changed", "missing", "damaged"} {
+			t.Run(stage+"/"+mode, func(t *testing.T) {
+				var path atomic.Value
+				var completions atomic.Int32
+				want := replacement
+				if mode == "damaged" {
+					want = []byte("{")
+				}
+				open, root := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+					if q.URL.Path == "/v1/nodes/commands/"+stage {
+						name := path.Load().(string)
+						var err error
+						if mode == "missing" {
+							err = os.Remove(name)
+						} else {
+							err = os.WriteFile(name, want, 0600)
+						}
+						if err != nil {
+							t.Error(err)
+							return
+						}
+					}
+					switch q.URL.Path {
+					case "/v1/nodes/commands/observe":
+						a := machines.ObservationReceipt{ReportKey: stop, OperationID: v.OperationID, CommandSHA: v.CommandSHA256, NodeID: source.NodeID, MachineID: source.MachineID, ReceivedAt: end, Applied: true, ReservationsHeld: true, ReportedState: "stopped", ObservedState: "stopped"}
+						json.NewEncoder(w).Encode(map[string]any{"receipt": a})
+					case "/v1/nodes/commands/stopped":
+						completions.Add(1)
+						a := machines.StopCompletion{MachineID: source.MachineID, NodeID: source.NodeID, OperationID: stop, CreateOperationID: v.OperationID, CommandSHA256: v.CommandSHA256, ObservedState: "stopped", ReservationsHeld: true, ComputeReleased: true, CompletedAt: end}
+						json.NewEncoder(w).Encode(map[string]any{"receipt": a})
+					default:
+						t.Error("unexpected route", q.URL.Path)
+					}
+				}))
+				name := filepath.Join(root, "runtime-stops", v.OperationID+".json")
+				path.Store(name)
+				c := open()
+				defer c.Close()
+				c.lifecycleMu.Lock()
+				defer c.lifecycleMu.Unlock()
+				if err := c.saveDamageStartupLocked(r, damageStartupAck(r)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.saveStop(s); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.flushDamageStopLocked(t.Context(), r, stop); err == nil {
+					t.Fatal("accepted changed stop proof")
+				}
+				if stage == "observe" && completions.Load() != 0 || stage == "stopped" && completions.Load() != 1 {
+					t.Fatal("unexpected completion count", completions.Load())
+				}
+				got, err := os.ReadFile(name)
+				if mode == "missing" {
+					if !os.IsNotExist(err) {
+						t.Fatal("missing proof replaced", err)
+					}
+				} else if err != nil || !bytes.Equal(got, want) {
+					t.Fatal("changed proof overwritten", err)
+				}
+			})
+		}
+	}
+}

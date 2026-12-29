@@ -65,7 +65,8 @@ func transferInventory(t *testing.T) map[string]transferTable {
 	add("fk", "", 0, "machine_command_receipts machine_reservations")
 
 	// Beyond the original list. These are review groups, never exemptions.
-	add("fk", machine, allWrites, "checkpoint_damage_fences") // 0096
+	add("fk", machine, allWrites, "checkpoint_damage_fences")       // 0096
+	add("fk", machine, allWrites, "checkpoint_cleanup_inspections") // 0117
 	for table := range transferReviewWriters {
 		lineage := "fk"
 		if table == "session_record_tombstones" {

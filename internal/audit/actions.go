@@ -2,6 +2,7 @@ package audit
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -305,6 +306,12 @@ func validate(e Event) (Spec, error) {
 		}
 		spec.Reasons = spec.RefusalReasons
 		spec.Details = map[string]Kind{"suppressed": Int}
+	}
+	// Only a consumed rollback heartbeat identifies an operator archive.
+	// Keep registration and forward event contracts unchanged.
+	if e.Action == "node.upgrade.heartbeat.confirm" && e.Details["direction"] == "rollback" {
+		spec.Details = maps.Clone(spec.Details)
+		spec.Details["confirmation_sha256"] = String
 	}
 	outcomes, details := spec.Outcomes, spec.Details
 	if e.ActorKind == ActorNode && spec.Completion != nil && !slices.Contains(spec.Actors, ActorNode) {

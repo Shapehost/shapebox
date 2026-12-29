@@ -213,7 +213,7 @@ From then on, every Resume, cold recovery, transition admission and qualificatio
 names this checkpoint refuses.
 
 The fence is a new file name in `persistent-checkpoints/`. A REV_S3 helper's projection
-reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:545-546`), so
+reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:565-566`), so
 a downgraded helper fails closed instead of ignoring the fence. The CP moves the row to
 state `damage_fenced` and the machine to observed `checkpoint_damaged` (§4.2).
 
@@ -658,7 +658,7 @@ its own.
   (logged `not_recorded` with status 403), and the node drops the report, the CKP-12
   pattern (`internal/nodeclient/checkpoint_resume_failure.go:82-104`). Nothing advances.
 - The new on-disk fence and intent names make a REV_S3 projection refuse
-  (`checkpoint_projection.go:545-546`), which is fail-closed on downgrade. The projection
+  (`checkpoint_projection.go:565-566`), which is fail-closed on downgrade. The projection
   reads every name in `persistent-checkpoints/` (`:259`), and no existing suffix matches
   `.damage-fenced.json`. This holds only for records in that directory, so the operator
   disposal intent, tombstones and receipt must also live there under new suffixes. Any
@@ -1652,12 +1652,12 @@ The [node callback](../../internal/nodeclient/checkpoint_damage_authority.go)
 captures the original command digest, operation, node and generation.
 A different challenge cannot reach the signer. Each matching challenge
 requests a new grant from `damage-recovery-authorize` using the
-checkpoint, operation and digest. The [store](../../internal/machines/checkpoint_damage_delivery.go)
+checkpoint, operation, digest and fresh phase challenge. The [store](../../internal/machines/checkpoint_damage_delivery.go)
 checks checkpoint ownership and its assigned recovery before repeating
 the locked command and eligibility checks. The node checks the returned
 scope, identifiers and time window. The helper must independently check
 the signature and live generation before use. Production scheduling and
-capability advertisement remain disabled pending the helper exchange,
+capability advertisement remain disabled pending fleet integration,
 interruption recovery and dedicated cleanup.
 
 ### Private helper grant exchange
@@ -1672,13 +1672,307 @@ challenge contains neither a grant nor a result.
 An existing observation can return immediately. A prepared workspace
 can request boot directly. A fresh preparation requires another grant
 for boot with a strictly later issue time. The 30-second budget covers
-the grant response write too. The phase controls message ordering.
-It is unsigned and cannot establish ownership, prove freshness across
-connections or authorize a runtime action. The helper must independently
-verify the signature and local generation and enforce the durable
-owner journal at every transition. Lost replies require observation.
-A damaged ownership journal stays on the separate operator-only hold.
+the grant response write too. Each phase gets a new 128-bit random
+nonce. The control plane signs the phase and nonce in `damage_challenge`.
+The helper checks the exact challenge even on a new connection.
+Neither a preparation grant nor an earlier boot grant can answer a
+new boot request. The runtime must separately enforce its durable
+owner journal. Lost replies require observation. A damaged ownership
+journal stays on the separate operator-only hold.
 
-The exchange has no public route yet. Before enabling it, bind the
-socket peer and upgrade to the command, reconcile transport size limits
-with the startup receipt bound and qualify interruption handling.
+The [helper transport](../../internal/localhelper/runtime_checkpoint_damage_transport.go)
+requires a protected Unix socket, root peer and HTTP 101 upgrade
+bound to the command digest. The request carries only the canonical
+command. The helper observes generation, boot ID, profile and six
+artifact pins before each grant request and verifies the returned
+signature against local trust. The exchange expires after 15 minutes.
+No recovery manager means refusal before upgrade. The command must
+fit the 64 KiB transport limit. The durable claim and result must each
+fit their own 64 KiB bound, including their envelopes. Verify those
+bounds before launch and qualify interruption handling before rollout.
+
+### Linux recovery dispatch
+
+The [fleet dispatcher](../../internal/hostruntime/checkpoint_damage_dispatch_linux.go)
+classifies state under the fleet lock. A held attempt permits observation
+only. A matching reservation goes through the full prepared-workspace
+inspection. An unreadable claim, conflicting operation, unexpected
+workspace or failed inspection stops recovery. A new request must pass
+the normal successor plan, then the owner-locked source and fence checks
+before preparation. The dispatcher drops the fleet lock before requesting
+a grant. It checks each signed phase in addition to the helper's nonce
+check. An interrupted or uncertain attempt never falls back to a second
+allocation. No path removes the original records.
+
+For new admission and authorization, measure the encoded command plus
+the compatibility copy and [reserve 8 KiB](../../internal/hostruntime/checkpoint_damage_budget.go)
+of the 64 KiB journal limit for the remaining fields. Only fixed-width
+CPU and microcode fingerprints may differ between compatibility records.
+The envelope test includes maximal runtime integers, nanosecond UTC
+timestamps, the largest shape and all thirteen network counters. Check
+the actual claim before writing and validate the actual startup result
+again after inspection. These checks preserve the historical command
+digest and receipt lookup. Node scheduling and tenant access remain off.
+
+### Node startup handoff
+
+The [one-command dispatcher](../../internal/nodeclient/checkpoint_damage_dispatch.go)
+uses a separate recovery lock. Shutdown waits for its work before
+releasing the state directory. Disk verification and grant requests
+leave lifecycle reconciliation free to dispatch stops. Check for stop
+hints, conflicting results, node identity changes and capacity in both
+journals before calling the helper and on both sides of grant issuance.
+Count pending files and allow for the temporary and final names. Reserve
+accepted journal space for outgoing results still awaiting confirmation.
+
+An observed boot requires another lookup and management handoff. Compare
+the complete result digest before queuing evidence. On a missing or
+changed reply, preserve the original attempt for independent discovery.
+On restart a matching local result suppresses further launch requests.
+Storage alone does not confirm application. The dispatcher has no
+production scheduler pending cleanup and control-plane application.
+
+### Applying stored startup results and confirming shutdown
+
+The private application sweep selects one pending recovery with a stored
+result in the same project. Its two-second budget covers selection and
+the existing locked application transaction. A read failure preserves
+the cursor. A selected owner advances it even on an uncertain commit.
+An empty page resets it so pending work can be retried. The cursor
+cannot acknowledge a startup. Scheduling remains disabled.
+
+For a current recovered runtime, reserve the pending stop ID for the
+terminal report. Require the embedded shutdown for that stop and the
+helper timestamp, including its serialized offset. Exact replays use
+the stored receipt. First completion verifies the applied observation,
+both operation transitions, receipt hashes and retained disks before
+committing compute release. A stopped successor still owns its disks.
+A damaged ownership journal stays on a separate operator-only hold.
+
+### Restart and stop replay
+
+For a completed recovery stop, the control plane locks the current
+machine and operation and verifies the retained proof again before
+signing. A renewed grant requires the original stop request, applied
+startup and stop observations, runtime timestamps, matching disk charges
+and a clear ownership journal history. Exact completion replay remains
+a historical read.
+
+The node rereads its local stop record after each network call. If the
+proof changed during observation, withhold the completion request.
+If it changed while completion was in flight, leave the local record
+untouched even if the server returned success. The server may already
+have released compute. Retain the disks and investigate the discrepancy.
+
+### Retained disks after confirmed shutdown
+
+The guest can write its root and data disks until the backend confirms
+exit and cleanup. The same helper then records each disk's device, inode,
+length, modification time and change time in memory during the first
+stable scan. It compares both open descriptors with the metadata from
+the start of that scan. It repeats the checks after reading the terminal
+record and on each completed stop replay.
+
+A mismatch keeps the attempt and locks in place. The helper cannot
+return a confirmed stop from that attempt or adopt it in another process.
+These metadata checks depend on filesystem timestamp resolution. They
+cannot prove content equality or replace the independent inspection
+required for disposal. Existing on-disk records retain their format.
+
+## 10. S4 read-only inspection
+
+The private Linux helper checks the durable fence and source exit before
+and after inspection. It compares current compatibility and the source
+disk pair with the fenced observations. Under the store lock, the reader
+checks the original publication directory, all five names and identities,
+provenance and ownership. It refuses export holds and collection records.
+It returns the entire observation or an error, without sweeping the store.
+
+D1 and D2 can yield evidence. D5 also needs a consecutive run of identical
+accepted observations covering the policy intervals. A repeated read error
+on a different inode cannot extend that run. An unreadable object supplies
+no content digest. The helper rerun contributes no sample. A damaged
+ownership journal anywhere in the supplied history keeps the separate
+operator-only hold. All D3 cases remain held pending a durable protocol
+for missing objects. D4, D6 and D7 cannot yield evidence here.
+
+The caller still supplies the history. The control plane must bind its
+complete accepted history to the request before use. Busy operations and
+restart or resume receipts also need independent checks under §5.1.
+No product caller invokes this helper. It creates no disposal authority,
+collection intent or receipt and releases no holds.
+
+### Checking retained diagnoses against a fence
+
+The control plane reads by checkpoint ID alone, independently of the
+operator report page. Each retained challenge, route, trigger, class and
+diagnosis digest must agree with the stored observation. Every observation
+must name the fenced resume. The newest must equal the command observation,
+including its probe. The helper receipt cannot extend the series.
+
+An empty history, more than 64 rows, non-increasing observation times,
+a journal hold or a binding mismatch suppresses the fenced tenant notice
+and prevents recovery admission and quota transfer. An administrator
+cannot see an applied recovery as verified on that evidence. The checks
+leave the stop path available. They rely on append-only retention and
+cannot detect removal of an interior row outside those protections.
+
+The reader returns full observations in chronological order, including
+the original challenge for each diagnosis. Database validation alone
+cannot authorize collection.
+
+### Read-only inspection grants
+
+The private Linux adapter requires a separate
+`linux_checkpoint_damage_evidence` grant. The inspection digest covers
+the receipt, the ordered hashes of all accepted observations, the
+effective policy, the helper challenge and a window of at most 30 seconds.
+Hashing each bounded observation separately keeps the digest input small
+even with 64 observations. Delivery carries the full history alongside the grant.
+
+The helper compares its independently trusted node, generation and
+challenge and verifies the grant before inspection and again before
+returning evidence. Expiry or cancellation discards the result. A
+collection command cannot use this scope. The caller guard allows only
+the private adapter into inspection and allows no product caller into
+the adapter.
+
+### One response per inspection
+
+The helper selects the checkpoint and receipt digest locally and generates
+a random 128-bit challenge for one synchronous exchange. A retry generates
+another challenge even after cancellation or an invalid reply. A single
+30-second deadline covers delivery and inspection. The response reader
+closes on cancellation and reads at most one byte past the body limit.
+The canonical JSON representation permits at most 64 individually bounded
+observations, a fence receipt, a grant and framing. Duplicate fields,
+additional fields and trailing data invalidate the response.
+
+The private issuer authenticates the node certificate and checks the
+locked assignment, boot, generation, reservations, accepted fence and
+source exit. It loads the full history and effective policy itself. The
+issuer and the store use the same test for publication identity and D5
+persistence. Neither a valid signature nor a complete series proves the
+files still match. The helper must inspect the original publication.
+
+The PostgreSQL integration test passes the signed bytes to the helper's
+challenge verifier through a callback. It checks project usage and the
+machine hold after delivery. A failed commit returns no grant even if
+the database applied it. The issuer also checks cancellation and expiry
+after commit. The test uses synthetic object identities and cannot
+establish the state of a real publication. No network route or live
+scheduler invokes it. The private issuer handles only the original
+suspended assignment before recovery or a deletion request. Later
+assignments and historical triggers still need their own checks. No
+grant here permits a launch, collection or quota change.
+
+## 11. D8(a) diagnosis during a pending delete
+
+An ordinary delete of a suspended machine can stall after its intent is
+durable. The existing integrity exception requires a matching abort.
+A direct delete has no such abort. Its separate diagnostic read must
+never enter the cleanup executor, which can stop a session, write intent
+or retire the publication.
+
+The private control-plane lookup handles a single checkpoint on the
+original disk owner before any resume. It authenticates the node and
+matches the pending delete operation, original request event, suspension,
+assignment, manifest pin and reservations. A completed cleanup receipt
+cannot serve as a pending request.
+
+The private helper checks the source route and rejects live and retired
+aliases. Under the lifecycle lock it requires the original suspend intent
+and receipt. It permits an absent delete directory or a matching pending
+intent. An unreadable manifest or ownership journal keeps the accounting
+hold. The reader can report damage on that specific publication while
+the hold remains in place. It checks the source disk pair and the original
+source exit. Journal damage produces the separate Q10 operator hold.
+A cleanup observation cannot satisfy a preclaim source-exit check.
+
+The control plane can privately issue one 30-second inspection grant.
+Migration 117 retains the challenge, time window and digest of the exact
+delete and suspension. The hold starts when issuance commits. A lost
+reply or expiry leaves the hold intact. Ordinary delivery skips the
+held delete. New cleanup grants and first completion are refused.
+Existing completed receipts can still replay.
+
+The same authenticated node can record one observation per challenge. The control
+plane checks the assignment, reservations, pending operation and
+original request again. An exact retry after an uncertain commit can
+acknowledge the retained observation. A changed reply fails. Neither
+the grant nor the observation permits deletion or quota release.
+
+The private helper exchange holds the owner's workspace lock while
+it writes and syncs `checkpoint-deletions/inspection.json` before
+requesting the grant. This marker binds a fresh challenge to the
+locally selected suspension and delete. The reply contains only the
+signed execution grant in canonical JSON, at most 4 KiB. The helper
+allows at most 30 seconds to fetch it. It reconstructs the inspection
+from the local target, its own challenge and the signed time window,
+then checks the signature and the full inspection digest. The grant's
+expiry still bounds the read. The helper checks the retained hold before
+and after the diagnostic read.
+Cleanup checks the directory before exit recovery or session stop.
+Even an unreadable marker blocks an older grant. A lost request can
+leave a local hold without a matching control-plane row. Keep the owner
+held in that case. No automatic release or replacement is defined.
+
+The private exchange accepts the checkpoint ID, cleanup command digest
+and challenge. A report adds the inspection digest, signed time window
+and diagnosis. The control plane looks up the suspension and delete
+from retained records and checks them again under lock before recording
+or acknowledging a retry. The node cannot supply replacement commands.
+
+Under the workspace lock the helper exclusively creates
+`checkpoint-deletions/report-<challenge>.json` with the canonical report
+and a checksum for accidental corruption. It syncs the file and directory,
+reopens the chain and compares the saved bytes before returning. It
+retains no executable grant. The node can retry the same bytes after
+the helper releases the lock.
+
+After restart the helper fetches status outside the lock. Only a pending
+challenge matching the latest local report permits recovery for delivery.
+The helper rechecks the marker and chain under lock. A missing report,
+broken chain or mismatched status leaves the hold in place. Each local
+predecessor must record D5 and the next grant must start at least ten
+minutes after that observation. The database enforces policy against
+recording time and refuses an expired first delivery. Older markers
+without reports cannot start a continuation through this path.
+The node keeps the TLS identity and restricts requests to the configured
+HTTPS origin and three inspection paths. It refuses redirects and encoded
+responses. It buffers at most one byte beyond the 4 KiB grant or 1 KiB
+status limit and rejects an empty or oversized reply before forwarding
+any bytes to the helper. Only the loopback integration fixture registers
+handlers. Both
+test nodes present verified client certificates. The store rechecks
+enrollment for every request, including replay on an existing connection.
+The fixture drops committed replies for issuance and recording separately.
+Production delivery and installed restart and loss tests remain open.
+Migration 118 keeps the original hold as sample one. Only a recorded
+D5 read failure can admit a follow-up. The helper requires the original
+marker and generates a new nonce under the owner lock. The signature
+binds both the first and previous challenges. The issuer requires both
+on a continuation request and derives the first from retained history.
+The stored inspection digest stays unchanged for old observations.
+The control plane checks the entire
+chain for the same delete and suspension. It waits at least the configured
+spacing after the previous recording, with a ten-minute floor. A pending
+or expired grant without an observation cannot be replaced.
+
+The administrator sees the recorded sample count. D5 persistence requires
+the configured consecutive observations, at least three, with the same
+objects, error numbers and ownership state. A changed error breaks the
+run. A persistent finding, any other class or 64 samples stops issuance.
+The finding never releases reservations or permits removal.
+
+A private status lookup takes the checkpoint ID, cleanup command digest
+and first marker challenge. It rechecks the authenticated node and
+locked target, then returns only the first and latest challenge, state
+and whether a D5 follow-up is due. A missing row or mismatched marker
+fails closed. The reply never grants a read. The issuer independently
+rechecks timing and chain position under lock. A lost executable reply
+could conceal an unreported journal hold even after expiry.
+
+Replacement of lost challenges, multiple checkpoints, historical
+collection, transition drain and tenant recovery decisions remain open. Journal damage requires an operator-only hold regardless
+of future inspection results.

@@ -236,11 +236,14 @@ for the first release, keyed to §1:
   an observation and `node.upgrade.heartbeat.confirm` when the administrator
   consumes it. Each successful mutation requires its event in the same
   transaction. Pending polls are reads. Both actions require a platform
-  administrator session and target the node. The four required details are
+  administrator session and target the node. The four shared details are
   `direction` (`forward` or `rollback`), `authorization_sha256`, `plan_sha256`
   and `generation_sha256`. The generation identifies the expected running
-  target or restored source. Keep handles, invocation IDs and credentials
-  out of the details. Neither event certifies readiness or a terminal outcome.
+  target or restored source. New rollback confirmations also require
+  `confirmation_sha256`, the digest of the [version 1 operator archive](upgrade-report.md#independent-custody-of-rollback-confirmation-digests).
+  Registrations and forward confirmations forbid this field. Historical
+  rows retain their original bytes. Keep handles, invocation IDs and credentials
+  out of the details. Neither event certifies custody, readiness or a terminal outcome.
 - **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
   `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
   `checkpoint.resume.abort`, `checkpoint.damage.fence`, `checkpoint.machine.delete`,
@@ -600,7 +603,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:517`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:553`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail

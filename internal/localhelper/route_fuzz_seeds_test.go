@@ -144,6 +144,7 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	out[ckp+"suspend-residue-dispose-lookup"] = RuntimeSuspendResidueDisposalRequest{Command: sd}
 	out[ckp+"refusal-probe"] = checkpointRefusalRequest{Probe: refusal, Grant: ck(executiongrant.CheckpointResumeRefusalProbeScope, refusal.SHA256())}
 	stopRequest := helperDamageStopRequest(tb, signer)
+	out[damagePath] = stopRequest.Startup.Command
 	out[ckp+"damage-stop"] = stopRequest
 	out[ckp+"damage-startup-lookup"] = hostruntime.DamageStartupRef{OperationID: stopRequest.Startup.Status.OperationID, CommandSHA256: stopRequest.Startup.Status.CommandSHA256}
 	out[ckp+"damage-startup-manage"] = stopRequest.Startup
