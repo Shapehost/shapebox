@@ -2,7 +2,7 @@
 """Operator-only, single-use Android first boot on a separate offline KVM guest.
 
 No provisioning, M0 admission, installed services, policy, promotion or restore.
-Run with python3 -ISB and an independently verified launcher. See operator notes.
+Run with python3 -ISB and an independently verified launcher. See the disposable cold boot runbook.
 """
 import argparse
 import contextlib
@@ -144,17 +144,21 @@ def read(path, limit, mode=0o600):
         return raw
 
 
+def sync_directory(path):
+    d = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(d)
+    finally:
+        os.close(d)
+
+
 def save(path, raw):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'wb') as f:
         f.write(raw)
         f.flush()
         os.fsync(f.fileno())
-    d = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(d)
-    finally:
-        os.close(d)
+    sync_directory(path.parent)
 
 
 def load_plan(pin):
@@ -325,21 +329,16 @@ def jail_proof(rt, cold):
     return {'vmm_threads': len(tasks), 'limits': LIMITS, 'network': 'isolated_no_nic'}
 
 
-def startup(rt, binding):
-    state = rt.command('/usr/bin/systemctl', 'show', 'agents-cloud-android.service',
-                       '--property=InvocationID', '--property=ActiveState', '--property=Result',
-                       '--property=ExecMainStatus')['stdout']
-    fields = dict(line.split('=', 1) for line in state.splitlines())
-    invocation = fields.pop('InvocationID')
-    need(re.fullmatch('[a-f0-9]{32}', invocation) and invocation != '0'*32
-         and fields == {'ActiveState': 'active', 'Result': 'success', 'ExecMainStatus': '0'},
-         'startup unit incomplete')
-    raw = rt.command('/usr/bin/docker', 'inspect', '--format', '{{.Id}} {{.State.Running}} {{.State.StartedAt}}',
-                     'agents-cloud-android')['stdout'].strip()
-    identity, running, started = raw.split()
-    need(identity == binding['container_id'] and running == 'true' and
-         re.fullmatch(r'20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(\.[0-9]+)?Z', started), 'container epoch')
-    return dict(invocation_id=invocation, container_started_at=started, binding=binding)
+def startup(rt, cold, binding):
+    # Use the same signed-release guest command and decoder as the installed
+    # observer. Only the installed observer can attest managed ownership.
+    first = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
+    result = rt.command('/usr/local/bin/guest-agent', '--android-startup-observation')
+    last = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
+    observed, value = cold.decode_startup_observation(result, first, last)
+    need(observed == binding and value['privileged'] is True, 'unexpected startup identity')
+    return dict(observation_sha256=sha(encode(dict(binding=binding, observation=value))),
+                before_bytes=value['before_bytes'], after_bytes=value['after_bytes'])
 
 
 def ready_check(rt, cold, binding):
@@ -351,19 +350,34 @@ def ready_check(rt, cold, binding):
 
 
 def exercise(rt, cold, result):
+    result['phase'] = 'launch'
     ready = rt.launch()
+    result['phase'] = 'jail'
     result['jail'] = jail_proof(rt, cold)
-    binding = cold.observe(rt, ready, time.monotonic() + 1000, result['stages'])
-    need(result['stages'] and cold.validate_observation(result['stages'][-1], binding), 'no ready evidence')
-    before = startup(rt, binding)
+    result['phase'] = 'readiness'
+    stages = []
+    try:
+        binding = cold.observe(rt, ready, time.monotonic() + 1000, stages)
+        need(stages and cold.validate_observation(stages[-1], binding), 'no ready evidence')
+    finally:
+        # Keep the stage transition sequence, never a guest-defined object.
+        result['stages'] = [s['stage'] for s in stages if isinstance(s, dict) and
+                            s.get('stage') in ('container', 'storage', 'android', 'binder', 'adb', 'display', 'ready')]
+    result['phase'] = 'startup'
+    before = startup(rt, cold, binding)
+    result['phase'] = 'readiness recheck'
     ready_check(rt, cold, binding)
-    need(startup(rt, binding) == before, 'startup changed')
+    result['phase'] = 'startup recheck'
+    need(startup(rt, cold, binding) == before, 'startup changed')
     result['startup'] = before
+    result['phase'] = 'jail recheck'
     result['jail_before_shutdown'] = jail_proof(rt, cold)
+    result['phase'] = 'shutdown'
     ack = cold.shutdown(rt, binding, result['config_sha256'])
     need(all(ack.get(field) is True for field in ('accepted', 'drained', 'synced'))
          and rt.proc.returncode == 0, 'unclean VMM exit')
-    result['shutdown'] = ack
+    result['shutdown'] = {field: ack[field] for field in ('accepted', 'drained', 'synced')}
+    del result['phase']
 
 
 def release(rt, work, passed):
@@ -409,6 +423,7 @@ def smoke(plan, pin, receipt, first_pin, rows, cold):
     ident = 'cold-' + uuid.uuid4().hex[:16]
     report, work = BASE / 'reports' / ident, BASE / 'runs' / ident
     report.mkdir(mode=0o700)
+    sync_directory(report.parent)
     result = dict(scope=SCOPE, qualified=False, managed_cycles=0, id=ident, passed=False,
                   cleanup_verified=False, stages=[], first_admission_sha256=first_pin,
                   second_admission=receipt, inputs=plan['pins'], runtime=cold.PINS)
@@ -443,7 +458,7 @@ def smoke(plan, pin, receipt, first_pin, rows, cold):
         complete = True
     except Exception as error:
         # Never publish a guest exception, free-form command stderr, journal or serial output.
-        result.update(failed_phase=phase, failure_type=type(error).__name__)
+        result.update(failed_phase=result.pop('phase', phase), failure_type=type(error).__name__)
     finally:
         try:
             if rt is not None:
@@ -463,6 +478,7 @@ def smoke(plan, pin, receipt, first_pin, rows, cold):
             for sig, old in prior.items():
                 signal.signal(sig, old)
     return dict(scope=SCOPE, id=ident, passed=result['passed'], qualified=False, managed_cycles=0,
+                result_sha256=sha(encode(result)), stages=result['stages'],
                 cleanup_verified=result['cleanup_verified'], work_retained=result['work_retained'])
 
 

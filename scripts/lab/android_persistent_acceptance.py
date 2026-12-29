@@ -187,6 +187,29 @@ def readiness_binding(ready, container):
             'profile_sha256': expected, 'container_id': container}
 
 
+def decode_startup_observation(result, first, last):
+    """Validate the bounded guest response between two ready frames from the same agent."""
+    raw = result['stdout']
+    if (type(result['exit_code']) is not int or result['exit_code'] != 0
+            or result['timed_out'] is not False or result['stderr'] != ''
+            or not raw.isascii() or not 1 <= len(raw) <= 512):
+        raise ValueError
+    value = json.loads(raw, object_pairs_hook=unique_object)
+    if (type(value) is not dict or set(value) != {'version', 'guest_boot_id', 'container_id', 'container_epoch',
+                                                'privileged', 'before_bytes', 'after_bytes'}
+            or raw != json.dumps(value, separators=(',', ':')) + '\n'
+            or type(value['version']) is not int or value['version'] != 1
+            or type(value['privileged']) is not bool
+            or not re.fullmatch('[0-9a-f]{64}', value['container_epoch'])
+            or any(type(value[k]) is not int or not 1 <= value[k] <= 65536 for k in ('before_bytes', 'after_bytes'))):
+        raise ValueError
+    container = value['container_id']
+    binding = readiness_binding(first, container)
+    if binding != readiness_binding(last, container) or binding['guest_boot_id'] != value['guest_boot_id']:
+        raise ValueError
+    return binding, value
+
+
 def validate_observation(value, binding):
     require(isinstance(value, dict) and value.get('version') == 1 and value.get('binding') == binding
             and value.get('image_id') == IMAGE_ID, 'Foreign Android observation')

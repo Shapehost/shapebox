@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import android_disposable_cold as d
+import android_persistent_acceptance as cold
 import lab_identity
 
 
@@ -124,6 +125,46 @@ class Admission(unittest.TestCase):
 
 
 class Boot(unittest.TestCase):
+    def test_live_first_boot_requires_two_bound_measurements(self):
+        boot, container = uid(9), 'c'*64
+        ready = dict(capabilities=['android-readiness-v1', 'shutdown-v1'], android_boot_id=boot,
+                     shutdown_boot_id=boot, pty_agent_epoch='d'*32,
+                     android_profile_sha256=d.sha(cold.canonical(cold.PROFILE)))
+        binding = cold.readiness_binding(ready, container)
+        observation = dict(version=1, guest_boot_id=boot, container_id=container, container_epoch='e'*64,
+                           privileged=True, before_bytes=4096, after_bytes=65536)
+
+        def capture(last=ready, **changes):
+            rt = Mock()
+            rt.request.side_effect = [ready, last]
+            rt.command.return_value = dict(exit_code=0, timed_out=False, stderr='',
+                                           stdout=d.encode(dict(observation, **changes)).decode())
+            sample = d.startup(rt, cold, binding)
+            rt.command.assert_called_once_with('/usr/local/bin/guest-agent', '--android-startup-observation')
+            self.assertEqual([x.args[0]['op'] for x in rt.request.call_args_list], ['ready', 'ready'])
+            return sample
+
+        sample = capture()
+        self.assertEqual(set(sample), {'before_bytes', 'after_bytes', 'observation_sha256'})
+        self.assertEqual((sample['before_bytes'], sample['after_bytes']), (4096, 65536))
+        self.assertNotEqual(capture(container_epoch='f'*64), sample)
+        for changes in ({'privileged': False}, {'container_id': 'a'*64}, {'guest_boot_id': uid(5)},
+                        {'after_bytes': 65537}, {'before_bytes': True}, {'startup_pid': 1},
+                        {'last': dict(ready, pty_agent_epoch='a'*32)}):
+            with self.subTest(changes=changes), self.assertRaises((ValueError, RuntimeError)):
+                capture(**changes)
+
+    def test_report_contains_only_recognized_stages_on_timeout(self):
+        def observe(_, __, ___, stages):
+            stages.extend([dict(stage='storage', extra='private'), dict(stage='unrecognized')])
+            raise TimeoutError
+
+        result, rt = {}, Mock()
+        with patch.object(d, 'jail_proof', return_value={}), self.assertRaises(TimeoutError):
+            d.exercise(rt, SimpleNamespace(observe=observe), result)
+        self.assertEqual(result, {'jail': {}, 'phase': 'readiness', 'stages': ['storage']})
+        rt.command.assert_not_called()
+
     def test_normal_boot_only(self):
         cfg = d.config()
         self.assertEqual(set(cfg), {'boot-source', 'machine-config', 'drives', 'vsock'})
@@ -138,18 +179,25 @@ class Boot(unittest.TestCase):
         for failure in ('no-observation', 'shutdown', 'exit', 'changed', None):
             cold, rt = Mock(), Mock()
             rt.proc.returncode = 1 if failure == 'exit' else 0
-            cold.shutdown.return_value = dict(accepted=True, drained=True, synced=failure != 'shutdown')
+            cold.shutdown.return_value = dict(accepted=True, drained=True, synced=failure != 'shutdown',
+                                              extra='private')
             cold.validate_observation.return_value = True
-            result = dict(stages=[] if failure == 'no-observation' else [dict(stage='ready')],
-                          config_sha256='e'*64)
+            if failure != 'no-observation':
+                cold.observe.side_effect = lambda *args: args[-1].append(dict(stage='ready', extra='private'))
+            result = dict(stages=[], config_sha256='e'*64)
             with patch.object(d, 'jail_proof', return_value={}), patch.object(d, 'ready_check'), \
                     patch.object(d, 'startup', side_effect=[1, 2 if failure == 'changed' else 1]):
                 if failure is None:
                     d.exercise(rt, cold, result)
                     cold.shutdown.assert_called_once()
+                    self.assertEqual(result['stages'], ['ready'])
+                    self.assertNotIn('private', json.dumps(result))
+                    self.assertNotIn('phase', result)
                 else:
                     with self.assertRaises(ValueError):
                         d.exercise(rt, cold, result)
+                    expected = {'no-observation': 'readiness', 'changed': 'startup recheck'}
+                    self.assertEqual(result['phase'], expected.get(failure, 'shutdown'))
 
     def test_launch_failure_no_false_success_or_free_form_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -168,6 +216,7 @@ class Boot(unittest.TestCase):
                 cold = SimpleNamespace(PINS={}, require_cold_capacity=Mock())
                 summary = d.smoke(example(), 'b'*64, {}, 'c'*64, {}, cold)
             raw = (base/'reports'/summary['id']/'result.json').read_text()
+            self.assertEqual(d.sha(raw.encode()), summary['result_sha256'])
             self.assertNotIn('sensitive raw stdout', raw)
             result = json.loads(raw)
             self.assertFalse(result['passed'])
