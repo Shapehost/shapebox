@@ -522,3 +522,45 @@ the commit and 64 for the digest.
 With `verify-metadata` the pair constrains the signed manifest. The
 archive remains unread and the receipt still says `"archive_verified":false`.
 Verify the full archive before distribution.
+
+## Check a node upgrade candidate offline
+
+Use `shapebox release verify-upgrade-candidate` to compare a full release
+archive with an independently reviewed target and control-plane catalog.
+Authenticate the CLI and publisher public key separately. Obtain the
+version, source commit, archive digest and manifest digest from the review.
+The manifest digest covers the exact canonical bytes including the final LF.
+Use the reviewed control-plane release, schema version and security floor.
+Keep the inputs in protected staging without concurrent writers.
+
+```sh
+shapebox release verify-upgrade-candidate \
+  --manifest "$manifest" --signature "$signature" --archive "$archive" \
+  --trusted-key "$publisher_pem" --version "$version" --os linux --arch amd64 \
+  --expected-source-commit "$reviewed_commit" \
+  --expected-archive-sha256 "$reviewed_archive" \
+  --expected-manifest-sha256 "$reviewed_manifest" \
+  --cp-release "$cp_release" --cp-schema-version "$cp_schema" \
+  --min-security-epoch "$security_floor"
+```
+
+The target must match the control-plane release exactly. To also accept its
+actual predecessor, add `--previous-release "$previous_release"` from the
+same catalog. The predecessor must have strictly lower SemVer precedence.
+Each flag may appear once. The schema must be 1–9999 and the explicit floor
+0–65535, both in canonical decimal. For positive-epoch qualification, supply
+the reviewed positive floor. Zero checks only the baseline. A version 1
+compatibility record has epoch zero. A release without a compatibility
+record fails even at zero.
+
+The command verifies all signed files and requires a nonempty executable
+`bin/node-agent` with mode 0755, preflight digest version 2 and a declared
+minimum schema no higher than the supplied schema. Its JSON receipt records
+the release, digests, publisher ID, comparison inputs, declared epoch and
+minimum schema, and agent size and digest. A failed comparison emits no
+receipt. The command performs no extraction and contacts no services.
+
+The [issuer](design/upgrade-issuer-storage.md) must still authenticate the
+catalog, check key separation and recheck the live database and host state.
+The receipt cannot authorize an upgrade or establish rollback eligibility,
+startup behavior or installed-node readiness.
