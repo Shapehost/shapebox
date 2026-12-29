@@ -252,7 +252,7 @@ func verifyDatabaseFrom(ctx context.Context, db *sql.DB, v *Verifier, allowWrite
 	}
 	var headSeq int64
 	var headHash []byte
-	if err = tx.QueryRowContext(ctx, `SELECT seq,row_hash FROM `+t.head).Scan(&headSeq, &headHash); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT seq,row_hash FROM ONLY `+t.head).Scan(&headSeq, &headHash); err != nil {
 		return Receipt{}, err
 	}
 	if retention != nil {
@@ -266,7 +266,7 @@ func verifyDatabaseFrom(ctx context.Context, db *sql.DB, v *Verifier, allowWrite
 	}
 	after := v.last
 	for !v.Failed() {
-		rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM `+t.events+` WHERE seq>$1 ORDER BY seq LIMIT $2`, after, PageSize)
+		rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM ONLY `+t.events+` WHERE seq>$1 ORDER BY seq LIMIT $2`, after, PageSize)
 		if err != nil {
 			return Receipt{}, err
 		}

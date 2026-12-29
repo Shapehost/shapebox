@@ -44,7 +44,7 @@ type reservationFixture struct {
 func reservedPairedSession(t *testing.T, ctx context.Context, e teardownproof.PairedRevalidation, client teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, error) {
 	t.Helper()
 	pin := provisionPairedReservation(t, e)
-	s, held, err := pin.reserve(ctx, e, client, key)
+	s, held, err := pin.reserve(t, ctx, e, client, key)
 	if err == nil {
 		t.Cleanup(held.close)
 	}
@@ -150,7 +150,7 @@ func TestPairedReservationRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		session, held, err := fixture.Authority.reserve(ctx, e, fixture.Client, [32]byte(pub))
+		session, held, err := fixture.Authority.reserve(t, ctx, e, fixture.Client, [32]byte(pub))
 		if err == ErrConflict && session == nil && held == nil {
 			fmt.Println("reservation refused before signing")
 			return
@@ -205,7 +205,7 @@ func TestPairedReservationRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, h, err := again.reserve(ctx, local.Expected, local.Client, local.Plan.ResponseKey); err != ErrConflict || s != nil || h != nil {
+	if s, h, err := again.reserve(t, ctx, local.Expected, local.Client, local.Plan.ResponseKey); err != ErrConflict || s != nil || h != nil {
 		t.Fatal("occupied export slot accepted")
 	}
 }
@@ -217,7 +217,7 @@ func TestPairedReservationAuthority(t *testing.T) {
 	pin := provisionPairedReservation(t, local.Expected)
 	refuse := func(e teardownproof.PairedRevalidation) {
 		t.Helper()
-		if s, h, err := pin.reserve(ctx, e, local.Client, local.Plan.ResponseKey); err != ErrConflict || s != nil || h != nil {
+		if s, h, err := pin.reserve(t, ctx, e, local.Client, local.Plan.ResponseKey); err != ErrConflict || s != nil || h != nil {
 			t.Fatal("accepted substituted authority or export")
 		}
 	}
@@ -250,7 +250,7 @@ func TestPairedReservationLoss(t *testing.T) {
 			defer cancel()
 			local, signer, _, _ := pairedHTTPFixture(t)
 			pin := provisionPairedReservation(t, local.Expected)
-			s, held, err := pin.reserve(ctx, local.Expected, local.Client, local.Plan.ResponseKey)
+			s, held, err := pin.reserve(t, ctx, local.Expected, local.Client, local.Plan.ResponseKey)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -286,5 +286,66 @@ func TestPairedReservationLoss(t *testing.T) {
 				t.Fatal("reservation loss accepted", calls, err)
 			}
 		})
+	}
+}
+
+// These unit fixtures exercise reservation and publication independently
+// of the full supervisor record reconstruction in pairedSupervisorProvision.open.
+func (a pairedReservationAuthority) reserve(t *testing.T, ctx context.Context, e teardownproof.PairedRevalidation, client teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, *pairedPrivateFile, error) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "authority")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "record")
+	if err := os.WriteFile(path, []byte{1}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	record, err := openPairedPrivate(ctx, path, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(record.close)
+	return a.reserveProvision(ctx, e, client, key, record)
+}
+
+func TestPairedReservationProvision(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	local, _, _, _ := pairedHTTPFixture(t)
+	a := provisionPairedReservation(t, local.Expected)
+	refuse := func(f *pairedPrivateFile) {
+		t.Helper()
+		if s, held, err := a.reserveProvision(ctx, local.Expected, local.Client, local.Plan.ResponseKey, f); err != ErrConflict || s != nil || held != nil {
+			t.Fatal("missing or co-located provision accepted")
+		}
+		if _, err := os.Lstat(filepath.Join(a.Path, "spent-"+a.Export)); !os.IsNotExist(err) {
+			t.Fatal("spent before provision", err)
+		}
+	}
+	refuse(nil)
+	path := filepath.Join(a.Path, "record")
+	if err := os.WriteFile(path, []byte{1}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	a, err = pinPairedReservation(a.Path, local.Expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := openPairedPrivate(ctx, path, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.close()
+	refuse(file)
+	s, held, err := a.reserve(t, ctx, local.Expected, local.Client, local.Plan.ResponseKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.close()
+	s.provision = nil
+	if s.live() {
+		t.Fatal("reservation outlived provision")
 	}
 }

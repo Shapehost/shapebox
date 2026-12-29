@@ -51,11 +51,9 @@ const RecoveryRefusalDeletedOwnerHistory = "deleted_owner_history"
 // closed).
 const RecoveryRefusalColdRecoveryHistory = "cold_recovery_history_ckp10_q6"
 
-// RecoveryRefusalDamageFence is the typed refusal for the reserved CKP-10
-// damage fence name (persistent-checkpoints/<resume>.damage-fenced.json,
-// design §2.2). No writer exists yet. After a reboot a fence's only remaining
-// authority is an old-boot cold restart or typed damaged collection, so its
-// inventory semantics wait for CKP-10 Q6 and slice S6a.
+// RecoveryRefusalDamageFence keeps CKP-10 fences, claims and source startup
+// witnesses on hold after reboot. Historical startup evidence alone cannot
+// establish current ownership.
 const RecoveryRefusalDamageFence = "damage_fence_ckp10_q6"
 
 // checkpoint_cleanup_history, the name refusal of checkpoint-deletions, is
@@ -197,6 +195,7 @@ const (
 // owner-root record file, with no adapter to its typed refusal.
 var inventoryRefusedOwnerFamilies = map[string]string{
 	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
+	damageWitnessName:     RecoveryRefusalDamageFence,
 	// checkpoint-network, the network rebind journal of a restricted warm
 	// resume, is accepted by slice N2
 	// (reboot_inventory_checkpoint_network_linux.go).

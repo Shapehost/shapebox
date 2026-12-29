@@ -104,12 +104,18 @@ export function compareA1Denials(scope, captures) {
 // Keep CSRF values in the same document. Navigation invalidates the
 // handle. Capture one response in that page between both identity checks.
 async function bindLogin({origin, foreign_user_id, foreign_project_id, project_id}) {
+  function checkDocument() {
+    if (location.origin !== origin || navigator.serviceWorker?.controller) throw Error();
+  }
   async function get(path) {
-    if (location.origin !== origin) throw Error();
-    const response = await fetch(path, {credentials: 'same-origin', redirect: 'error',
+    checkDocument();
+    const response = await fetch(origin + path, {credentials: 'same-origin', redirect: 'error',
       cache: 'no-store', signal: AbortSignal.timeout(10000)});
-    if (response.status !== 200) throw Error();
-    return response.json();
+    if (response.status !== 200 || response.url !== origin + path ||
+        response.headers.get('content-type') !== 'application/json') throw Error();
+    const body = await response.json();
+    checkDocument();
+    return body;
   }
   async function check() {
     const {user, csrf} = await get('/v1/session');
@@ -123,7 +129,7 @@ async function bindLogin({origin, foreign_user_id, foreign_project_id, project_i
   const initial = await check();
   const unchanged = async () => await check() === initial;
   unchanged.capture = async ({path, method, protocol}) => {
-    if (location.origin !== origin || navigator.serviceWorker?.controller) throw Error();
+    checkDocument();
     if (protocol) {
       await new Promise((resolve, reject) => {
         const ws = new WebSocket('wss://' + location.host + path, protocol);
@@ -137,13 +143,14 @@ async function bindLogin({origin, foreign_user_id, foreign_project_id, project_i
           else reject();
         };
       });
+      checkDocument();
       return null;
     }
     const ticket = method === 'POST';
     const terminal = path.includes('/terminals/');
     const headers = ticket || terminal ? {'X-CSRF-Token': initial} : {};
     if (ticket) headers['Content-Type'] = 'application/json';
-    const response = await fetch(path, {
+    const response = await fetch(origin + path, {
       method, headers, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
       signal: AbortSignal.timeout(5000),
       body: ticket ? JSON.stringify(terminal ? {mode: 'control'} : {}) : undefined
@@ -166,6 +173,7 @@ async function bindLogin({origin, foreign_user_id, foreign_project_id, project_i
     } finally {
       await reader.cancel();
     }
+    checkDocument();
     if (body !== '{"error":"unauthorized"}' && body !== '{"error":"unauthorized"}\n') throw Error();
     return {status: response.status, content_type: response.headers.get('content-type'), body};
   };

@@ -2,9 +2,14 @@
 
 package migrations
 
-import "testing"
+import (
+	"context"
+	"database/sql"
+	"testing"
+)
 
-func TestCheckpointCollectionUpgradePreservesVersion42(t *testing.T) {
+func suspendedCheckpointAt42(t *testing.T) (*sql.DB, context.Context) {
+	t.Helper()
 	db, ctx := testDatabase(t)
 	if e := apply(ctx, db, migrationPlan()[:9]); e != nil {
 		t.Fatal(e)
@@ -30,6 +35,11 @@ func TestCheckpointCollectionUpgradePreservesVersion42(t *testing.T) {
 	if _, e := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES('suspend','project','machine.suspend','suspend',decode(repeat('a',64),'hex'),'{}'); INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at) VALUES(repeat('f',32),'project','machine','node','admin','operation','suspend','suspended','{}',clock_timestamp()); INSERT INTO machine_checkpoint_reservations(checkpoint_id,project_id,node_id,disk_mib) VALUES(repeat('f',32),'project','node',4096)`); e != nil {
 		t.Fatal(e)
 	}
+	return db, ctx
+}
+
+func TestCheckpointCollectionUpgradePreservesVersion42(t *testing.T) {
+	db, ctx := suspendedCheckpointAt42(t)
 	if _, e := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES('cold','project','machine.checkpoint.cold-recover','cold',decode(repeat('a',64),'hex'),'{}'); INSERT INTO machine_checkpoint_cold_recoveries(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,source_disk_mib) VALUES('cold',repeat('f',32),'project','machine','node','admin','{}',1024)`); e != nil {
 		t.Fatal(e)
 	}

@@ -1034,10 +1034,11 @@ func assignedBefore(lhs, rhs string) func(*ast.FuncDecl, guardAliases, ast.Node,
 	}
 }
 
-// incarnationSites are the 7 places that create machine incarnations today
+// incarnationSites are the 8 places that create machine incarnations today
 // (design §4.2). A new site fails the guard until it is pinned here with its
 // proof of an accepted, current qualification.
 var incarnationSites = map[string]incarnationSite{
+	"checkpoint_damage_apply.go:applyDamageStartup": {"generation", readyScanBefore("generation"), []string{"generation"}, []string{"&generation"}, ""},
 	"admission.go:createOnce": {"generation", allOf(readyScanBefore("generation"), readyClosureReturns, qualifiedPlacement), []string{"generation", "node"},
 		[]string{"&generation", "node, generation, e := selectPlacement(ctx, tx, spec.Pool, fits)"}, ""},
 	"snapshot_restore.go:RestoreSnapshot": {"generation", readyScanBefore("generation"), []string{"generation"},
@@ -1167,7 +1168,7 @@ func incarnationViolations(t *testing.T, sources map[string]string) []string {
 }
 
 // TestEveryMachineIncarnationIsOnAQualifiedGeneration is guard (b) of step 2
-// (design §4.2): each of the 7 INSERT INTO machine_incarnations sites binds
+// (design §4.2): each of the 8 INSERT INTO machine_incarnations sites binds
 // node_generation_sha256 to a value proven, before the insert in the same
 // transaction, to be the node's current Ready generation, whose qualification
 // is accepted. This is a test-only guard: the design adds the
@@ -1186,6 +1187,7 @@ func TestEveryMachineIncarnationIsOnAQualifiedGeneration(t *testing.T) {
 		{"snapshot restore on another generation", "snapshot_restore.go", "VALUES($1,$2,$3,$4,1,1,$5)`, op, machine, node, assignment, generation)", "VALUES($1,$2,$3,$4,1,1,$5)`, op, machine, node, assignment, m.NodeGeneration)"},
 		{"resume without eligibility", "checkpoint_resume.go", "if e = checkpointResumeEligible(ctx, tx, c); e != nil {", "if e = checkpointNetworkSource(ctx, tx, c); e != nil {"},
 		{"launch eligibility ignores the generation", "checkpoint_resume.go", "if generation != c.NodeGeneration {", "if generation == \"\" {"},
+		{"damage recovery on an unchecked generation", "checkpoint_damage_apply.go", "next.Generation, generation, next.PreviousOperationID)", "next.Generation, next.NodeGeneration, next.PreviousOperationID)"},
 		{"cold recovery on an unchecked generation", "checkpoint_cold.go", "c.NodeGeneration = currentGeneration", "c.NodeGeneration = old.NodeGeneration"},
 		{"transition on an unvalidated target", "checkpoint_transition_admission.go", "c.NodeGeneration = prep.Evidence.TargetNodeGenerationSHA256", "c.NodeGeneration = old.NodeGeneration"},
 		{"transition qualification not of the target", "checkpoint_transition_preparation.go", "r.Evidence.NodeID, r.Evidence.TargetNodeGenerationSHA256, r.ArtifactPolicyID", "r.Evidence.NodeID, r.Evidence.SourceNodeGenerationSHA256, r.ArtifactPolicyID"},

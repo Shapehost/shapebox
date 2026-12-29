@@ -122,9 +122,10 @@ the live checks below.
    artifacts, profile, node executable and approved configuration. Verify
    UID and GID reservations, restricted networking, XFS mount identity,
    writable state, project quotas, reflink, OS storage and remaining holds.
-   The current [format 4 comparison](../runbooks/release-n-format4.md#optional-restricted-smoke-profile)
-   checks desktop. A separately reviewed minimal adapter, service plan,
-   enrollment and recovery inputs are still required. Preserve every anchor.
+   The [format 4 comparison](../runbooks/release-n-format4.md#optional-minimal-linux-comparison)
+   now accepts an explicitly pinned minimal Linux profile offline. Review
+   the service plan, enrollment and recovery inputs independently before
+   any rehearsal. Preserve every anchor.
 3. Derive proposed limits from the reviewed policy. For pre-install estimates
    label unobserved values as proposals. Once qualified, supply the matching
    [resource envelope](../../internal/hostruntime/resource_envelope.go) and

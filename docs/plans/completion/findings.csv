@@ -15,7 +15,7 @@ SEC-13,medium,open,S37,L06,G7,../../security/findings-register.md#sec-13,Active 
 SEC-15,medium,open,S33,L13,G7,../../security/findings-register.md#sec-15,Modeled helper restart tests passed. Real reboot expiry and checkpoint refusal remain open.,../../reports/sec-15-grant-replay-restart-2026-11-27.md
 SEC-16,medium,fixed,G7,,G7,../../security/findings-register.md#sec-16,verify on impact,
 SEC-65,low,fixed,G7,,G7,../../security/findings-register.md#sec-65,verify on impact,
-SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,Direct reads and repair tested. Policy reached workspace lock. Post-lock checks remain open.,../../reports/sec82-route-suspend-2026-12-15.md
+SEC-82,low,open,S38,,G7,../../security/findings-register.md#sec-82,Direct reads and repair tested. Delegated policy admission refused a linked journal intent. Source analysis limits remain.,../../reports/sec82-delegated-policy-2026-12-28.md
 SEC-86,low,fixed,G7,,G7,../../security/findings-register.md#sec-86,verify on impact,
 SEC-90,low,open,S38,,G7,../../security/findings-register.md#sec-90,196 Linux journal checks passed. Remaining descriptor work and installed fleet coverage open.,../../reports/s38-sec90-journal-coverage-2026-12-15.md
 SEC-87,low,accepted-risk,S43,,G7,../../security/findings-register.md#sec-87,check scope,
@@ -269,7 +269,7 @@ SNP-10,medium,open,S22,L09 L18,G4,../../security/findings-register.md#snp-10,The
 SNP-11,medium,open,S22,L09,G4,../../security/findings-register.md#snp-11,Replay syncs completed disk copies before sealing. Partial copies retain their charge. Installed recovery pending.,../../reports/s22-snapshot-backing-2026-12-14.md#file-sync-after-interrupted-local-capture
 SNP-12,medium,open,S23,L09,G4,../../security/findings-register.md#snp-12,72 local engine RSS observations - node memory enforcement and qualification pending,../../reports/s23-engine-memory-2026-12-14.md
 SNP-13,medium,open,S24,L09,G4,../../security/findings-register.md#snp-13,Holder inventory and optional key ID digest tested locally - installed provider evidence pending,execution.md#publication-credential-reports
-SNP-14,medium,open,S23,L09,G4,../../security/findings-register.md#snp-14,SeaweedFS recovery and HTTP 507 node counter tested. Admin heartbeat count at b890a56f1 awaits CI. Qualified provider pending.,execution.md#publication-capacity-and-retry-evidence
+SNP-14,medium,open,S23,L09,G4,../../security/findings-register.md#snp-14,SeaweedFS recovery and HTTP 507 node counter tested. Admin inventory and node counter cases passed at ad5c645. Qualified provider pending.,../../reports/g2-integration-delta-2026-12-27.md#storage-refusal-evidence
 SNP-15,medium,open,S23,L09,G4,../../security/findings-register.md#snp-15,Fresh v2 refusals verified on PostgreSQL for both storage scopes. Managed enablement and provider qualification pending.,../../reports/s23-compressed-admission-2026-12-15.md
 SNP-16,medium,open,S23,L09,G4,../../security/findings-register.md#snp-16,Metrics peer check prepared. Installed throughput measurements remain open.,execution.md#hosted-checks-and-transfer-evidence-on-27-december
 SNP-17,medium,open,S24,L09,G4,../../security/findings-register.md#snp-17,Two full retention intervals passed locally after engine reopen. Installed coverage remains partial.,../../reports/natural-spool-retention-2026-12-14.md

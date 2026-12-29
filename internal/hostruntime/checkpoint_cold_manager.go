@@ -276,11 +276,9 @@ func (f *PersistentFleet) coldRecoverCheckpointReceipt(ctx context.Context, c Ch
 	if !f.p.supportsRuntimeProfile(&c.Abort.Command.Resume.Manifest.Resources) {
 		return z, ErrProfileConflict
 	}
-	uid := f.limits.UIDBase
-	for _, v := range entries {
-		if v.RuntimeUID >= uid {
-			uid = v.RuntimeUID + 1
-		}
+	uid, identityErr := f.routeIdentityAt(nil, entries, id)
+	if identityErr != nil {
+		return z, identityErr
 	}
 	if uid >= f.limits.UIDBase+1024 {
 		return z, ErrRecoveryRequired

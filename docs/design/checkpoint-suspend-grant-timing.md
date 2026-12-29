@@ -13,7 +13,7 @@ Base: `codex/network-retention-integration` at `65500b6f`. Sources:
 ## 1. What bounds a suspend today
 
 - **The grant.** The CP signs the suspend grant for 30 s from its own clock when the node asks for
-  it (`internal/machines/checkpoint_delivery.go:182`). That is also the most any checkpoint grant may
+  it (`internal/machines/checkpoint_delivery.go:186`). That is also the most any checkpoint grant may
   last (`executiongrant.CheckpointMaxLifetime`, `internal/executiongrant/checkpoint.go:106`). The node
   refuses a longer grant (`internal/nodeclient/checkpoint.go:957`), and so does the signer
   (`SignCheckpoint`). The helper runs the whole suspend under a context whose deadline is the grant
@@ -94,7 +94,7 @@ N (C9), and otherwise the next release.
    match `SnapshotCreateTimeout`). Do not raise `CheckpointMaxLifetime`, which every other
    checkpoint scope shares.
 2. Make the node's binding check (`internal/nodeclient/checkpoint.go:957`) use the per-scope maximum.
-3. Then change the CP's signing call (`checkpoint_delivery.go:182`).
+3. Then change the CP's signing call (`checkpoint_delivery.go:186`).
 
 Under version skew this fails closed. A raised CP with an older node has its grant refused before
 the helper is called, so no Pause happens. The suspend stays `suspending` with no host effect, and

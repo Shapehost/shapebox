@@ -210,7 +210,12 @@ generation, path, method and protocol with the owner identity. Record
 Owner HTTP reads and ticket requests require `opened: false` and status
 200 and 201 respectively. Keep raw captures private.
 The observer checks the login and project memberships around each capture
-and compares 14 pairs. The offline comparator alone cannot verify the login.
+and compares 14 pairs. A1 and A2 require the session and project responses
+to come from the expected URL with JSON content type. Both check the
+page origin and service worker control before fetching and after reading
+the body. Discard the observation if the document changes or comes under
+service worker control at either check. The offline comparator alone cannot
+verify the login.
 Neither helper provisions resources or grants installed acceptance.
 
 The separate [A2 Chromium fixture](../../scripts/ci/a2-gateway-browser.mjs)

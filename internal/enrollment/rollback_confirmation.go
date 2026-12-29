@@ -82,9 +82,9 @@ func (s *Store) PrepareRollbackHeartbeat(ctx context.Context, r upgradegrant.Rol
 	}
 	return func(step context.Context, invocation string) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 		var zero upgradegrant.RollbackHeartbeatConfirmation
-		at, err := wait(step, func(armed []byte) []byte { return rollbackAccepted(armed, a, invocation) }, func(raw []byte) bool {
+		at, err := wait(step, func(armed []byte) []byte { return rollbackAccepted(armed, a, invocation) }, func(raw []byte) (string, bool) {
 			g, id, ok := upgradegrant.ParseRollbackCapabilities(raw)
-			return ok && g == r.Generation && id == invocation
+			return invocation, ok && g == r.Generation && id == invocation
 		})
 		if err != nil {
 			return zero, err

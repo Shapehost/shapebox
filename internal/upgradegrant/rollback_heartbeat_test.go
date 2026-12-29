@@ -1,6 +1,9 @@
 package upgradegrant
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +23,32 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 	}
 	id := strings.Repeat("f", 32)
 	c := RollbackHeartbeatConfirmation{Registration: r, Invocation: id, AcceptedAt: now.Add(time.Second)}
+	// Independently encoded version 1 JSON, including the original nested
+	// fields, certificate byte array, UTC times and no trailing newline.
+	want, ok := c.OperatorArchive()
+	digest := sha256.Sum256(want)
+	if !ok || hex.EncodeToString(digest[:]) != "b345f444b4b580a2d13dea37812669c291193cf70c86dc9ffeb1a1ef5d4cfe80" {
+		t.Fatal("operator archive differs from version 1")
+	}
 	zone := time.FixedZone("operator", 7200)
 	c.Registration.Expires = r.Expires.In(zone)
 	c.Registration.Intent = r.Intent.In(zone)
 	c.Registration.RollbackIntent = r.RollbackIntent.In(zone)
+	c.AcceptedAt = c.AcceptedAt.In(zone)
+	if raw, ok := c.OperatorArchive(); !ok || !bytes.Equal(raw, want) {
+		t.Fatal("operator archive depends on the local time zone")
+	}
+	for _, field := range []string{"time", "invocation"} {
+		different := c
+		if field == "time" {
+			different.AcceptedAt = c.AcceptedAt.Add(time.Microsecond)
+		} else {
+			different.Invocation = strings.Repeat("b", 32)
+		}
+		if raw, ok := different.OperatorArchive(); !ok || bytes.Equal(raw, want) {
+			t.Fatal("archive lost", field)
+		}
+	}
 	if !c.Matches(r, id) {
 		t.Fatal("matching authenticated observation refused")
 	}
@@ -48,6 +73,11 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 			if !other.Valid() || c.Matches(other, id) {
 				t.Fatal("confirmation must bind each registration pin")
 			}
+			different := c
+			different.Registration = other
+			if raw, ok := different.OperatorArchive(); !ok || bytes.Equal(raw, want) {
+				t.Fatal("archive did not bind the registration")
+			}
 		})
 	}
 	if c.Matches(r, strings.Repeat("c", 32)) {
@@ -58,6 +88,9 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 		bad.AcceptedAt = at
 		if bad.Matches(r, id) {
 			t.Fatal("accepted heartbeat outside the rollback window")
+		}
+		if raw, ok := bad.OperatorArchive(); ok || raw != nil {
+			t.Fatal("archived heartbeat outside the rollback window")
 		}
 	}
 	for _, change := range []func(*RollbackHeartbeatRegistration){
