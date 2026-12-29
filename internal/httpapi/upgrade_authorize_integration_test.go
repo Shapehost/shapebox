@@ -26,6 +26,7 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/release"
+	"github.com/shapehost/shapebox/internal/terminalrelay"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"github.com/shapehost/shapebox/migrations"
 )
@@ -145,7 +146,48 @@ func TestUpgradeAuthorizationHTTP(t *testing.T) {
 	post(session, body, 404)
 	h, err = NewWithUpgradeAuthorization(f.svc, cfg, store, actor, source)
 	check(err)
+	if EnableUpgradeAuthorization(h, actor, source) == nil {
+		t.Fatal("constructor did not reserve the issuer")
+	}
+	for _, invalid := range []http.Handler{nil, (*Handler)(nil), http.NotFoundHandler(), &Handler{secure: true, service: f.svc}} {
+		if EnableUpgradeAuthorization(invalid, actor, source) == nil {
+			t.Fatal("accepted invalid handler")
+		}
+	}
+
+	// Assemble the dashboard before registering the issuer, just as a
+	// terminal-enabled control plane assembles its final handler.
+	relay, stopRelay := context.WithCancel(ctx)
+	broker := terminalrelay.New(relay)
+	defer broker.Close()
+	defer stopRelay()
+	h, err = NewWithTerminalRelay(f.svc, cfg, policies, store, broker, relay)
+	check(err)
 	f.h = h.(*Handler)
+	_, err = EnableUpgradeHeartbeatReviews(h)
+	check(err)
+	registry := f.h.upgradeHeartbeats
+	if EnableUpgradeAuthorization(h, actor, nil) == nil || f.h.upgradeAuthorizer != nil {
+		t.Fatal("invalid source claimed the issuer")
+	}
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() { results <- EnableUpgradeAuthorization(h, actor, source) }()
+	}
+	winners := 0
+	for range cap(results) {
+		if <-results == nil {
+			winners++
+		}
+	}
+	issuer := f.h.upgradeAuthorizer
+	if winners != 1 || issuer == nil || registry == nil || f.h.upgradeHeartbeats != registry ||
+		f.h.enrollment != policies || f.h.terminalBroker != broker || f.h.terminalContext != relay || f.h.machines != store {
+		t.Fatal("issuer registration replaced dashboard state or admitted multiple writers")
+	}
+	if EnableUpgradeAuthorization(h, f.user, source) == nil || f.h.upgradeAuthorizer != issuer || reads != 0 {
+		t.Fatal("registration replaced or invoked the source")
+	}
 	post(nil, body, 401)
 	post(user, body, 403)
 	post(session, strings.Replace(body, node, strings.Repeat("f", 32), 1), 400)

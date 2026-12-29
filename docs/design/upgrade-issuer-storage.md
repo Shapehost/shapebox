@@ -258,12 +258,19 @@ which history is current.
 
 The [operator handler](../../internal/httpapi/upgrade_authorize.go) accepts
 `POST /v1/nodes/{node}/upgrade-authorize` only when explicitly provisioned
-through `NewWithUpgradeAuthorization`. A valid request on the default
-handler returns 404. The constructor requires TLS, a signing store sharing
+through `NewWithUpgradeAuthorization` or `EnableUpgradeAuthorization`.
+A valid request on the default handler returns 404. Both require TLS, a signing store sharing
 the authentication database, one administrator ID and an independent
 [review source](../../internal/machines/upgrade_authorize.go). Keep one
 writer per administrator across replicas. Use the existing browser
 session, origin, CSRF and authentication age checks.
+
+For a dashboard with enrollment or relays, first assemble the complete
+handler. Before serving, call `EnableUpgradeAuthorization` once on that
+handler. Registration preserves the heartbeat review registry. A second
+registration fails and leaves the original operator, source and refusal
+window in place. The heartbeat observer cannot provide issuance approval.
+The control-plane binary leaves this registration disabled.
 
 The body is at most 16 KiB. Encode `UpgradeAuthorizationRequest` with
 `json.Marshal` and send the exact bytes without a trailing newline.

@@ -17,6 +17,18 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
+// Observe cancellation at release, before the issuer's own deferred cancel
+// can make a still-live observation look interrupted.
+type auditWaitGenesisLease struct {
+	*fixtureGenesisLease
+	atClose error
+}
+
+func (l *auditWaitGenesisLease) Close() {
+	l.atClose = l.Context().Err()
+	l.fixtureGenesisLease.Close()
+}
+
 func TestSessionUpgradeIssuer(t *testing.T) {
 	db, ctx, actor, prior, signer, target := upgradeInstallationFixture(t, false)
 	s := NewStoreWithSigner(db, signer)
@@ -309,6 +321,85 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 		})
 		noGrant(t, issuer)
 		unchanged(t, ctx, db, before, "session aged during audit wait")
+	})
+
+	t.Run("observation_lost_during_new_issue_audit_wait", func(t *testing.T) {
+		operator := session(t)
+		before := auditCount(t, ctx, db)
+		step, cancel := context.WithTimeout(request(operator), 10*time.Second)
+		defer cancel()
+		holder := upgradeMaintenanceTx(t, db, step)
+		var blocker int
+		if err := holder.QueryRowContext(step, "SELECT pg_backend_pid() FROM audit_chain_head FOR UPDATE").Scan(&blocker); err != nil {
+			t.Fatal(err)
+		}
+		observer, lose := context.WithTimeout(t.Context(), 20*time.Second)
+		defer lose()
+		const key = "lost-at-audit"
+		proposal := UpgradeAuthorizationRequest{Key: key, Class: "ii", UpgradeAuthorizationInput: req}
+		var lease *auditWaitGenesisLease
+		leases := 0
+		authorizer, err := s.NewUpgradeAuthorizer(actor, time.Minute, func(context.Context) (UpgradeAuthorizationReview, error) {
+			return UpgradeAuthorizationReview{
+				Actor: actor, KeySHA256: upgradeHistoryHash([]byte(key)), Proposal: req, Observer: observer, Head: prior,
+				Source: e.Source, Pins: e.Pins, Manifest: e.Manifest, Signature: e.Signature, Archive: e.Archive,
+				VerifyGenesis: func(live context.Context) (upgradegrant.GenesisLease, error) {
+					leases++
+					lease = &auditWaitGenesisLease{fixtureGenesisLease: &fixtureGenesisLease{ctx: live, proof: fixtureGenesisProof(req, prior)}}
+					return lease, nil
+				},
+			}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw []byte
+		var issueErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			raw, issueErr = authorizer.Authorize(step, operator, proposal)
+		}()
+		defer func() {
+			cancel()
+			holder.Rollback()
+			<-done
+		}()
+
+		// This fixture has a unique application name. Wait for the new
+		// grant's transaction to reach the final audit write before losing
+		// only the observation. Keep both the request and lock holder live.
+		for {
+			var waiting bool
+			if err := db.QueryRowContext(step, `SELECT EXISTS(SELECT FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND wait_event_type='Lock'
+ AND $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%audit_chain_head%')`, blocker).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting {
+				break
+			}
+			select {
+			case <-done:
+				t.Fatal("new issuance failed before the audit wait", issueErr)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		lose()
+		select {
+		case <-done:
+		case <-step.Done():
+			t.Fatal("observation loss did not interrupt the audit wait")
+		}
+		if raw != nil || issueErr == nil || step.Err() != nil || leases != 1 || lease == nil ||
+			lease.closed != 1 || lease.reads < 2 || !errors.Is(lease.atClose, context.Canceled) {
+			t.Fatal("lost observation did not release exactly one canceled lease without a grant", issueErr)
+		}
+		if err := holder.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		noGrant(t, authorizer.issuer)
+		unchanged(t, ctx, db, before, "observation loss during issuance")
 	})
 
 	t.Run("success_and_replay", func(t *testing.T) {

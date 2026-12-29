@@ -19,15 +19,31 @@ func NewWithUpgradeAuthorization(service *auth.Service, cfg config.Config, store
 	if err != nil {
 		return nil, err
 	}
-	h := handler.(*Handler)
-	if !h.secure || !store.SharesDatabase(service.Database()) {
-		return nil, machines.ErrInvalid
-	}
-	h.upgradeAuthorizer, err = store.NewUpgradeAuthorizer(actor, h.policy.MaxAuthAge(), source)
-	if err != nil {
+	if err := EnableUpgradeAuthorization(handler, actor, source); err != nil {
 		return nil, err
 	}
-	return h, nil
+	return handler, nil
+}
+
+// EnableUpgradeAuthorization attaches one operator to the assembled TLS
+// handler before serving. Keep its enrollment, relays and heartbeat reviews.
+// A second registration cannot replace the actor, source or refusal window.
+func EnableUpgradeAuthorization(handler http.Handler, actor string, source machines.UpgradeAuthorizationSource) error {
+	h, ok := handler.(*Handler)
+	if !ok || h == nil || !h.secure || h.service == nil || !h.machines.SharesDatabase(h.service.Database()) {
+		return machines.ErrInvalid
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.upgradeAuthorizer != nil {
+		return machines.ErrInvalid
+	}
+	issuer, err := h.machines.NewUpgradeAuthorizer(actor, h.policy.MaxAuthAge(), source)
+	if err != nil {
+		return err
+	}
+	h.upgradeAuthorizer = issuer
+	return nil
 }
 
 func (h *Handler) upgradeAuthorizationRequest(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {
@@ -57,11 +73,14 @@ func (h *Handler) upgradeAuthorizationRequest(w http.ResponseWriter, r *http.Req
 		failure(w, 400, "invalid_request")
 		return true
 	}
-	if h.upgradeAuthorizer == nil {
+	h.mu.Lock()
+	issuer := h.upgradeAuthorizer
+	h.mu.Unlock()
+	if issuer == nil {
 		failure(w, 404, "not_found")
 		return true
 	}
-	raw, err := h.upgradeAuthorizer.Authorize(r.Context(), p, req)
+	raw, err := issuer.Authorize(r.Context(), p, req)
 	switch {
 	case errors.Is(err, machines.ErrUnauthorized):
 		machineError(w, machines.ErrUnauthorized)
