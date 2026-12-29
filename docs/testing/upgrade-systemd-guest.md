@@ -1,5 +1,7 @@
 # Verify effective upgrade policies in a disposable guest
 
+See the [three fleet handoffs on 29 December](../reports/upgrade-systemd-2026-12-29.md).
+
 The [guest test](../../internal/serviceinstall/upgrade_activating_vm_linux_test.go)
 uses the same [systemd probes](../../internal/serviceinstall/upgrade_activating_live_linux_test.go)
 as the hosted activation fixture. It reads a temporary node unit while
