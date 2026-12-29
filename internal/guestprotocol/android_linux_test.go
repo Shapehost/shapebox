@@ -27,7 +27,7 @@ func androidTestContainer(q AndroidObserveRequest, p AndroidProfile) androidCont
 	c.HostConfig.Privileged = true
 	_ = json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.HostConfig.PortBindings)
 	_ = json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.NetworkSettings.Ports)
-	_ = json.Unmarshal([]byte(`[{"Type":"bind","Source":"/data/android","Destination":"/data","RW":true}]`), &c.Mounts)
+	_ = json.Unmarshal([]byte(`[{"Type":"bind","Source":"/data/android","Destination":"/data","Propagation":"rprivate","RW":true}]`), &c.Mounts)
 	c.GraphDriver.Name = "overlay2"
 	c.GraphDriver.Data = map[string]string{"UpperDir": "/data/runtime/docker/overlay2/a/diff", "WorkDir": "/data/runtime/docker/overlay2/a/work", "MergedDir": "/data/runtime/docker/overlay2/a/merged"}
 	return c
@@ -244,15 +244,15 @@ func TestAndroidContainerMountCoverage(t *testing.T) {
 	p, q := androidFixture()
 	c := androidTestContainer(q, p)
 	base := "1 0 0:1 / / rw - overlay overlay rw,upperdir=" + c.GraphDriver.Data["UpperDir"] + ",workdir=" + c.GraphDriver.Data["WorkDir"] + "\n2 1 8:16 /android /data rw - ext4 /dev/vdb rw\n"
-	if androidContainerMounts([]byte(base), c, p) != nil {
+	if androidContainerMounts([]byte(androidTestMounts), []byte(base), c, p) != nil {
 		t.Fatal("valid mounts")
 	}
 	for _, extra := range []string{"3 1 8:0 /other\u00a0/sub /data/hidden ro - ext4 /dev/vda ro\n", "3 1 8:0 /secret /secret rw - ext4 /dev/vda rw\n", "3 1 0:2 / /data/hidden rw - tmpfs tmpfs rw\n", "3 1 8:16 /wrong /etc/hosts rw - ext4 /dev/vdb rw\n"} {
-		if androidContainerMounts([]byte(base+extra), c, p) == nil {
+		if androidContainerMounts([]byte(androidTestMounts), []byte(base+extra), c, p) == nil {
 			t.Fatal("uncovered container mount")
 		}
 	}
-	if androidContainerMounts([]byte(strings.Replace(base, "upperdir=/data", "upperdir=/foreign", 1)), c, p) == nil {
+	if androidContainerMounts([]byte(androidTestMounts), []byte(strings.Replace(base, "upperdir=/data", "upperdir=/foreign", 1)), c, p) == nil {
 		t.Fatal("foreign overlay")
 	}
 }
