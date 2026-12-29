@@ -94,7 +94,8 @@ func ObserveStartup(ctx context.Context) ([]byte, error) {
 	return append(raw, '\n'), nil
 }
 
-func startupOutput(cmd *exec.Cmd) ([]byte, error) {
+func startupOutput(ctx context.Context, path string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "HOME=/root"}
 	cmd.WaitDelay = time.Second
 	var stdout, stderr output
@@ -110,8 +111,8 @@ func currentStartupUnit(ctx context.Context) (startupUnit, error) {
 	if err != nil {
 		return startupUnit{}, ErrUnconfirmed
 	}
-	raw, err := startupOutput(exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "agents-cloud-android.service",
-		"--all", "--no-pager", "--property=Id,LoadState,Type,RemainAfterExit,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID,ExecMainPID"))
+	raw, err := startupOutput(ctx, "/usr/bin/systemctl", "show", "agents-cloud-android.service",
+		"--all", "--no-pager", "--property=Id,LoadState,Type,RemainAfterExit,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID,ExecMainPID")
 	if err != nil {
 		return startupUnit{}, ErrUnconfirmed
 	}
@@ -153,7 +154,7 @@ func currentStartupContainer(ctx context.Context) (startupContainer, error) {
 	// Replace the observer's two existing Docker projections. Both now
 	// identify the same incarnation on either side of the private read.
 	const fields = "{{.Id}}\t{{.Image}}\t{{.State.Running}}\t{{.State.Pid}}\t{{.State.StartedAt}}\t{{json .HostConfig.Privileged}}"
-	raw, err := startupOutput(exec.CommandContext(ctx, "/usr/bin/docker", "inspect", "--type", "container", "--format", fields, Container))
+	raw, err := startupOutput(ctx, "/usr/bin/docker", "inspect", "--type", "container", "--format", fields, Container)
 	if err != nil {
 		return startupContainer{}, ErrUnconfirmed
 	}

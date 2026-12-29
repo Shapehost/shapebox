@@ -13,6 +13,16 @@ import (
 	"testing"
 )
 
+func TestStartupObservationChildEnvironment(t *testing.T) {
+	t.Setenv("NOTIFY_SOCKET", "/run/unused-test-socket")
+	t.Setenv("INVOCATION_ID", strings.Repeat("a", 32))
+	t.Setenv("DOCKER_HOST", "unix:///run/unused-test-daemon")
+	got, err := startupOutput(t.Context(), "/usr/bin/env")
+	if err != nil || string(got) != "PATH=/usr/sbin:/usr/bin:/sbin:/bin\nLC_ALL=C\nHOME=/root\n" {
+		t.Fatal("startup observation must use only its fixed child environment")
+	}
+}
+
 const observedBoot = "6018b34e-42af-4217-85b3-b939cb71d212"
 const observedUnit = `Id=agents-cloud-android.service
 Type=oneshot
