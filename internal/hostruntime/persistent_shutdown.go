@@ -249,3 +249,36 @@ func (m *PersistentManager) shutdownOriginalLocked(ctx context.Context, backend 
 	}
 	return result, err
 }
+
+func shutdownIntentEvidence(s ShutdownEvidence) ShutdownEvidence {
+	return ShutdownEvidence{Version: s.Version, StopOperationID: s.StopOperationID, StartOperationID: s.StartOperationID, StartCommandSHA256: s.StartCommandSHA256, GuestBootID: s.GuestBootID}
+}
+
+func shutdownRequestEvidence(s ShutdownEvidence) ShutdownEvidence {
+	e := shutdownIntentEvidence(s)
+	e.AgentEpoch = s.AgentEpoch
+	e.RequestSHA256 = s.RequestSHA256
+	return e
+}
+
+func shutdownFallbackEvidence(s ShutdownEvidence) ShutdownEvidence {
+	e := s
+	e.Outcome = "unconfirmed_exit"
+	e.ProcessExited = false
+	e.ExitCode = nil
+	e.Forced = false
+	return e
+}
+
+// Project a validated terminal observation back to the phases that
+// had to be durable before the guest request and forced cleanup.
+func shutdownPhases(final ShutdownEvidence, fallback bool) map[string]ShutdownEvidence {
+	want := map[string]ShutdownEvidence{"intent": shutdownIntentEvidence(final)}
+	if final.RequestSHA256 != "" {
+		want["request"] = shutdownRequestEvidence(final)
+	}
+	if final.Outcome == "forced_termination" || final.Outcome == "unconfirmed_exit" && fallback {
+		want["fallback"] = shutdownFallbackEvidence(final)
+	}
+	return want
+}

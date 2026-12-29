@@ -84,11 +84,13 @@ Omitting the flag selects the existing Darwin ARM64 profile. Keep the
 original stdout digest separately. A profile mismatch stops verification
 before executing the CLI.
 
-The [Linux CI rehearsal](../../.github/workflows/release-lab-linux.yml)
-checks the full source revision on an ephemeral runner. It compares build
-stdout with the offline recheck, exercises extraction, and replays one
-disposable builder plan. It retains no release artifacts and starts no
-guest. A real disk build needs its own retained and reviewed inputs.
+The optional [Linux rehearsal script](../../scripts/ci/release-lab-linux.sh)
+requires the full source revision on a clean GitHub-hosted runner.
+No workflow currently invokes it. It compares build output with the
+offline recheck, exercises extraction and replays one disposable
+builder plan. It starts no guest. A real disk build needs its own
+retained and reviewed inputs.
+
 The two M6-S5 script hashes below track the current planning tools only.
 The historical candidate and qualification pins remain unchanged.
 

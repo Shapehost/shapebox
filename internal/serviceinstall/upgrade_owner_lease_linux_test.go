@@ -37,6 +37,7 @@ func TestUpgradeOwnerLease(t *testing.T) {
 			default:
 				journalOK(t, os.WriteFile(lock, nil, 0600))
 			}
+			journalOK(t, os.WriteFile(root.Name()+"/"+upgradeOwnerAttemptName, nil, 0600))
 			pin, pinErr := pinUpgradeOwner(root)
 			switch name {
 			case "missing", "fifo", "symlink":
