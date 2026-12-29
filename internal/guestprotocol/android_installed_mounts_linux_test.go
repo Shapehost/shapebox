@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,6 +56,13 @@ func installedAndroidMounts(t *testing.T) (AndroidProfile, AndroidObserveRequest
 func TestAndroidInstalledStorageStage(t *testing.T) {
 	p, q, c, guest, container := installedAndroidMounts(t)
 	verified, inspected, queried := false, false, false
+	// During cold boot the container exists before all user storage views.
+	var live string
+	for line := range strings.SplitAfterSeq(container, "\n") {
+		if !strings.Contains(line, " /storage/emulated/0/Android/obb ") {
+			live += line
+		}
+	}
 	b := linuxAndroidBackend{
 		paths: func(got androidContainer) error {
 			if got.ID != c.ID || got.State.Pid != c.State.Pid {
@@ -75,7 +83,7 @@ func TestAndroidInstalledStorageStage(t *testing.T) {
 				return []byte(guest), nil
 			case "/proc/42/mountinfo":
 				inspected = true
-				return []byte(container), nil
+				return []byte(live), nil
 			default:
 				t.Fatalf("unexpected read %s", path)
 				return nil, errAndroid
@@ -96,6 +104,11 @@ func TestAndroidInstalledStorageStage(t *testing.T) {
 		},
 	}
 	r, e := b.Observe(context.Background(), p, q)
+	if e != nil || r.Stage != "storage" || queried || !verified || !inspected {
+		t.Fatalf("partial inventory reached %s, error %v, boot queried %t", r.Stage, e, queried)
+	}
+	live, verified, inspected = container, false, false
+	r, e = b.Observe(context.Background(), p, q)
 	if e != nil || r.Stage != "android" || !queried || !verified || !inspected {
 		t.Fatalf("got stage %s, error %v, guest verified %t, container read %t, boot queried %t", r.Stage, e, verified, inspected, queried)
 	}
@@ -114,6 +127,26 @@ func TestAndroidInstalledMountViews(t *testing.T) {
 	if !verify(guest, container, c, p) || !verify(reverse(guest), reverse(container), c, p) {
 		t.Fatal("legitimate stacked mounts must not depend on mountinfo line order")
 	}
+	t.Run("fresh_namespace_ids", func(t *testing.T) {
+		shift := func(raw string, offset int) string {
+			lines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+			for i, line := range lines {
+				fields := strings.SplitN(line, " ", 3)
+				for j := range 2 {
+					id, err := strconv.Atoi(fields[j])
+					if err != nil {
+						t.Fatal(err)
+					}
+					fields[j] = strconv.Itoa(id + offset)
+				}
+				lines[i] = strings.Join(fields, " ")
+			}
+			return strings.Join(lines, "\n") + "\n"
+		}
+		if !verify(shift(guest, 5000), shift(container, 9000), c, p) {
+			t.Fatal("guest and container mount IDs vary across boots")
+		}
+	})
 	t.Run("unpinned_image", func(t *testing.T) {
 		p, c := p, c
 		p.ImageID = "sha256:" + strings.Repeat("d", 64)
