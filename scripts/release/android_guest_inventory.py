@@ -47,6 +47,12 @@ TRANSFERS = {
         '5e74917f1e26a82ffce56b48a7f435127cdd6bf0126b6ff114205b524a01892d',
         '5ae9cd65931751ab604c1ccc39c882fe32aeb6451e5e023c311f4f93422c6cba',
         sorted_payloads=True),
+    '2026-12-29': Transfer(
+        1049333019,
+        'a7cbf7abc397b8e775365a786c800e507d4ba3a03d1f3d1ea632c836f474ba22',
+        '8443b0d471623ceb1a522dfb26d028d4f6529ceee4d8bfdd4309db475ba668ca',
+        'd13bfffeb4477eb5f5762ab9f43915ab4354c183758ba2d132947a6d8cfeb1f6',
+        sorted_payloads=True),
 }
 
 # scripts/lab/build-android-rootfs.sh runs dpkg-query before building the disks.
