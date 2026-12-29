@@ -1748,6 +1748,19 @@ cannot sign or advance the inventory, authorize a retry or release a node.
 
 ### Independent custody of rollback confirmation digests
 
+When consuming the first marker-free rollback heartbeat, the control plane
+records `confirmation_sha256` in the same [audit transaction](../../internal/machines/upgrade_heartbeat_reviewer.go)
+that clears the one-time slot. It hashes the exact [version 1 archive bytes](../../internal/upgradegrant/rollback_heartbeat.go)
+for the reviewed registration, independently matched invocation and
+accepted heartbeat time read under the node lock. All times use UTC.
+An audit failure rolls back consumption. A lost reply can leave a committed
+digest without a retained archive.
+
+Compare this digest to the independently retained operator file during
+reconciliation. An older event without the digest cannot establish a match.
+The event alone cannot establish publication, settle the upgrade, release
+the restored node or authorize another attempt.
+
 Use a separate custodian for the digest of each operator confirmation.
 The [operator client](../../internal/serviceinstall/upgrade_operator_custody.go)
 binds both archive callbacks to one reviewed node and plan. Each call
@@ -1772,6 +1785,27 @@ and rollback independently of the installation and operator. The file
 checks cannot detect restoration of an entire older directory. The
 loopback tests establish protocol behavior. Live deployment still needs
 separate hosts, provisioned identities and supervised endpoints.
+
+### Offline review before signing modern rollback history
+
+After a signed checkpoint covers confirmation, the off-node reviewer
+independently selects the installation, initial audit key, complete
+checkpoint set, administrator, non-bearer session ID and registration
+and confirmation event IDs. Use an audit reader without write privileges.
+The [comparison](../../internal/audit/upgrade_rollback.go) checks the
+unpruned chain in one read-only database snapshot. It requires both
+events in order under signed coverage, the expected attempt and restored
+generation, and the accepted heartbeat time between those events. A later
+unsigned tail must also verify through the database head. The reviewer
+must establish checkpoint freshness separately.
+
+Prepare the [inventory witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
+with this comparison before the signing window. The witness checks the
+retained operator file again and compares the same confirmation on both
+sides of signing and promotion. Missing evidence leaves the review pending.
+Keep database access and administrator credentials off the installed node.
+The live restart never waits for a checkpoint. Forward and legacy handling
+are unchanged.
 
 ### Prepare operator retention before registration
 

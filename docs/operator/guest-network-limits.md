@@ -202,3 +202,8 @@ that tenant 1 is throttled or refused while tenant 2 keeps its own allowance.
 It covers the concurrent-flow cap, the new-flow rate, multi-flow egress,
 ingress, fragmented UDP, the minimum-size packet rate, and spoofing the other
 tenant's address.
+
+The [isolated allocation test](../reports/s15-kernel-allocation-2026-12-28.md)
+checks production TAP setup, policy installation, slot reuse and cleanup
+inside a disconnected VM. It leaves the TAPs unattached and measures no
+traffic rates.

@@ -118,17 +118,19 @@ type NodeCARetiredView struct {
 
 // NodeCARotationStatus is the read-only rotation view.
 type NodeCARotationStatus struct {
-	Phase      string               `json:"phase"`
-	Generation int64                `json:"generation"`
-	From       *NodeCAIdentityView  `json:"from,omitempty"`
-	To         *NodeCAIdentityView  `json:"to,omitempty"`
-	StagedAt   *time.Time           `json:"staged_at,omitempty"`
-	StagedBy   string               `json:"staged_by,omitempty"`
-	CutOverAt  *time.Time           `json:"cut_over_at,omitempty"`
-	CutOverBy  string               `json:"cut_over_by,omitempty"`
-	UpdatedAt  time.Time            `json:"updated_at"`
-	Active     *NodeCAIdentityView  `json:"active,omitempty"`
-	VerifyOnly []NodeCAIdentityView `json:"verify_only"`
+	// RotationDue covers all authority keys retained during takeover.
+	RotationDue bool                 `json:"rotation_due,omitempty"`
+	Phase       string               `json:"phase"`
+	Generation  int64                `json:"generation"`
+	From        *NodeCAIdentityView  `json:"from,omitempty"`
+	To          *NodeCAIdentityView  `json:"to,omitempty"`
+	StagedAt    *time.Time           `json:"staged_at,omitempty"`
+	StagedBy    string               `json:"staged_by,omitempty"`
+	CutOverAt   *time.Time           `json:"cut_over_at,omitempty"`
+	CutOverBy   string               `json:"cut_over_by,omitempty"`
+	UpdatedAt   time.Time            `json:"updated_at"`
+	Active      *NodeCAIdentityView  `json:"active,omitempty"`
+	VerifyOnly  []NodeCAIdentityView `json:"verify_only"`
 	// ByIssuer counts usable certificates of non-revoked nodes by
 	// issuer_sha256, at most maxIssuerRows rows (most certificates first).
 	ByIssuer          []NodeCAIssuerCount `json:"by_issuer"`
@@ -245,6 +247,11 @@ func (s *Store) SetNodeCATrust(t NodeCATrust) {
 	s.trust = &c
 }
 
+// SetAuthorityRotationDue copies the validated takeover warning before
+// serving requests. CA phase changes alone cannot clear this warning.
+// It never participates in issuance, trust or rotation decisions.
+func (s *Store) SetAuthorityRotationDue(due bool) { s.authorityRotationDue = due }
+
 // OnNodeCARotationPhase registers a callback run after every committed phase
 // change and after a status read, with the current phase (the rotation-stage
 // metric).
@@ -340,7 +347,7 @@ func (s *Store) statusIn(ctx context.Context, tx *sql.Tx) (NodeCARotationStatus,
 	if err != nil {
 		return NodeCARotationStatus{}, err
 	}
-	st := NodeCARotationStatus{Phase: r.phase, Generation: r.generation, From: viewOf(r.fromCA, r.fromSPKI), To: viewOf(r.toCA, r.toSPKI), StagedBy: r.stagedBy.String, CutOverBy: r.cutOverBy.String, UpdatedAt: r.updatedAt, VerifyOnly: []NodeCAIdentityView{}, ByIssuer: []NodeCAIssuerCount{}, Retired: []NodeCARetiredView{}}
+	st := NodeCARotationStatus{RotationDue: s.authorityRotationDue, Phase: r.phase, Generation: r.generation, From: viewOf(r.fromCA, r.fromSPKI), To: viewOf(r.toCA, r.toSPKI), StagedBy: r.stagedBy.String, CutOverBy: r.cutOverBy.String, UpdatedAt: r.updatedAt, VerifyOnly: []NodeCAIdentityView{}, ByIssuer: []NodeCAIssuerCount{}, Retired: []NodeCARetiredView{}}
 	if r.stagedAt.Valid {
 		st.StagedAt = &r.stagedAt.Time
 	}

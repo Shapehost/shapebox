@@ -11,15 +11,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// VerifySettledSuspendHistory reads one intent to bind the full projection.
-// Check the initial pair of barriers independently of the projection's own
-// directory sync and subsequent reads of the same records.
-func TestSEC82SettledSuspendReadBarriers(t *testing.T) {
-	requireRootOwnedNamespace(t)
+func sec82SettledHistory(t *testing.T, parent string) (workspace, intent string) {
+	t.Helper()
 	s, _, _ := checkpointCommandFixture()
 	runtime := checkpointRuntimeFixture(s.Source.StartOperationID, s.Source.StartCommandSHA256, s.Compatibility.HostBootID)
 	abort, receipt := settledAbortRecords(t, s, runtime)
-	workspace := filepath.Join(t.TempDir(), s.Source.DiskOwnerOperationID)
+	workspace = filepath.Join(parent, s.Source.DiskOwnerOperationID)
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -34,7 +31,16 @@ func TestSEC82SettledSuspendReadBarriers(t *testing.T) {
 		}
 	}
 
-	intent := filepath.Join(dir, s.Source.SuspendOperationID+suspendIntentSuffix)
+	return workspace, filepath.Join(dir, s.Source.SuspendOperationID+suspendIntentSuffix)
+}
+
+// VerifySettledSuspendHistory reads one intent to bind the full projection.
+// Check the initial pair of barriers independently of the projection's own
+// directory sync and subsequent reads of the same records.
+func TestSEC82SettledSuspendReadBarriers(t *testing.T) {
+	requireRootOwnedNamespace(t)
+	workspace, intent := sec82SettledHistory(t, t.TempDir())
+	dir := filepath.Dir(intent)
 	fileIno, dirIno := hjInode(t, intent), hjInode(t, dir)
 	verify := func() error { return VerifySettledSuspendHistory(t.Context(), workspace) }
 	replay := func() {

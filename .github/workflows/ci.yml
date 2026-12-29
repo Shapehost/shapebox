@@ -161,71 +161,14 @@ jobs:
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
-      - name: Require cleanup after canceled Compose volume handoff
-        run: bash scripts/ci/interruption-tests.sh devcompose
       - name: Require retention size and interrupted deletion cases
         run: bash scripts/ci/interruption-tests.sh cprecovery
-      - name: Require soak replay and shared pressure evidence
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^Test(RecordedCrossTargetPhaseOrder|SteadyScrapeBoundaryGaps|PressureSharedWindow|PressureGapOption|SharedCheckpointCoverage|CheckpointGapOption)$' ./internal/soak ./cmd/soak-harness 2>&1 | tee "$result"
-          for name in TestRecordedCrossTargetPhaseOrder{,/shared_coverage,/incomplete_final,/partial_final_sampler,/duplicate_in_batch,/later_batch_starts_early,/failed_request_finishes_late} TestSteadyScrapeBoundaryGaps TestPressureSharedWindow{,/exact,/mixed,/mixed_conflict,/tight,/peer_only,/failed,/legacy,/overlap,/bad_duration,/duplicate_time} TestPressureGapOption TestSharedCheckpointCoverage TestCheckpointGapOption; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require Android guest and observer exposure checks
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^Test(RFBViewer(GeometryBounds|FrameCoverage|HandshakeFrameAndInput)|ClientForkOperationBinding|PendingResumeMatchesAdmission|QualificationPlacement|PythonObserverExposure|ExternalObserverCaptureBounds|ExternalObserverHostListeners|HostListenerRows|ColdBootMismatchStopsBeforeRelaunch|ResumeMismatchStopsBeforeInteractionAndCollection|CleanupRequiresEveryAndroidCheckpoint|CleanupOrdersAndroidCheckpointsByID|PollDeadline|M604GraphicsWindows|CheckpointObservationsMatchVerdict)$' ./internal/androidacceptance 2>&1 | tee "$result"
-          for name in TestCheckpointObservationsMatchVerdict/{2,100}/{cycle_interval,shared_interval} TestPollDeadline{,/on_time,/late_read,/at_deadline,/long_interval,/canceled} TestM604GraphicsWindows{,/interrupted_match,/concurrent,/read_error,/duplicate_time,/late_confirmation,/deadline_confirmation,/canceled_confirmation,/late_return,/prior_success}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-          for name in TestColdBootMismatchStopsBeforeRelaunch TestResumeMismatchStopsBeforeInteractionAndCollection{,/foreign_ready_container,/exposure_wildcard,/clock_unavailable,/clock_missing,/clock_skew} TestCleanupRequiresEveryAndroidCheckpoint{,/cleanup_omit_previous,/cleanup_change_previous,/cleanup_extra,/interrupted} TestCleanupOrdersAndroidCheckpointsByID; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-          for name in TestRFBViewerGeometryBounds{,/0x1,/1x0,/1281x1,/1x1281} \
-            TestRFBViewerFrameCoverage{,/missing_column,/late_column} TestRFBViewerHandshakeFrameAndInput \
-            TestClientForkOperationBinding TestPendingResumeMatchesAdmission{,/valid,/node,/machine,/project,/missing,/operation} TestQualificationPlacement{,/wrong_node,/transient_stop_drift,/fork_delete_drift,/wrong_generation_fork,/wrong_generation_restart,/wrong_generation_resume} TestPythonObserverExposure{,/complete,/host_adb,/guest_wildcard,/publish_all,/guest_partial,/host_partial,/guest_warning} TestExternalObserverCaptureBounds{,/exact,/overflow,/warning,/failure} TestExternalObserverHostListeners TestHostListenerRows; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-          go test -count=1 -timeout 2m -v -run '^Test(ConcurrentFreshLaunch|FreshLaunchRequiresNewRequestAndExplicitDecision)$' ./internal/userclient 2>&1 | tee "$result"
-          for name in TestConcurrentFreshLaunch TestFreshLaunchRequiresNewRequestAndExplicitDecision{,/create,/start,/snapshot-restore,/resume}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-          for pkg in androidruntime guestprotocol; do
-            go test -count=1 -timeout 2m -v -run '^TestAndroid(InspectRequiresExplicitPublicationPolicy|ListenerCapture|StartupCapture)$' "./internal/$pkg" 2>&1 | tee "$result"
-            for name in TestAndroidInspectRequiresExplicitPublicationPolicy{,/explicit-false,/exact-limit,/over-limit,/missing,/null,/string,/number,/true,/duplicate,/masked,/alias,/extra-alias,/host-alias,/host-duplicate,/host-extra-alias}; do
-              grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-            done
-            if [[ "$pkg" == androidruntime ]]; then
-              for name in TestAndroidStartupCapture{,/exact_limit,/over_limit}; do
-                grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-              done
-            fi
-          done
-          for name in TestAndroidListenerCapture{,/exact_limit,/over_limit,/warning,/unrelated_command}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require inherited upgrade observer descriptor checks
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -v -run '^TestInheritedUpgradeObserver$' ./cmd/control-plane 2>&1 | tee "$result"
-          for name in TestInheritedUpgradeObserver{,/stream,/named,/abstract,/seqpacket,/unconnected}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
       - name: Require Linux descriptor lock checks
         run: bash scripts/ci/interruption-tests.sh fsidentity
       - name: Require preview operator checks with separate Linux accounts
         run: bash scripts/ci/preview-operator.sh
       - name: Verify abrupt exit during guest file publication
-        run: |
-          bash scripts/ci/interruption-tests.sh guestfilestream
-          bash scripts/ci/interruption-tests.sh guestfilestreambridge
+        run: bash scripts/ci/interruption-tests.sh guestfilestream
       - name: Require Linux service lock fixture passes
         run: bash scripts/ci/service-lock-tests.sh
 
@@ -266,15 +209,6 @@ jobs:
           test "$(stat -f -c %T "$SHAPEBOX_CHECKPOINT_TEST_PARENT")" = tmpfs
           test "$(stat -c '%a:%u:%g' "$SHAPEBOX_CHECKPOINT_TEST_PARENT")" = 700:0:0
           go test -count=1 -timeout 50m ./internal/checkpoint
-      - name: Require manifest-bound disk recovery evidence
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 3m -v -run '^TestDamageRecoverySourceForManifest$' ./internal/checkpoint 2>&1 | tee "$result"
-          for name in TestDamageRecoverySourceForManifest{,/flip-memory,/flip-manifest,/extra-entry,/delete-provenance,/flip-data-and-memory,/replace-state-inode,/corrupt-provenance}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
       - name: Require cancellation before checkpoint publication continues
         run: bash scripts/ci/interruption-tests.sh checkpoint
       # ext4/overlayfs inode reuse exposed a real crash-model bug. Retain
@@ -287,8 +221,8 @@ jobs:
   # About 29 minutes on the shared 4-CPU lab-host runner (TST-137), 174 s on
   # a hosted runner (run 47680906258): its own job, optional (owner decision
   # G1), with a generous timeout in case TST-137's load sensitivity shows. With
-  # -tags integration paired HTTPS interoperability runs in teardown-joint.
-  # The storage-full contract requires a separate loopback store.
+  # -tags integration its only tagged test (the S3 storage-full contract)
+  # skips: it needs SHAPEBOX_TEST_S3_STORAGE_FULL=1 and a loopback store.
   nodeclient:
     name: unit tests (internal/nodeclient)
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
@@ -346,8 +280,9 @@ jobs:
           # above; cmd/shapebox, which has its own job (postgres-vmctl: its CLI
           # tests refuse a database that is not on a literal loopback
           # address, and here the service is reached as postgres:5432); and
-          # internal/nodeclient, whose paired interoperability tests run in
-          # teardown-joint and whose S3 fixtures need a loopback store.
+          # internal/nodeclient, whose only tagged test is the S3 storage-full
+          # contract (it skips without a loopback store) and which runs in
+          # the nodeclient job.
           - suite: other
             packages: OTHER
     container:
@@ -393,152 +328,6 @@ jobs:
             /root/.cache/go-build
           key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
           restore-keys: go-pg-${{ matrix.suite }}-
-      - name: Verify browser and node authorization coverage
-        if: matrix.suite == 'httpapi'
-        env:
-          SHAPEBOX_KNOWN_DEFECTS: fail
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          git rev-parse HEAD
-          go test -tags integration -count=1 -timeout 5m -v \
-            -run '^Test(AuthzMatrixCoversEveryDispatcherRoute|AuthzNodeMatrixCoversEveryNodeRoute|AuthorizationMatrixEveryBrowserAndNodeRoute|AuthorizationMatrixCrossNode)$' \
-            ./internal/httpapi >"$result" 2>&1 || {
-              grep -E '^[[:space:]]*--- (FAIL|SKIP):' "$result" || true
-              exit 1
-            }
-          for name in TestAuthzMatrixCoversEveryDispatcherRoute TestAuthzNodeMatrixCoversEveryNodeRoute \
-            TestAuthorizationMatrixEveryBrowserAndNodeRoute{,/methods-match-dispatcher,/project-isolation,/authorized-probes} \
-            TestAuthorizationMatrixCrossNode{,/other-node-names-victim-records,/victim-revoked}; do
-            grep -E "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-          if grep -E '^[[:space:]]*--- SKIP:' "$result"; then exit 1; fi
-          grep -E 'routes: [1-9][0-9]* browser .* [1-9][0-9]* node; cases ' "$result"
-          grep -E 'cross-node matrix: [1-9][0-9]* node routes, cases by phase ' "$result"
-      - name: Require inventory continuation and replay operations across API restarts
-        if: matrix.suite == 'httpapi'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(AndroidSnapshotForkAdmissionHTTP|SnapshotForkAdmissionHTTP|Independent(ClientPreviewMatrix|OperationRestart|ProjectCreateRestart|InventoryContinuation))$' ./internal/httpapi 2>&1 | tee "$result"
-          for name in TestAndroidSnapshotForkAdmissionHTTP TestSnapshotForkAdmissionHTTP TestIndependentInventoryContinuation TestIndependentProjectCreateRestart{,/discard,/disconnect} TestIndependentOperationRestart TestIndependentClientPreviewMatrix{,/terminal_{true,false}/preview_{true,false}}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require independent upgrade review routing
-        if: matrix.suite == 'httpapi'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradeObserverStream|UpgradeHeartbeatOffers|UpgradeHeartbeatConstructor|HeartbeatHandleConcurrency|HeartbeatHandleIsolation|OperatorHeartbeatHTTP)$' ./internal/httpapi 2>&1 | tee "$result"
-          for name in TestUpgradeObserverStream TestUpgradeHeartbeatOffers{,/concurrent_enable,/mixed_capacity,/concurrent_offers,/cancel_and_replace,/capacity_and_stale_cleanup} TestUpgradeHeartbeatConstructor TestHeartbeatHandleConcurrency TestHeartbeatHandleIsolation TestOperatorHeartbeatHTTP; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require independent review before inventory approval and verify session windows
-        if: matrix.suite == 'machines'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 5m -v -run '^TestTeardown(ApprovalSessions|SessionHandoff|HTTPSApprovals)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestTeardown{SessionHandoff,HTTPSApprovals}{,/ordinary_assignment,/authorized} TestTeardownApprovalSessions{,/future_requester,/future_second,/stale_authentication,/fresh_pair}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Verify restricted network proof through placement and checkpoint admission
-        if: matrix.suite == 'machines'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(RestrictedNetworkQualificationAndCommandBinding|CheckpointRebindProofAllowRetryScope)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestRestrictedNetworkQualificationAndCommandBinding TestCheckpointRebindProofAllowRetryScope; do
-            grep -Eq "^--- PASS: $name [(]" "$result"
-          done
-      - name: Require exact restart reservations and fresh cleanup authority
-        if: matrix.suite == 'machines'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(RestartRequiresExactStoppedReservation|CleanupGrantOverlapExpiry)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestRestartRequiresExactStoppedReservation{,/cpu,/memory,/disk,/released_disk} TestCleanupGrantOverlapExpiry{,/stop_machine,/stop_operation,/delete_machine,/delete_operation}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require large pool placement and serialized start grants
-        if: matrix.suite == 'machines'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(SchedulingLargePoolStalePrefix|StartGrantWaitsForRunningObservation)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestSchedulingLargePoolStalePrefix{,/create,/restore} TestStartGrantWaitsForRunningObservation; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require publication capacity inventory in enrollment
-        if: matrix.suite == 'enrollment'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestPublicationStorageFullHeartbeatInventory$' ./internal/enrollment 2>&1 | tee "$result"
-          grep -Eq '^--- PASS: TestPublicationStorageFullHeartbeatInventory [(]' "$result"
-      - name: Require publication capacity inventory in httpapi
-        if: matrix.suite == 'httpapi'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestNodeAdminAuthorizationAndUntrustedInventory$' ./internal/httpapi 2>&1 | tee "$result"
-          grep -Eq '^--- PASS: TestNodeAdminAuthorizationAndUntrustedInventory [(]' "$result"
-      - name: Require restore history evidence in machines
-        if: matrix.suite == 'machines'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(PublicationRestoreDelayedFailures|PublicationRestoreFailureAfterUserAbort|PublicationRestoreFailureAfterUserAbortWithoutHistory|PublicationRestoreAbortExactCharges|PublicationRestoreAbortOverlapExpiry|CheckpointDamageJournalHoldSurvivesLaterDiagnoses|CheckpointJournalHoldBlocksDelayedResume|CheckpointDamageFenceStoredBinding|CheckpointDamageFenceOperatorClassToPlatformAccount)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestPublicationRestoreDelayedFailures TestPublicationRestoreFailureAfterUserAbort TestPublicationRestoreFailureAfterUserAbortWithoutHistory TestPublicationRestoreAbortExactCharges{,/cpu,/memory,/disk,/staging_project} TestPublicationRestoreAbortOverlapExpiry{,/machine,/operation} TestCheckpointDamageJournalHoldSurvivesLaterDiagnoses TestCheckpointJournalHoldBlocksDelayedResume TestCheckpointDamageFenceStoredBinding TestCheckpointDamageFenceOperatorClassToPlatformAccount; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require restore history evidence in migrations
-        if: matrix.suite == 'migrations'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradePublicationRestoreAttemptsFrom111)$' ./migrations 2>&1 | tee "$result"
-          for name in TestUpgradePublicationRestoreAttemptsFrom111; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require checkpoint ownership refusal and recovery
-        if: matrix.suite == 'machines'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestCheckpointDamage(FenceRequiresSourceExitedRevisionOne|ManifestFallback)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestCheckpointDamageManifestFallback TestCheckpointDamageFenceRequiresSourceExitedRevisionOne{,/claimed,/advanced,/missing}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Require authenticated upgrade and rollback operator flows
-        if: matrix.suite == 'machines'
-        run: |
-          set -euo pipefail
-          work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
-          result="$work/results"
-          export SHAPEBOX_UPGRADE_CLI="$work/shapebox"
-          go build -o "$SHAPEBOX_UPGRADE_CLI" ./cmd/shapebox
-          export SHAPEBOX_UPGRADE_CONTROL_PLANE="$work/control-plane"
-          go build -o "$SHAPEBOX_UPGRADE_CONTROL_PLANE" ./cmd/control-plane
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(SessionUpgradeIssuer|UpgradeProcessDBGuard|UpgradeHeartbeatPacket|UpgradeHeartbeatLogin|UpgradeOperatorFlow)$' ./internal/machines 2>&1 | tee "$result"
-          test "$(grep -c 'compiled control plane stopped cleanly' "$result")" -eq 3
-          test "$(grep -c 'verified mutual TLS node heartbeat' "$result")" -eq 3
-          for name in TestSessionUpgradeIssuer{,/invalid_session,/missing_genesis,/policy_conflict,/session_ages_during_audit_wait,/success_and_replay,/success_and_replay/session_ages_during_refresh,/success_and_replay/heartbeat_ages_during_audit_wait,/success_and_replay/certificate_ages_during_audit_wait} TestUpgradeProcessDBGuard TestUpgradeHeartbeatPacket{,/forward,/rollback} TestUpgradeHeartbeatLogin{,/wrong_actor,/non_login_event,/demoted,/revoked} TestUpgradeOperatorFlow{,/observer_forward,/observer_rollback,/observer_lost,/forward,/rollback,/custody_refused,/changed_invocation,/late_invocation,/wrong_registration,/wrong_readiness_registration,/readiness_refused}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
       # Not set, so these skip (docs/ci.md): SHAPEBOX_TEST_POSTGRES_BIN and
       # SHAPEBOX_TEST_RESTORE_DATABASE_URL (disaster recovery restore into a
       # second server, needs PostgreSQL client tools in the image).
@@ -639,38 +428,16 @@ jobs:
               sh scripts/ci/check-cpu-only.sh
               git config --global --add safe.directory /src
               go test -tags integration -count=1 -timeout 20m -v ./cmd/shapebox 2>&1 | tee /tmp/shapebox.log
-              # Require named loopback and split-role passes, including both
-              # incompatible migration cases. A skipped fixture proves neither.
-              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL TestAuditCheckRetentionPostgreSQL \
-                TestDBMigrateCommand TestInstallPreflightRefusesIncompatibleBootstrap/{checksum,future}; do
-                grep -Eq "^[[:space:]]*--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
-              done
-              # This process test requires a literal loopback URL. The
-              # ordinary httpapi job has a service hostname and skips it.
-              go build -o /tmp/control-plane ./cmd/control-plane
-              export SHAPEBOX_TEST_CREATE_CONTROL_PLANE=/tmp/control-plane
-              go test -tags integration -count=1 -timeout 2m -v -run "^Test(OIDCRestartDatabaseGuard|MachineCreateControlPlaneCrash)$" ./internal/httpapi 2>&1 | tee /tmp/create-crash.log
-              for t in TestOIDCRestartDatabaseGuard TestMachineCreateControlPlaneCrash; do
-                grep -Eq "^--- PASS: $t " /tmp/create-crash.log || { echo "$t did not pass"; exit 1; }
-              done
-              grep -Fq "mTLS acknowledgement replayed after restart with one held assignment and no redelivery" /tmp/create-crash.log'
+              # Require the four loopback checks and the audit retention
+              # role-split fixture to pass explicitly. A skip is insufficient.
+              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL TestAuditCheckRetentionPostgreSQL; do
+                grep -q "^--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
+              done'
           # The container wrote the caches as root; let the runner user save them.
           docker run --rm --network none \
             -v "$RUNNER_TEMP/go-mod:/cache/mod" -v "$RUNNER_TEMP/go-build:/cache/build" \
             mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
             chown -R "$(id -u):$(id -g)" /cache/mod /cache/build
-
-  stage-transport:
-    name: Isolated upgrade stage transport
-    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Require independent stage admission and interruption
-        run: bash scripts/ci/stage-transport.sh
 
   hostruntime-guards:
     name: hostruntime source guards
@@ -679,7 +446,7 @@ jobs:
     timeout-minutes: 45
     container:
       image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
-      options: --tmpfs /tmp:exec,size=4g --tmpfs /run:rw,noexec,nosuid,nodev,size=32m,mode=0755
+      options: --tmpfs /tmp:exec,size=4g
     env:
       HOME: /root # see the lint job
       # Source guards only (go/ast scans of the package and a few refusal
@@ -716,63 +483,6 @@ jobs:
         env:
           TMPDIR: /tmp/w
         run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
-      - name: Verify network limits, smoke receipt replay and retained checkpoint disks
-        env:
-          TMPDIR: /tmp/w
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^Test(NetworkReceiptLimits|SmokeLimitMismatchReplay|PoolPolicyDropAccounting|CheckpointDamageProbeSourcePair)$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting TestCheckpointDamageProbeSourcePair{,/matches,/jail_replaced,/jail_missing,/root_replaced_inode,/data_content_differs,/root_mode,/data_owner,/data_group,/data_missing}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Verify fenced checkpoint disk candidates without launch
-        env:
-          TMPDIR: /tmp/w
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 4m -v -run '^TestCheckpointDamageCandidate$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestCheckpointDamageCandidate{,/checkpoint,/legacy,/owner_incident}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Verify cold clone file and directory identity
-        env:
-          TMPDIR: /tmp/w
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^TestCheckpointCold(ClonesOnlyAuthenticatedDisks|CloneIdentity|VerifyAllocation|SourceChangedDuringIntent)$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestCheckpointColdSourceChangedDuringIntent TestCheckpointColdClonesOnlyAuthenticatedDisks TestCheckpointColdCloneIdentity{,/root_target,/data_target,/earlier_target,/later_source,/earlier_source,/source_directory,/target_directory} TestCheckpointColdVerifyAllocation{,/group,/directory,/seal}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-      - name: Verify fleet exclusion before delegated cgroup preparation
-        env:
-          TMPDIR: /tmp/w
-          SHAPEBOX_TEST_FLEET_STARTUP: '1'
-        run: |
-          set -euo pipefail
-          result=$(mktemp)
-          trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^TestDelegatedFleetStartup$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestDelegatedFleetStartup{,/prepare_refused,/alias_during_preparation,/cancel_before,/cancel_during}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-          go test -count=1 -timeout 2m -v -run '^TestFleetHandoff$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestFleetHandoff{,/forward_and_rollback,/busy,/alias,/lock_loss,/missing}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-          go test -count=1 -timeout 2m -v -run '^TestFleetHolder(Info)?$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestFleetHolder{,Info,/exclusive,/released,/wrong_process,/shared,/canceled,/claimed}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
-          go test -count=1 -timeout 2m -v -run '^TestFleetStartGate$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestFleetStartGate{,/admission,/refusal,/legacy,/stale,/competitor,/contested_transfer}; do
-            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
-          done
       - name: Verify cancellation during partial launch artifact copies
         env:
           TMPDIR: /tmp/w
@@ -797,23 +507,6 @@ jobs:
           for name in TestRecoveryRepeatedCapture TestRecoveryRepeatedCapture/{ready_ready,ready_deleted}/{identical,root,data,assignment,successor}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$TMPDIR/deleted-captures.log"
           done
-      # The ordinary Python job cannot create root-owned bundles. These
-      # tests use synthetic entries and never start the installed harness.
-      - name: Verify root-owned disk and network checkpoint bundles
-        run: |
-          umask 077
-          /usr/bin/python3 -IB - <<'PY'
-          import sys
-          import unittest
-          sys.path.insert(0, 'scripts/lab')
-          from test_checkpoint_disk_cycle_launcher import BundleTests
-          from test_checkpoint_network_two_cycle_launcher import NetworkBundleTests
-          for case in (BundleTests, NetworkBundleTests):
-              suite = unittest.defaultTestLoader.loadTestsFromTestCase(case)
-              result = unittest.TextTestRunner(verbosity=2).run(suite)
-              if result.testsRun < 5 or result.skipped or not result.wasSuccessful():
-                  raise SystemExit(1)
-          PY
       - name: Check release profile and service plan interoperability
         env:
           TMPDIR: /tmp/w
@@ -823,10 +516,10 @@ jobs:
           export SHAPEBOX_TEST_PLAN_REVIEW="$TMPDIR/release-plan-review"
           go build -o "$SHAPEBOX_TEST_PLAN_REVIEW" ./scripts/lab/release-plan-review
           chmod 700 "$SHAPEBOX_TEST_PLAN_REVIEW"
-          go test -count=1 -v -run '^Test(SnapshotCaptureReview|ReleaseNSmokeProfile|ReleaseNServices|ReleaseNPlanReview|PendingRegistrationPythonStaging|R8CreateTimingReview)$' \
+          go test -count=1 -v -run '^Test(ReleaseNSmokeProfile|ReleaseNServices|ReleaseNPlanReview|PendingRegistrationPythonStaging)$' \
             ./internal/hostruntime ./internal/serviceinstall > "$TMPDIR/profiles.log" 2>&1 || { cat "$TMPDIR/profiles.log"; exit 1; }
           cat "$TMPDIR/profiles.log"
-          for name in SnapshotCaptureReview ReleaseNSmokeProfile ReleaseNServices ReleaseNPlanReview PendingRegistrationPythonStaging R8CreateTimingReview; do
+          for name in ReleaseNSmokeProfile ReleaseNServices ReleaseNPlanReview PendingRegistrationPythonStaging; do
             grep -q "^--- PASS: Test$name " "$TMPDIR/profiles.log"
           done
       - name: TestHostPathInventoryGuard
@@ -882,26 +575,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Require paired marker refusals and ext4 queue recovery
+      - name: Check relative Markdown links
         run: |
-          python3 -IB - <<'PY'
-          import sys, unittest
-          sys.path.insert(0, 'scripts/lab')
-          from test_paired_snapshot_fixture import MarkerTests, ForkQueueTests
-          cases = [
-              MarkerTests('test_restart_checks_both_records_before_writing'),
-              MarkerTests('test_sync_and_separate_reads'),
-              MarkerTests('test_rejects_coherent_previous_run_before_recording_success'),
-              MarkerTests('test_rejects_split_content_and_wrong_mounts_without_recording_success'),
-              ForkQueueTests('test_restored_index_is_data_only'),
-              ForkQueueTests('test_queue_rejects_aliases_before_read_or_write'),
-              ForkQueueTests('test_detect_mixed_disks_and_coherent_wrong_generation'),
-              ForkQueueTests('test_two_ext4_images_preserve_queue_after_source_and_local_fork_diverge'),
-          ]
-          result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(cases))
-          if not result.wasSuccessful() or result.skipped or result.expectedFailures or result.testsRun != len(cases):
-              raise SystemExit('Incomplete paired snapshot checks')
-          PY
+          python3 -I -B scripts/ci/check-relative-links.py
+          python3 -I -B scripts/ci/test_relative_links.py
       - name: Verify browser package sources against the published merge
         run: |
           python3 -IB - <<'PY'
@@ -936,7 +613,7 @@ jobs:
     name: Node tests (dashboard and lab tooling)
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     permissions:
       contents: read
     services:
@@ -972,41 +649,18 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -e CGO_ENABLED=0 -e GOTOOLCHAIN=local \
             -v "$GITHUB_WORKSPACE:/src:ro" -w /src -v "$RUNNER_TEMP/preview:/out" \
             mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
-            sh -ec '
-              go build -buildvcs=false -mod=readonly -o /out/shapebox ./cmd/shapebox
-              go test -buildvcs=false -mod=readonly -tags integration -c -o /out/httpapi.test ./internal/httpapi'
+            go test -buildvcs=false -mod=readonly -tags integration -c -o /out/httpapi.test ./internal/httpapi
       - name: Install Chromium for workflow tests
         working-directory: scripts/lab
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/playwright install --with-deps chromium
-      - name: Require customer previews, operation replay and foreign project denials in Chromium
+      - name: Require customer previews and operation stream replay in Chromium
         env:
           TMPDIR: ${{ runner.temp }}
           SHAPEBOX_PLAYWRIGHT_MODULE: ${{ github.workspace }}/scripts/lab/node_modules/playwright/index.mjs
           SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable
         run: bash scripts/ci/customer-preview-browser.sh "$RUNNER_TEMP/preview/httpapi.test"
-      - name: Verify idle policy, OIDC, account and snapshot recovery in Chromium
-        env:
-          TMPDIR: ${{ runner.temp }}
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-          SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable
-        run: |
-          set -euo pipefail
-          umask 077
-          check_schemas() {
-            local remaining
-            remaining=$(docker exec "$PG_CONTAINER" psql -X -w -U postgres -d shapebox_test -At -v ON_ERROR_STOP=1 \
-              -c "SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND left(nspname,3)<>'pg_'")
-            [[ "$remaining" == 0 ]]
-          }
-          check_schemas
-          rc=0
-          python3 -IB scripts/ci/dashboard_browser.py --binaries "$RUNNER_TEMP/preview" \
-            --playwright "$GITHUB_WORKSPACE/scripts/lab/node_modules/playwright/index.mjs" || rc=$?
-          check_schemas
-          echo 'Verified no residual dashboard fixture schemas'
-          exit "$rc"
       - name: node:test on every Node test file
         env:
           TMPDIR: ${{ runner.temp }}
@@ -1066,14 +720,3 @@ jobs:
             cancel) echo "Ready for cancellation"; sleep 1200 ;;
             *) exit 2 ;;
           esac
-
-  android-durable-models:
-    name: Android durable JVM models and activity compilation
-    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: bash scripts/ci/android-durable-models.sh

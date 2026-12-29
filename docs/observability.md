@@ -67,8 +67,7 @@ Optional configuration (strict JSON; unknown fields are rejected):
 dashboard and preview listener ports. Non-loopback addresses, including
 `0.0.0.0`, are rejected unless `"allow_non_loopback": true` is set. That flag
 is your explicit statement that the address is on a protected scrape network.
-The listener also runs in `--historical-recovery` mode, because its snapshot is
-read-only.
+Read-only snapshots keep the listener available in `--historical-recovery` mode.
 
 | Metric | Type | Labels |
 | --- | --- | --- |
@@ -110,6 +109,7 @@ read-only.
 | `shapebox_node_ca_remaining_seconds` | gauge | —: seconds until the loaded node CA expires, computed at scrape time, negative once expired; NaN without a node CA. Node certificate issuance stops one hour (one node-certificate lifetime) before 0 |
 | `shapebox_node_ca_can_issue_node_certificate` | gauge | —: 1 when the loaded node CA can cover a full one-hour node certificate issued now (the issuer's own rule, `nodepki.Issuer.CanCover`), else 0; NaN without a node CA. At 0 enrollment, certificate rotation and expired-certificate recovery all fail |
 | `shapebox_node_ca_rotation_phase` | gauge | `phase` (`steady`, `staged`, `cut_over`): 1 for the control plane's current node CA rotation phase, 0 for the others; no series without a node CA. Read at startup and after every `shapebox user node-ca-rotation` command or status read (OPS-05 K2b, [nodes](operator/nodes.md#node-ca-rotation)). No alert yet: the stall threshold is open (Q3) |
+| `shapebox_authority_rotation_due` | gauge | No labels. A validated takeover with a retained node CA or execution signing key reports 1. Other installations report 0. Before startup validation the value is NaN. |
 | `shapebox_authority_key_info` | gauge | `authority` (node_ca, execution_signing), `sha256_prefix` (first 12 hex characters of a public SHA-256: the node CA PEM file hash nodes pin as `node_ca_sha256` in `identity.json`, and the execution `key_id`): 1 per loaded authority. The execution signing key is a bare Ed25519 key with no validity period, so it has no expiry gauge. Read once at startup: authority material has no in-process reload (only the preview certificate reloads, SEC-74) |
 | `shapebox_preview_certificate_not_after_timestamp_seconds` | gauge | —: Unix time at which the preview gateway's served TLS certificate expires; NaN when the preview gateway is disabled (SEC-74) |
 | `shapebox_preview_certificate_remaining_seconds` | gauge | —: seconds until the served preview certificate expires, computed at scrape time, negative once expired; NaN without the preview gateway |
@@ -535,9 +535,8 @@ listener is loopback-only). Setup, the operator action for every alert, what
 is not covered and an ad hoc query set are in the [alerts runbook](runbooks/alerts.md);
 the [dashboards](#dashboards) chart the same families.
 
-M7-04's text does not define the minimum. It is derived from the incident
-classes the runbooks and the register name. Thresholds are starting values,
-not tuned on an installed system.
+The M7-04 minimum follows the incident classes in the runbooks and register.
+Thresholds still need tuning on an installed system.
 
 | Incident class | Alert | Signal (source) | Threshold | Severity |
 | --- | --- | --- | --- | --- |
@@ -555,6 +554,7 @@ not tuned on an installed system.
 | Node revoked | [`ShapeboxFleetNodeRevoked`](runbooks/alerts.md#shapeboxfleetnoderevoked) | `shapebox_nodes{state="Revoked"}` (CP) | increased in 15m | warning |
 | Certificate expiry (M-B run 2) | [`ShapeboxFleetNodeCertificateExpiring`](runbooks/alerts.md#shapeboxfleetnodecertificateexpiring) | `shapebox_nodes_certificate_min_remaining_seconds` (CP) | < 600 s for 2m (renewal starts at 900 s) | critical |
 | | [`ShapeboxNodeCertificateExpiring`](runbooks/alerts.md#shapeboxnodecertificateexpiring) | `shapebox_node_certificate_expiry_seconds` (node) | < 600 s for 2m | critical |
+| Authority rotation after takeover (OPS-05 K6) | [`ShapeboxAuthorityRotationDue`](runbooks/alerts.md#shapeboxauthorityrotationdue) | `shapebox_authority_rotation_due` (CP) | 1 for 2m | warning |
 | Node CA expiry (OPS-05 K0: the CA cliff, three years by default, one year for CAs made before K3) | [`ShapeboxNodeCAExpiring`](runbooks/alerts.md#shapeboxnodecaexpiring) | `shapebox_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
 | | `ShapeboxNodeCAExpiryCritical` (same section) | same | < 14 days for 10m | critical |
 | | [`ShapeboxNodeCACannotIssue`](runbooks/alerts.md#shapeboxnodecacannotissue) | `shapebox_node_ca_can_issue_node_certificate` (CP) | = 0 for 1m | critical |

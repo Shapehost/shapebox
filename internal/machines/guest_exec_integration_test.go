@@ -23,6 +23,11 @@ const execProject = "11111111111111111111111111111111"
 
 func execStoreFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, Template) {
 	t.Helper()
+	return execStoreFixtureWithCert(t, deliveryCert)
+}
+
+func execStoreFixtureWithCert(t *testing.T, enroll func(*testing.T, *sql.DB, context.Context, string) *x509.Certificate) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, Template) {
+	t.Helper()
 	s, db, ctx, policy := admissionFixture(t)
 	if _, e := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES($1,'Exec')`, execProject); e != nil {
 		t.Fatal(e)
@@ -37,7 +42,7 @@ func execStoreFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Cer
 		t.Fatal(e)
 	}
 	template := admissionTemplate(t, s, ctx, policy, TemplateSpec{Name: "exec", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512})
-	cert := deliveryCert(t, db, ctx, "node-a")
+	cert := enroll(t, db, ctx, "node-a")
 	key, e := executiongrant.GenerateKey()
 	if e != nil {
 		t.Fatal(e)

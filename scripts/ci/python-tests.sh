@@ -75,9 +75,7 @@ if [ "$(uname -s)" = Darwin ]; then LISTED=$KNOWN_FAILURES; else LISTED=$KNOWN_F
 # file runs once more, and that second run decides. Any other unlisted
 # failure, a listed test that did not fail, a crash or a timeout is never
 # retried. A file may also be in KNOWN_FAILURES or MACOS_ONLY.
-FLAKY='
-scripts/lab/test_m5_lab02_observe.py|test_m5_lab02_observe.Qualification.test_captures_acceptances_and_newest|the fixture truncates its timestamps to whole seconds, so age_s can print 94 where the test expects 95 to 99 (about 1 run in 8 to 10 on a fast machine); the file is digest-pinned by the M5 installed-transition runbook, so it is not edited
-'
+FLAKY=''
 
 # path|reason. The file is never started.
 NORUN='
@@ -96,22 +94,7 @@ listed = set(filter(None, sys.argv[2].split(",")))
 directory, name = os.path.split(path)
 sys.path.insert(0, directory)
 suite = unittest.defaultTestLoader.discover(directory, pattern=name, top_level_dir=directory)
-# The pinned observer fixture writes a fixed .123456789 fraction.
-# Start setup away from the rollover so its 95-second sample is not
-# rounded down to 94. Keep real clocks, the normal timeout and verdict.
-class ObserverResult(unittest.TextTestResult):
-    def startTest(self, test):
-        if test.id() == "test_m5_lab02_observe.Qualification.test_captures_acceptances_and_newest":
-            import time
-            fraction = time.time() % 1
-            if not 0.2 <= fraction <= 0.7:
-                time.sleep((0.25 - fraction) % 1)
-        super().startTest(test)
-
-runner = unittest.TextTestRunner(verbosity=1)
-if name == "test_m5_lab02_observe.py":
-    runner.resultclass = ObserverResult
-result = runner.run(suite)
+result = unittest.TextTestRunner(verbosity=1).run(suite)
 # A subtest reports under the id of its test; a file that does not load
 # reports as unittest.loader._FailedTest.<module>, which no list names.
 failing = {getattr(test, "test_case", test).id() for test, _ in result.failures + result.errors}

@@ -66,25 +66,19 @@ byte. The build reports contain different output paths and are excluded.
 This checks repeatability on one runner. The lint job keeps a single
 build on pull requests and pushes.
 
-The [Linux lab release workflow](../.github/workflows/release-lab-linux.yml)
-checks the exact PR head on a hosted VM when its build or planning inputs
-change. The [script](../scripts/ci/release-lab-linux.sh) uses Go from
-the pinned image to build a separate host CLI. It checks B.1 twice-built
-outputs and copies the 19 required files to a fresh private directory.
-It checks that copy against the original stdout digest and compares
-the records byte for byte. From the copy it verifies extraction and
-compares the Android builder plan receipt with its replay. It checks the
-exported guest agent against the signed inventory and plan. GNU cpio
-lists the restore initrd and streams its init program for a byte comparison
-with the release bootstrap. The workflow also places the release agent
-in an unmounted 4 GiB ext4 fixture, checks the embedded bytes and
-requires refusal of a wrong agent digest. This exercises the readback
-tool without building an Android candidate. Only disposable signing is allowed. No guest runs and
-the workflow uploads no artifacts. Two builds of the stamped Android
-driver on this VM must match byte for byte with separate build caches.
-The driver then reads synthetic receipts. Only the development invocation reaches the empty credential
-input. With matching offline receipts the release invocation must reject
-the substitute launcher. The private reviewed APK remains outside CI.
+The optional [Linux release rehearsal](../scripts/ci/release-lab-linux.sh)
+requires an ephemeral GitHub-hosted VM and an exact, clean revision.
+It checks two builds, transfers the 19 required files to a private
+directory and verifies the copy against the original digest. It compares
+the extracted Android builder plan with its replay, checks the exported
+agent against the signed inventory and compares the initrd program with
+the release bootstrap. It also checks the agent in an unmounted 4 GiB
+ext4 fixture and requires refusal of an incorrect digest. It uses
+disposable signing and starts no guests. No current workflow schedules
+this script. The Android driver must match byte for byte
+across two builds with separate caches. It replays synthetic receipts. The
+release invocation must refuse a substitute launcher. The private
+reviewed APK stays outside this rehearsal.
 
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)
 runs separately on manual dispatch and on same-repository pull requests
@@ -183,8 +177,6 @@ build cache. The hosted times are wall times of the whole job on
 | --- | --- | --- | --- |
 | `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of packages with a tracked `artifactscale` Go build constraint (currently `internal/cprecovery`, empty selection fails), `go test ./internal/docscheck`, [Linux AMD64 archive test](../scripts/ci/release-roundtrip.sh) | 17 s | 2 min 52 s |
 | `unit` | `go test` of every package except `internal/hostruntime`, `internal/checkpoint` and `internal/nodeclient`, with one skip (below) | 178 s | 10 min 44 s |
-| `android-durable-models` | [JVM tests](../scripts/ci/android-durable-models.sh) for Kotlin and JNI record models plus compilation of both activities against API 34. Uses the runner Kotlin compiler and JDK 17. The Linux JNI test writes and reopens a record in separate JVMs. No APK signing or device execution. | Hosted only | Pending |
-| `stage-transport` | [Isolated launcher and child](../scripts/ci/stage-transport.sh) with a read-only root, disposable installed directories, private process namespace and networking disabled. Both a matching and a mismatched source must withhold rollback evidence on interruption. An overlapping request must invalidate the outstanding acknowledgement. The six parent lifecycle cases include lease downgrade and unlock during a blocked child wait. | Hosted only | Pending |
 | `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 24 min 27 s |
 | `nodeclient` | `go test ./internal/nodeclient`, `-timeout 110m`; its own job because the package takes about 29 minutes on the 4-CPU lab-host runner ([TST-137](security/findings-register.md#tst-137)) | 1,714 s (4 CPUs) | 4 min 50 s (test 174 s) |
 | `postgres` (machines) | `go test -tags integration ./internal/machines` | 770 s | 24 min 21 s |
@@ -194,7 +186,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback and retention checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then the signed qualification reader and deleted capture comparisons, [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
-| `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
+| `python-tests` | `python3 -I -B scripts/ci/check-relative-links.py`, `python3 -I -B scripts/ci/test_relative_links.py`, then `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
 
@@ -254,15 +246,11 @@ exceptions. The harness wraps both a failed SMBIOS read and an identity
 mismatch in the expected error. The 23 formerly listed assertions passed
 on 13 December 2026. Historical evidence manifests remain unchanged.
 
-One test is retried. `Qualification.test_captures_acceptances_and_newest` in
-`scripts/lab/test_m5_lab02_observe.py` fails about once in 8 to 10 runs on a
-fast machine: its fixture truncates timestamps to whole seconds, so the
-`age_s` it prints can be 94 where the test expects 95 to 99. The file is
-digest-pinned by the M5 installed-transition runbook, so it is not edited.
-The script's `FLAKY` list names that test: when a file fails and every
-unlisted failure is a `FLAKY` test of that file, the file runs once more and
-the second run decides. The output says `RETRIED once` with the test ids, and
-the totals count the retries. Any other failure is never retried.
+The M5 qualification observer test measures the interval around the real
+observer process. It checks both the age and the remaining lifetime against
+the timestamp stored in the fixture, including its fractional second. The
+newest acceptance must report the same counts. No test currently needs a
+retry in the Python runner.
 
 Four files pass with every test skipped on a hosted runner, so the job says
 nothing about them: `test_checkpoint_transition_handoff_systemd.py`,
@@ -305,6 +293,9 @@ in Chromium. Native EventSource and the dashboard must each reconnect
 after revision zero using the same session and resume on a new handler.
 Both tests must report a pass. Installed failover remains unverified.
 
+For a separate native Chromium check, pass `--gateway` after the test
+binary as described in the [runner instructions](../scripts/ci/README.md#customer-preview-browsersh).
+Build the CLI beside the test binary from the same commit.
 The [gateway fixture](../internal/httpapi/gateway_browser_integration_test.go)
 uses a separate TLS handler and a non-administrator with another project.
 It checks known and absent IDs in PostgreSQL before and after the
@@ -334,28 +325,26 @@ the service is published on the runner's loopback only (`127.0.0.1:5432:5432`),
 and the tests run in the pinned `golang:1.27.3` image with `--network host`, as
 root without `--privileged` and with the same tmpfs `/tmp`. The guard is
 unchanged. The job requires a recorded pass for each of those four tests
-and for `TestDBMigrateCommand`, the checksum and future-version cases of
-`TestInstallPreflightRefusesIncompatibleBootstrap`, and
-`TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
+and for `TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
 roles and a database on the test server. It can skip without a superuser,
 so a successful package exit alone cannot establish that it ran.
 
 The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
 which is integration-tagged and needs no database.
 
-The same job builds the control plane and sets
-`SHAPEBOX_TEST_CREATE_CONTROL_PLANE` for the
-[creation crash fixture](../internal/httpapi/machine_create_crash_linux_integration_test.go).
-It requires named passes for `TestOIDCRestartDatabaseGuard` and
-`TestMachineCreateControlPlaneCrash` and the acknowledgement replay
-message. The ordinary HTTP package job has a service hostname and skips
-the process fixture. The extra loopback invocation uses four control-plane
-processes and one PostgreSQL schema. A synthetic node certificate exercises
-the mTLS routes without launching a node agent or a VM.
+For focused Linux checks, run `bash scripts/ci/interruption-tests.sh devcompose`
+in an isolated test environment to verify cleanup and retry after ownership
+transfer. For bootstrap changes, check the PostgreSQL results for
+`TestDBMigrateCommand` and both the checksum and future-version cases of
+`TestInstallPreflightRefusesIncompatibleBootstrap`.
 
-The Linux unit job requires the two ownership handoff cases of
-`TestInitializationCanceledWithRealOwnership`. They transfer temporary
-volume ownership, cancel initialization and check cleanup and retry.
+The [creation crash fixture](../internal/httpapi/machine_create_crash_linux_integration_test.go)
+requires a compiled control plane in `SHAPEBOX_TEST_CREATE_CONTROL_PLANE`
+and an isolated loopback PostgreSQL instance. Run `TestOIDCRestartDatabaseGuard`
+and `TestMachineCreateControlPlaneCrash` and check for the acknowledgement
+replay message. The fixture runs four control-plane processes with one
+schema. A synthetic node certificate exercises mTLS without running a VM
+or an agent. The HTTP job with a service hostname skips the process fixture.
 
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
@@ -456,7 +445,13 @@ Installed interruption recovery still needs independent verification.
 
 `internal/docscheck` and `internal/metrics/rulecheck` are ordinary unit tests,
 so they also run in `unit`; `lint` runs docscheck on its own so that a citation
-drift is reported by name.
+drift is reported by name. The `python-tests` job runs
+`scripts/ci/check-relative-links.py`,
+which resolves every tracked Markdown link target from its source document and
+fails on a missing target or a path that escapes the repository. It checks
+heading and explicit HTML anchors for local Markdown fragments. GitHub source
+line fragments such as `#L46` remain valid source-view references and are
+checked for their target path only.
 
 docscheck does not fail on the findings register's counters (the Summary
 table, each group's "N findings." line, the found-by-review counts): they are
@@ -514,36 +509,35 @@ The job prepares the environment from
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
-The job also runs
-[TestDelegatedFleetStartup](../internal/hostruntime/fleet_startup_linux_test.go)
-in its disposable Linux container. A second process tries to acquire
-the real fleet identity lock while the first is in a simulated preparation
-callback. The step requires explicit passes for contention, a second
-link to the lock file and cancellation before and during preparation.
-It performs no cgroup writes. Use only a fresh container with its own
-`/run` and no existing fleet identity lock.
-The same step then runs
-[TestFleetHandoff](../internal/hostruntime/fleet_handoff_linux_test.go)
-against the unlocked file left by startup. It requires explicit passes
-for forward and rollback contention, an occupied lock, an alias, lock
-loss and a missing file. The job uses a dedicated tmpfs for `/run`.
-[TestFleetHolder](../internal/hostruntime/fleet_holder_linux_test.go)
-then checks a child process holding the lock, a different process with
-the same file open, release, shared access, cancellation and a competing
-installer claim. The parser and each child case must pass explicitly.
-The [startup gate](../internal/hostruntime/fleet_start_gate_linux_test.go)
-then checks a two-step handoff, refusal, a legacy start, an abandoned
-socket and a second process trying to take the lease. A sixth case forces
-a competing lock between release and acquisition. The selected helper
-must report contention and receive no grant.
+Run the fleet lock tests separately in a fresh Linux root container
+with its own writable tmpfs mounted at `/run` and no existing fleet lock.
+Use the test environment above and set `SHAPEBOX_TEST_FLEET_STARTUP=1`.
+The regular source guard job does not supply this mount or opt in.
+Run these tests in order in the same container and require explicit passes.
 
-A separate [hosted job](../.github/workflows/helper-activation.yml)
-starts a temporary notify service running only a sleeper. It checks the
-activating unit (Type=notify) and pending start job (JobType=start) twice, stops the service and removes
-the temporary file. It uses no installed Shapebox service.
+1. [TestDelegatedFleetStartup](../internal/hostruntime/fleet_startup_linux_test.go)
+   checks contention, a second link and cancellation during simulated
+   preparation without writing cgroups.
+2. [TestFleetHandoff](../internal/hostruntime/fleet_handoff_linux_test.go)
+   uses the unlocked file left by startup. It checks forward and rollback
+   contention, a busy lock, an alias, lock loss and a missing file.
+3. [TestFleetHolder and TestFleetHolderInfo](../internal/hostruntime/fleet_holder_linux_test.go)
+   check parsing, a child holding the lock, a different process with the
+   file open, release, shared access, cancellation and another installer.
+4. [TestFleetStartGate](../internal/hostruntime/fleet_start_gate_linux_test.go)
+   covers two-step handoff, refusal, a legacy start, an abandoned socket
+   and lock contention. When another process acquires the lease between
+   release and acquisition, the helper must receive no grant.
 
-The same job runs the compiled node agent as the unprivileged runner
-in a transient service. A loopback mTLS server enrolls the agent and
+The [opt-in activation test](../internal/serviceinstall/upgrade_activating_live_linux_test.go)
+requires a fresh GitHub-hosted Ubuntu 24.04 runner and a dedicated
+group. It checks a temporary notify service and its pending start job
+twice. It uses no installed Shapebox service. This test is outside the
+current workflows.
+
+A separate opt-in check for disposable hosted runners starts the compiled
+node agent as an unprivileged user in a transient service. It is also
+outside the current workflows. A loopback mTLS server enrolls the agent and
 refuses its heartbeat with a typed revocation for that identity. The
 stop hook reports the systemd result, exit code, status and invocation
 ID. Require a single success with exit 77 and the revocation message.
@@ -559,8 +553,24 @@ It does not run as the installed node account, reproduce the complete
 sandbox or continuously sample a retained unit. The installed R4 watch
 and 120-second control-plane observation remain separate.
 
+The [offline KVM variant](testing/revocation-systemd-guest.md) exercises the
+same two starts on a newly provisioned VM. It has its own guest and boot
+checks. The hosted runner opt-in stays unset.
+
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
-the existing Linux jobs. The unit job requires the six newest-backup
+the existing Linux jobs. Before starting Go, the script checks that the
+package selector matches the parent of every required test or subtest.
+It still requires an explicit pass for each full name in the test log.
+Run `GOFLAGS=-race bash scripts/ci/interruption-tests.sh nodeclient/cleanupwire`
+separately on Linux for the checkpoint inspection transport. Require the
+parent and all 16 cases to pass. They cover empty and
+oversized chunked replies, cancellation during a partial response,
+a truncated HTTP body containing valid JSON and both 303 and 307 redirects.
+The Linux host runtime job requires a separate pass for process loss
+after saving the inspection report and before delivery. A fresh fleet
+must recover bytes matching the digest from the killed helper. The job
+also checks a truncated report and invalid predecessor chains.
+The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
 replacement refusals and successful cleanup of an incomplete entry.
 The host runtime job requires a parent pass
@@ -620,36 +630,48 @@ The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
 
-The unit job requires explicit Linux passes for the inherited upgrade
-observer socket pair and refusal of named, abstract, unconnected and
-sequenced-packet sockets.
+The optional [Android record tests](../scripts/ci/android-durable-models.sh)
+exercise the JVM models and compile the two activities against API 34.
+They require JDK 17, Kotlin, the platform SDK and a private work directory.
 
-The PostgreSQL `httpapi` job runs the upgrade review routing tests
-under the race detector. It requires explicit passes for concurrent
-offers, cancellation, mixed capacity and stale review cleanup, alongside
-the constructor, HTTP and handle tests.
+Run [the isolated stage transport tests](../scripts/ci/stage-transport.sh)
+separately on a disposable Linux host with Docker. Set
+`GITHUB_WORKSPACE` to the clean checkout. The probe container uses a
+read-only root, private process namespace, temporary installed
+directories and no network. Check each required parent and child case.
 
-The same job checks the private stream handshake, malformed frames,
-unexpected data and cancellation before and after the offer receipt.
+For Android observer qualification, use simulated command replies
+and check how the Go driver handles the Python observer's output.
+Require a complete capture and the expected refusals for a host ADB
+listener, a wildcard guest binding, automatic publication, incomplete
+tables and a guest warning. Both inspection paths must refuse ambiguous
+Docker publication data. These tests run without an Android installation.
 
-The PostgreSQL `machines` job requires both packet directions and
-eleven explicit passes from
-[the upgrade operator flow](../internal/machines/upgrade_operator_flow_integration_test.go).
-The test process runs under the race detector. The compiled CLI and
-control plane run without it. Login, registration and polling use one
-HTTPS handler. Each success runs the CLI with the existing test profile
-and a pinned review directory. The two readiness refusals check the
-installer and custodian sockets, the heartbeat slot and audit events.
+For separate Linux upgrade qualification, run `TestInheritedUpgradeObserver`
+in `./cmd/control-plane`. Require the inherited stream socket pair to work
+and named, abstract, unconnected and sequenced-packet sockets to fail.
 
-The three observer cases start a
+Use a disposable PostgreSQL 16 database and the race detector for the
+`httpapi` review routing and `machines` operator tests. Check concurrent
+offers, cancellation, mixed capacity, stale reviews, private stream
+handshakes, malformed frames and cancellation around offer receipts.
+
+The normal package run exercises the in-process handler. To check the
+[compiled operator flow](../internal/machines/upgrade_operator_flow_integration_test.go),
+set both `SHAPEBOX_UPGRADE_CLI` and `SHAPEBOX_UPGRADE_CONTROL_PLANE`
+to absolute executable paths built from the same revision. Check both
+packet directions, all eleven operator cases and the installer and
+custodian readiness refusals. Each success uses one HTTPS handler,
+the test profile and a pinned review directory.
+
+Three observer cases start a
 [control-plane child](../internal/machines/upgrade_operator_process_integration_test.go)
 with the inherited socket. Before migration, the fixture verifies that
 the child URL resolves the same disposable schema, database user and
 upgrade table as the parent. The child reads its database URL from a
 private file. Neither child inherits database environment variables.
-CI requires three verified mutual TLS heartbeats and three clean exits.
-The full package run also covers the in-process handler without either
-executable override. Restart measurements remain simulated.
+Require three verified mutual TLS heartbeats and three clean exits.
+The compiled run is separate from CI. Restart measurements remain simulated.
 
 The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
 with the race detector and the pinned image's Python interpreter. It
@@ -690,14 +712,6 @@ superuser baseline, check refusal before writes and retry after a grant.
 Client preflight uses PostgreSQL 16 binaries and simulated version
 mismatches. The scheduled copy test restores from another local directory
 after retention removes the original. It cannot establish off-site durability.
-
-The unit job requires the Android Python observer to process simulated
-command replies and the Go driver to judge its output. It checks a complete
-observation, a host ADB listener, a wildcard guest binding, automatic
-publication, two incomplete tables and a guest warning. Only the expected
-Python refusal for each malformed capture satisfies the test. The two
-guest inspection paths also require separate passes for ambiguous Docker
-publication data. These tests run without an Android installation.
 
 Three Android qualification replays use separate synthetic records
 and real psql reads. Each must reject stale and future heartbeats.
