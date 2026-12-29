@@ -61,10 +61,6 @@ func NewStore(db *sql.DB, issuer Issuer) *Store {
 	return s
 }
 
-// SharesDatabase verifies that an optional heartbeat reader uses the
-// enrollment pool without exposing the underlying database handle.
-func (s *Store) SharesDatabase(db *sql.DB) bool { return s != nil && db != nil && s.db == db }
-
 // issuedBy returns the issuer_sha256 of a certificate the issuer just
 // returned (OPS-05 K2, migration 0076): the SHA-256 of the DER of the one CA
 // certificate in caPEM, which must have signed the leaf. When the store knows
@@ -570,3 +566,7 @@ func (s *Store) RevokeNode(ctx context.Context, actor, nodeID string, r RevokeRe
 	}
 	return result, audit.RecordAndCommit(ctx, tx, event)
 }
+
+// SharesDatabase verifies that an optional heartbeat reader uses the
+// enrollment pool without exposing the underlying database handle.
+func (s *Store) SharesDatabase(db *sql.DB) bool { return s != nil && db != nil && s.db == db }
