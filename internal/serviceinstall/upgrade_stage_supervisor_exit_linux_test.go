@@ -89,7 +89,7 @@ func checkStagedSupervisorExit(t *testing.T, boot, checked string) {
 	dir, err := os.Open(local)
 	journalOK(t, err)
 	defer dir.Close()
-	reader := upgradeIntentArchive{dir: dir, pin: OperatorPinClient{Node: scope.node, Plan: scope.reviewed}}
+	reader := upgradeIntentArchive{dir: dir, pin: IntentPinClient{Node: scope.node, Plan: scope.reviewed}}
 	clientPin := sha256.Sum256(readerTLS.Certificates[0].Certificate[0])
 	serverPin := sha256.Sum256(bootstrap.Custodian)
 	var sessions sync.WaitGroup
@@ -102,7 +102,7 @@ func checkStagedSupervisorExit(t *testing.T, boot, checked string) {
 			defer server.Close()
 			stream, err := upgradegrant.OpenCustodyStream(step, tls.Server(server, serverTLS), clientPin)
 			if err == nil {
-				serveScopedPin(step, stream, custodian, scope.node, scope.reviewed, false, intentPin)
+				ServeIntentPin(step, stream, custodian, scope.node, scope.reviewed, false)
 			}
 		}()
 		return upgradegrant.OpenCustodyStream(step, tls.Client(client, readerTLS), serverPin)
@@ -201,7 +201,7 @@ func waitForSupervisorExit(t *testing.T, ctx context.Context, local string, cust
 	for i, peer := range peers {
 		stream, err := upgradegrant.OpenCustodyStream(step, tls.Server(peer, publishTLS), clientPin)
 		journalOK(t, err)
-		journalOK(t, serveScopedPin(step, stream, custodian, scope.node, scope.reviewed, i == 0, intentPin))
+		journalOK(t, ServeIntentPin(step, stream, custodian, scope.node, scope.reviewed, i == 0))
 	}
 	err = cmd.Wait()
 	if err == nil || cmd.ProcessState == nil || step.Err() != nil ||
@@ -276,7 +276,7 @@ func runExitingSupervisor(t *testing.T, ctx context.Context, boot, checked strin
 		t.Fatal("supervisor received another scope")
 	}
 	opened := 0
-	archive := upgradeIntentArchive{dir: local, pin: OperatorPinClient{Node: scope.node, Plan: scope.reviewed}}
+	archive := upgradeIntentArchive{dir: local, pin: IntentPinClient{Node: scope.node, Plan: scope.reviewed}}
 	archive.pin.Open = func(step context.Context) (*upgradegrant.CustodyStream, error) {
 		if opened >= len(clients) {
 			return nil, ErrRecoveryRequired

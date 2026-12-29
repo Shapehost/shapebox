@@ -1499,6 +1499,10 @@ custodian selects the node, plan and `intent.` role. Its version 3
 `<plan>.intent.pin` has a separate name and operation from operator
 confirmation and rollback health. Use a dedicated authenticated peer
 for this role and grant publication only to the designated supervisor.
+The [listener](../../internal/serviceinstall/upgrade_listener.go)
+selects `ServeIntentPin` before accepting the peer. Configure a separate
+read-only `IntentPinClient` identity for recovery. Each publication
+or read uses a fresh mutually authenticated connection.
 Preserve the pin against deletion and rollback. Every read checks the
 custodian before and after opening the protected file. A missing pin,
 uncertain sync, lost reply or changed evidence stops the exchange.
@@ -1512,11 +1516,16 @@ A reservation alone cannot prove that the writer appended intent.
 Only the existing interruption classifications are available. No
 classification authorizes dispatch, retry, rollback or settlement.
 
-The signed transport fixtures use a separate reader and pinned TLS
-sessions over in-memory pipes. They discard the supervisor's historical
+The signed transport fixtures discard the supervisor's historical
 proof before inspecting staged releases. A lost custody reply leaves a
-plan without an intent. These fixtures do not establish persistent
-storage across host failure or independent custody in deployment.
+plan without an intent. The [supervisor exit drill](../../internal/serviceinstall/upgrade_stage_supervisor_exit_linux_test.go)
+also ends the supervisor process after it acknowledges staging and
+reaps the simulated writer. A separate reader opens the archive,
+reacquires the DATA lock and checks the signed journal with an
+independently held pin. Withholding that pin prevents diagnosis.
+The drill uses fixture service ownership and private sockets. It covers
+neither an in-flight writer nor host power loss. Production custody
+and persistent storage across host failure still need verification.
 Installed launch remains disabled pending owner exclusion, trusted
 provisioning and an installed recovery drill.
 

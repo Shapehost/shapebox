@@ -37,8 +37,8 @@ func intentArchiveFixture(t *testing.T, node, plan string, loseReply bool) (upgr
 	serverPin := sha256.Sum256(serverTLS.Certificates[0].Certificate[0])
 	var peers sync.WaitGroup
 	t.Cleanup(peers.Wait)
-	client := func(allow bool) OperatorPinClient {
-		return OperatorPinClient{Node: node, Plan: plan, Open: func(step context.Context) (*upgradegrant.CustodyStream, error) {
+	client := func(allow bool) IntentPinClient {
+		return IntentPinClient{Node: node, Plan: plan, Open: func(step context.Context) (*upgradegrant.CustodyStream, error) {
 			conn, peer := net.Pipe()
 			peers.Add(1)
 			go func() {
@@ -50,7 +50,7 @@ func intentArchiveFixture(t *testing.T, node, plan string, loseReply bool) (upgr
 					return
 				}
 				wire.drop.Store(allow && loseReply)
-				serveScopedPin(step, stream, custodian, node, plan, allow, intentPin)
+				ServeIntentPin(step, stream, custodian, node, plan, allow)
 			}()
 			return upgradegrant.OpenCustodyStream(step, tls.Client(conn, clientTLS), serverPin)
 		}}
@@ -75,7 +75,7 @@ func TestUpgradeIntentArchive(t *testing.T) {
 			pin := filepath.Join(remote.Name(), scope.reviewed+".intent.pin")
 			if name == "wrong role" {
 				for _, role := range []pinRole{confirmationPin, witnessPin} {
-					if _, err := writer.pin.exchange(ctx, role, true, hash(nil)); err != ErrRecoveryRequired {
+					if _, err := OperatorPinClient(writer.pin).exchange(ctx, role, true, hash(nil)); err != ErrRecoveryRequired {
 						t.Fatal("accepted another custodian role")
 					}
 				}

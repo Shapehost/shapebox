@@ -293,7 +293,7 @@ func testParentReservation(t *testing.T, name, boot string, input installedObser
 	archive, err := os.Open(rootFixture(t))
 	journalOK(t, err)
 	defer archive.Close()
-	intent := upgradeIntentArchive{dir: archive, pin: OperatorPinClient{Node: scope.node, Plan: reviewed,
+	intent := upgradeIntentArchive{dir: archive, pin: IntentPinClient{Node: scope.node, Plan: reviewed,
 		Open: func(context.Context) (*upgradegrant.CustodyStream, error) {
 			t.Fatal("unexpected custody operation before exec")
 			return nil, ErrRecoveryRequired

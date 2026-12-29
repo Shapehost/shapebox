@@ -17,7 +17,7 @@ import (
 // dedicated custodian connection. No path, role or time comes from the child.
 type upgradeIntentArchive struct {
 	dir *os.File
-	pin OperatorPinClient
+	pin IntentPinClient
 }
 
 // This is a reservation, not evidence that intent was ever appended. Keep
@@ -92,7 +92,7 @@ func (a upgradeIntentArchive) retain(ctx context.Context, scope upgradeLaunchSco
 		return ErrRecoveryRequired
 	}
 	digest := intentCommitment(raw, stamp)
-	if _, err := a.pin.exchange(ctx, intentPin, true, digest); err != nil {
+	if err := a.pin.Publish(ctx, digest); err != nil {
 		return ErrRecoveryRequired
 	}
 	got, err := a.load(ctx)
@@ -113,7 +113,7 @@ func (a upgradeIntentArchive) load(ctx context.Context) (reservedUpgradeIntent, 
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	digest, err := a.pin.exchange(ctx, intentPin, false, "")
+	digest, err := a.pin.Current(ctx)
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
@@ -133,7 +133,7 @@ func (a upgradeIntentArchive) load(ctx context.Context) (reservedUpgradeIntent, 
 	if err != nil || intentCommitment(raw, stamp) != digest {
 		return zero, ErrRecoveryRequired
 	}
-	again, err := a.pin.exchange(ctx, intentPin, false, "")
+	again, err := a.pin.Current(ctx)
 	named, lookup := privateEntryNamed(a.dir, name, false, reservedIntentLimit)
 	after, statErr := retirementOpened(a.dir, true)
 	if err != nil || again != digest || lookup != nil || named != stamp || statErr != nil || before != after || upgradeReviewExpired(ctx) {
