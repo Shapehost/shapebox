@@ -87,8 +87,7 @@ func buildRebootRecoveryPlan(c *RebootRecoveryConfig) (*RebootRecoveryPlan, erro
 	if state.Mode != 0700 || state.UID != 0 || state.GID != GID {
 		return nil, errors.New("pre-provision recovery state root:61002 mode0700")
 	}
-	entries, e := os.ReadDir(c.StateDirectory)
-	if e != nil || len(entries) != 0 {
+	if !emptyRecoveryRegistry(state) {
 		return nil, errors.New("fresh recovery installation requires empty external registry")
 	}
 	r := &RebootRecoveryPlan{State: state}
@@ -118,6 +117,18 @@ func verifyRebootRecoveryDirectories(p Plan) error {
 		if current != expected {
 			return ErrRecoveryRequired
 		}
+	}
+	return nil
+}
+
+// Only fresh installation requires an empty registry. Replaying a completed
+// installation must allow the helper's own journals to have appeared.
+func verifyFreshRebootRecoveryDirectories(p Plan) error {
+	if err := verifyRebootRecoveryDirectories(p); err != nil {
+		return err
+	}
+	if p.RebootRecovery != nil && !emptyRecoveryRegistry(p.RebootRecovery.State) {
+		return ErrRecoveryRequired
 	}
 	return nil
 }

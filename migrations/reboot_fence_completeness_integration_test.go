@@ -96,6 +96,8 @@ var rebootFenceExemptTables = map[string]string{
 	// function (reject_reboot_fenced_machine_write) on every write; DELETE is
 	// refused by their retention guard first.
 	"checkpoint_damage_fences": "damage fence of a machine's pre-claim resume; own reboot fence trigger",
+	// Direct-delete inspection (0117) retains its hold across expiry.
+	"checkpoint_cleanup_inspections": "direct-delete hold with its own reboot fence trigger",
 	// Dead-VMM observations (0077, INS-40) are a node's typed exit class of
 	// its own machine's current incarnation. The only writer calls
 	// rebootUnfenced, which refuses a reboot-fenced machine.
@@ -124,6 +126,7 @@ var rebootFenceExemptTables = map[string]string{
 	// typed diagnostic of its own failed import. The only writer calls
 	// rebootUnfenced, and the abort a terminal count requests is a
 	// publication_restore_aborts row, which 0084 fences.
+	"publication_restore_attempts": "replay identities of fenced restore diagnostics, no release authority",
 	"publication_restore_failures": "typed failure count of an unstarted publication restore; the abort it requests is fenced by 0084",
 	// Customer domain reservations have no machine or route authority.
 	"preview_customer_sites":        "project registration claim, no machine lineage",

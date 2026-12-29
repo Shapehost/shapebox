@@ -16,6 +16,7 @@ func TestAccountingScrapeEvidence(t *testing.T) {
 	// survive the round trip as invalid evidence, never as a clean zero.
 	valid["shapebox_node_host_oom_kills_total"] = 0
 	valid["shapebox_node_helper_cgroup_oom_kills_total"] = 0
+	valid[helperPIDs] = 5
 	valid["shapebox_metrics_series_refused_total"] = 0
 	valid[fsFreeKey], valid[fsReadableKey], valid[fsInodesKey] = 100, 1, 7
 	var body strings.Builder

@@ -12,6 +12,10 @@ import time
 from pathlib import Path
 
 
+# The privileged helper keeps the immutable pair, unlike the guest-owned disks.
+BACKING_UID = 0
+
+
 def check(ok, message):
     if not ok:
         raise RuntimeError(message)
@@ -255,6 +259,7 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
                       and re.fullmatch('[a-f0-9]{64}', expected['sha256']), 'Invalid backing manifest')
                 fd, info = pin(name, os.O_RDONLY)
                 check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o444
+                      and info.st_uid == BACKING_UID and info.st_nlink == 1
                       and info.st_size == expected['bytes'], 'Current immutable backing missing or changed')
                 observed[name] = dict(device=info.st_dev, inode=info.st_ino, bytes=info.st_size, mode=0o444)
                 if previous is None:
@@ -278,7 +283,8 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
                 check(os.path.samestat(before, os.stat(name, dir_fd=directory, follow_symlinks=False)),
                       'Backing path changed during observation')
                 if stat.S_ISREG(before.st_mode):
-                    check((before.st_ctime_ns, before.st_mtime_ns) == (after.st_ctime_ns, after.st_mtime_ns),
+                    check(after.st_uid == BACKING_UID and after.st_nlink == 1
+                          and (before.st_ctime_ns, before.st_mtime_ns) == (after.st_ctime_ns, after.st_mtime_ns),
                           'Backing changed during observation')
         return observed
 

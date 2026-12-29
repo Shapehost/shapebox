@@ -104,7 +104,7 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 	if err != nil {
 		return ErrRecoveryRequired
 	}
-	input.stages, err = newInstalledStageObserver(input.state, reviewed, observation, protect, input.roots)
+	input.stages, err = newInstalledStageObserver(input.state, reviewed, observation, protect, input.roots, input.catalog.Initial)
 	if err != nil || !input.stages.acceptsProposal(plan, input.catalog.NodeID, time.Now()) {
 		return ErrRecoveryRequired
 	}

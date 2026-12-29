@@ -188,6 +188,7 @@ tests on a fake tree only; none has run on any host:
 | Driver | Where | Does |
 | --- | --- | --- |
 | `lw9-store.sh` `MODE=observe` | lab02, QGA | read-only listing of every object version and delete marker under the project prefix; the target manifest's state, pin check and referenced chunks; with `NODE_STATE`, the pin the node journal holds |
+| `lw9-store.sh` `MODE=verify` | lab02, QGA | signed GETs of the pinned manifest and both disks’ referenced objects |
 | `lw9-store.sh` `MODE=tamper` / `repair` | lab02, QGA | A6: overwrite one chunk with one byte inverted, then put the saved original back. Only `PUT`; never a delete |
 | `lw9-upload-kill.sh` | lab02, QGA | A7: one `SIGKILL` of the node agent while one upload is mid-way, judged with the node cgroup frozen |
 | `lw9_restore_race.py` | the Mac | A8: restore, delete, second restore and the tombstone checks, all through `shapebox user` |
@@ -197,7 +198,7 @@ tests on a fake tree only; none has run on any host:
 
 - **A6.** Restore admission is a control-plane transaction that never reads
   the store. It inserts a `pending` machine, its reservation and the restore
-  reference (`internal/machines/publication_restore.go:284-305`). The node
+  reference (`internal/machines/publication_restore.go:253-274`). The node
   then authenticates the manifest pin before it creates scratch files, and
   checks every chunk digest while it writes scratch, before the helper seals
   the import (`internal/nodeclient/publication_restore.go:245-291`). A digest
@@ -305,6 +306,38 @@ X="$K/scripts/lab/lw9_lab02"
 obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "${STORE[@]}" PROJECT=$3 PUBLICATION=$4 MANIFEST_SHA256=${5:-none} NODE_STATE=$NODE_STATE; send "$E/$1" "$E/$1.sh"; }
 # pass for every observe: qga exit 0, "observation":"complete"
 ```
+
+### Verify stored objects
+
+Within an approved LW9 window, use the same project, publication, run
+and boot pins as the observation. Set `MODE=verify`, `NODE_STATE=none`
+and `MANIFEST_SHA256` to the verified control plane digest. Omit
+`LAB_CONFIRM`. Budget for up to 512 stored chunks of 8 MiB each per scan
+and two manifest reads of at most 1 MiB each. The 600 second check
+requires at least one stored object per disk and at most 512 total
+extents. Each shared key is read once and credited to both disks.
+
+For A6 run this check after step 2 and after repair in step 8. Require
+exit 0, `observation=verified`, the original pin and equal positive
+`referenced` and `verified` counts under each of `target.disks.root` and
+`target.disks.data`. During the fault at step 4 require exit 3 with
+`target.fault_count=1` and the exact approved key in `target.faults`.
+For corruption require HTTP 200 and `integrity_mismatch`. A separately
+approved missing-object case requires HTTP 404 and `store_missing`.
+The signed GET must return one direct `NoSuchKey` code in the S3 error
+document. Any key or bucket in that response must match the request.
+An empty 404, a missing bucket or duplicate framing headers cannot prove
+object absence. The upload interruption driver also confirms a HEAD 404
+with a signed GET. Its four-second verification timer covers the frozen
+checks. If verification times out, require thaw and investigate the fault
+before proceeding.
+Any other failure, missing target, timeout or changed manifest leaves
+the scan inconclusive. Keep the approved repair and cleanup procedure
+in effect even if verification fails.
+
+This checks stored lengths and hashes using the test administrator.
+It cannot establish node access, decompressed disk contents, an atomic
+store view, source power state or guest boot. Keep the restore tests.
 
 ### A6: a tampered chunk is refused before any import
 
@@ -452,11 +485,15 @@ the request began in time.
    /usr/bin/python3 -I "$X/lw9_restore_race.py"`. Pass: exit 0. In the
    receipt: R1 `pending` after the delete returned, R2 refused with
    `conflict` and no machine added, R1 `running` within `WAIT_S`, and the
-   tombstone not started. `missed:restore_finished` means the restore
+   tombstone not started. Every inventory observation of R1 must name
+   its original operation as both owner and current operation.
+   `missed:restore_finished` means the restore
    finished before the delete. The tombstone then stands: leave it, and
    repeat with a new project, a larger disk and a new `RUN` suffix.
 3. After `grace_until`: the same command with `PHASE=after-grace WAIT_S=3600`.
-   Pass: `collected_at` set. Then `obs a8a-observe-1 …`. The manifest and
+   Require `collected_at` to be set. Once observed, the collection start
+   and completion times must remain present and represent the same
+   instants on every subsequent poll. Then `obs a8a-observe-1 …`. The manifest and
    every chunk show a delete marker as current. Every version listed in
    step 1 is still listed: delete markers, not removed versions (A2's rule).
 4. R1's machine still runs from its private disks. Delete it at teardown.
@@ -651,9 +688,9 @@ it is sent or run.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw9_lab02/lw9-store.sh` (observe read-only; tamper and repair mutating) | `dd7345c4f4e2d0e1f38a255aa59f752bdba7394fb00b52561a61c3ceaa8485d5` |
-| `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
-| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `5c2ded6f6f93dd8e1c6f53cd784849e6b98982e8e1e1b886be503fe9c948ba5b` |
-| `scripts/lab/test_lw9_lab02.py` (tests) | `3dd1127ba9204a5ad85be71e065e5284eb5564926b770049aca3a916ca9be3f1` |
+| `scripts/lab/lw9_lab02/lw9-store.sh` (observe and verify read-only, tamper and repair mutating) | `317da8eb76643560388d60677cb356f75ebe55cde8a9ea109cc4652d24499b7d` |
+| `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `33b58ce4910dbbf80327f165608f73f2d4f1b6d1311f454db617b2814e499ef8` |
+| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `af4bbc9d367b24a6f73316accbb76b790b638437f6ed735d9febc4abfad39d7a` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `9e52549ac7515afcbe3cff376f25f962cb91c0b487508ada9a373cb587312cf7` |
 | `scripts/lab/lw9_lab02/lw9-store-partition.sh` (F-6, mutating) | `5e389c9dc08cc804fefacca25899031b960cc983cf933b5761a7fa83819ae43d` |
 | `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `b9e5a3762d896beaac209e3ac5e5e19e9ba7e17fcc775f596d68e758333709d9` |

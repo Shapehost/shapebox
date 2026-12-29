@@ -210,6 +210,9 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 			defer clear(f.data)
 		}
 	}
+	if e = verifyFreshRebootRecoveryDirectories(p); e != nil {
+		return result, e
+	}
 	if e = mkdirOwned(journal, 0700); e != nil {
 		return result, e
 	}
@@ -270,10 +273,16 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 			return result, errors.New("installed unit overridden")
 		}
 	}
+	if e = verifyFreshRebootRecoveryDirectories(p); e != nil {
+		return result, e
+	}
 	if p.Config.Installer.EnableService {
 		if e = runSystemctl(ctx, "enable", helperUnitName, nodeUnitName); e != nil {
 			return result, e
 		}
+	}
+	if e = verifyFreshRebootRecoveryDirectories(p); e != nil {
+		return result, e
 	}
 	if e = runSystemctl(ctx, "start", helperUnitName); e != nil {
 		return result, e

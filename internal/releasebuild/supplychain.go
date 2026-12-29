@@ -330,6 +330,13 @@ func listFiles(dir string) (map[string]bool, error) {
 // Match the reviewed source records checked by scripts/lab/release_source_notices.py.
 const maxBrowserVersionBytes = 64 << 10
 
+// Review the version, release source and local patch together with the
+// independent source comparison before upgrading the browser client.
+const noVNCVersion = "1.7.0"
+const noVNCUpstreamRFB = "c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564"
+const noVNCArchiveURL = "https://api.github.com/repos/novnc/noVNC/tarball/v" + noVNCVersion
+const noVNCSource = "https://github.com/novnc/noVNC/releases/tag/v" + noVNCVersion
+
 var xtermFiles = map[string]string{
 	"xterm.js": "@xterm/xterm", "xterm.css": "@xterm/xterm", "xterm-LICENSE": "@xterm/xterm",
 	"addon-fit.js": "@xterm/addon-fit", "addon-fit-LICENSE": "@xterm/addon-fit",
@@ -395,7 +402,8 @@ func vendoredComponents(repo string) ([]*component, error) {
 	// noVNC and its bundled pako.
 	raw, e = readExact(filepath.Join(root, "novnc", "provenance.json"))
 	var prov novncProvenance
-	if e != nil || strictJSON(raw, &prov) != nil || prov.Project != "noVNC" || prov.Version == "" || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(prov.ArchiveSHA256) {
+	if e != nil || strictJSON(raw, &prov) != nil || prov.Project != "noVNC" || prov.Version != noVNCVersion || prov.Source != noVNCSource ||
+		prov.ArchiveURL != noVNCArchiveURL || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(prov.ArchiveSHA256) {
 		return fail("novnc/provenance.json unreadable or invalid")
 	}
 	for p := range present {
@@ -407,15 +415,24 @@ func vendoredComponents(repo string) ([]*component, error) {
 	}
 	novnc := &component{Kind: kindVendored, Name: "noVNC", Version: prov.Version, Source: prov.Source, PURL: "pkg:github/novnc/novnc@" + prov.Version}
 	novnc.Comment = "Upstream release archive SHA-256 " + prov.ArchiveSHA256 + "."
-	for _, p := range prov.LocalPatches {
-		if prov.Files[p.File] != p.PatchedSHA256 {
-			return fail("local patch record for " + p.File + " does not match the shipped file hash")
-		}
-		novnc.Comment += " Local patch to " + p.File + ": " + p.Description
+	if len(prov.LocalPatches) != 1 {
+		return fail("expected one reviewed noVNC patch")
 	}
+	patch := prov.LocalPatches[0]
+	if patch.File != "core/rfb.js" || strings.TrimSpace(patch.Description) == "" ||
+		patch.UpstreamSHA256 != noVNCUpstreamRFB || patch.PatchedSHA256 == patch.UpstreamSHA256 ||
+		patch.PatchedSHA256 == "" || patch.PatchedSHA256 != prov.Files[patch.File] {
+		return fail("noVNC patch differs from the reviewed scope or shipped file")
+	}
+	novnc.Comment += " Local patch to " + patch.File + ": " + patch.Description
 	pako := &component{Kind: kindVendored, Name: "pako", Source: "https://github.com/nodeca/pako", Comment: "ES6-module translation bundled inside noVNC at vendor/pako."}
 	relNames := make([]string, 0, len(prov.Files))
 	for n := range prov.Files {
+		// Match the exact slash path before Join can normalize aliases.
+		// The provenance record itself is metadata, never a payload.
+		if n == "provenance.json" || !present["novnc/"+n] {
+			return fail("noVNC provenance names an unknown payload")
+		}
 		relNames = append(relNames, n)
 	}
 	sort.Strings(relNames)

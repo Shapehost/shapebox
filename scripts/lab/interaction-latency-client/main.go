@@ -213,7 +213,9 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		Client: map[string]any{"go": runtime.Version(), "os": runtime.GOOS, "arch": runtime.GOARCH, "clock": "monotonic"}}
 	emit := func(code int) int {
 		r.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		json.NewEncoder(stdout).Encode(r)
+		if err := json.NewEncoder(stdout).Encode(r); err != nil {
+			return 1
+		}
 		return code
 	}
 	if !scan.Scan() {
@@ -365,6 +367,11 @@ func nonce() string {
 
 // A zero cursor is valid, so distinguish it from an absent offset.
 type terminalReply struct {
+	Version      int     `json:"version"`
+	Session      string  `json:"session_id"`
+	Epoch        string  `json:"agent_epoch"`
+	Request      string  `json:"request_sha256"`
+	WriterLease  string  `json:"writer_lease,omitempty"`
 	Status       string  `json:"status"`
 	NextSequence uint64  `json:"next_sequence,omitempty"`
 	FirstOffset  *uint64 `json:"first_offset,omitempty"`
@@ -376,7 +383,20 @@ type exchanger interface {
 	exchange(ctx context.Context, frame map[string]any) (*terminalReply, error)
 }
 
-type wsExchanger struct{ w *websocket.Conn }
+var terminalEpoch = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var requestDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+// The browser cannot reconstruct the private request. Check digest shape
+// and bind every response to the shell established by the open frame.
+func (r terminalReply) matches(session, epoch string) bool {
+	return r.Version == 1 && r.Session == session && terminalEpoch.MatchString(r.Epoch) &&
+		(epoch == "" || r.Epoch == epoch) && requestDigest.MatchString(r.Request) && r.WriterLease == ""
+}
+
+type wsExchanger struct {
+	w              *websocket.Conn
+	session, epoch string
+}
 
 func (x wsExchanger) exchange(ctx context.Context, frame map[string]any) (*terminalReply, error) {
 	short, cancel := context.WithTimeout(ctx, sampleDeadline)
@@ -385,12 +405,12 @@ func (x wsExchanger) exchange(ctx context.Context, frame map[string]any) (*termi
 	if e := x.w.Write(short, websocket.MessageText, b); e != nil {
 		return nil, errors.New("terminal frame write failed")
 	}
-	_, b, e := x.w.Read(short)
+	kind, b, e := x.w.Read(short)
 	if e != nil {
 		return nil, errors.New("terminal frame read failed")
 	}
 	var r terminalReply
-	if jsonv2.Unmarshal(b, &r) != nil {
+	if kind != websocket.MessageText || jsonv2.Unmarshal(b, &r) != nil || !r.matches(x.session, x.epoch) {
 		return nil, errors.New("invalid terminal reply")
 	}
 	return &r, nil
@@ -427,10 +447,10 @@ func (c *client) terminal(ctx context.Context, r *Receipt) ([]Sample, error) {
 	}
 	defer w.CloseNow()
 	short, cancel := context.WithTimeout(ctx, 10*time.Second)
-	_, b, e := w.Read(short)
+	kind, b, e := w.Read(short)
 	cancel()
 	var opened terminalReply
-	if e != nil || jsonv2.Unmarshal(b, &opened) != nil {
+	if e != nil || kind != websocket.MessageText || jsonv2.Unmarshal(b, &opened) != nil || !opened.matches(r.Session, "") {
 		return nil, errors.New("terminal open frame missing")
 	}
 	if opened.Status != "running" {
@@ -440,7 +460,7 @@ func (c *client) terminal(ctx context.Context, r *Receipt) ([]Sample, error) {
 		return nil, errors.New("terminal open frame has no sequence")
 	}
 	r.Stage = "measure"
-	t := &termSession{x: wsExchanger{w}, seq: opened.NextSequence}
+	t := &termSession{x: wsExchanger{w: w, session: r.Session, epoch: opened.Epoch}, seq: opened.NextSequence}
 	samples, e := t.measure(ctx, *c.cfg.Warmup, c.cfg.Samples, time.Duration(c.cfg.IntervalMS)*time.Millisecond)
 	if e != nil {
 		return samples, e

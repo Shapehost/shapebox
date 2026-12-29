@@ -97,6 +97,9 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 		if r.ProfileSHA256 != hash {
 			return empty, ErrProfileConflict
 		}
+		if r.Success && p.RestrictedNetwork && !r.Evidence.Network.PassedForProfile(p.RuntimeShape()) {
+			return empty, ErrRecoveryRequired
+		}
 		if r.Version != 2 || r.GenerationSHA256 != generationHash {
 			return empty, ErrGenerationConflict
 		}
@@ -118,7 +121,7 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 	}
 	r := Receipt{Version: 2, HostGeneration: &generation, GenerationSHA256: generationHash, Scope: "linux_smoke_only", OperationID: id, ProfileSHA256: hash, StartedAt: i.StartedAt, CompletedAt: time.Now().UTC(), Evidence: evidence}
 	limits := runtimeCgroupLimits(generation.EffectiveRuntimeProfile())
-	r.Success = evidence.Storage.Passed() && evidence.CgroupLimits["memory.max"] == limits["memory.max"] && evidence.CgroupLimits["cpu.max"] == limits["cpu.max"] && evidence.CgroupLimits["pids.max"] == limits["pids.max"] && (!p.RestrictedNetwork || evidence.Network.Passed()) && evidence.VMState == "Running" && evidence.GuestBootID != "" && runErr == nil && evidence.GuestReady && evidence.BlockProbeVerified && evidence.CleanupVerified && evidence.CgroupVerified && evidence.NetworkNamespaceVerified && evidence.ChrootVerified && evidence.RuntimeUID == p.UID && evidence.SeccompMode == 2
+	r.Success = evidence.Storage.Passed() && evidence.CgroupLimits["memory.max"] == limits["memory.max"] && evidence.CgroupLimits["cpu.max"] == limits["cpu.max"] && evidence.CgroupLimits["pids.max"] == limits["pids.max"] && (!p.RestrictedNetwork || evidence.Network.PassedForProfile(p.RuntimeShape())) && evidence.VMState == "Running" && evidence.GuestBootID != "" && runErr == nil && evidence.GuestReady && evidence.BlockProbeVerified && evidence.CleanupVerified && evidence.CgroupVerified && evidence.NetworkNamespaceVerified && evidence.ChrootVerified && evidence.RuntimeUID == p.UID && evidence.SeccompMode == 2
 	if !r.Success {
 		r.ErrorCode = "smoke_failed"
 	}

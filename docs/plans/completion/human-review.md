@@ -1,6 +1,60 @@
 # S41 · Owner review for capped beta
 
-**Updated 26 December 2026. [SEC-01](../../security/findings-register.md#sec-01) remains open.** The [owner chose self-review](../../decisions-brief.md#process-and-governance) on 5 December. Record the lack of independence. This handoff grants no approval, exception or lab access.
+**Updated 27 December 2026. [SEC-01](../../security/findings-register.md#sec-01) remains open.** The [owner chose self-review](../../decisions-brief.md#process-and-governance) on 5 December. Record the lack of independence. This handoff grants no approval, exception or lab access.
+
+## Start here
+
+If you have not done a review yet, there is no document to find. Read the
+seven questions below for the limited beta. For each, say what you accept
+and why, what should change, or what evidence you need first. For example,
+“I want to see one customer hit their limit while another can still log in
+before I accept the defaults.” That leaves the decision open.
+
+This worksheet uses the [threat model](../../security/threat-model.md) and
+its test inventory (§9.2 and §9.5). These are source checks and prior
+observations. The exact build, review date and verdict are still unset.
+
+1. **Who can see customer data?** Project access requires membership even
+   for a platform administrator. Browser requests and live sessions check
+   identity and project rights (B1–B2). The service checks node certificates
+   and the privileged helper checks signed commands (B3–B4). Host operators
+   remain trusted. Is that division of responsibility clear to customers?
+2. **What can a stranger learn?** Route tests expect access denied (403),
+   a hidden operation (404), or a denied connection. A denial must not
+   reveal another project's data. Are these different replies acceptable?
+3. **Which safeguards must be demonstrated first?** The VM boundary
+   protects the host from untrusted guests, including privileged Android
+   containers (B5–B7, B10). Rule tests alone cannot establish IPv4 and
+   IPv6 isolation or resource limits on installed machines. Require those
+   checks and a signing key replacement drill. Also check preview domain
+   control (B8) and who can read stored disks (B9). The beta trusts disk
+   storage operators under S1. Keep remote suspend off and require encryption
+   before any real guest memory upload. Keep unauthenticated metrics local
+   or protected (B11). Which remaining risks would make you stop the beta?
+4. **Can a new feature bypass access checks?** In the PostgreSQL 16
+   integration (httpapi) job, open “Verify browser and node authorization
+   coverage”. Compare its first revision with the candidate under review.
+   A pull request may test a temporary merge. Look for both route counts,
+   the browser and node coverage tests, and `methods-match-dispatcher`.
+   They check that the tests cover the routes and HTTP methods the server
+   handles. The project and cross-node cases exercise access decisions.
+   Check any missing or skipped result before deciding. Are the access
+   rules themselves right for your customers?
+5. **Can one customer crowd out another?** Defaults allocate up to 25% of
+   stream capacity per user and 50% per project. Desktop and file transfers
+   each allow two simultaneous streams per user. Login attempts also have
+   per-address, per-account and shared limits. Local load tests leave real
+   shared-office login and installed capacity tests open. Do these limits
+   fit the customers you expect?
+6. **What if only one server is available?** A node gets half the relay
+   capacity by default. Requests claiming a forwarded address from an
+   untrusted proxy are refused. Check the [limits](../../operator/request-limits.md)
+   against the actual proxy and server count. Is that trade-off acceptable?
+7. **Can previews or login behavior leak information?** Previews need a
+   separate browser site and count connections by direct peer. Test real
+   applications behind the intended proxy. The anonymous client burst is
+   120. When login capacity runs out, reserved access can reveal whether
+   someone at a shared address logged in within 30 days. Is that acceptable?
 
 ## What the owner needs to decide
 
@@ -9,7 +63,7 @@ Use the [reviewer packet](../../security/reviewer-packet.md) for methods and its
 | Decision | Evidence, residual impact and next action |
 |---|---|
 | Threat model | Review B1–B11 and §9.2 of the [draft](../../security/threat-model.md). Answer all seven [§8 checks](../../security/threat-model.md#8-review-checklist-for-the-human-reviewer) using §9.5, including F1 disclosure behavior and tenant limits. Record untested guest isolation and key recovery as conditions pending [L06](delegation.md#l06), [L10](delegation.md#l10) and [L12](delegation.md#l12). |
-| Recovery authority | Answer [reboot Q1–Q11](../../design/multi-generation-reboot-contract.md#9-open-questions-for-the-security-reviewer) before steps 3+ or old-boot recovery. Confirm or reopen [CKP-10 Q3, Q5, Q6 and Q8](../../design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner). For Q10 decide whether damaged ownership journals require a separate operator-only class or D7. Uncertain ownership risks destructive disposal. |
+| Recovery authority | Answer [reboot Q1–Q11](../../design/multi-generation-reboot-contract.md#9-open-questions-for-the-security-reviewer) before steps 3+ or old-boot recovery. Confirm or reopen [CKP-10 Q3, Q5, Q6, Q8 and Q10](../../design/checkpoint-damaged-recovery.md#6-questions-for-the-human-owner). On 27 December the owner chose a separate operator-only hold for Q10. No automated disposal or deletion of existing records is authorized. Uncertain ownership risks destructive disposal. |
 | Audit retention | Check the [K8 decisions](../../decisions-brief.md#keys-and-custody) against [audit implementation](../../design/audit-log.md#8-implementation-status). On 14 December 2026 the owner confirmed [Q3b legal approval](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion) only for pseudonymous audit events after account deletion, up to 400 days from each event. Verify expiry and erasure before claiming enforcement. Review other data separately. |
 | Beta scope | [N4 and N5](../../decisions-brief.md#networking) include previews and exclude a direct SSH gateway. For [L17](delegation.md#l17), each operator enabling previews needs a separate browser site and a public suffix plan. For [L03](delegation.md#l03), confirm MFA claims after choosing a login provider. Local accounts remain available. Evaluate each [conditional blocker](../../security/findings-register.md#conditional-blockers-depend-on-beta-scope) against actual promises. Review [optional client delegation](consumer-contract.md) separately if enabled. |
 
@@ -97,6 +151,23 @@ retain their original IDs, severity and status, so the G2 selection
 above still applies. This comparison checks the review population only.
 Verify release floor behavior and the installed Android leak scan on
 the actual candidate.
+
+### Register comparison through 580a0e9ce
+
+All 702 IDs matched `097746714`. Only the source line references for
+INS-39, LNX-18 and CKP-105 changed. The selection rules and register
+parser were unchanged since `798a26df5`. The 226 dispositions still
+include 55 accepted risks and 171 findings requiring action. Of those
+171, 120 remain open, 50 need lab evidence and one is a proposed
+exception. Severity totals remain 9 blocker, 40 high, 89 medium and 33 low.
+
+At 05:13 UTC on 27 December both branch heads still matched the
+[26 December check](../../ci.md#enforcement-through-pr-1292). Both
+reported protection. Their four effective rules and parameters matched
+active ruleset 29519131, including all five strict checks from app 15368.
+The administrator bypass remained limited to pull requests. No new
+merge extended the earlier review window. GOV-01 still requires the
+retrospective integration review and owner decision.
 
 ## Evidence still owed to the owner
 

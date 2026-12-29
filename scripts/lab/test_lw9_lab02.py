@@ -127,6 +127,7 @@ class FakeS3:
         self.page, self.serial, self.lock = 1000, 0, threading.Lock()
         self.fail = {}  # (method, kind) -> status
         self.ignore_put = False
+        self.truncate = None
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -145,6 +146,9 @@ class FakeS3:
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
                 if method != 'HEAD':
+                    if method == 'GET' and outer.truncate and self.path.endswith(outer.truncate):
+                        data = data[:-1]
+                        self.close_connection = True
                     self.wfile.write(data)
 
             def do_GET(self):
@@ -197,6 +201,8 @@ class FakeS3:
             return 403, {}, b'<Error><Code>SignatureDoesNotMatch</Code></Error>'
         if bucket != BUCKET or method not in ('GET', 'HEAD', 'PUT'):
             return 405, {}, b''
+        if (method, kind, key) in self.fail:
+            return self.fail[(method, kind, key)], {}, b''
         if (method, kind) in self.fail:
             return self.fail[(method, kind)], {}, b''
         with self.lock:
@@ -210,7 +216,10 @@ class FakeS3:
                     return 200, {'x-amz-version-id': vid}, b''
                 vs = self.objects.get(key)
                 if not vs or vs[-1][1] is None:
-                    return 404, {}, b''
+                    error = ('<Error><Code>NoSuchKey</Code><Key>%s</Key><BucketName>%s</BucketName></Error>'
+                             % (escape(key), escape(bucket))).encode()
+                    headers = {'Content-Length': str(len(error))} if getattr(self, 'duplicate_length', False) else {}
+                    return 404, headers, getattr(self, 'missing_body', error)
                 return 200, {'x-amz-version-id': vs[-1][0]}, vs[-1][1]
             prefix = q.get('prefix', '')
             limit = min(int(q.get('max-keys', '1000')), self.page)
@@ -287,10 +296,10 @@ def manifest(version, project, chunks):
             e.update(stored_sha256=sha(body), stored_bytes=len(body))
             stored['chunks/%s/%s' % (enc, sha(body))] = body
         disks[role].append(e)
-    m = {'version': version, 'format': 'raw-zero-v1' if version == 1 else 'v2', 'chunk_bytes': 8 << 20, 'project_id': project,
+    m = {'version': version, 'format': 'raw-zero-v1' if version == 1 else 'raw-zero-gzip-v2', 'chunk_bytes': 8 << 20, 'project_id': project,
          'snapshot_id': 'c' * 32, 'source_manifest_sha256': 'd' * 64}
     for role in ('root', 'data'):
-        m[role] = {'bytes': offset[role] or 1, 'sha256': 'e' * 64, 'extents': disks[role]}
+        m[role] = {'bytes': offset[role] or 1, 'sha256': sha(b''.join(raw for name, raw, _ in chunks if name == role)), 'extents': disks[role]}
     return json.dumps(m, sort_keys=True).encode(), stored
 
 
@@ -355,7 +364,7 @@ class StoreFixture(unittest.TestCase):
         self.assertEqual(self.s3.errors, [])
         if code == 2:
             self.assertEqual(d.get('verdict'), 'refused', d)
-            return d['refused']
+            return d['refused'] if 'refused' in d else d['failure']
         return d
 
     def publish(self, version=1, project=PROJECT, pub=PUB, chunks=None):
@@ -492,7 +501,7 @@ class Store(StoreFixture):
     def store(self, mode, code, pin='none', replace=(), **kw):
         kw.setdefault('NODE_STATE', 'none')
         v = self.values(MODE=mode, MANIFEST_SHA256=pin, **kw)
-        if mode != 'observe' and 'LAB_CONFIRM' not in kw:
+        if mode not in ('observe', 'verify') and 'LAB_CONFIRM' not in kw:
             v['LAB_CONFIRM'] = '--lab-confirm=a6:%s:%s' % (PUB, RUN)
         return self.result(self.run_payload('lw9-store.sh', v, replace), code)
 
@@ -508,6 +517,92 @@ class Store(StoreFixture):
         write(self.root / 'sys/class/dmi/id/product_uuid', LAB02_UUID.replace('c', 'd', 1))
         self.assertIn('SMBIOS UUID', self.run_payload('lw9-store.sh', self.values(MODE='observe', MANIFEST_SHA256='none', NODE_STATE='none')).stdout)
         self.assertEqual(self.s3.requests, [])
+
+    def test_verify_reads_both_disks_once_per_key_and_rechecks_manifest(self):
+        for version in (1, 2):
+            self.s3.requests.clear()
+            pin, stored, base = self.publish(version)
+            doc = self.store('verify', 0, pin=pin)
+            self.assertEqual(doc['observation'], 'verified')
+            self.assertNotIn('injected_fault', doc)
+            self.assertEqual(doc['target'], dict(manifest_sha256=pin, version=version, unique_objects=3,
+                             fault_count=0, faults=[], disks={'root': {'referenced': 1, 'verified': 1},
+                                                             'data': {'referenced': 2, 'verified': 2}}))
+            m = ('GET', 'object', base + 'publications/%s/manifest-v1.json' % PUB)
+            self.assertEqual(self.s3.requests, [m] + [('GET', 'object', base + k) for k in stored] + [m])
+        pin, _, _ = self.publish(chunks=[('root', b'shared', 'raw'), ('data', b'shared', 'raw')])
+        self.assertEqual(self.store('verify', 0, pin=pin)['target']['unique_objects'], 1)
+
+    def test_verify_short_transport_read_is_inconclusive(self):
+        for version in (1, 2):
+            self.s3.truncate = None
+            pin, stored, _ = self.publish(version, chunks=[('root', b'a' * 4096, 'raw'),
+                                                         ('data', b'b' * 4096, 'gzip' if version == 2 else 'raw')])
+            self.assertEqual(self.store('verify', 0, pin=pin)['target']['unique_objects'], 2)
+            self.s3.truncate = next(iter(stored))
+            failed = self.store('verify', 3, pin=pin)
+            self.assertNotIn('target', failed)
+            self.assertEqual(self.puts(), [])
+
+    def test_verify_distinguishes_missing_corrupt_and_denied_reads(self):
+        pin, stored, base = self.publish(2)
+        root, data = list(stored)[:2]
+        self.s3.put_object(base + root, None)
+        self.s3.put_object(base + data, b'x' * len(stored[data]))
+        target = self.store('verify', 3, pin=pin)['target']
+        self.assertEqual(target['faults'], [dict(key=root, status=404, reason='store_missing'),
+                                            dict(key=data, status=200, reason='integrity_mismatch')])
+        self.assertEqual(target['disks']['root']['verified'], 0)
+        self.assertEqual(target['disks']['data']['verified'], 1)
+        for status in (403, 503):
+            self.s3.fail[('GET', 'object', base + data)] = status
+            doc = self.store('verify', 3, pin=pin)
+            self.assertNotIn('target', doc)
+            self.assertIn(str(status), doc['failure'])
+        self.assertEqual(self.puts(), [])
+
+    def test_duplicate_lengths_do_not_prove_object_absence(self):
+        pin, stored, base = self.publish()
+        self.s3.put_object(base + next(iter(stored)), None)
+        self.s3.duplicate_length = True
+        doc = self.store('verify', 3, pin=pin)
+        self.assertIn('duplicate GET framing header', doc['failure'])
+        self.assertNotIn('target', doc)
+        self.assertEqual(self.puts(), [])
+
+    def test_verify_rejects_ambiguous_missing_object(self):
+        pin, stored, base = self.publish(2)
+        self.s3.put_object(base + next(iter(stored)), None)
+        code = b'<Code>NoSuchKey</Code>'
+        for body in (b'', b'<html>not found</html>', b'<Error><Code>NoSuchBucket</Code></Error>',
+                     b'<Error>' + code * 2 + b'</Error>', b'<Error><Detail>' + code + b'</Detail></Error>',
+                     b'<Error>' + code + b'<Key>other</Key></Error>',
+                     b'<Error>' + code + b'<BucketName>other</BucketName></Error>',
+                     b'<!DOCTYPE Error><Error>' + code + b'</Error>',
+                     b'<Error>' + code + b' ' * 65536 + b'</Error>'):
+            self.s3.missing_body = body
+            with self.subTest(prefix=body[:40]):
+                doc = self.store('verify', 3, pin=pin)
+                self.assertNotIn('target', doc)
+                self.assertIn('did not confirm NoSuchKey', doc['failure'])
+        self.s3.missing_body = b'<Error xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' + code + b'</Error>'
+        self.assertEqual(self.store('verify', 3, pin=pin)['target']['faults'][0]['reason'], 'store_missing')
+        self.assertEqual(self.puts(), [])
+
+    def test_verify_refuses_unpinned_oversize_or_changing_fixture(self):
+        pin, _, _ = self.publish()
+        self.assertIn('MANIFEST_SHA256', self.store('verify', 2))
+        self.assertIn('NODE_STATE', self.store('verify', 2, pin=pin, NODE_STATE='/state'))
+        self.assertIn('LAB_CONFIRM', self.store('verify', 2, pin=pin, LAB_CONFIRM='yes'))
+        self.assertEqual(self.s3.requests, [])
+        self.assertNotIn('target', self.store('verify', 3, pin='0' * 64))
+        changed = [("if read_object(MANIFEST_KEY, 1 << 20) != manifest:", "if read_object(MANIFEST_KEY, 1 << 20) != (manifest[0], 'other'):")]
+        self.assertNotIn('target', self.store('verify', 3, pin=pin, replace=changed))
+        self.s3.requests.clear()
+        pin, _, _ = self.publish(chunks=[('root', b'x', 'raw')] * 512 + [('data', b'y', 'raw')])
+        self.assertNotIn('target', self.store('verify', 3, pin=pin))
+        self.assertEqual(len(self.s3.requests), 1)
+        self.assertEqual(self.puts(), [])
 
     def test_observe_counts_versions_markers_and_the_pin(self):
         pin, stored, base = self.publish(version=2)
@@ -806,11 +901,45 @@ class Kill(StoreFixture):
         fake_kill = FAKE_KILL
         real = ('def kill_main(pid):\n    fd = os.pidfd_open(pid)\n    try:\n        signal.pidfd_send_signal(fd, signal.SIGKILL)\n'
                 '    finally:\n        os.close(fd)\n')
-        return self.result(self.run_payload('lw9-upload-kill.sh', v, replace=[(real, fake_kill), *replacements]), code)
+        result = self.run_payload('lw9-upload-kill.sh', v, replace=[(real, fake_kill), *replacements])
+        return self.result(result, code)
 
     def kills(self):
         p = self.fake / 'kills.log'
         return p.read_text().split() if p.exists() else []
+
+    def test_ambiguous_manifest_absence_cannot_trigger_freeze(self):
+        self.journal()
+        self.chunk()
+        self.s3.missing_body = b'<Error><Code>NoSuchBucket</Code></Error>'
+        self.assertIn('did not confirm NoSuchKey', self.kill(2))
+        self.assertEqual(self.kills(), [])
+        self.assertEqual(self.freeze_log, [])
+
+    def test_ambiguous_frozen_read_thaws_without_signal(self):
+        self.journal()
+        self.chunk()
+        handle = self.s3.handle
+
+        def ambiguous(*args):
+            if (self.cg / 'cgroup.freeze').read_text().strip() == '1':
+                self.s3.missing_body = b'<Error><Code>AccessDenied</Code></Error>'
+            return handle(*args)
+
+        self.s3.handle = ambiguous
+        result = self.kill(4)
+        self.assertIn('did not confirm NoSuchKey', result['failure'])
+        self.assertEqual(self.kills(), [])
+        self.assertEqual((self.cg / 'cgroup.freeze').read_text().strip(), '0')
+
+    def test_stalled_frozen_check_thaws_without_signal(self):
+        self.journal()
+        self.chunk()
+        marker = 'if s3.head(MANIFEST_KEY, timeout=2):'
+        result = self.kill(4, replacements=[(marker, 'if time.sleep(6) or s3.head(MANIFEST_KEY, timeout=2):')])
+        self.assertIn('frozen verification timed out', result['failure'])
+        self.assertEqual(self.kills(), [])
+        self.assertEqual((self.cg / 'cgroup.freeze').read_text().strip(), '0')
 
     def test_kills_once_at_mid_upload_while_frozen_and_proves_it(self):
         self.journal()
@@ -1012,6 +1141,11 @@ if action == 'publication-retention':
             t.setdefault('collection_started_at', '2026-12-01T09:59:00Z')
             t['collected_at'] = '2026-12-01T10:00:00Z'
             t.pop('deferred_reason', None)
+        for field, value in sc.get('retention_reads', {}).get(str(t['reads']), {}).items():
+            if value is None:
+                t.pop(field, None)
+            else:
+                t[field] = value
     out = {'tombstone': t}
 elif action == 'publication-restore':
     if cp.get('tombstone') and not sc.get('r2_admitted'):
@@ -1038,6 +1172,8 @@ elif action == 'machines':
     cp['machine_reads'] = cp.get('machine_reads', 0) + 1
     if sc.get('running_after') is not None and cp['machine_reads'] >= sc['running_after']:
         cp['machines'][0]['observed_state'] = 'running'
+    if sc.get('replace_on') == cp['machine_reads']:
+        cp['machines'][0][sc['replace_field']] = 'a' * 32
     assert flags['--view'] == 'all' and '--limit' not in flags and '--after' not in flags
     out = {'machines': cp['machines']}
     if sc.get('partial') == cp['machine_reads']:
@@ -1143,6 +1279,26 @@ class A8(unittest.TestCase):
         self.assertTrue(d['inventory_unchanged'])
         self.assertEqual(d['version'], 2)
         self.assertNotIn('PRIVATE_MARKER', json.dumps(d))
+
+    def test_running_requires_original_operation(self):
+        for field in ('operation_id', 'current_operation_id'):
+            self.cp(running_after=3, replace_on=3, replace_field=field)
+            self.assertEqual(self.drive()['verdict'], 'fail:r1_operation')
+
+    def test_collection_time_continuity(self):
+        self.start_file('complete')
+        started = '2026-12-01T10:00:00.000000001Z'
+        for first in (1, 2):
+            for changed, expected in (
+                    ({'collection_started_at': None}, 'fail:tombstone_changed'),
+                    ({'collection_started_at': '2026-12-01T10:00:00Z',
+                      'collected_at': '2026-12-01T10:00:00Z'}, 'fail:tombstone_changed'),
+                    ({'collection_started_at': '2026-12-01T11:00:00.000000001+01:00',
+                      'collected_at': '2026-12-01T10:00:01Z'}, 'pass')):
+                with self.subTest(first=first, changed=changed):
+                    self.cp(tombstone={'publication_id': PUB}, retention_reads={
+                        str(first): {'collection_started_at': started}, str(first + 1): changed})
+                    self.assertEqual(self.drive(PHASE='after-grace')['verdict'], expected)
 
     def test_inventory_must_be_complete_and_stable(self):
         for scenario in ({'partial': 1}, {'partial': 2}, {'duplicate': True}, {'wrong_project': True}):

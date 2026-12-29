@@ -390,6 +390,15 @@ func TestOperationReadsPreserveCaseSensitiveState(t *testing.T) {
 
 func TestOperationWatchRejectsMismatchedSnapshot(t *testing.T) {
 	for _, reply := range []string{
+		`{"ProjectID":"p","project_id":"other","ID":"op","Status":"succeeded"}`,
+		`{"ProjectID":"p","ID":"op"}`,
+		`{"ProjectID":"p","ID":"op","Status":null}`,
+		`{"ProjectID":"p","ID":"op","Status":"finished"}`,
+		`{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":null}`,
+		`{"ProjectID":"p","ID":"op","Status":"succeeded","revision":null}`,
+		`{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":-1}`,
+		`{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":1.5}`,
+		`{"ProjectID":"p","ID":"op","Status":"succeeded","Revision":9223372036854775808}`,
 		`{"ProjectID":"other","ID":"op","Status":"succeeded"}`,
 		`{"ProjectID":"p","ID":"other","Status":"succeeded"}`,
 		`{"Status":"succeeded"}`,

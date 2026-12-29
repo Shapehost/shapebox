@@ -798,6 +798,55 @@ func guardWrites(fn *ast.FuncDecl, tracked []string) []guardWrite {
 	return out
 }
 
+// The shared selector may probe skipped nodes without locking. Only a
+// successful locked fit can return a node and generation to either caller.
+func qualifiedPlacement(fn *ast.FuncDecl, _ guardAliases, insert ast.Node, funcs map[string]*ast.FuncDecl) bool {
+	selector := funcs["placement.go:selectPlacement"]
+	if selector == nil {
+		return false
+	}
+	writes := guardWrites(selector, []string{"generation", "fits"})
+	if len(writes) != 1 || writes[0].text != "generation, ok, err := fits(candidate, true)" {
+		return false
+	}
+	var success *ast.ReturnStmt
+	valid := true
+	ast.Inspect(selector.Body, func(n ast.Node) bool {
+		switch stmt := n.(type) {
+		case *ast.BlockStmt:
+			list := stmt.List
+			if len(list) < 3 || list[len(list)-3].Pos() != writes[0].pos {
+				break
+			}
+			var suffix strings.Builder
+			for _, s := range list[len(list)-3:] {
+				if format.Node(&suffix, token.NewFileSet(), s) != nil {
+					valid = false
+					return false
+				}
+				suffix.WriteByte(' ')
+			}
+			if strings.Join(strings.Fields(suffix.String()), " ") != `generation, ok, err := fits(candidate, true) if err != nil { return "", "", err } if ok { return candidate, generation, nil }` {
+				valid = false
+				return false
+			}
+			if branch, ok := list[len(list)-1].(*ast.IfStmt); ok && len(branch.Body.List) == 1 {
+				success, _ = branch.Body.List[0].(*ast.ReturnStmt)
+			}
+		case *ast.ReturnStmt:
+			if stmt != success && (len(stmt.Results) != 3 || types.ExprString(stmt.Results[0]) != `""` || types.ExprString(stmt.Results[1]) != `""` || types.ExprString(stmt.Results[2]) == "nil") {
+				valid = false
+			}
+		}
+		return true
+	})
+	// The caller must pass the same closure that performs the Ready scan.
+	bindings := guardWrites(fn, []string{"fits", "selectPlacement"})
+	calls := guardCalls(fn.Body, func(c *ast.CallExpr) bool { return guardCallee(c) == "selectPlacement" })
+	return valid && success != nil && len(bindings) == 1 && len(calls) == 1 &&
+		bindings[0].pos < calls[0].Pos() && calls[0].Pos() < insert.Pos()
+}
+
 // readyClosureReturns: create selects its node through the fits closure,
 // which scans the Ready generation and returns only it (or "" when the node
 // does not fit); the outer generation is assigned only from that result.
@@ -985,16 +1034,17 @@ func assignedBefore(lhs, rhs string) func(*ast.FuncDecl, guardAliases, ast.Node,
 	}
 }
 
-// incarnationSites are the 7 places that create machine incarnations today
+// incarnationSites are the 8 places that create machine incarnations today
 // (design §4.2). A new site fails the guard until it is pinned here with its
 // proof of an accepted, current qualification.
 var incarnationSites = map[string]incarnationSite{
-	"admission.go:createOnce": {"generation", allOf(readyScanBefore("generation"), readyClosureReturns), []string{"generation", "g"},
-		[]string{"&generation", "g, ok, e := fits(candidate, true)", "node, generation = candidate, g"}, ""},
+	"checkpoint_damage_apply.go:applyDamageStartup": {"generation", readyScanBefore("generation"), []string{"generation"}, []string{"&generation"}, ""},
+	"admission.go:createOnce": {"generation", allOf(readyScanBefore("generation"), readyClosureReturns, qualifiedPlacement), []string{"generation", "node"},
+		[]string{"&generation", "node, generation, e := selectPlacement(ctx, tx, spec.Pool, fits)"}, ""},
 	"snapshot_restore.go:RestoreSnapshot": {"generation", readyScanBefore("generation"), []string{"generation"},
 		[]string{"&generation"}, ""},
-	"publication_restore.go:restorePublicationOnce": {"generation", allOf(readyScanBefore("generation"), readyClosureReturns), []string{"generation", "g"},
-		[]string{"&generation", "g, ok, e := fits(candidate, true)", "node, generation = candidate, g"}, ""},
+	"publication_restore.go:restorePublicationOnce": {"generation", allOf(readyScanBefore("generation"), readyClosureReturns, qualifiedPlacement), []string{"generation", "node"},
+		[]string{"&generation", "node, generation, e := selectPlacement(ctx, tx, spec.Pool, fits)"}, ""},
 	"restart.go:Start": {"generation", readyScanBefore("generation"), []string{"generation"},
 		[]string{"&generation"}, ""},
 	"checkpoint_resume.go:resumeTx": {"c.NodeGeneration", eligibleBefore("checkpointResumeEligible"), []string{"c", "c.NodeGeneration"},
@@ -1118,7 +1168,7 @@ func incarnationViolations(t *testing.T, sources map[string]string) []string {
 }
 
 // TestEveryMachineIncarnationIsOnAQualifiedGeneration is guard (b) of step 2
-// (design §4.2): each of the 7 INSERT INTO machine_incarnations sites binds
+// (design §4.2): each of the 8 INSERT INTO machine_incarnations sites binds
 // node_generation_sha256 to a value proven, before the insert in the same
 // transaction, to be the node's current Ready generation, whose qualification
 // is accepted. This is a test-only guard: the design adds the
@@ -1137,11 +1187,16 @@ func TestEveryMachineIncarnationIsOnAQualifiedGeneration(t *testing.T) {
 		{"snapshot restore on another generation", "snapshot_restore.go", "VALUES($1,$2,$3,$4,1,1,$5)`, op, machine, node, assignment, generation)", "VALUES($1,$2,$3,$4,1,1,$5)`, op, machine, node, assignment, m.NodeGeneration)"},
 		{"resume without eligibility", "checkpoint_resume.go", "if e = checkpointResumeEligible(ctx, tx, c); e != nil {", "if e = checkpointNetworkSource(ctx, tx, c); e != nil {"},
 		{"launch eligibility ignores the generation", "checkpoint_resume.go", "if generation != c.NodeGeneration {", "if generation == \"\" {"},
+		{"damage recovery on an unchecked generation", "checkpoint_damage_apply.go", "next.Generation, generation, next.PreviousOperationID)", "next.Generation, next.NodeGeneration, next.PreviousOperationID)"},
 		{"cold recovery on an unchecked generation", "checkpoint_cold.go", "c.NodeGeneration = currentGeneration", "c.NodeGeneration = old.NodeGeneration"},
 		{"transition on an unvalidated target", "checkpoint_transition_admission.go", "c.NodeGeneration = prep.Evidence.TargetNodeGenerationSHA256", "c.NodeGeneration = old.NodeGeneration"},
 		{"transition qualification not of the target", "checkpoint_transition_preparation.go", "r.Evidence.NodeID, r.Evidence.TargetNodeGenerationSHA256, r.ArtifactPolicyID", "r.Evidence.NodeID, r.Evidence.SourceNodeGenerationSHA256, r.ArtifactPolicyID"},
 		{"restart insert moved behind a constant", "restart.go", "tx.ExecContext(ctx, `INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256,previous_operation_id) VALUES($1,$2,$3,$4,$5,1,$6,$7)`,", "tx.ExecContext(ctx, restartIncarnationSQL,"},
-		{"create generation reassigned after the Ready read", "admission.go", "node, generation = candidate, g", "node, generation = candidate, spec.Pool"},
+		{"create generation reassigned after the Ready read", "admission.go", "node, generation, e := selectPlacement(ctx, tx, spec.Pool, fits)", "node, generation, e := selectPlacement(ctx, tx, spec.Pool, fits)\n generation = spec.Pool"},
+		{"placement accepts unlocked candidate", "placement.go", "generation, ok, err := fits(candidate, true)", "generation, ok, err := fits(candidate, false)"},
+		{"placement returns unchecked generation", "placement.go", "return candidate, generation, nil", "return candidate, pool, nil"},
+		{"placement bypasses locked fit", "placement.go", "if !contended {", "if candidate != pool {return candidate,pool,nil}; if !contended {"},
+		{"placement ignores failed fit", "placement.go", "if ok {", "if !ok {"},
 		{"create fits returns an unchecked generation", "admission.go", "return generation, true, nil", "return candidate, true, nil"},
 		{"cold generation rewritten after eligibility", "checkpoint_cold.go", "if _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations(", "currentGeneration = old.NodeGeneration\n\tif _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations("},
 		{"resume command replaced after eligibility", "checkpoint_resume.go", "if _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations(", "c = old\n\tif _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations("},

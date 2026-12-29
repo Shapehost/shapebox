@@ -426,6 +426,7 @@ func TestPairedHistoryHandler(t *testing.T) {
 type pairedReplyRecorder struct {
 	pairedHTTPRecorder
 	mode                     string
+	afterFlush               func()
 	cancel                   context.CancelFunc
 	headers, writes, flushes int
 }
@@ -453,6 +454,9 @@ func (w *pairedReplyRecorder) FlushError() error {
 		w.cancel()
 	}
 	w.ResponseRecorder.Flush()
+	if w.afterFlush != nil {
+		w.afterFlush()
+	}
 	return nil
 }
 
@@ -468,7 +472,7 @@ func TestPairedHTTPPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"success", "unprovisioned", "unreserved", "short", "write", "flush", "cancel"} {
+	for _, mode := range []string{"success", "unprovisioned", "unreserved", "short", "write", "flush", "cancel", "provision_lost"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, closeSession := context.WithTimeout(t.Context(), time.Minute)
 			defer closeSession()
@@ -497,7 +501,13 @@ func TestPairedHTTPPublication(t *testing.T) {
 			req.Header.Set("Accept", "application/octet-stream")
 			req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
 			rec := &pairedReplyRecorder{pairedHTTPRecorder: pairedHTTPRecorder{httptest.NewRecorder()}, mode: mode, cancel: cancel}
+			if mode == "provision_lost" {
+				rec.afterFlush = session.provision.close
+			}
 			step.serve(rec, req, nil)
+			if mode == "provision_lost" && (!rec.Flushed || !session.reservation.intact() || session.live() || !ed25519.Verify(step.responseKey[:], raw, rec.Body.Bytes())) {
+				t.Fatal("uncertain flush did not retain the spent reservation")
+			}
 			if rec.headers != 1 {
 				t.Fatal("unexpected header count", rec.headers)
 			}

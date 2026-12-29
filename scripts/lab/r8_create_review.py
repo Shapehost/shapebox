@@ -16,10 +16,19 @@ only after separately authorized deletion, with a matching receipt, direct
 status, reservation check and independent resource inspection. Use null
 until that evidence is available. False requires verified absence.
 
+With --window-ms N, take the approved limit independently from the plan.
+Add timeline with integer nanosecond offsets on a single monotonic observer
+clock starting immediately before create submission. Record create_verified_ns
+after checking the failed create and reservations, delete_requested_ns just
+before submitting delete and delete_verified_ns after the complete sweep.
+Leave both delete offsets null until the deletion evidence is complete.
+Only compare durations from the same clock domain and boot. An overrun
+or missing timeline returns 2. Without the flag the original scope applies.
+
 Exit 1 rejects malformed or unsupported evidence. Exit 2 means cancellation,
 timing or deletion evidence remains incomplete. Exit 0 means the supplied
 observations are consistent. This cannot authenticate evidence, diagnose a
-timeout, establish an elapsed-time bound, or authorize cleanup or retries.
+timeout, prove a general cancellation bound, or authorize cleanup or retries.
 """
 from collections import Counter
 import json
@@ -120,11 +129,35 @@ def check_artifact(event):
         check_intervals(event, prefix, visits)
 
 
-def review(stream):
+def review_window(timeline, report, window_ms):
+    require(type(window_ms) is int and 0 < window_ms <= MAX_MS)
+    if timeline is None:
+        return 'unmeasured'
+    require(type(timeline) is dict and set(timeline) == {
+        'create_verified_ns', 'delete_requested_ns', 'delete_verified_ns'})
+    created = timeline['create_verified_ns']
+    requested, verified = timeline['delete_requested_ns'], timeline['delete_verified_ns']
+    require(type(created) is int and 0 < created < 2**63)
+    # Node and helper work can overlap. A disconnected node may finish
+    # before the helper unwinds. Both must fit the observed create interval.
+    require(report['node_elapsed_ms'] * 1_000_000 <= created)
+    event = report['artifact']
+    if event is not None:
+        require((event['elapsed_ms'] + event['unwind_ms']) * 1_000_000 <= created)
+    if not report['deletion_observed']:
+        require(requested is None and verified is None)
+        return 'overrun' if created > window_ms * 1_000_000 else 'incomplete'
+    require(type(requested) is int and type(verified) is int and created < requested < verified < 2**63)
+    return 'within' if verified <= window_ms * 1_000_000 else 'overrun'
+
+
+def review(stream, window_ms=None):
     line = stream.readline(MAX_LINE + 1)
     require(len(line) <= MAX_LINE and line.endswith(b'\n') and not stream.read(1))
     row = json.loads(line.decode('utf-8'), object_pairs_hook=unique)
-    require(type(row) is dict and set(row) == {
+    require(type(row) is dict)
+    timeline = row.pop('timeline', None) if window_ms is not None else None
+    require(set(row) == {
         'node_outcome', 'node_elapsed_ms', 'artifact', 'create', 'delete'})
     outcome, elapsed = row['node_outcome'], row['node_elapsed_ms']
     require(outcome in ('canceled', 'failure'))
@@ -141,15 +174,26 @@ def review(stream):
         # deadline alone as failed. Neither duration identifies the cause.
         canceled = outcome == 'canceled' or event['msg'] == 'runtime_artifacts_canceled'
         complete = canceled and deleted and event['entry_budget_ms'] >= 0
-    return dict(scope='sanitized_create_observations_only', cause='undetermined',
+    report = dict(scope='sanitized_create_observations_only', cause='undetermined',
                 delete_authorized=False, node_outcome=outcome, node_elapsed_ms=elapsed,
                 artifact=event, deletion_observed=deleted, complete=complete)
+    if window_ms is not None:
+        status = review_window(timeline, report, window_ms)
+        report.update(window_ms=window_ms, window_status=status, timeline=timeline,
+                      complete=complete and status == 'within')
+    return report
 
 
 def main(argv, stream):
     try:
-        require(not argv)
-        report = review(stream)
+        window_ms = None
+        if argv:
+            require(len(argv) == 2 and argv[0] == '--window-ms')
+            value = argv[1]
+            require(0 < len(value) <= len(str(MAX_MS)) and value.isascii() and value.isdecimal()
+                    and not value.startswith('0'))
+            window_ms = int(value)
+        report = review(stream, window_ms)
     except (OSError, ValueError, RecursionError):
         print('Incomplete R8 create evidence. Preserve the private records.', file=sys.stderr)
         return 1

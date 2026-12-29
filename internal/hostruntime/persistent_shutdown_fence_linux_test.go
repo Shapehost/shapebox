@@ -211,6 +211,47 @@ func (b *postExitStopBackend) Shutdown(ctx context.Context, e ShutdownEvidence, 
 	return result, b.Stop()
 }
 
+func TestOriginalShutdownTimeoutHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+	}{
+		{"exact", ErrPersistentSourceTimeout},
+		{"joined", errors.Join(ErrPersistentSourceTimeout, ErrRecoveryRequired)},
+		{"wrapped", errors.Join(ErrPersistentSourceTimeout)},
+		{"caller_deadline", context.DeadlineExceeded},
+		{"canceled", ErrPersistentSourceTimeout},
+		{"success", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := activeShutdownFixture(t)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			backend := &postExitStopBackend{}
+			backend.err = tc.failure
+			m.session, m.unfinishedShutdown = backend, true
+			intent := shutdownIntentEvidence(shutdownTestEvidence(m.active))
+			ownershipMust(t, m.recordShutdown("intent", intent))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.name == "canceled" {
+				cancel()
+			}
+			calls := 0
+			result, err := m.shutdownOriginalLocked(ctx, backend, intent, func(source shutdownBackend, proof ShutdownEvidence, failure error) {
+				calls++
+				if source != backend || failure != ErrPersistentSourceTimeout || !proof.validFor(m.active) || proof.StopOperationID != intent.StopOperationID {
+					t.Fatal("wrong backend handoff")
+				}
+			})
+			if err != tc.failure || !result.validFor(m.active) || backend.calls != 1 || backend.stops != 1 ||
+				calls > 1 || (calls == 1) != (tc.name == "exact") || !m.unfinishedShutdown || m.active.Shutdown != nil {
+				t.Fatal("unexpected shutdown handoff", calls, err)
+			}
+		})
+	}
+}
+
 func TestAuthorizedStopRetryAfterPostExitFailure(t *testing.T) {
 	m, _ := activeShutdownFixture(t)
 	running, lock := m.active, m.lock

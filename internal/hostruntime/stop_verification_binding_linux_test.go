@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"golang.org/x/sys/unix"
 )
 
 // Both comparators share one real workspace and the same simulated stop.
@@ -24,7 +25,8 @@ func stopFleetBindingFixture(t *testing.T, commandAtChallenge bool) (*Persistent
 }
 
 type stopBindingIDs struct {
-	Node, Generation, Start, Command, Stop, Boot string
+	Node, Generation, Start, Command, Boot string
+	admit                                  func(PersistentStatus) string
 }
 
 // Hold the fleet lock before the manager lock through the last comparison.
@@ -59,12 +61,11 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	node, generation, stop := "node", strings.Repeat("f", 64), strings.Repeat("d", 32)
 	commandHash := strings.Repeat("a", 64)
 	if ids != nil {
-		if f == nil || !operationPattern.MatchString(ids.Start) || !operationPattern.MatchString(ids.Stop) ||
-			ids.Start == ids.Stop || !digestPattern.MatchString(ids.Command) || !digestPattern.MatchString(ids.Generation) ||
+		if f == nil || !operationPattern.MatchString(ids.Start) || ids.admit == nil || !digestPattern.MatchString(ids.Command) || !digestPattern.MatchString(ids.Generation) ||
 			!bootIDPattern.MatchString(ids.Boot) {
 			t.Fatal("invalid stop fixture binding")
 		}
-		node, generation, stop, commandHash = ids.Node, ids.Generation, ids.Stop, ids.Command
+		node, generation, commandHash = ids.Node, ids.Generation, ids.Command
 		s.id, m.active.OperationID, o.OperationID = ids.Start, ids.Start, ids.Start
 		m.active.GuestBootID, m.active.Evidence.GuestBootID = ids.Boot, ids.Boot
 	}
@@ -102,10 +103,14 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	m.active.ProfileSHA256 = o.ProfileSHA256
 	o.Work, err = ownershipDirectory(s.work, 0, uint32(os.Getegid()))
 	check(err)
-	jail, err := os.Open(s.jail)
+	jail, err := unix.Open(s.jail, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	check(err)
-	t.Cleanup(func() { jail.Close() })
-	s.jailfd = int(jail.Fd())
+	s.jailfd = jail
+	t.Cleanup(func() {
+		if s.jailfd == jail {
+			unix.Close(jail)
+		}
+	})
 	o.Jail, _, err = ownershipObjectFD(s.jailfd)
 	check(err)
 	for name, id := range map[string]*ObjectIdentity{"root.ext4": &o.RootDisk, "data.ext4": &o.DataDisk} {
@@ -134,25 +139,54 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	intent.State, intent.GuestBootID, intent.Evidence = "starting", "", Evidence{}
 	check(writeExclusive(start, s.id+".intent.json", intent))
 	check(writeExclusive(start, s.id+".started.json", m.active))
+	if ids != nil {
+		stop = ids.admit(m.active)
+		if !operationPattern.MatchString(stop) || stop == s.id {
+			t.Fatal("invalid admitted stop")
+		}
+	}
 	e := ShutdownEvidence{Version: 1, StartOperationID: s.id, StartCommandSHA256: m.active.CommandSHA256, GuestBootID: m.active.GuestBootID, StopOperationID: stop}
 	check(m.recordShutdown("intent", e))
-	guest := &authorizedShutdownFake{}
-	proof, err := guest.Shutdown(t.Context(), e, m.recordShutdown)
-	check(err)
+	backend := &postExitStopBackend{}
+	backend.err = ErrPersistentSourceTimeout
+	guest := &backend.authorizedShutdownFake
 	command := s.command
 	if !commandAtChallenge {
 		s.command = nil
 	}
-	challenge := s.challengeStopVerificationLocked
+	var handoff func(shutdownBackend, ShutdownEvidence, error)
 	if f != nil {
-		challenge = f.challengeStopStorageLocked
+		handoff = f.stopTimeoutHandoffLocked(t.Context(), m, node, generation, stop)
 	}
-	request, err := challenge(m, node, generation, stop, proof, ErrPersistentSourceTimeout)
+	proof, failure := m.shutdownOriginalLocked(t.Context(), backend, e, handoff)
+	if failure != ErrPersistentSourceTimeout || backend.stops != 1 || guest.calls != 1 {
+		t.Fatal("lost original post-exit timeout")
+	}
+	if handoff != nil {
+		// A different backend cannot stand in for the captured Linux session,
+		// even if its simulated guest result and timeout are otherwise valid.
+		if s.verification != nil {
+			t.Fatal("accepted foreign shutdown backend")
+		}
+		// Model the original session returning these values without a live VM.
+		handoff(s, proof, failure)
+	}
+	var request executiongrant.StopVerificationRequest
+	if f == nil {
+		request, err = s.challengeStopVerificationLocked(m, node, generation, stop, proof, failure)
+	} else if s.verification == nil || s.verification.spent {
+		err = ErrRecoveryRequired
+	} else {
+		request = s.verification.request
+		if s.verification.route == nil || s.verification.storage == nil || request.ShutdownRequestSHA256 != proof.RequestSHA256 {
+			t.Fatal("missing original shutdown binding")
+		}
+	}
 	if !commandAtChallenge {
 		s.command = command
 		for i := 0; i < 2; i++ {
 			if i > 0 {
-				request, err = challenge(m, node, generation, stop, proof, ErrPersistentSourceTimeout)
+				request, err = f.challengeStopStorageLocked(m, node, generation, stop, proof, failure)
 			}
 			if err != ErrRecoveryRequired || request != (executiongrant.StopVerificationRequest{}) || s.verification == nil || !s.verification.spent || s.verification.storage != nil || guest.calls != 1 || !m.unfinishedShutdown {
 				t.Fatal("missing challenge command did not permanently retire slot", i, err)

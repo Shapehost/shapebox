@@ -75,9 +75,7 @@ if [ "$(uname -s)" = Darwin ]; then LISTED=$KNOWN_FAILURES; else LISTED=$KNOWN_F
 # file runs once more, and that second run decides. Any other unlisted
 # failure, a listed test that did not fail, a crash or a timeout is never
 # retried. A file may also be in KNOWN_FAILURES or MACOS_ONLY.
-FLAKY='
-scripts/lab/test_m5_lab02_observe.py|test_m5_lab02_observe.Qualification.test_captures_acceptances_and_newest|the fixture truncates its timestamps to whole seconds, so age_s can print 94 where the test expects 95 to 99 (about 1 run in 8 to 10 on a fast machine); the file is digest-pinned by the M5 installed-transition runbook, so it is not edited
-'
+FLAKY=''
 
 # path|reason. The file is never started.
 NORUN='

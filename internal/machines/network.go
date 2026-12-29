@@ -26,8 +26,8 @@ func qualifiedNetwork(ctx context.Context, tx *sql.Tx, node, mode string) error 
 	if mode == "" {
 		return nil
 	}
-	var raw []byte
-	e := tx.QueryRowContext(ctx, `SELECT q.receipt->'evidence'->'network' FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1`, node).Scan(&raw)
+	var raw, generation []byte
+	e := tx.QueryRowContext(ctx, `SELECT q.receipt->'evidence'->'network', q.receipt->'host_generation' FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1`, node).Scan(&raw, &generation)
 	if errors.Is(e, sql.ErrNoRows) {
 		return ErrNoCapacity
 	}
@@ -35,7 +35,8 @@ func qualifiedNetwork(ctx context.Context, tx *sql.Tx, node, mode string) error 
 		return e
 	}
 	var proof hostruntime.NetworkEvidence
-	if json.Unmarshal(raw, &proof) != nil || !proof.Passed() {
+	var g hostruntime.HostGeneration
+	if json.Unmarshal(generation, &g) != nil || !g.ValidRuntimeProfile() || json.Unmarshal(raw, &proof) != nil || !proof.PassedForProfile(g.EffectiveRuntimeProfile()) {
 		return ErrNoCapacity
 	}
 	return nil

@@ -29,12 +29,21 @@ func TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories(t *testin
 	if e = verifyRebootRecoveryDirectories(p); e != nil {
 		t.Fatal(e)
 	}
+	if e = os.WriteFile(filepath.Join(parent, "retained"), []byte("existing"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = verifyFreshRebootRecoveryDirectories(p); e != nil {
+		t.Fatal("empty registry with retained parent", e)
+	}
 	marker := filepath.Join(state, "retained-journal")
 	if e = os.WriteFile(marker, []byte("retain"), 0600); e != nil {
 		t.Fatal(e)
 	}
 	if e = verifyRebootRecoveryDirectories(p); e != nil {
 		t.Fatal("replay rejected mutable journal contents", e)
+	}
+	if e = verifyFreshRebootRecoveryDirectories(p); e != ErrRecoveryRequired {
+		t.Fatal("fresh apply accepted a journal added after planning", e)
 	}
 	if _, e = buildRebootRecoveryPlan(p.Config.RebootRecovery); e == nil {
 		t.Fatal("fresh install adopted occupied registry")
@@ -55,6 +64,9 @@ func TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories(t *testin
 	if e = verifyRebootRecoveryDirectories(p); e == nil {
 		t.Fatal("replacement registry inode accepted")
 	}
+	if emptyRecoveryRegistry(p.RebootRecovery.State) || verifyFreshRebootRecoveryDirectories(p) != ErrRecoveryRequired {
+		t.Fatal("empty replacement registry accepted")
+	}
 	if e = os.Remove(state); e != nil {
 		t.Fatal(e)
 	}
@@ -66,5 +78,19 @@ func TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories(t *testin
 	}
 	if e = verifyRebootRecoveryDirectories(p); e == nil {
 		t.Fatal("writable retained parent accepted")
+	}
+}
+
+func TestFreshRegistryChecksBracketActivation(t *testing.T) {
+	fs, fn, src := applyFuncBody(t, "apply.go", "Apply")
+	locate := func(text string) int { return first(t, callOffsets(fs, fn, src, text), text) }
+	replay := locate("replay(ctx, p, journal, state)")
+	journal := locate("mkdirOwned(journal, 0700)")
+	reload := locate(`runSystemctl(ctx, "daemon-reload")`)
+	enable := locate(`runSystemctl(ctx, "enable", helperUnitName, nodeUnitName)`)
+	start := locate(`runSystemctl(ctx, "start", helperUnitName)`)
+	checks := callOffsets(fs, fn, src, "verifyFreshRebootRecoveryDirectories(p)")
+	if len(checks) != 3 || !(replay < checks[0] && checks[0] < journal && reload < checks[1] && checks[1] < enable && enable < checks[2] && checks[2] < start) {
+		t.Fatalf("fresh registry check order changed: %v", checks)
 	}
 }

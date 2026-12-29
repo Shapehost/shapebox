@@ -47,8 +47,8 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
     supported drop-in: replay refuses any drop-in on the owned units. On
     systemd 243 and later (Ubuntu 24.04 has 255), the earlier unit's implicit
     policy already resolves to `continue` because the unit sets `Delegate=`.
-    Check with `systemctl show shapebox-helper.service -p OOMPolicy`. A
-    fresh installation of this release makes the line explicit.
+    Fresh completion and replay require `OOMPolicy=continue` even without
+    a memory limit. Check `systemctl show shapebox-helper.service -p OOMPolicy`.
 - Helper-only changes on the same host and boot have a separate, explicit
   **checkpoint transition** protocol
   ([design](../checkpoint-helper-upgrade-compatibility-design.md),
@@ -1308,6 +1308,148 @@ CREATE INDEX CONCURRENTLY publication_restore_history ON publication_restore_ref
 
 Rerun `upgrade-check` before applying the migration. A conflicting or
 invalid index blocks the upgrade. Inspect its definition and dependencies
-before repair. Declare a minimum schema of 111 for this release. Verify
+before repair. The history index requires schema 111. Verify
 a pre-upgrade backup before rollout. The previous binary refuses a ledger
 containing 0111. Rollback requires the previous database and configuration.
+
+## Publication restore attempts (0112)
+
+[Migration 0112](../../migrations/0112_publication_restore_attempts.sql)
+requires minimum schema 112 for releases using restore attempt history.
+Stop new restores, drain pending failure reports and quiesce older writers.
+Rehearse with a verified backup and representative data. The migration scans
+the failure aggregates and inserts one indexed row per aggregate within the
+30 second migration budget. Only the last attempt ID and class survive from
+each old aggregate. Earlier IDs cannot be reconstructed, so replaying older
+reports could count them again. Counts and terminal decisions stay intact.
+
+Verify the backfill before admitting writers. New attempt IDs are unique
+within a restore and history is immutable. The previous binary rejects 0112.
+Rollback requires the matching pre-upgrade database and configuration.
+
+## Checkpoint incident cordons (0113)
+
+[Migration 0113](../../migrations/0113_checkpoint_incident_cordon.sql)
+requires schema 113 for writers that bind an incident to its maintenance
+transition. Quiesce checkpoint writers and verify a restorable backup
+before rollout. Rehearse the table lock, foreign key and unique index on
+representative fence history within the 30 second migration limit.
+The previous binary rejects 0113. Rollback requires the matching database
+backup and configuration.
+
+Existing fences retain a null sequence. Never infer one from a timestamp,
+requester or node name. Only a new D4 or D7 completion that moves an active
+node to cordoned records a sequence. A later maintenance transition ends
+that association for recovery purposes. No migration starts a machine,
+lifts a cordon or releases a disk.
+
+### Checkpoint damage recovery admission
+
+Schema 114 adds five nullable fields to checkpoint damage fences. Stop
+older writers and verify a restorable backup before applying 0114.
+Rehearse the table lock, constraints and unique index against representative
+history within the 30 second migration limit. A schema 113 binary rejects
+0114. Roll back with the matching database backup, binary and configuration.
+
+Existing records stay unchanged. A pending recovery keeps both disk
+charges and compute reserved. Preserve the fence, source and checkpoint.
+Do not clear fields, uncordon a node or retry with a different key to
+resolve a pending operation. No installed recovery path is enabled.
+
+### Checkpoint recovery authorization
+
+Schema 115 adds a nullable first authorization time to the damage
+fence and preserves existing requests. Stop older writers and verify
+a restorable backup before migration. Rehearse the table lock and
+check constraint scan within the 30 second migration limit. A schema
+114 binary rejects 0115. Rollback requires the matching backup,
+configuration and binary.
+
+Never backfill an authorization from a request, fence or heartbeat.
+An authorization can commit before the node receives a reply. Preserve
+all holds until the outcome is independently established.
+
+### Recovery startup receipt lookup
+
+Upgrade the control plane before using the node-only
+`/v1/nodes/checkpoints/damage-startup-receipt` lookup. An older
+control plane returns 404. A pending recovery can return 409.
+Preserve the local startup result and retry the exact lookup after
+the upgrade or application. Neither response permits a second boot,
+release of a reservation or removal of retained evidence.
+
+### Recovery startup evidence submission
+
+The control plane needs schema 116 and the authenticated
+`/v1/nodes/checkpoints/damage-startup` route before evidence delivery.
+Keep both `damage-startup-outbox` and `damage-startups` with the node
+state during upgrades. A storage acknowledgement confirms historical
+evidence only. If the receipt lookup still returns 409, preserve both
+inventories and all reservations. Do not copy files between the
+directories or repeat the boot.
+
+### Lost recovery startup replies
+
+Older control planes can return 404 on `damage-startup-next`. The
+node skips discovery and continues retrying previously queued evidence.
+The root helper must support both `damage-startup-lookup` and
+`damage-startup-manage`. A helper restart loses the live session
+required for this handoff. Preserve all records and disks and keep
+the owner on hold. Never reissue a boot to recover a missing reply.
+
+### Recovery preparation and authorization
+
+Upgrade the control plane before using `damage-recovery-next` and
+`damage-recovery-authorize`. A held operation may return only a cursor.
+Missing routes, missing commands or expired grants permit no launch.
+Preserve existing reservations and the damaged journal. No operator
+action to enable recovery follows from installing these routes.
+
+Recovery authorization now requires a fresh helper challenge for
+each preparation and boot. Install matching control plane, node and
+helper builds in that order. A missing challenge, rejected upgrade,
+generation change or lost socket reply leaves recovery unresolved.
+Keep the disks and journal intact. Do not retry a boot manually.
+The socket transport alone does not enable recovery scheduling.
+
+The Linux fleet now handles the dedicated recovery request. Existing
+attempts can return a fresh observation of the original process. A
+reservation alone cannot authorize boot. A partial target, lost process
+handle after launch or damaged ownership journal requires a hold.
+Installing the handler does not schedule a recovery or authorize disposal.
+
+For a recovered checkpoint, the node must report shutdown under the
+pending stop ID with the helper's exact stop timestamp. If an earlier
+terminal report lacks matching evidence, keep the machine on hold and
+preserve its records. Do not rewrite the report or release reservations
+manually. A previously completed stop can still replay its receipt.
+The startup sweep has no production schedule.
+
+### Holds during checkpoint deletion
+
+This control plane requires schema 118 even when inspection delivery
+is disabled. Ordinary checkpoint delivery, cleanup authorization, first
+completion and the administrator report all read the inspection table.
+Stop older writers, verify a restorable backup and apply through migration
+0118 before starting the new control plane. Migration 0117 creates the
+inspection table. Migration 0118 preserves each existing inspection as
+sample one and replaces the identity indexes with per-sample indexes.
+Rehearse the table lock, index rebuild and trigger installation within
+the 30 second migration limit. Verify the original challenges, digests
+and observations against the backup before restarting writers.
+
+A schema 117 binary refuses the upgraded ledger. Before rollback,
+check for retained inspections with all writers stopped.
+
+```sql
+SELECT count(*) AS retained_inspections FROM checkpoint_cleanup_inspections;
+```
+
+If the query fails or returns a nonzero count, keep the installation
+on hold. Preserve the upgraded database, node journals, reservations
+and disks. Restoring a backup taken before an inspection would hide
+the hold and could allow cleanup to resume. An expired inspection
+still counts. A damaged ownership journal requires operator review.
+Never delete records to permit rollback. A zero count clears only
+this check. Follow the normal rollback procedure with the matching
+backup, binary and configuration.

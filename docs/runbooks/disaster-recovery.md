@@ -81,6 +81,15 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 ## Backup procedure
 
+Use a single PostgreSQL endpoint and specify the port explicitly for
+nondefault TCP connections. Clear conflicting PGPORT settings before
+running recovery. The preflight compares the driver host, port, user
+and database with the target passed to the PostgreSQL tools. Every
+fallback must use the same host and port. Empty host overrides, socket
+directory lists and database names containing an equals sign are refused.
+Still verify that the endpoint routes to the intended cluster, especially
+when using a proxy or a hostname with multiple addresses.
+
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
 PostgreSQL client tools must live in a real (non-symlink) directory owned by
@@ -258,9 +267,9 @@ latency but not the bytes.
    Without the flag, or with any other value, the restore refuses at once,
    before it opens a backend or reads the backup, with
    `fenced restore requires --source-execution-key: retained (…) or
-   compromised (…)`. There is no supported command for changing
-   the disposition after restore (K5 Q5b). An authorized change to the
-   protected receipt requires separate review and an updated pin. A
+   compromised (…)`. For later suspicion of a retained key, use
+   [the offline receipt procedure](#suspected-source-signer-after-fenced-restore).
+   Changing the receipt requires separate review and an updated pin. A
    takeover adds `--keys /CUSTODY/keys-....bundle --wrapping-key
    /CUSTODY/wrapping.key --attestation FILE` and takes no
    `--source-execution-key`.
@@ -370,7 +379,7 @@ fencing already committed in the database, but it disables the receipt,
 origin and key checks; never remove it, and treat a target whose receipt is
 incomplete as unusable.
 
-The [rolling CA procedure](../operator/nodes.md#node-ca-rotation) has
+Check [verification keys during rotation](#verification-keys-during-rotation) first. The [rolling CA procedure](../operator/nodes.md#node-ca-rotation) has
 an additional constraint after restore. When present, the receipt's node CA must remain
 loaded exactly once, either as issuer or in the single verify-only slot
 (`node_ca_verify_cert_files`). Recording a cutover does not release that
@@ -514,9 +523,9 @@ establish the managed-role check.
   (source only); its off-site step is an operator hook with no destination.
 - A restore as the [managed role](#managed-postgresql-role) on an actual
   managed PostgreSQL service (tested on PostgreSQL 16.16 only).
-- Artifact verification cost at scale (full re-read of every referenced
-  logical byte); a sampled or parallel mode would be a separate, explicit
-  decision.
+- Measure full artifact verification at installed scale with the recovery
+  backend and the intended `--artifact-concurrency`. The default verifies
+  four publications in parallel. Sampling is unsupported.
 
 ## Managed PostgreSQL role
 
@@ -656,6 +665,10 @@ startup even with a matching receipt hash. A completed takeover preserves
 node identities, so it must report zero revoked nodes and zero retired
 certificates. It can still revoke sessions and expire temporary
 credentials. Only a takeover may carry an attestation digest.
+
+After startup validates the takeover receipt and loaded keys, review the
+[authority rotation warning](alerts.md#shapeboxauthorityrotationdue).
+Keep the source fenced and preserve the receipt across restarts.
 
 ## Account changes after the backup
 
@@ -798,3 +811,81 @@ Fenced mode refuses ambiguous numeric hosts, scoped IPv6 addresses and
 names that fail IDNA conversion. Keep the configured target exactly as
 recorded in the receipt. The comparison performs no DNS lookup. Independently
 confirm the routing and isolation of the target. Takeover remains separate.
+
+## Source isolation in the disposable drill
+
+The restore shell receives only the target login and drill role from the
+fixture environment file. Reject source database or test bucket variables
+even when empty. Only the psql subprocesses inherit the target password.
+The recovery tool uses private files for the database and publication backend.
+
+After removing the source database server, move the source installation
+directory aside on the same private temporary filesystem. Check that the
+original path is absent before recovery and again after the HTTPS check,
+state queries and service shutdown. Return the directory for the refusal
+test with the original keys. These two observations cover a shared runner.
+Independent custody and recovery on another host still require a separate drill.
+
+## Verification keys during rotation
+
+For a takeover during rotation, supply the matching public CA certificate
+in `node_ca_verify_cert_files` and the recorded retired execution keys in
+`execution_retired_public_keys`. The latter is a JSON array in configuration.
+The public identity stores these keys sorted and separated by commas.
+Restore rejects added or missing members before installing the active keys.
+An active-only legacy backup cannot prove an overlap. Take a new backup
+and export while the source is available. Use a reader that supports v2
+overlap bundles for restore and rollback. A takeover receipt that records
+two CAs pins both across restart, including when their roles switch.
+
+A fenced target must exclude both source CAs, even after re-signing.
+The retained disposition adds only the immediate source execution signer.
+Review any older verification history separately before configuring it
+within the four-key limit. Never add a compromised key.
+
+New backups also carry the public key fingerprints of previously excluded
+execution signers. A takeover keeps those exclusions. A fenced restore
+inherits them even when its immediate source signer is retained. The
+`excluded_execution_spki_sha256` field uses a sorted comma-separated list
+of SHA-256 digests of canonical public key encodings. Each exclusion also
+applies if the same key appears in a CA certificate. Export a fresh v2
+bundle and custody identity after each change. At 256 exclusions a restore
+or receipt change requiring another exclusion stops for review. Preserve
+the history. Older backups cannot establish exclusions added later or
+omitted by an older writer. Consult the independent incident record before
+selecting a recovery point.
+
+## Suspected source signer after fenced restore
+
+Use this procedure only for a completed fenced v2 restore that retained
+the original execution signer. The command prepares a new receipt with
+`source_execution_key` changed from `retained` to `compromised`. It cannot
+reverse that decision, rotate an active signer or repair a lost receipt.
+
+1. Keep the installation offline. Preserve its configuration, protected
+   receipt and original independently verified SHA-256 pin. Stop if that
+   evidence is missing. Identify work that still relies on grants signed by
+   the source. Those grants will fail verification after the change.
+2. Use a protected copy of the installation configuration for review.
+   If the source public key is explicitly listed in
+   `execution_retired_public_keys`, remove only that entry from the copy.
+   The original receipt still adds it until the replacement takes effect.
+3. On the stopped target, choose a new protected output path and run
+
+   ```sh
+   control-plane-recovery prepare-source-key-compromise \
+     --config /REVIEW/server.json --output /REVIEW/compromised.json
+   ```
+
+4. Have a separate reviewer check the source execution key ID against the
+   incident record, compare the two receipt hashes with the command output
+   and check that only the disposition changed in the decoded receipts.
+   Preparation checks local keys and receipt data. It leaves the database,
+   installed configuration and original receipt untouched. If output fails,
+   preserve any new file and investigate before proceeding.
+5. After approval, install the reviewed configuration with the new
+   `recovery_receipt_file` and matching `recovery_receipt_sha256` together.
+   Keep the source out of the configured retired keys. Verify normal startup,
+   migration history, readiness and a new backup with refreshed custody
+   evidence before reopening access. On failure stay offline. Preserve
+   both receipts and never restore trust in the suspect signer.

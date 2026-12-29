@@ -142,3 +142,24 @@ func TestVerifyHelperMemoryValues(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperPolicyWithoutMemoryLimit(t *testing.T) {
+	const good = "ControlGroup=" + helperMemoryCgroup + "\nOOMPolicy=continue\nMainPID=77\n"
+	for name, raw := range map[string]string{
+		"continue":         good,
+		"stop":             strings.Replace(good, "continue", "stop", 1),
+		"kill":             strings.Replace(good, "continue", "kill", 1),
+		"missing":          strings.Replace(good, "OOMPolicy=continue\n", "", 1),
+		"duplicate":        good + "OOMPolicy=continue\n",
+		"other_pid":        strings.Replace(good, "77", "78", 1),
+		"other_group":      strings.Replace(good, helperMemoryCgroup, nodeMemoryCgroup, 1),
+		"unexpected_limit": good + "MemoryMax=1\n",
+		"truncated":        strings.TrimSuffix(good, "\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := verifyHelperMemoryValues([]byte(raw), 77, 0, nil); (err == nil) != (name == "continue") {
+				t.Fatalf("default helper readback: %v", err)
+			}
+		})
+	}
+}

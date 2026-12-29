@@ -183,6 +183,9 @@ func loadReceipt(path, pin string) (Receipt, error) {
 	if !r.Keys.spkiWellFormed() || (r.SourceKeys != nil && !r.SourceKeys.spkiWellFormed()) {
 		return Receipt{}, errStartup
 	}
+	if list, err := r.excludedSigners(); err != nil || !r.Keys.acceptsExclusions(list) {
+		return Receipt{}, errStartup
+	}
 	if r.Format == receiptFormat {
 		if r.SourceKeys != nil || r.SourceExecutionKey != "" {
 			return Receipt{}, errStartup
@@ -209,7 +212,10 @@ func (k KeyIdentity) sameComponents(o KeyIdentity) bool {
 // before node_ca_spki_sha256 existed is compared by certificate hash only, so
 // a CA re-signed with its key is not recognised (OPS-05 K6 residual).
 func (k KeyIdentity) sharesKey(o KeyIdentity) bool {
-	return (k.NodeCACertSHA256 != "" && k.NodeCACertSHA256 == o.NodeCACertSHA256) ||
+	return o.usesCAForExecution(k) || k.usesCAForExecution(o) ||
+		(k.NodeCACertSHA256 != "" && (k.NodeCACertSHA256 == o.NodeCACertSHA256 || k.NodeCACertSHA256 == o.VerifyCACertSHA256)) ||
+		(k.NodeCASPKISHA256 != "" && k.NodeCASPKISHA256 == o.VerifyCASPKISHA256) ||
+		o.recordedRetired(k.ExecutionSigningPublicKey) ||
 		(k.NodeCASPKISHA256 != "" && k.NodeCASPKISHA256 == o.NodeCASPKISHA256) ||
 		(k.ExecutionSigningPublicKey != "" && k.ExecutionSigningPublicKey == o.ExecutionSigningPublicKey)
 }
@@ -217,7 +223,7 @@ func (k KeyIdentity) sharesKey(o KeyIdentity) bool {
 // spkiWellFormed requires an optional CA key identity to be a SHA-256 and to
 // belong to a recorded CA certificate.
 func (k KeyIdentity) spkiWellFormed() bool {
-	return k.NodeCASPKISHA256 == "" || (hex64.MatchString(k.NodeCASPKISHA256) && k.NodeCACertSHA256 != "")
+	return k.validVerification() && (k.NodeCASPKISHA256 == "" || (hex64.MatchString(k.NodeCASPKISHA256) && k.NodeCACertSHA256 != ""))
 }
 
 // loadedCA derives the public identity of a node CA the control plane loaded.
@@ -308,6 +314,9 @@ func (r Receipt) CheckKeys(nodeCACertPEM []byte, executionSigningPublicKey strin
 	if r.Keys.NodeCASPKISHA256 != "" && loaded.NodeCASPKISHA256 != r.Keys.NodeCASPKISHA256 {
 		return errStartup
 	}
+	if list, err := r.excludedSigners(); err != nil || !loaded.acceptsExclusions(list) {
+		return errStartup
+	}
 	if r.SourceKeys != nil && loaded.sharesKey(*r.SourceKeys) {
 		return errStartup
 	}
@@ -315,11 +324,26 @@ func (r Receipt) CheckKeys(nodeCACertPEM []byte, executionSigningPublicKey strin
 }
 
 // ExecutionRetiredKeys returns the verification-only execution keys the
-// control plane must load. A v1 receipt leaves the configured list as it is.
+// control plane must load. Takeover preserves recorded verification history.
 // A v2 receipt adds the source's execution public key when the restore kept
 // it as history, and refuses a configuration that lists it after a restore
 // made because of a compromise.
 func (r Receipt) ExecutionRetiredKeys(configured []string) ([]string, error) {
+	list, err := r.excludedSigners()
+	if err != nil {
+		return nil, errStartup
+	}
+	for _, key := range configured {
+		if excludesSPKI(list, executionSPKI(key)) {
+			return nil, errStartup
+		}
+	}
+	if r.Mode == ModeTakeover && r.Keys.hasVerification() {
+		v, err := verificationIdentity(r.Keys, nil, configured)
+		if err != nil || v.RetiredExecutionKeys != r.Keys.RetiredExecutionKeys {
+			return nil, errStartup
+		}
+	}
 	out := append([]string(nil), configured...)
 	if r.SourceKeys == nil || r.SourceKeys.ExecutionSigningPublicKey == "" {
 		return out, nil

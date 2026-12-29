@@ -64,7 +64,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path('../../scripts/lab').resolve()))
 from test_android_acceptance_observer import observer, FakeRuntime, INSPECT, CONTAINER, STORAGE, SETTINGS, SSH_LIST, ADB_LIST
 rt = FakeRuntime({**STORAGE, INSPECT: CONTAINER,
-                  ('/usr/bin/cat', '/etc/machine-id'): 'machine', ('/usr/bin/cat', '/etc/hostname'): 'host',
+                  ('/usr/bin/cat', '/etc/machine-id'): '1' * 32, ('/usr/bin/cat', '/etc/hostname'): 'host',
                   SETTINGS: 'abcdef', SSH_LIST: '', ADB_LIST: '',
                   ('/bin/busybox', 'date', '+%s'): '1800000000'})
 with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(rt, {})) as runtime, patch.object(observer, 'exposure', return_value={'publish_all_ports': False, 'host_listeners': '', 'guest_listeners': ''}):

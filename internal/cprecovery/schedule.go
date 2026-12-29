@@ -300,6 +300,41 @@ type OffsiteStatus struct {
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 }
 
+// Only carry success evidence from a state the v1 scheduler can publish.
+// A failed hook may have no exit code (refused or failed to start), or
+// report -1 if killed. A skipped or disabled hook can carry earlier history.
+func (s ScheduleStatus) validCopyHistory(raw []byte) bool {
+	o := s.Offsite
+	if o.LastSuccessAt == nil || o.Millis < 0 {
+		return false
+	}
+	// strictJSON has already checked types and field names, but a missing
+	// boolean or explicit null can decode as a legitimate zero value.
+	var fields struct {
+		Offsite map[string]json.RawMessage `json:"offsite"`
+	}
+	if jsonv2.Unmarshal(raw, &fields) != nil || fields.Offsite["configured"] == nil {
+		return false
+	}
+	for _, k := range []string{"configured", "exit_code", "duration_ms"} {
+		if v, ok := fields.Offsite[k]; ok && (len(v) == 0 || bytes.Equal(v, []byte("null"))) {
+			return false
+		}
+	}
+	switch o.Result {
+	case "succeeded":
+		return o.Configured && o.ExitCode == 0 && !o.LastSuccessAt.Before(s.StartedAt)
+	case "failed":
+		return o.Configured && o.ExitCode >= -1 && o.ExitCode <= 255
+	case "timed_out":
+		return o.Configured && o.ExitCode == 0
+	case "skipped", "not_configured":
+		return o.Configured == (o.Result == "skipped") && o.ExitCode == 0 && o.Millis == 0
+	default:
+		return false
+	}
+}
+
 type RetentionStatus struct {
 	Verified                 int            `json:"verified"`
 	Incomplete               int            `json:"incomplete"`
@@ -398,7 +433,7 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	// Ambiguous prior evidence must not suppress the off-site stale alert.
 	// Older v1 records may omit fields added since their publication.
 	var prev ScheduleStatus
-	if raw, err := readProtected(filepath.Join(c.BackupRoot, statusFile), 1<<20); err == nil && strictJSON(raw, &prev) == nil && prev.Format == statusFormat {
+	if raw, err := readProtected(filepath.Join(c.BackupRoot, statusFile), 1<<20); err == nil && strictJSON(raw, &prev) == nil && prev.Format == statusFormat && prev.validCopyHistory(raw) {
 		// A carried success may predate the previous run, but cannot come
 		// after it or this run's start. Future times suppress stale alerts.
 		if last := prev.Offsite.LastSuccessAt; last != nil && last.After(time.Unix(0, 0)) && !last.After(prev.FinishedAt) && !last.After(st.StartedAt) {

@@ -50,10 +50,12 @@ class Extraction(unittest.TestCase):
             self.assertEqual(value('version'), tool.build.WRONG_VERSION)
             if self.fault == 'refusal residue':
                 (dest.parent / '.scratch').touch()
+            if self.fault == 'mixed refusal':
+                return subprocess.CompletedProcess(args, 1, '', 'read failed\nrelease extract failed: invalid release artifact\n')
             if self.fault == 'wrong refusal':
                 return subprocess.CompletedProcess(args, 1, '', 'read failed')
             return subprocess.CompletedProcess(args, 0 if self.fault == 'accepted wrong version' else 1, '',
-                                               'release extract failed: invalid release artifact')
+                                               'release extract failed: invalid release artifact\n')
         manifest = json.loads(value('manifest').read_bytes())
         for entry in manifest['files']:
             path = dest / entry['path']
@@ -210,7 +212,7 @@ class Extraction(unittest.TestCase):
         self.assertEqual(self.host.argvs, [])
 
     def test_refusals_and_partial_output_are_cleaned(self):
-        for fault in ('refusal residue', 'wrong refusal', 'accepted wrong version', 'digest', 'size', 'mode',
+        for fault in ('refusal residue', 'mixed refusal', 'wrong refusal', 'accepted wrong version', 'digest', 'size', 'mode',
                       'directory mode', 'extra', 'missing', 'file link', 'directory link', 'hard link', 'legacy notice',
                       'receipt', 'duplicate operation', 'duplicate mode'):
             with self.subTest(fault=fault):

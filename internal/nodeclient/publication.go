@@ -271,13 +271,13 @@ func (c *Client) publishBytes(ctx context.Context, s *publicationState, settings
 	}
 	command := s.Command
 	// Verify the same manifest after ambiguity before re-reading source. Metadata
-	// alone never establishes completion; Verify checks every referenced byte.
+	// alone never establishes completion; pin the lookup before verifying every referenced byte.
 	published, e := engine.LookupVersioned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion())
 	if e == nil {
 		if s.Prepared == nil {
 			return errors.New("existing publication lacks prepared source reference")
 		}
-		published, e = engine.VerifyVersioned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion())
+		published, e = engine.VerifyVersionedPinned(ctx, command.Source, command.PublicationID, command.EffectiveManifestVersion(), published.ManifestSHA256)
 		if e != nil {
 			return errors.New("existing publication failed byte verification; identity retained")
 		}
@@ -378,7 +378,7 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 		if flushed, flushErr := c.flushNextPublication(ctx, records, node, settings, runtime, socket); flushed {
 			return errors.Join(err, refusal, retired, flushErr)
 		}
-		return errors.Join(err, refusal, retired, c.collectPublication(ctx, node, settings))
+		return errors.Join(err, refusal, retired, c.collectPublication(ctx, node, settings, true))
 	} else if err != nil || handled {
 		return errors.Join(retired, err)
 	}
@@ -394,7 +394,7 @@ func (c *Client) admitPublication(ctx context.Context, records map[string]public
 	if len(records) >= publicationInboxLimit {
 		// No further export identity can be journaled. Collection and the
 		// multipart sweep use no journal record, so they still run.
-		return c.collectPublication(ctx, node, settings)
+		return c.collectPublication(ctx, node, settings, true)
 	}
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil
@@ -406,8 +406,8 @@ func (c *Client) admitPublication(ctx context.Context, records map[string]public
 		return e
 	}
 	if reply.Command == nil {
-		// Remote collection runs only when no publication work is pending here.
-		return c.collectPublication(ctx, node, settings)
+		// No pending or newly admitted work, so an idle sweep is allowed.
+		return c.collectPublication(ctx, node, settings, true)
 	}
 	command := *reply.Command
 	if !command.Valid() || command.NodeID != node || !publicationBackendMatches(settings.Identity, command) {
@@ -435,12 +435,20 @@ func (c *Client) admitPublication(ctx context.Context, records map[string]public
 // Report only an explicit storage refusal on this pass. A deferred retry
 // makes no write and carries no fresh evidence of the provider's capacity.
 func (c *Client) RunPublicationWorker(ctx context.Context, onError func(storageFull bool)) {
+	c.publicationWorkers.Add(1)
+	defer c.publicationWorkers.Add(-1)
 	for ctx.Err() == nil {
 		run, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		e := c.ReconcilePublications(run)
 		cancel()
-		if e != nil && ctx.Err() == nil && onError != nil {
-			onError(errors.Is(e, snapshotstore.ErrStorageFull))
+		if e != nil && ctx.Err() == nil {
+			full := errors.Is(e, snapshotstore.ErrStorageFull)
+			if full {
+				c.publicationStorageFull.Add(1)
+			}
+			if onError != nil {
+				onError(full)
+			}
 		}
 		timer := time.NewTimer(2 * time.Second)
 		select {

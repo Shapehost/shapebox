@@ -298,3 +298,62 @@ func TestPublicationRestoreAbortTransactionRollbackAndStartRace(t *testing.T) {
 		t.Fatal("race lost ownership", e)
 	}
 }
+
+func TestPublicationRestoreAbortExactCharges(t *testing.T) {
+	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
+	m, _, err := s.RestorePublication(ctx, "operator", "project", p.ID, "restore", backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := s.AbortPublicationRestore(ctx, "operator", "project", m.ID, "abort")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drained, err := s.DrainPublicationRestoreAbort(ctx, cert, a.Abort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := publicationAbortTestReceipt(t, drained)
+	exec := func(t *testing.T, q string) {
+		t.Helper()
+		res, err := db.ExecContext(ctx, q, m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count, err := res.RowsAffected(); err != nil || count != 1 {
+			t.Fatal(count, err)
+		}
+	}
+	for _, tc := range []struct{ name, change, repair string }{
+		{"cpu", "UPDATE machine_reservations SET vcpus=vcpus+1", "UPDATE machine_reservations SET vcpus=vcpus-1"},
+		{"memory", "UPDATE machine_reservations SET memory_mib=memory_mib-1", "UPDATE machine_reservations SET memory_mib=memory_mib+1"},
+		{"disk", "UPDATE machine_reservations SET disk_mib=disk_mib-1", "UPDATE machine_reservations SET disk_mib=disk_mib+1"},
+		{"staging_project", "UPDATE publication_restore_references SET project_id='foreign-project'", "UPDATE publication_restore_references SET project_id='project'"},
+	} {
+		if !t.Run(tc.name, func(t *testing.T) {
+			exec(t, tc.change+" WHERE machine_id=$1")
+			defer exec(t, tc.repair+" WHERE machine_id=$1")
+			if g, err := s.AuthorizePublicationRestoreAbort(ctx, cert, a.Abort); !errors.Is(err, ErrConflict) || g != (executiongrant.Grant{}) {
+				t.Fatal("granted changed charge", err)
+			}
+			if got, err := s.CompletePublicationRestoreAbort(ctx, cert, receipt); !errors.Is(err, ErrConflict) || got.State != "" {
+				t.Fatal("settled changed charge", err)
+			}
+			var held bool
+			if err := db.QueryRowContext(ctx, `SELECT r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL
+ AND f.released_at IS NULL AND a.released_at IS NULL AND a.receipt IS NULL AND o.status='pending' AND o.revision=0
+ FROM machine_reservations r JOIN publication_restore_references f USING(machine_id)
+ JOIN publication_restore_aborts a USING(machine_id) JOIN operations o ON o.id=f.operation_id WHERE r.machine_id=$1`, m.ID).Scan(&held); err != nil || !held {
+				t.Fatal("lost hold", err)
+			}
+		}) {
+			return
+		}
+	}
+	if _, err = s.AuthorizePublicationRestoreAbort(ctx, cert, a.Abort); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.CompletePublicationRestoreAbort(ctx, cert, receipt); err != nil || done.State != "released" {
+		t.Fatal("release after repair", err)
+	}
+}

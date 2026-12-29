@@ -6,6 +6,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestRestartDeadlineDuringHandoff(t *testing.T) {
@@ -40,6 +42,10 @@ func TestRestartDeadlineDuringHandoff(t *testing.T) {
 						t.Fatal("started another copy after deadline")
 					}
 					if calls == tc.expireAt {
+						// A late clone must not proceed to the mode change.
+						if err := unix.Fchmod(dst, 0400); err != nil {
+							t.Fatal(err)
+						}
 						// A clone already in progress can finish after the deadline.
 						time.Sleep(budget)
 						synctest.Wait()
@@ -51,6 +57,16 @@ func TestRestartDeadlineDuringHandoff(t *testing.T) {
 				}
 			})
 
+			jail, err := openRetainedJail(m.p.Workspace, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var st unix.Stat_t
+			err = unix.Fstatat(jail, []string{"root.ext4", "data.ext4"}[tc.expireAt-1], &st, unix.AT_SYMLINK_NOFOLLOW)
+			unix.Close(jail)
+			if err != nil || st.Mode&0777 != 0400 {
+				t.Fatal("expired clone metadata changed", st.Mode, err)
+			}
 			// Even two copied files are unverified staging until preparation
 			// succeeds. The original owner must still match both exact seals.
 			phase = restartPhaseForTest(t, m, id)
@@ -61,7 +77,7 @@ func TestRestartDeadlineDuringHandoff(t *testing.T) {
 				t.Fatal("predecessor changed", err)
 			}
 			copies := 0
-			err := prepareRestartHandoffWithClone(t.Context(), m.p, phase, func(dst, src int) error {
+			err = prepareRestartHandoffWithClone(t.Context(), m.p, phase, func(dst, src int) error {
 				copies++
 				return copyCloneForTest(dst, src)
 			})

@@ -58,6 +58,41 @@ class Review(unittest.TestCase):
                 self.assertEqual(report[field], row[field])
             self.assertIs(report['deletion_observed'], row['delete'] is not None)
 
+    def test_independent_window_includes_final_sweep(self):
+        args = ['--window-ms', '90000']
+        times = dict(create_verified_ns=89_900_000_000, delete_requested_ns=89_950_000_000,
+                     delete_verified_ns=90_000_000_000)
+        row = dict(ROW, timeline=times)
+        self.assertNotIn('window_status', self.invoke(line(ROW), 0))
+        self.invoke(line(row), 1)
+        self.assertEqual(self.invoke(line(ROW), 2, args)['window_status'], 'unmeasured')
+        # Both intervals fit individually even though their sum exceeds the window.
+        self.assertEqual(self.invoke(line(row), 0, args)['window_status'], 'within')
+        late = dict(row, timeline=dict(times, delete_verified_ns=90_000_000_001))
+        self.assertEqual(self.invoke(line(late), 2, args)['window_status'], 'overrun')
+        self.invoke(line(dict(row, artifact=None)), 2, args)
+        self.invoke(line(dict(row, node_outcome='failure')), 2, args)
+        pending = dict(ROW, delete=None, timeline=dict(times, delete_requested_ns=None, delete_verified_ns=None))
+        self.assertEqual(self.invoke(line(pending), 2, args)['window_status'], 'incomplete')
+        self.assertEqual(self.invoke(line(pending), 2, ['--window-ms', '80000'])['window_status'], 'overrun')
+        self.invoke(line(dict(row, delete=None)), 1, args)
+
+    def test_window_rejects_impossible_timestamps_and_bad_limits(self):
+        args = ['--window-ms', '90000']
+        times = dict(create_verified_ns=89_900_000_000, delete_requested_ns=89_950_000_000,
+                     delete_verified_ns=90_000_000_000)
+        row = dict(ROW, timeline=times)
+        for changes in (dict(create_verified_ns=89_831_999_999), dict(delete_requested_ns=89_900_000_000),
+                        dict(delete_verified_ns=89_950_000_000), dict(delete_verified_ns=89_949_999_999),
+                        dict(delete_verified_ns=2**63), dict(delete_verified_ns=None), dict(private='detail')):
+            self.invoke(line(dict(row, timeline=dict(times, **changes))), 1, args)
+        for field in times:
+            for bad in (True, float(times[field]), str(times[field])):
+                self.invoke(line(dict(row, timeline=dict(times, **{field: bad}))), 1, args)
+        self.invoke(line(dict(row, artifact=dict(ARTIFACT, unwind_ms=89800))), 1, args)
+        for bad in ('', '0', '-1', '+1', '01', ' 1', '1.0', '１', str(MAX_MS + 1)):
+            self.invoke(line(row), 1, ['--window-ms', bad])
+
     def test_node_and_helper_outcomes_are_independent(self):
         for node in ('canceled', 'failure'):
             for msg in ('runtime_artifacts_failed', 'runtime_artifacts_canceled'):

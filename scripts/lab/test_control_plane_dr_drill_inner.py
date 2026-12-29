@@ -47,6 +47,7 @@ class InnerCollationTest(unittest.TestCase):
     def run_inner(self, pin="a" * 64, **overrides):
         env = {'PATH': '/usr/bin:/bin', 'SHAPEBOX_DR_DRILL_DIR': str(self.d), 'SHAPEBOX_DR_BIN': str(self.bin), 'SHAPEBOX_DR_PG_BIN': str(self.pg),
                'SHAPEBOX_TEST_RESTORE_DATABASE_URL': 'postgres://u:p@127.0.0.1:5433/postgres?sslmode=disable'}
+        (self.d / 'source').mkdir(exist_ok=True)
         env.update(overrides)
         return subprocess.run([BASH, str(INNER), pin], env=env, capture_output=True, text=True, timeout=60)
 
@@ -54,6 +55,16 @@ class InnerCollationTest(unittest.TestCase):
         if not self.log.exists():
             return []
         return [l for l in self.log.read_text().splitlines() if l.startswith('CREATE DATABASE')]
+
+    @unittest.skipUnless(BASH, 'bash required')
+    def test_refuse_source_or_bucket_environment(self):
+        for key in ('SHAPEBOX_TEST_DATABASE_URL', 'SHAPEBOX_TEST_S3_SECRET_KEY', 'SHAPEBOX_TEST_S3_ENDPOINT'):
+            for value in ('', 'private-test-only'):
+                with self.subTest(key=key, empty=not value):
+                    r = self.run_inner(**{key: value})
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertEqual(r.stderr.strip(), 'unexpected source or bucket environment')
+                    self.assertFalse(self.log.exists())
 
     @unittest.skipUnless(BASH, 'bash required')
     def test_seed_and_target_must_agree(self):
@@ -146,11 +157,13 @@ esac
             check.update(scratch)
         self.fake(self.bin / 'control-plane-recovery', r"""
 printf '%s\n' "$1" >> "$LOG.commands"
+[ -z "${PGPASSWORD+x}${SHAPEBOX_TEST_RESTORE_DATABASE_URL+x}" ] || exit 35
+[ ! -e "$SHAPEBOX_DR_DRILL_DIR/source" ] || exit 36
 case "$1" in
   verify-restore)
     [ "$2" = --backup-manifest-sha256 ] && [ "$3" = "$PIN" ] &&
       [ "$4" = --backup ] && [ "$5" = "$SHAPEBOX_DR_DRILL_DIR/backups/backup-1" ] &&
-      [ "$6" = --scratch-database-url ] && [ "$(cat "$7")" = "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" ] &&
+      [ "$6" = --scratch-database-url ] && [ "$(cat "$7")" = "postgres://drill:private-test-only@127.0.0.1:5433/postgres?sslmode=disable" ] &&
       [ "$8" = --postgres-bin ] && [ "$9" = "$SHAPEBOX_DR_PG_BIN" ] || exit 33
     printf '%s\n' "$SCRATCH"
     exit "$SCRATCH_RC" ;;
@@ -263,6 +276,23 @@ esac
         self.assertFalse(self.log.exists(), r.stderr)
 
     @unittest.skipUnless(BASH, 'bash required')
+    def test_serving_time_requires_successful_https_probe(self):
+        script = INNER.read_text()
+        block = script[script.index('env -i SHAPEBOX_DR_PROBE='):script.index('marker=$(q ')]
+        passed = '--- PASS: TestRecoveryDrillHTTPS (0.01s)'
+        for line, rc, ok in [(passed, 0, True), (passed, 1, False), ('', 0, False),
+                             ('--- SKIP: TestRecoveryDrillHTTPS (0.00s)', 0, False)]:
+            with self.subTest(line=line, rc=rc):
+                self.fake(self.bin / 'machines.test',
+                          '[ "$SHAPEBOX_DR_PROBE" = 1 ] && [ -z "$PGPASSWORD" ] || exit 9\n'
+                          f"echo '{line}'\nexit {rc}\n")
+                result = subprocess.run([BASH, '-eu', '-c', 'ts() { echo measured; }\n' + block + 'echo "$t3"'],
+                                        env=dict(PATH='/usr/bin:/bin', d=str(self.d), bin=str(self.bin),
+                                                 PGPASSWORD='test-only'), text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, ok)
+                self.assertEqual(result.stdout, 'measured\n' if ok else '')
+
+    @unittest.skipUnless(BASH, 'bash required')
     def test_bad_restored_state_never_publishes_success_evidence(self):
         # Exercise only the state queries and evidence gate. No listener or
         # service is needed. The fake exits successfully for an exact match.
@@ -327,9 +357,11 @@ docker() {
         refusals.update({name: 'refused: restored installation keys' for name in ('source_keys', 'wrong_execution_key')})
         scratch = dict(scratch_database='ac_backup_verify_' + 'a' * 32, tables=1, rows=2,
                        duration_ms=0, scratch_database_dropped=True)
+        api = dict(healthz='serving', readyz='ready')
         def document(kb=bundle, restored=receipt, observed=fencing, rows=state, probes=refusals,
-                     managed=False, check=scratch):
+                     managed=False, check=scratch, https=api):
             return json.dumps({'seed': seed, 'key_bundle_in_custody': kb, 'restore_receipt': restored,
+                               'restored_https': https,
                                'startup_refusals': probes, 'managed_restore_role_verified': managed,
                                'scratch_verification': check if managed else None,
                                'observed_fencing': observed, 'restored_state': rows, 'pre_backup_project_rows': 1})
@@ -340,6 +372,9 @@ docker() {
                document(restored=dict(receipt, source_keys=target)),
                document(restored=dict(receipt, backup_manifest_sha256='f' * 64)),
                valid.replace('"completed": true', '"completed": false, "completed": true')]
+        bad.extend(document(https=value) for value in (None, {}, {'healthz': 'serving'},
+                                                      dict(api, readyz='database_unavailable'),
+                                                      dict(api, healthz=True), dict(api, extra='ready')))
         bad.extend([document(restored=dict(receipt, schema='other')),
                     document(restored=dict(receipt, source_snapshot_at='other')),
                     document(restored=dict(receipt, artifacts=dict(references=1, verified=True))),
@@ -410,6 +445,9 @@ docker() {
                 continue
             self.assertEqual(result.returncode, 0, result.stderr)
             env = dict(row.split('=', 1) for row in path.read_text().splitlines())
+            restore = (self.tmp / 'secrets/restore.env').read_text().splitlines()
+            self.assertEqual(restore, [name + '=' + env[name] for name in
+                                       ('SHAPEBOX_TEST_RESTORE_DATABASE_URL', 'SHAPEBOX_DR_ROLE')])
             sql = self.tmp / 'role.sql'
             if mode == 'drill-managed':
                 self.assertIn('CREATE ROLE drill LOGIN NOSUPERUSER NOCREATEROLE CREATEDB', sql.read_text())

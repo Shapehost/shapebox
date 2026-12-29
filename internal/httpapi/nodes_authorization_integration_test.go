@@ -142,7 +142,7 @@ func TestNodeAdminAuthorizationAndUntrustedInventory(t *testing.T) {
 	transport.TLSClientConfig.Certificates = []tls.Certificate{pair}
 	defer transport.CloseIdleConnections()
 	machine := &http.Client{Transport: transport, Timeout: 10 * time.Second}
-	status, node := request(machine, "POST", "/v1/nodes/heartbeat", map[string]any{"sequence": 1, "capabilities": map[string]any{"state": "Ready", "platform_admin": true, "label": hostile}}, "", "")
+	status, node := request(machine, "POST", "/v1/nodes/heartbeat", map[string]any{"sequence": 1, "capabilities": map[string]any{"state": "Ready", "platform_admin": true, "label": hostile, "publication_storage_full_total": 7}}, "", "")
 	if status != 200 || node["state"] != "Validating" || node["capabilities"].(map[string]any)["label"] != hostile {
 		t.Fatalf("untrusted capabilities changed state or lost value: %d", status)
 	}
@@ -150,13 +150,20 @@ func TestNodeAdminAuthorizationAndUntrustedInventory(t *testing.T) {
 	if status != 400 && status != 413 {
 		t.Fatalf("oversized capabilities accepted: %d", status)
 	}
+	status, _ = request(machine, "POST", "/v1/nodes/heartbeat", map[string]any{"sequence": 2, "capabilities": map[string]any{"publication_storage_full_total": "7"}}, "", "")
+	if status != 400 {
+		t.Fatalf("invalid capacity counter accepted: %d", status)
+	}
 	status, inventory := request(client, "GET", "/v1/nodes", nil, admin.SessionToken, admin.CSRFToken)
 	if status != 200 {
 		t.Fatalf("admin inventory: %d", status)
 	}
 	nodes := inventory["nodes"].([]any)
 	if len(nodes) != 1 || nodes[0].(map[string]any)["state"] != "Validating" || nodes[0].(map[string]any)["sequence"] != float64(1) {
-		t.Fatal("rejected oversized heartbeat mutated inventory")
+		t.Fatal("rejected heartbeat mutated inventory")
+	}
+	if nodes[0].(map[string]any)["capabilities"].(map[string]any)["publication_storage_full_total"] != float64(7) {
+		t.Fatal("admin inventory lost the last valid storage refusal count")
 	}
 	if _, err = db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id=$1", admin.User.ID); err != nil {
 		t.Fatal(err)

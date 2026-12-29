@@ -137,6 +137,9 @@ Both the two-cycle and 100-cycle joint runs require the
 [local backing check](release-n-linux-100-cycle.md#e2-progress-observation-read-only)
 after each resume and any predecessor collection. Require `sha256-v1`,
 a true `backing_rehashed` flag and a nonnegative read duration per cycle.
+Require both `current_backing` entries with distinct device and inode
+pairs. The resumed VMM must start on the same host boot, with a different
+process identity and a start tick at least as large as the source tick.
 The proof checks these records. It does not read guest memory remotely.
 
 Before clearing forwarding state, the [joint verifier](../../scripts/lab/checkpoint_network_cycle_count.py)

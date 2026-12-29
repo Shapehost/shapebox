@@ -245,7 +245,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	m.session = session
 	m.active = status
 	keep = true
-	evidence, e := session.Inspect(startCtx)
+	evidence, e := inspectLaunch(startCtx, session)
 	if e != nil {
 		return m.failedLiveLaunchLocked(e)
 	}

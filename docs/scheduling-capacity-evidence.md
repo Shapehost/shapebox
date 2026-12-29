@@ -85,3 +85,33 @@ The usage figures are recomputed from one snapshot using the admission `usage` f
 ## Validation
 
 See the PR description for the exact commands, counts and runtimes.
+
+## Large pools and concurrent start grants on 27 December
+
+Create and publication restore used to return no capacity as soon as the
+candidate list reached 1,001 rows. Even stale identities counted. The
+[shared selector](../internal/machines/placement.go) at `0edfebf8d` walks
+128 Ready Linux identities at a time in ID order. Each path still checks
+capacity and eligibility under locks. A skipped row can trigger a retry
+only if it could fit. The restore check includes staging and import limits.
+
+A separate race could leave a start request waiting for the node lock
+while an observation changed pending to running. A running machine still
+holds compute, so the reservation alone could pass. At `463209a27` the
+store locks and checks the same pending assignment after authenticating
+the node. At `fe44e43d6` it also refreshes identity and readiness before
+signing. An existing exact acknowledgement remains replayable.
+
+The PostgreSQL machines job requires these named passes. Execution is pending.
+
+- [TestSchedulingLargePoolStalePrefix](../internal/machines/scheduling_large_pool_integration_test.go)
+  puts 1,001 stale identities ahead of the only target for create. It
+  brings 128 undersized identities back for restore. Both operations must
+  reach the target once and replay without duplicate holds.
+- [TestStartGrantWaitsForRunningObservation](../internal/machines/authorization_integration_test.go)
+  checks both PostgreSQL wait edges before releasing the observation.
+  The running receipt must commit with reservations held. The grant must
+  be empty with a conflict. The observation and acknowledgement must replay.
+
+L04 still needs installed host capacity and checkpoint headroom evidence.
+L18 still needs two independent hosts for spill, interruption and cleanup.

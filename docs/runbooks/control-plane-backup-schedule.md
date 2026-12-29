@@ -226,13 +226,17 @@ control-plane-recovery export-keys --config /etc/shapebox/server.json \
 install -o root -g root -m 0644 custody-identity-YYYYMMDD.json /etc/shapebox/custody-identity.json
 ```
 
-The identity file holds no key material. It holds the bundle's public
+The identity file holds no private keys. It holds the bundle's public
 header (key fingerprints, source origin, wrapping-key ID, creation time) and
 the bundle file's SHA-256. With `custody_identity_file` set, every run that
 produces a verified entry compares the key identity recorded in that
 entry's manifest with the file. It uses the same comparison a takeover
-makes when it opens the bundle: the node CA certificate hash and the
-execution public key. The result goes into `status.json` as
+makes when it opens the bundle. Re-export on each change to the active CA,
+execution signer, verification CA or retired execution keys. The v2 bundle
+and custody identity record any overlap, including public keys retained
+through a restore receipt. Excluded signers also require v2. Keep the public CA certificate separately for
+takeover. A change in the order of retired keys alone needs no new export.
+The result goes into `status.json` as
 `key_identity.result`:
 
 | Result | Meaning | Run exit |
@@ -413,7 +417,10 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
   The job records the hook result in `status.json` and uses it for
   `ShapeboxBackupOffsiteStale`. A failed or skipped copy can carry forward
   an earlier success from a valid status file. Duplicate fields, incorrect
-  field casing or invalid UTF-8 invalidate that history. Without another
+  field casing or invalid UTF-8 invalidate that history. The previous
+  hook result must also agree with its configuration and exit status.
+  A reported success must fall within that run. A disabled hook can
+  retain a valid earlier timestamp. Without another
   successful copy the reported last success timestamp is then zero.
   Check the hook logs and the destination before relying on an older copy.
   The destination manages its own retention.
@@ -534,3 +541,16 @@ unknown, the owner differs or the identifiers disagree, investigate with
 the database administrator. Never follow a rename automatically or drop a
 database by name alone. Only remove the confirmed scratch database, then
 repeat the query to verify both identifiers are absent.
+
+## Backups of a restored installation
+
+The job checks the receipt against the schema and migration prefix within
+the exported database snapshot. These checks cannot distinguish copies
+with identical schema names and migration history. Independently confirm
+the database selection. Keep the receipt and authority files stable
+throughout the backup. The job compares them again before publishing the
+manifest. For legacy receipts without an installed pin, the job uses a
+digest for that attempt only. It cannot certify the initial file.
+
+If the final check fails, keep the previous verified recovery point.
+Verify the installation and repeat the backup in a new directory.

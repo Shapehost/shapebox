@@ -14,6 +14,9 @@ func TestSimultaneousLeakEndpoints(t *testing.T) {
 			t.Run(key+"/"+phase, func(t *testing.T) {
 				a, _ := overlapping()
 				a.finalReserved = a.baselineReserved
+				if key == helperPIDs {
+					a.sampleValues = func(m map[string]float64) { m[helperPIDs] = 0 }
+				}
 				b := a
 				b.id = "B"
 				peer := writeRun(t, b)

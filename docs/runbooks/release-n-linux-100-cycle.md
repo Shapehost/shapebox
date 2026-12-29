@@ -186,6 +186,13 @@ New disk runs require `backing_check: sha256-v1`. Every verified cycle
 compares the checkpoint ID and suspend and resume manifests, checks both
 current backing files and reads them locally against the manifest SHA-256
 values. On cycles two and later this read follows predecessor collection.
+Require separate memory and state files. The live observer checks root
+ownership, mode 0444 and one link on each file. Replay checks that the
+reported device and inode pairs differ. Earlier reports cannot establish
+the live owner or link count. On the same host boot, the replacement VMM
+must have a new process identity and start no earlier than the source.
+Distinct PIDs may share a start tick.
+
 The harness holds both original backing files open across collection
 and its replay. This prevents a second replacement with identical bytes
 from reusing the original inode number before the path check. It closes

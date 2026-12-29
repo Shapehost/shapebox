@@ -121,6 +121,40 @@ func startContainedPreparedPersistentSession(ctx context.Context, p Profile, id,
 func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool) (result persistentBackend, err error) {
 	return startPersistentSessionGuardedBoot(ctx, p, id, commandSHA, prepared, restore, containment, nil)
 }
+func (s *persistentSession) prepareLaunchWorkspace(ctx context.Context, prepared bool) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	parent := filepath.Dir(s.work)
+	if e := os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+		return e
+	}
+	st, e := os.Lstat(parent)
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return ErrRecoveryRequired
+	}
+	paths := []string{s.cg, s.ns}
+	if !prepared {
+		paths = append(paths, s.work)
+	} else if e = preparedWorkSafe(s.p, s.id); e != nil {
+		return e
+	}
+	for _, path := range paths {
+		if e = absent(path); e != nil {
+			return e
+		}
+	}
+	if !prepared {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		if e = os.Mkdir(s.work, 0700); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool, beforeSpawn func(context.Context) error) (result persistentBackend, err error) {
 	launch := DefaultLaunchStageMetrics.begin(restore != nil, nil)
 	// Registered first so the timer sees the final error after cleanup (OPS-10).
@@ -147,29 +181,8 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}
 	stage = launch.enter("runtime_workspace")
-	parent := filepath.Dir(s.work)
-	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+	if e = s.prepareLaunchWorkspace(ctx, prepared); e != nil {
 		return nil, e
-	}
-	st, e := os.Lstat(parent)
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return nil, ErrRecoveryRequired
-	}
-	paths := []string{s.cg, s.ns}
-	if !prepared {
-		paths = append(paths, s.work)
-	} else if e = preparedWorkSafe(p, id); e != nil {
-		return nil, e
-	}
-	for _, path := range paths {
-		if e = absent(path); e != nil {
-			return nil, e
-		}
-	}
-	if !prepared {
-		if e = os.Mkdir(s.work, 0700); e != nil {
-			return nil, e
-		}
 	}
 	defer func() {
 		if err != nil {
@@ -182,13 +195,13 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			// recovery. Only the owned child is stopped and reaped here.
 			if beforeSpawn != nil {
 				_, preparedErr := os.Lstat(filepath.Join(p.Workspace, "persistent-ownership", id+".prepared.json"))
-				if !os.IsNotExist(preparedErr) {
+				if containment || !os.IsNotExist(preparedErr) {
 					// CKP-108: while the unspawned record exists no child
 					// ever existed (the guard or the call refused), so the
 					// preparation is drained to the state never_launched
 					// accepts. A failed settlement keeps the record and the
 					// pins; never_launched completes it.
-					if s.unspawned && s.command != nil && s.command.Process == nil {
+					if !containment && s.unspawned && s.command != nil && s.command.Process == nil {
 						settleErr := s.settleUnspawnedBoot(ctx)
 						if settleErr == nil {
 							result = nil
@@ -211,6 +224,19 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			}
 		}
 	}()
+	var files *damageStage
+	original := ctx
+	if containment && beforeSpawn != nil {
+		if !prepared || restore != nil {
+			return nil, ErrRecoveryRequired
+		}
+		files, e = newDamageStage(p, id)
+		if e != nil {
+			return nil, e
+		}
+		defer files.close()
+		ctx = files.copyContext(ctx)
+	}
 	stage = launch.enter("runtime_artifacts")
 	launch.artifactBudget(ctx)
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
@@ -256,6 +282,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
+	ctx = original
 	launch.artifact(artifactSync, itemDirectories)
 	if e = syncLaunchDirectories(ctx, s.jail, p.Workspace); e != nil {
 		return nil, e
@@ -324,10 +351,17 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		return nil, e
 	}
 	stage = launch.enter("runtime_preparation")
-	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
+	cgFile, created, createErr := createRuntimeCgroup(ctx, persistentCgroup, id, p.RuntimeShape())
 	s.cgOwned = created
 	if createErr != nil {
 		return nil, createErr
+	}
+	if e = ctx.Err(); e != nil {
+		cgFile.Close()
+		return nil, e
 	}
 	if e = bindRuntimeCgroup(s.command, cgFile); e != nil {
 		cgFile.Close()
@@ -346,9 +380,13 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		return nil, e
 	}
 	if containment {
-		if e = s.recordContainment(cgFile); e != nil {
+		var attestation PersistentContainment
+		if e = s.recordContainment(cgFile, &attestation); e != nil {
 			cgFile.Close()
 			return nil, e
+		}
+		if beforeSpawn != nil {
+			beforeSpawn = s.guardDamageSpawn(attestation, files, beforeSpawn)
 		}
 	}
 
@@ -365,8 +403,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		// CKP-108: a failed spawn commit or command.Start left no child, so
 		// the launch is still unspawned; re-record that before the deferred
-		// settlement runs. A failure here leaves the ambiguous state.
-		if beforeSpawn != nil && !s.unspawned && s.unspawnedRecord != nil && s.command.Process == nil {
+		// settlement runs. Contained attempts instead retain the launch
+		// hold and never recreate evidence by reopening a workspace path.
+		if !containment && beforeSpawn != nil && !s.unspawned && s.unspawnedRecord != nil && s.command.Process == nil {
 			e = errors.Join(e, s.restoreUnspawnedAfterFailedStart())
 		}
 		return nil, e
@@ -498,7 +537,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	stage = launch.enter("network_probe")
 	if s.network != nil {
 		s.evidence.Network, e = s.network.Probe(ctx, s.vsock)
-		if e != nil || !persistentNetworkPassed(s.evidence.Network) {
+		if e != nil || !persistentNetworkPassed(s.evidence.Network) || !s.evidence.Network.appliedLimitsMatch(s.p.RuntimeShape()) {
 			stage := "network"
 			if s.evidence.Network != nil {
 				stage = s.evidence.Network.FailedStage
@@ -589,6 +628,9 @@ func (s *persistentSession) Stop() error {
 	// Even an unsuccessful later cleanup breaks the original observation.
 	if s.verification != nil {
 		s.verification.spent = true
+		if s.verification.storageVerified {
+			return ErrRecoveryRequired
+		}
 	}
 	if s.stopped {
 		return nil

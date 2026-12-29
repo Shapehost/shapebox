@@ -512,3 +512,30 @@ func TestLaunchArtifactCloneDirectorySync(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchWorkspaceCancellation(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "persistent-disks")
+	s := &persistentSession{work: filepath.Join(parent, "work"), cg: filepath.Join(dir, "cg"), ns: filepath.Join(dir, "ns")}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.prepareLaunchWorkspace(ctx, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(parent); !os.IsNotExist(err) {
+		t.Fatal("canceled launch allocated a parent", err)
+	}
+
+	base, stop := context.WithCancel(t.Context())
+	defer stop()
+	afterParent := cancelAfterArtifactCreate{base, parent, stop}
+	if err := s.prepareLaunchWorkspace(afterParent, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(s.work); !os.IsNotExist(err) {
+		t.Fatal("canceled launch allocated a workspace", err)
+	}
+	if err := s.prepareLaunchWorkspace(t.Context(), false); err != nil {
+		t.Fatal("fresh launch could not reuse the parent", err)
+	}
+}

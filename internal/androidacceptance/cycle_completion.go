@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/shapehost/shapebox/internal/androidops"
 )
 
 // checkCycleEvidence is the final cross-check on a candidate pass. The
@@ -50,7 +52,7 @@ func (r *Report) checkCycleEvidence() error {
 	return r.checkSequence(operations, r.samples["checkpoint_resume_to_frame"], r.minimumDwell)
 }
 
-var buttonDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var evidenceDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func oppositeSwipe(direction string) string {
 	if direction == SwipeRight {
@@ -69,11 +71,13 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 	for _, a := range r.Assertions {
 		started = started || a.Cycle != 0
 		switch {
-		case strings.HasPrefix(a.ID, "M6-02.input."), strings.HasPrefix(a.ID, "M0-10.cold."),
+		case a.ID == "M6-02.apk_upload", a.ID == "M6-02.apk_install", a.ID == "M6-02.apk_list", a.ID == "M6-02.apk_launch",
+			a.ID == "M0-10.cold_package_retained", a.ID == "M0-10.cold_relaunch",
+			strings.HasPrefix(a.ID, "M6-02.input."), strings.HasPrefix(a.ID, "M0-10.cold."),
 			a.ID == "M0-10.cold_new_boot", a.ID == "M6-04.graphics_script",
 			a.ID == "M6-04.concurrent_same_state", a.ID == "M6-04.concurrent_input_visible":
-			// Two six-step launches, the boot boundary, graphics and two checks per viewer.
-			if started || !a.Passed || len(setup) >= 14+2*MaxConcurrentViewers {
+			// Six APK checks, two six-step launches, the boot boundary, graphics and two checks per viewer.
+			if started || !a.Passed || len(setup) >= 20+2*MaxConcurrentViewers {
 				return "", "", fmt.Errorf("invalid checkpoint setup assertion %s", a.ID)
 			}
 			switch a.ID {
@@ -92,10 +96,28 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 		setup = setup[1:]
 		return true
 	}
+	// M6-04 may add other packages before the cold restart. Require the
+	// exact probe in each canonical list and its own launcher on each boot.
+	app := func(list, activity string) bool {
+		if len(setup) < 2 || setup[0].ID != list || setup[1].ID != activity || !androidops.ValidActivity(setup[1].Observed, ProbePackage) {
+			return false
+		}
+		packages := strings.SplitN(setup[0].Observed, ",", androidops.MaxPackages+1)
+		if len(packages) > androidops.MaxPackages || !slices.Contains(packages, ProbePackage) {
+			return false
+		}
+		for i, p := range packages {
+			if !androidops.ValidPackage(p) || (i > 0 && packages[i-1] >= p) {
+				return false
+			}
+		}
+		setup = setup[2:]
+		return true
+	}
 	launch := func(prefix string) bool {
 		png := r.Screenshots[prefix+"-after-input"]
 		before := r.Screenshots[prefix+"-initial"]
-		return before != png && buttonDigest.MatchString(before) && buttonDigest.MatchString(png) &&
+		return before != png && evidenceDigest.MatchString(before) && evidenceDigest.MatchString(png) &&
 			match(prefix+".probe_visible", "swipe "+SwipeNone+" button "+initial) &&
 			match(prefix+".tap", "button "+button) &&
 			match(prefix+".swipe_left", "swipe "+SwipeLeft+" button "+button) &&
@@ -103,8 +125,14 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 			match(prefix+".screenshot", "png sha256 "+png) &&
 			match(prefix+".button_retained", button)
 	}
-	if !buttonDigest.MatchString(initial) || !buttonDigest.MatchString(button) || initial == button ||
-		!launch("M6-02.input") || !match("M0-10.cold_new_boot", coldBoot) || !launch("M0-10.cold") {
+	apk := r.Identity["apk_sha256"]
+	if !evidenceDigest.MatchString(apk) || !match("M6-02.apk_upload", "sha256="+apk) ||
+		!match("M6-02.apk_install", ProbePackage+" "+apk) || !app("M6-02.apk_list", "M6-02.apk_launch") {
+		return "", "", fmt.Errorf("inconsistent probe APK installation")
+	}
+	if !evidenceDigest.MatchString(initial) || !evidenceDigest.MatchString(button) || initial == button ||
+		!launch("M6-02.input") || !match("M0-10.cold_new_boot", coldBoot) ||
+		!app("M0-10.cold_package_retained", "M0-10.cold_relaunch") || !launch("M0-10.cold") {
 		return "", "", fmt.Errorf("inconsistent cold probe state")
 	}
 	if slices.Contains(r.TrackerTasks, "M6-04") {
@@ -193,7 +221,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				return fmt.Errorf("invalid initial boot assertion")
 			}
 			initialBoot = match[1]
-		case "M6-02.input.probe_visible":
+		case "M6-02.apk_upload":
 			if initialBoot == "" {
 				return fmt.Errorf("probe observed before initial boot binding")
 			}
@@ -227,11 +255,21 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		"display":              "720x1280",
 		"collect":              "retired",
 	}
-	cycleTime := 0.0
+	runtimes := make(map[string]bool, len(r.Cycles)+1)
+	earliestEnd := 0.0
 	for i, c := range r.Cycles {
 		if c.Cycle != i+1 || !operationID.MatchString(c.CheckpointID) || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)
 		}
+		if !evidenceDigest.MatchString(c.SourceRuntimeSHA256) || !evidenceDigest.MatchString(c.ResumeRuntimeSHA256) ||
+			(i > 0 && c.SourceRuntimeSHA256 != r.Cycles[i-1].ResumeRuntimeSHA256) {
+			return fmt.Errorf("unbound source or resume runtime at cycle %d", c.Cycle)
+		}
+		runtimes[c.SourceRuntimeSHA256] = true
+		if runtimes[c.ResumeRuntimeSHA256] {
+			return fmt.Errorf("repeated resume runtime at cycle %d", c.Cycle)
+		}
+		runtimes[c.ResumeRuntimeSHA256] = true
 		runtime := MachineRef{ID: r.Identity["machine_id"], OperationID: r.Identity["source_create_operation_id"], CurrentOperationID: c.ResumeOperationID}
 		if c.ClockSample == nil || runtime.ID == "" || !c.ClockSample.validFor(runtime) {
 			return fmt.Errorf("invalid clock sample at cycle %d", c.Cycle)
@@ -255,7 +293,6 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		// All phases are sequential. Resume-to-frame overlaps verification,
 		// so it bounds the total separately instead of being added twice.
 		// Allow one nanosecond per cycle for conversion to float seconds.
-		cycleTime += c.TotalSeconds
 		if frames[i] < c.ResumeSeconds {
 			return fmt.Errorf("frame before resume at cycle %d", i+1)
 		}
@@ -263,8 +300,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		if c.DwellSeconds <= 0 || math.IsNaN(c.DwellSeconds) || c.DwellSeconds < minimumDwell ||
 			c.SuspendSeconds <= 0 || c.ResumeSeconds <= 0 || c.VerifySeconds <= 0 || math.IsNaN(c.VerifySeconds) ||
 			(i == 0 && c.CollectSeconds != 0) || (i > 0 && c.CollectSeconds <= 0) ||
-			c.TotalSeconds+1e-9 < c.SuspendSeconds+c.DwellSeconds+active+c.CollectSeconds ||
-			cycleTime > duration+float64(i+1)*1e-9 {
+			c.TotalSeconds+1e-9 < c.SuspendSeconds+c.DwellSeconds+active+c.CollectSeconds {
 			return fmt.Errorf("inconsistent total duration at cycle %d", i+1)
 		}
 		var suspendedAt, readyAt float64
@@ -302,6 +338,13 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 			}
 			switch step {
 			case "suspend":
+				// The timer starts after setup or the preceding cycle. Carry
+				// the earliest possible end forward so adjacent cycles cannot
+				// both spend the same interval between assertions.
+				if cursor == 0 {
+					return fmt.Errorf("missing setup before cycle %d", c.Cycle)
+				}
+				earliestEnd = max(earliestEnd, r.Assertions[cursor-1].AtSecond) + c.TotalSeconds
 				suspendedAt = a.AtSecond
 			case "resume":
 				// The assertions enclose the entire measured sleep, but the
@@ -335,6 +378,11 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				if step == "input_after_resume" && a.AtSecond-readyAt > c.VerifySeconds+1e-9 {
 					return fmt.Errorf("verification shorter than readiness-to-input interval at cycle %d", c.Cycle)
 				}
+				// Dwell, resume and verification all finish before collection
+				// starts. The collect assertion precedes the end of its timer.
+				if step == "collect" && a.AtSecond-suspendedAt+1e-9 < c.DwellSeconds+c.ResumeSeconds+c.VerifySeconds {
+					return fmt.Errorf("collection before verification completed at cycle %d", c.Cycle)
+				}
 				if a.AtSecond-suspendedAt > c.TotalSeconds+1e-9 {
 					return fmt.Errorf("%s outside cycle %d", step, c.Cycle)
 				}
@@ -345,6 +393,12 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				}
 			}
 			cursor++
+		}
+		// The final assertion is inside this cycle. The next assertion
+		// (including teardown) is outside it.
+		earliestEnd = max(earliestEnd, r.Assertions[cursor-1].AtSecond)
+		if cursor == len(r.Assertions) || earliestEnd > r.Assertions[cursor].AtSecond+float64(i+1)*1e-9 {
+			return fmt.Errorf("cycle %d exceeds its assertion window", c.Cycle)
 		}
 	}
 	next := 0

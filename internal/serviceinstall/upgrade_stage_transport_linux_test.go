@@ -7,14 +7,15 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// Keep real procfs, pidfds and peer credentials. The only writable state
-// this test creates is synthetic DATA under a disposable tmpfs.
+// Keep real procfs, pidfds and peer credentials. Only the disposable tmpfs
+// roots below may contain synthetic DATA, inputs and service files.
 func TestInstalledStageTransport(t *testing.T) {
 	var name string
 	if args := flag.Args(); len(args) == 2 && args[0] == "stage-transport-child" {
@@ -35,6 +36,11 @@ func TestInstalledStageTransport(t *testing.T) {
 	}
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	journalOK(t, err)
+	if strings.HasPrefix(name, "signed_") {
+		runStageBridgeChild(t, boot, name)
+		fmt.Println(checked + name)
+		return
+	}
 	reviewed := hash([]byte("transport plan"))
 	if name != "" {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -50,12 +56,31 @@ func TestInstalledStageTransport(t *testing.T) {
 		raw, err := io.ReadAll(io.LimitReader(os.Stdin, (128<<10)+1))
 		journalOK(t, err)
 		var checks int
-		client.local = transportObserver(t, ctx, raw, reviewed, boot, name, &checks)
-		err = client.begin(ctx, client.local.readySource.Load().digest)
+		client.local = transportObserver(t, ctx, raw, reviewed, boot, name, &checks, nil)
+		digest := client.local.readySource.Load().digest
+		if name == "overlap" {
+			// Reenter while the first reply is being confirmed locally.
+			// This forces TryLock refusal without a scheduling race.
+			guard := client.local.protected
+			client.local.protected = func(step context.Context, stopped bool) error {
+				if err := guard(step, stopped); err != nil {
+					return err
+				}
+				if client.begin(step, digest) != ErrRecoveryRequired || !client.failed.Load() {
+					t.Fatal("overlapping begin was not refused")
+				}
+				return nil
+			}
+		}
+		err = client.begin(ctx, digest)
 		switch name {
 		case "success":
 			if err != nil || checks != 1 || !client.local.pending(reviewed) || client.failed.Load() {
 				t.Fatal("missing authenticated begin")
+			}
+		case "overlap":
+			if err != ErrRecoveryRequired || checks != 1 || client.seq != 1 || !client.failed.Load() || !client.local.pending(reviewed) {
+				t.Fatal("expected overlap to invalidate the first acknowledgement after local confirmation")
 			}
 		case "source_mismatch", "node_restarted":
 			// A refused or lost transport reply alone cannot trip the mirror.
@@ -73,7 +98,12 @@ func TestInstalledStageTransport(t *testing.T) {
 		fmt.Println(checked + name)
 		return
 	}
-	for _, name := range []string{"success", "source_mismatch", "node_restarted"} {
+	for _, name := range []string{"signed_intent", "signed_invalid", "signed_trust", "signed_parent_loss", "signed_mirror_loss", "signed_replaced_plan", "signed_replaced_backup"} {
+		t.Run(name, func(t *testing.T) {
+			checkStageBridge(t, boot, name, checked+name+"\nPASS\n")
+		})
+	}
+	for _, name := range []string{"success", "source_mismatch", "node_restarted", "overlap"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -92,7 +122,7 @@ func TestInstalledStageTransport(t *testing.T) {
 			e.Installed.Digest = planHash(e.Installed)
 			raw := upgradeJSON(t, e)
 			var checks int
-			peer := transportObserver(t, ctx, raw, reviewed, boot, "success", &checks)
+			peer := transportObserver(t, ctx, raw, reviewed, boot, "success", &checks, nil)
 			binary, err := os.Open("/proc/self/exe")
 			journalOK(t, err)
 			defer binary.Close()
@@ -128,7 +158,7 @@ func TestInstalledStageTransport(t *testing.T) {
 	}
 }
 
-func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, boot, mode string, checks *int) *stageObserver {
+func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, boot, mode string, checks *int, input *installedObservationInput) *stageObserver {
 	t.Helper()
 	var e upgradePlanEvidence
 	if len(raw) > 128<<10 || decode(raw, &e) != nil || e.Generation.BootID != boot {
@@ -149,7 +179,13 @@ func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, 
 		*checks++
 		return nil
 	}
-	o, err := newInstalledStageObserver(state, reviewed, string(raw), guard, roots)
+	var initial upgradeInitialInstall
+	trust := hash([]byte("transport trust"))
+	if input != nil {
+		initial = input.catalog.Initial
+		trust = input.trustDigest(e.Installed.NodeCA.SHA256)
+	}
+	o, err := newInstalledStageObserver(state, reviewed, string(raw), guard, roots, initial)
 	journalOK(t, err)
 	source := testStageSource()
 	source.installation, source.reviewed = e.Installed.Digest, reviewed
@@ -174,7 +210,7 @@ func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, 
 	}
 	source.units = u.stageUnitsDigest()
 	journalOK(t, o.sourceReady(ctx, source, func(step context.Context) error {
-		return o.bindSource(step, source, hash([]byte("transport trust")), stagePeerLive)
+		return o.bindSource(step, source, trust, stagePeerLive)
 	}))
 	return o
 }

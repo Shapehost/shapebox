@@ -16,6 +16,69 @@ import (
 	"time"
 )
 
+// Keep only a single recognized failure code. Never forward process
+// output, paths, request bytes or key material to the test log.
+type assignmentFailureStage byte
+
+const (
+	witnessUnknown assignmentFailureStage = iota
+	witnessSetup
+	witnessPin
+	witnessExchange
+	witnessSigner
+	witnessSigned
+	witnessRecheck
+)
+
+func (s *assignmentFailureStage) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if *s == witnessUnknown && len(p) == 1 && p[0] >= byte(witnessSetup) && p[0] <= byte(witnessRecheck) {
+		*s = assignmentFailureStage(p[0])
+	} else {
+		*s = 255
+	}
+	return len(p), nil
+}
+
+func (s assignmentFailureStage) String() string {
+	names := [...]string{"unknown", "setup", "pin", "exchange", "signer", "after signing", "final check"}
+	if int(s) >= len(names) {
+		return "unknown"
+	}
+	return names[s]
+}
+
+func TestAssignmentFailureStage(t *testing.T) {
+	var stage assignmentFailureStage
+	stage.Write([]byte{byte(witnessSigner)})
+	if stage.String() != "signer" {
+		t.Fatal("missing failure stage")
+	}
+	stage.Write([]byte("unexpected"))
+	stage.Write([]byte{byte(witnessSetup)})
+	if stage.String() != "unknown" {
+		t.Fatal("accepted mixed output")
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestAssignmentWitnessChild$")
+	cmd.Dir = filepath.Join(t.TempDir(), "phase")
+	if err = os.Mkdir(cmd.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = []string{"SHAPEBOX_TEST_WITNESS_CHILD=serve", "GORACE=atexit_sleep_ms=0"}
+	stage = witnessUnknown
+	cmd.Stderr = &stage
+	if cmd.Run() == nil || stage != witnessSetup {
+		t.Fatal("expected setup failure", stage)
+	}
+}
+
 // The digest arrives independently on descriptor 3. Descriptor 4 is
 // the only channel for the request and signed response.
 func assignmentChildExchange(t *testing.T, ctx context.Context, cmd *exec.Cmd, node string, nonce, key [32]byte, refusal bool) (teardownAssignmentAnchor, []byte, error) {
@@ -28,6 +91,11 @@ func assignmentChildExchange(t *testing.T, ctx context.Context, cmd *exec.Cmd, n
 	}
 	server.Close()
 	cmd.ExtraFiles = append(cmd.ExtraFiles, file)
+	var stage assignmentFailureStage
+	if !refusal {
+		cmd.Stderr = &stage
+	}
+	start := time.Now()
 	err = cmd.Start()
 	file.Close()
 	if err != nil {
@@ -45,10 +113,12 @@ func assignmentChildExchange(t *testing.T, ctx context.Context, cmd *exec.Cmd, n
 		}
 		return teardownAssignmentAnchor{}, nil, waitErr
 	}
+	started := time.Since(start)
 	head, sig, err := fetchAssignmentWitness(ctx, client, node, nonce, key)
+	fetched := time.Since(start)
 	waitErr := cmd.Wait()
 	if err != nil || waitErr != nil {
-		t.Fatal("failed witness exchange", err, waitErr)
+		t.Fatalf("failed witness exchange stage=%s start=%s fetch=%s total=%s parent=%v exchange=%v child=%v", stage, started, fetched-started, time.Since(start), ctx.Err(), err, waitErr)
 	}
 	return head, sig, nil
 }
@@ -230,6 +300,12 @@ func TestAssignmentWitnessChild(t *testing.T) {
 	if mode == "" {
 		t.Skip("requires private witness fixture")
 	}
+	stage := witnessSetup
+	defer func() {
+		if t.Failed() {
+			_, _ = os.Stderr.Write([]byte{byte(stage)})
+		}
+	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	dir, err := os.Getwd()
@@ -248,6 +324,7 @@ func TestAssignmentWitnessChild(t *testing.T) {
 	}
 	key := ed25519.NewKeyFromSeed(seed[:])
 	defer clear(key)
+	stage = witnessPin
 	source := os.NewFile(3, "current")
 	if source == nil {
 		t.Fatal("missing current pin")
@@ -256,9 +333,11 @@ func TestAssignmentWitnessChild(t *testing.T) {
 	if source.Close() != nil || err != nil || len(pin) != 32 {
 		t.Fatal("invalid current pin")
 	}
+	stage = witnessExchange
 	path := filepath.Join(dir, "snapshot")
 	exchanged, called := false, false
 	sign := func(step context.Context, message []byte) ([]byte, error) {
+		stage = witnessSigner
 		called = true
 		if mode == "stale_phase" || mode == "replay" {
 			t.Fatal("unsafe challenge reached signer", mode)
@@ -267,6 +346,7 @@ func TestAssignmentWitnessChild(t *testing.T) {
 			return nil, ErrConflict
 		}
 		sig := ed25519.Sign(key, message)
+		stage = witnessSigned
 		switch mode {
 		case "serve":
 		case "late_retention":
@@ -304,6 +384,9 @@ func TestAssignmentWitnessChild(t *testing.T) {
 		if mode == "replay" && !called {
 			os.Exit(30)
 		}
+	}
+	if err == nil {
+		stage = witnessRecheck
 	}
 	if err != nil || (mode != "serve" && mode != "late_retention") || !coldInputMatches(ctx, seedFile, &seed) {
 		t.Fatal("witness refused challenge")

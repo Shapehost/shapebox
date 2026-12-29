@@ -64,13 +64,13 @@ func ReadAssignmentRows(ctx context.Context, tx *sql.Tx, expectedSchema string, 
 	}
 	var count int64
 	var tip []byte
-	if err := tx.QueryRowContext(ctx, `SELECT seq,row_hash FROM `+t.head).Scan(&count, &tip); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT seq,row_hash FROM ONLY `+t.head).Scan(&count, &tip); err != nil {
 		return nil, err
 	}
 	if assignmentReadExpired(ctx) || count < retained || count > MaxAssignmentRows || len(tip) != 32 {
 		return nil, errAssignmentHistory
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM `+t.events+` ORDER BY seq LIMIT $1`, count+1)
+	rows, err := tx.QueryContext(ctx, `SELECT `+rowColumns+` FROM ONLY `+t.events+` ORDER BY seq LIMIT $1`, count+1)
 	if err != nil {
 		return nil, err
 	}
@@ -125,8 +125,8 @@ func CheckAssignmentTip(ctx context.Context, tx *sql.Tx, expectedSchema string, 
 	var matches bool
 	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('transaction_read_only')='on'
  AND pg_catalog.current_setting('transaction_isolation')='repeatable read'
- AND (SELECT pg_catalog.count(*)=1 AND pg_catalog.bool_and(seq=$1 AND row_hash=$2) FROM `+t.head+`)
- AND (SELECT pg_catalog.count(*)=1 AND pg_catalog.bool_and(seq=$1 AND row_hash=$2) FROM `+t.events+` WHERE seq >= $1)`, seq, hash[:]).Scan(&matches); err != nil {
+ AND (SELECT pg_catalog.count(*)=1 AND pg_catalog.bool_and(seq=$1 AND row_hash=$2) FROM ONLY `+t.head+`)
+ AND (SELECT pg_catalog.count(*)=1 AND pg_catalog.bool_and(seq=$1 AND row_hash=$2) FROM ONLY `+t.events+` WHERE seq >= $1)`, seq, hash[:]).Scan(&matches); err != nil {
 		return err
 	}
 	if !matches || assignmentReadExpired(ctx) {

@@ -1,11 +1,26 @@
 package androidacceptance
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"slices"
+	"strings"
 
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
+
+// Only retain the digest of the validated receipt identity in the public report.
+func runtimeDigest(runtime checkpoint.RuntimeIdentity) string {
+	raw, err := json.Marshal(runtime)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
 
 // A state label alone does not bind an observation to this run. Check both the
 // outer row and the identities in the runtime receipts.
@@ -72,5 +87,10 @@ func (d *Driver) cleanedCheckpoint(cp machines.CheckpointOperation, operation st
 		cp.SuspendReceipt.Manifest.SHA256() != d.checkpoint.ManifestSHA256 {
 		return false
 	}
-	return slices.Contains(c.Checkpoints, d.checkpoint)
+	// Machine cleanup includes prior suspensions even after collection.
+	// Compare independent pins in command order, including a predecessor
+	// left uncollected when a resume check stopped the run.
+	want := append(slices.Clone(d.earlierCheckpoints), d.checkpoint)
+	slices.SortFunc(want, func(a, b hostruntime.CheckpointPin) int { return strings.Compare(a.CheckpointID, b.CheckpointID) })
+	return slices.Equal(c.Checkpoints, want)
 }

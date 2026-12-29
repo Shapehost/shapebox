@@ -26,8 +26,23 @@ class SourceNotices(unittest.TestCase):
     def setUp(self):
         self.public = {path: (ROOT / path).read_bytes() for path in check.PUBLIC_PATHS}
         self.provenance = json.loads(self.public[check.PROVENANCE])
-        self.notices = (f'THIRD-PARTY NOTICES for shapebox v1.0.0 (source commit {COMMIT})\n'
-                        f'\n{LINK}\n').encode()
+        preamble = f"""THIRD-PARTY NOTICES for shapebox v1.0.0 (source commit {COMMIT})
+
+This archive's binaries link the Go standard library and the third-party Go
+modules below, and the control-plane embeds the vendored browser libraries
+below. The component list is derived from the Go build info embedded in each
+shipped binary and from the vendored-library provenance files; license files
+are copied verbatim from the verified module cache, the Go toolchain and the
+vendored sources. License identifiers are heuristic text matches, not legal
+conclusions. The sbom/*.spdx.json files carry the same inventory per binary.
+The shapebox project itself is licensed under Apache-2.0: see LICENSE and NOTICE
+at the root of this archive.
+
+Source for the locally modified noVNC core/rfb.js (MPL-2.0) in this release
+{LINK}
+
+""".encode()
+        blocks = b""
         inventory = RULE + b'COMPONENTS\n' + RULE
         relationships = []
         root = 'SPDXRef-Root'
@@ -67,10 +82,10 @@ class SourceNotices(unittest.TestCase):
             relationships.append(dict(spdxElementId=root, relationshipType='CONTAINS',
                                       relatedSpdxElement=owners[name]))
             text = self.public[check.VENDOR + path]
-            self.notices += (b'\n' + RULE + b'Applies to:\n'
+            blocks += (b'\n' + RULE + b'Applies to:\n'
                              + f'  {name} {version} ({path.removeprefix("novnc/")})\n'.encode()
                              + f'Recognized as: {licence}\n'.encode() + RULE + text.removesuffix(b'\n') + b'\n')
-        self.notices = self.notices.replace(LINK.encode(), LINK.encode() + b'\n\n' + inventory)
+        self.notices = preamble + inventory + blocks
         paths = {check.NOVNC + path: 'pako' if path.startswith('vendor/pako/') else 'noVNC'
                  for path in self.provenance['files']}
         paths.update({check.VENDOR + path: row['package']
@@ -159,6 +174,13 @@ class SourceNotices(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify()
 
+    def test_project_and_modified_source_disclosures(self):
+        for phrase in (b'Apache-2.0', b'MPL-2.0', b'locally modified noVNC'):
+            for replacement in (b'', b'MIT', phrase + b'\n' + phrase):
+                with self.subTest(phrase=phrase, replacement=replacement), \
+                        self.assertRaisesRegex(ValueError, 'source disclosure'):
+                    self.verify(notices=self.notices.replace(phrase, replacement, 1))
+
     def test_duplicate_release_heading(self):
         heading, _, body = self.notices.partition(b'\n')
         for extra in (heading, b'  ' + heading.replace(b'v1.0.0', b'v2.0.0')):
@@ -192,6 +214,14 @@ class SourceNotices(unittest.TestCase):
             self.public[check.PROVENANCE] = encoded({**self.provenance, 'files': files})
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.verify()
+
+    def test_archive_must_identify_the_reviewed_release(self):
+        missing = dict(self.provenance)
+        url = missing.pop('archive_url')
+        for record in (missing, dict(missing, archive_url=url.replace('1.7.0', '1.6.0')),
+                       dict(missing, archive_url=self.provenance['source'])):
+            with self.subTest(url=record.get('archive_url')), self.assertRaisesRegex(ValueError, 'archive URL'):
+                self.verify(public={**self.public, check.PROVENANCE: encoded(record)})
 
     def test_novnc_archive_and_patch_comment(self):
         def changed(**fields):

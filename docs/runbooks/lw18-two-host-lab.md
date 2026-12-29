@@ -546,6 +546,21 @@ and independent store. Use only disposable test publications. Obtain
 explicit owner approval for each fault and its repair, including any
 retained versions. Never change retained archives or bypass host pins.
 
+For the same-host paired fixture, stage `publication_import_abort_fixture.py`
+and `publication_crash_fixture.py` with `paired_snapshot_fixture.py`
+even for runs without an abort. The reader compares the local ready
+record and seals to the catalog, including source and captured disk
+hashes and sizes. It does not reread disk bodies. Verify the stopped
+machine, disk owner, command and shutdown evidence against the manifest
+before using that snapshot.
+
+Use a fresh 128-bit challenge for each run. Keep its SHA-256 with the
+queue and marker observations. Verify both original markers and the
+captured queue on source restart before changing either. Check that
+each marker belongs to its expected filesystem and that root and data
+are distinct. Device numbers can change across boots. Same-host reads
+do not establish source loss or independent recovery.
+
 - **Before source loss.** Write and sync distinct synthetic markers on
   the guest root and data disks. Record each path, mount and SHA-256,
   both node IDs, the publication ID and the verified manifest SHA-256.
@@ -562,13 +577,17 @@ retained versions. Never change retained archives or bypass host pins.
 - **Separate refusal cases.** [LW9 A6](object-store-provider-acceptance.md#a6-a-tampered-chunk-is-refused-before-any-import)
   covers a corrupt chunk (`integrity_mismatch`). Its driver cannot
   stage a missing chunk. That case needs a separately reviewed fixture
-  and an authenticated 404 for a referenced object (`store_missing`).
+  and an authenticated 404 with S3 `NoSuchKey` for the referenced
+  object (`store_missing`). A generic HTTP 404 is inconclusive.
   A permissions probe, timeout or 403 cannot establish this result.
   For each fault record the target operation ID, five counted failures,
   automatic abort, no import seal or guest start, release of target
   reservations and preservation of the remote charge.
 - **Successful control.** After each approved repair, verify the original
-  manifest pin and both disks' referenced objects. Use a new restore
+  manifest pin and both disks' referenced objects. Where lab02 is an
+  approved active verifier, use [LW9 signed reads](object-store-provider-acceptance.md#verify-stored-objects).
+  If lab02 must remain off, use a separately reviewed verifier on the
+  approved target. Preserve all host pins. Use a new restore
   request. Record the target machine and operation IDs, boot on the
   independent target and guest reads matching both original marker
   hashes on their respective mounts. A `running` state alone is

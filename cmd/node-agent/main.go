@@ -237,6 +237,8 @@ func run(args []string) error {
 		}
 		return s, e
 	}, localhelper.RuntimeInspect, localhelper.RuntimeStop)
+	client.SetRuntimeDamageStop(localhelper.RuntimeDamageStop)
+	client.SetRuntimeDamageStartup(localhelper.RuntimeDamageStartup)
 	client.SetRuntimeAuthorizedStop(func(ctx context.Context, path string, command machines.Command, grant executiongrant.Grant, stopID string) (hostruntime.PersistentStatus, error) {
 		s, _, _, e := helperCall(observability, ctx, "runtime_stop", telemetry.Correlation{Operation: stopID, Machine: command.MachineID, Node: command.NodeID, Generation: command.Generation}, func(ctx context.Context) (hostruntime.PersistentStatus, error) {
 			return localhelper.RuntimeAuthorizedStop(ctx, path, localhelper.RuntimeStopRequest{Command: command, Grant: grant, StopOperationID: stopID})
@@ -557,6 +559,17 @@ func run(args []string) error {
 			defer close(workerDone)
 			client.RunSnapshotWorker(workerCtx, observability.onWorkerError("snapshot", func() {
 				fmt.Fprintln(os.Stderr, "Snapshot reconciliation incomplete; retaining exact durable operation for retry")
+			}))
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+	if args[0] == "run" && cfg.LifecycleReconciliation {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			client.RunDamageRecoveryWorker(workerCtx, observability.onWorkerError("checkpoint", func() {
+				fmt.Fprintln(os.Stderr, "Checkpoint recovery incomplete. Retaining evidence for reconciliation.")
 			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()

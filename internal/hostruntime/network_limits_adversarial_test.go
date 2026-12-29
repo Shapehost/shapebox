@@ -52,15 +52,19 @@ func limitText(slot int, l runtimeprofile.NetworkLimits, outer bool) string {
 	return poolPolicy(table, "tap0", fmt.Sprintf("aci%010d", slot), false, a, l)
 }
 
+func expectedGuestLimitRules(l runtimeprofile.NetworkLimits) []string {
+	return []string{
+		fmt.Sprintf(`iifname "tap0" limit rate over %d bytes/second counter name egress_rate_drops drop`, l.EgressBytesPerSecond()),
+		fmt.Sprintf(`iifname "tap0" limit rate over %d/second burst %d packets counter name egress_packet_drops drop`, l.EgressPacketsPerSecond, l.PacketBurst()),
+		fmt.Sprintf(`iifname "tap0" ct state new limit rate over %d/second burst %d packets counter name conn_rate_drops drop`, l.NewConnectionsPerSecond, l.NewConnectionBurst()),
+		fmt.Sprintf(`iifname "tap0" ct state new ct count over %d counter name conn_limit_drops drop`, l.MaxConnections),
+		fmt.Sprintf(`oifname "tap0" limit rate over %d bytes/second counter name ingress_rate_drops drop`, l.IngressBytesPerSecond()),
+	}
+}
+
 func TestGuestLimitsRenderedFromProfile(t *testing.T) {
 	for _, l := range []runtimeprofile.NetworkLimits{testGuestLimits, tightGuestLimits} {
-		want := []string{
-			fmt.Sprintf(`iifname "tap0" limit rate over %d bytes/second counter name egress_rate_drops drop`, l.EgressBytesPerSecond()),
-			fmt.Sprintf(`iifname "tap0" limit rate over %d/second burst %d packets counter name egress_packet_drops drop`, l.EgressPacketsPerSecond, l.PacketBurst()),
-			fmt.Sprintf(`iifname "tap0" ct state new limit rate over %d/second burst %d packets counter name conn_rate_drops drop`, l.NewConnectionsPerSecond, l.NewConnectionBurst()),
-			fmt.Sprintf(`iifname "tap0" ct state new ct count over %d counter name conn_limit_drops drop`, l.MaxConnections),
-			fmt.Sprintf(`oifname "tap0" limit rate over %d bytes/second counter name ingress_rate_drops drop`, l.IngressBytesPerSecond()),
-		}
+		want := expectedGuestLimitRules(l)
 		for slot := 0; slot <= persistentNetworkSlots; slot++ {
 			inner, outer := limitText(slot, l, false), limitText(slot, l, true)
 			for _, rule := range want {

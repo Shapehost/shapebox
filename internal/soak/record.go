@@ -36,6 +36,7 @@ const (
 // Nonfinite filesystem, accounting and incident values invalidate the scrape. Other
 // nonfinite values are dropped because JSON cannot carry them.
 type Sample struct {
+	InvalidHelperPIDs bool               `json:"invalid_helper_pids,omitempty"`
 	InvalidFilesystem bool               `json:"invalid_filesystem,omitempty"`
 	Time              time.Time          `json:"t"`
 	Target            string             `json:"target"`
@@ -251,6 +252,8 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 				}
 			}
 			switch v.Name {
+			case helperPIDs:
+				out.InvalidHelperPIDs = true
 			case "shapebox_node_filesystem_free_inodes", "shapebox_node_filesystem_free_bytes", "shapebox_node_filesystem_readable", "shapebox_node_filesystem_size_bytes":
 				out.InvalidFilesystem = true
 			case "shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
@@ -276,6 +279,9 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 	}
 	if out.Error != "" {
 		return out
+	}
+	if out.InvalidHelperPIDs {
+		delete(values, helperPIDs)
 	}
 	for i, invalid := range invalidProcess {
 		if invalid {
@@ -462,6 +468,9 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 		}
 	}
 	failedDeletes := 0
+	// Runner.drain finishes all snapshot deletes serially before launching
+	// any machine workers. Only those workers may complete out of order.
+	snapshotEnd := info.DrainStart
 	// Workers can interleave, but a given machine is drained exactly once.
 	last := make(map[string]Event)
 	// Every labeled workload action identifies a tracked machine, even
@@ -507,7 +516,19 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 		if e.Action != "drain_resume" && e.Action != "drain_delete" && e.Action != "drain_snapshot_delete" {
 			return "unknown drain action"
 		}
-		if e.Action != "drain_snapshot_delete" {
+		if e.Time.Before(snapshotEnd) {
+			return "drain action predates preceding snapshot cleanup"
+		}
+		if e.Action == "drain_snapshot_delete" {
+			if len(last) != 0 {
+				return "snapshot cleanup after machine drain began"
+			}
+			// The owner is omitted by default and may already be gone.
+			if e.Machine != "" && !validMachineLabel(e.Machine) {
+				return "invalid snapshot drain owner label"
+			}
+			snapshotEnd = e.Time
+		} else {
 			if !validMachineLabel(e.Machine) {
 				return "invalid drain machine label"
 			}
@@ -518,7 +539,8 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 			}
 			last[e.Machine] = e
 		}
-		if e.Outcome == "failure" && (e.Action == "drain_delete" || e.Action == "drain_snapshot_delete") {
+		if e.Outcome == "failure" && (e.Action == "drain_delete" || e.Action == "drain_snapshot_delete") &&
+			!(info.PreservedFailure && e.Machine != "" && slices.Contains(info.Preserved, e.Machine)) {
 			failedDeletes++
 		}
 	}
@@ -538,7 +560,7 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 	}
 	// Failed resumes can be followed by successful deletes. Preserved
 	// resources are excluded from the count and fail a separate check.
-	if !info.PreservedFailure && failedDeletes > info.DrainRemaining {
+	if failedDeletes > info.DrainRemaining {
 		return "failed drain deletes exceed drain_remaining"
 	}
 	return ""

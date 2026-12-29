@@ -108,7 +108,7 @@ func TestCleanupEventsBeforeFinal(t *testing.T) {
 				{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"},
 				{Time: at(a.drain + tc.offset), Machine: "m00001", Phase: tc.phase, Action: tc.action, Outcome: tc.outcome},
 			}
-			if tc.action == "drain_resume" {
+			if tc.action == "drain_resume" || tc.action == "drain_snapshot_delete" {
 				a.events = append(a.events, Event{Time: at(a.drain + 1), Machine: "m00001", Phase: PhaseDrain, Action: "drain_delete", Outcome: "success"})
 			}
 			checkDrainReports(t, a, b, tc.pass)
@@ -176,6 +176,61 @@ func TestDrainResumeNeedsOwnMachineDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDrainFiles(t, da, writeRun(t, b), false, false)
+}
+
+func TestDrainSnapshotOrdering(t *testing.T) {
+	a, b := soakPair()
+	a.explicitDrain = true
+	create := Event{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"}
+	snap := Event{Time: at(a.drain), Phase: PhaseDrain, Action: "drain_snapshot_delete", Outcome: "success"}
+	del := Event{Time: snap.Time, Phase: PhaseDrain, Action: "drain_delete", Machine: create.Machine, Outcome: "success"}
+	resume, other, late, laterDelete, malformed := del, del, snap, del, snap
+	resume.Action = "drain_resume"
+	other.Machine = "m00002"
+	late.Time = snap.Time.Add(time.Second)
+	laterDelete.Time = late.Time
+	malformed.Machine = "m00000"
+	for _, tc := range []struct {
+		name   string
+		events []Event
+		pass   bool
+	}{
+		{"equal times", []Event{snap, snap, resume, del}, true},
+		{"concurrent machine workers", []Event{snap, laterDelete, other}, true},
+		{"after resume", []Event{resume, snap, del}, false},
+		{"after other machine", []Event{other, snap, del}, false},
+		{"reversed snapshot times", []Event{late, snap, laterDelete}, false},
+		{"early machine delete", []Event{late, del}, false},
+		{"early machine resume", []Event{late, resume, laterDelete}, false},
+		{"malformed owner", []Event{malformed, del}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := a
+			run.events = append([]Event{create}, tc.events...)
+			checkDrainReports(t, run, b, tc.pass)
+		})
+	}
+}
+
+func TestDrainPreservedSnapshot(t *testing.T) {
+	info := RunInfo{DrainStart: at(1), Finished: at(2), PreserveOnFailure: true, PreservedFailure: true, Preserved: []string{"m00001"}}
+	kept := Event{Time: at(1), Phase: PhaseDrain, Action: "drain_snapshot_delete", Machine: "m00001", Outcome: "failure"}
+	if problem := info.drainProblem(nil, []Event{kept}); problem != "" {
+		t.Fatal(problem)
+	}
+	for _, owner := range []string{"", "m00002"} {
+		other := kept
+		other.Machine = owner
+		events := []Event{kept, other}
+		info.DrainRemaining = 0
+		if info.drainProblem(nil, events) == "" {
+			t.Fatal("preserved machine hid another failed snapshot cleanup")
+		}
+		info.DrainRemaining = 1
+		if problem := info.drainProblem(nil, events); problem != "" {
+			t.Fatal(problem)
+		}
+	}
 }
 
 func TestDrainKnownMachines(t *testing.T) {

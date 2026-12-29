@@ -342,7 +342,9 @@ current one. It includes other activity across the sample interval.
 Run `python3 -IB scripts/lab/checkpoint_xfs_writes.py PATH_TO_VERBOSE_LOG`
 on a single passing fixture run. It checks the ordered samples, signed
 deltas, write durations against sample intervals and both reconstructed
-disk hashes at each generation before printing JSON. Only the exact
+disk hashes at each generation before printing JSON. Require one copy
+measurement, one ordered write sequence and a complete subtest pass line.
+Review post-cleanup samples separately for reclamation. Only the exact
 retained `xfs-measure.txt` can omit the write records. Its
 `synced_write_us` values are `null`. This checks internal consistency
 of the write sequence only. Review cleanup and hardware evidence separately.

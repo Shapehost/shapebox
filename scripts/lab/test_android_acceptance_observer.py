@@ -53,10 +53,12 @@ INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{
 
 
 MOUNTS = ('/usr/bin/docker', 'inspect', '--format', '{{json .Mounts}}', CONTAINER)
-DISKS = ('/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android')
+DISKS = ('/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android',
+         '/data/runtime', '/data/runtime/docker', '/data/runtime/containerd', '/data/import')
 ANDROID = ('/usr/bin/docker', 'exec', '--user', '0', CONTAINER, '/system/bin/toybox', 'stat', '-c', '%d %i', '/data')
 BIND = dict(Type='bind', Source='/data/android', Destination='/data', Propagation='rprivate', RW=True)
 STATS = '61b0 64768 5 1\n61b0 64784 5 2\n41ed 0 64768 2\n41ed 0 64784 2\n41f9 0 64784 1234\n'
+STATS += ''.join(f'41ed 0 64784 {ino}\n' for ino in range(1235, 1239))
 STORAGE = {MOUNTS: json.dumps([BIND]), DISKS: STATS, ANDROID: '64784 1234\n'}
 
 
@@ -146,7 +148,7 @@ class ObserverTests(unittest.TestCase):
                 self.assertEqual(observer.guest_listeners(FakeRuntime({('/usr/bin/ss', '-H', '-ltn'): raw})), raw)
 
     def identity_runtime(self, android_id):
-        outputs = {('/usr/bin/cat', '/etc/machine-id'): 'machine\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',
+        outputs = {('/usr/bin/cat', '/etc/machine-id'): 'a' * 32 + '\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',
                    SSH_LIST: '', ADB_LIST: '',
                    INSPECT: CONTAINER,
                    SETTINGS: android_id}
@@ -155,11 +157,30 @@ class ObserverTests(unittest.TestCase):
     def test_identity_prints_digests_only(self):
         body = observer.identity(self.identity_runtime('abcdef\n'))
         self.assertEqual(body['android_data_inode'], 1234)
-        self.assertEqual(body['os_machine_id_sha256'], hashlib.sha256(b'machine').hexdigest())
+        self.assertEqual(body['os_machine_id_sha256'], hashlib.sha256(b'a' * 32).hexdigest())
         self.assertEqual(body['android_id_sha256'], hashlib.sha256(b'abcdef').hexdigest())
         self.assertEqual(body['ssh_host_keys_sha256'], '')
         self.assertEqual(body['adb_keys_sha256'], '')
         self.assertNotIn('abcdef', json.dumps(body))
+
+    def test_identity_requires_canonical_platform_identifiers(self):
+        machine = 'a' * 32
+        hostname = 'ac-' + 'b' * 32
+        for ending in ('', '\n'):
+            rt = self.identity_runtime('abcdef')
+            rt.outputs[('/usr/bin/cat', '/etc/machine-id')] = machine + ending
+            rt.outputs[('/usr/bin/cat', '/etc/hostname')] = hostname + ending
+            body = observer.identity(rt)
+            self.assertEqual(body['os_machine_id_sha256'], hashlib.sha256(machine.encode()).hexdigest())
+            self.assertEqual(body['hostname_sha256'], hashlib.sha256(hostname.encode()).hexdigest())
+        for path, invalid in (('/etc/machine-id', ('', '0' * 32, 'f' * 31, 'g' * 32, machine.upper(),
+                                                  machine + '\n\n', machine + ' ', 'uninitialized\n')),
+                              ('/etc/hostname', ('', hostname + '\n\n', ' ' + hostname, hostname + '\nextra'))):
+            for value in invalid:
+                with self.subTest(path=path, value=value), self.assertRaises(RuntimeError):
+                    rt = self.identity_runtime('abcdef')
+                    rt.outputs[('/usr/bin/cat', path)] = value
+                    observer.identity(rt)
 
     def test_identity_rejects_missing_or_malformed_android_id(self):
         for value in (None, '', '  ', 'null\n', 'error', '1234567890abcdef0', 'abcd\n1234'):
@@ -247,6 +268,14 @@ class ObserverTests(unittest.TestCase):
             self.assertEqual(raw, f'{observed.st_mode:x} {observed.st_rdev} {observed.st_dev} {observed.st_ino}\n')
             raw = subprocess.check_output([binary, '-c', '%r', '/dev/null'], text=True)
             self.assertEqual(raw, f"{Path('/dev/null').stat().st_rdev}\n")
+
+    def test_runtime_directories_are_distinct_on_the_data_disk(self):
+        for i in range(5, 9):
+            for replacement in ('41ed 0 64768 900', 'a1ff 0 64784 900', '41ed 0 64784 1234', '41ed 0 64784 2'):
+                rows = STATS.splitlines()
+                rows[i] = replacement
+                with self.subTest(path=DISKS[i + 3], row=replacement), self.assertRaises(RuntimeError):
+                    observer.android_data_inode(FakeRuntime({**STORAGE, DISKS: '\n'.join(rows)}), CONTAINER)
 
     def test_data_mount_refuses_foreign_units(self):
         for raw in (STATS.replace('61b0', '25008'), STATS.replace('64784', 'fd10'),

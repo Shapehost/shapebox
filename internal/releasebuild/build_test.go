@@ -75,7 +75,7 @@ func newSupplyFixture(t *testing.T, root, repo string) *supplyFixture {
 	for name, text := range nv {
 		hashes[name] = sha([]byte(text))
 	}
-	prov, _ := json.Marshal(map[string]any{"project": "noVNC", "version": "9.9.9", "source": "https://example.test/novnc", "archive_sha256": strings.Repeat("c", 64), "files": hashes, "local_patches": []map[string]string{{"file": "core/rfb.js", "upstream_sha256": strings.Repeat("d", 64), "patched_sha256": hashes["core/rfb.js"], "description": "fixture patch"}}})
+	prov, _ := json.Marshal(map[string]any{"project": "noVNC", "version": "1.7.0", "source": "https://github.com/novnc/noVNC/releases/tag/v1.7.0", "archive_url": "https://api.github.com/repos/novnc/noVNC/tarball/v1.7.0", "archive_sha256": strings.Repeat("c", 64), "files": hashes, "local_patches": []map[string]string{{"file": "core/rfb.js", "upstream_sha256": "c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564", "patched_sha256": hashes["core/rfb.js"], "description": "fixture patch"}}})
 	writeTree(t, filepath.Join(vendor, "novnc"), map[string]string{"provenance.json": string(prov)})
 	return f
 }

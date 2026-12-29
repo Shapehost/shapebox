@@ -59,6 +59,17 @@ func TestClockReview(t *testing.T) {
 					t.Fatalf("expected consistency=%t: %v", want, e)
 				}
 			}
+			last := *c
+			c.SourceRuntimeSHA256 = r.Cycles[0].SourceRuntimeSHA256
+			check(false)
+			*c = last
+			c.ResumeRuntimeSHA256 = r.Cycles[0].ResumeRuntimeSHA256
+			check(false)
+			*c = last
+			c.ResumeRuntimeSHA256 = ""
+			check(false)
+			*c = last
+			check(true)
 			// A monotone sequence can still contradict the measured sleep.
 			at := resume.AtSecond
 			resume.AtSecond = suspend.AtSecond + c.DwellSeconds
@@ -166,8 +177,42 @@ func checkLaunchEvidence(t *testing.T, r *Report) {
 		}
 		return i
 	}
+	for _, id := range []string{"M6-02.apk_upload", "M6-02.apk_install", "M6-02.apk_list", "M6-02.apk_launch", "M0-10.cold_package_retained", "M0-10.cold_relaunch"} {
+		t.Run(id, func(t *testing.T) {
+			i := find(id)
+			original := r.Assertions
+			defer func() { r.Assertions = original }()
+			r.Assertions = slices.Delete(slices.Clone(original), i, i+1)
+			checkReportEvidence(t, r, false)
+			r.Assertions = slices.Insert(slices.Clone(original), i, original[i])
+			checkReportEvidence(t, r, false)
+		})
+	}
+	t.Run("apk_identity", func(t *testing.T) {
+		saved := r.Identity["apk_sha256"]
+		defer func() { r.Identity["apk_sha256"] = saved }()
+		delete(r.Identity, "apk_sha256")
+		checkReportEvidence(t, r, false)
+		r.Identity["apk_sha256"] = strings.Repeat("e", 64)
+		checkReportEvidence(t, r, false)
+	})
+	t.Run("cold_launch_before_list", func(t *testing.T) {
+		i, j := find("M0-10.cold_package_retained"), find("M0-10.cold_relaunch")
+		a, b := r.Assertions[i], r.Assertions[j]
+		defer func() { r.Assertions[i], r.Assertions[j] = a, b }()
+		r.Assertions[i], r.Assertions[j] = b, a
+		r.Assertions[i].AtSecond, r.Assertions[j].AtSecond = a.AtSecond, b.AtSecond
+		checkReportEvidence(t, r, false)
+	})
 	tapped := r.Assertions[find("M6-02.input.tap")].Observed
 	for _, tc := range []struct{ name, id, observed string }{
+		{"upload_hash", "M6-02.apk_upload", "sha256=" + strings.Repeat("e", 64)},
+		{"install_hash", "M6-02.apk_install", ProbePackage + " " + strings.Repeat("d", 64)},
+		{"initial_package", "M6-02.apk_list", ProbePackage + ".other"},
+		{"initial_launcher", "M6-02.apk_launch", "com.example.other/.MainActivity"},
+		{"cold_package", "M0-10.cold_package_retained", ProbePackage + ".other"},
+		{"cold_duplicate", "M0-10.cold_package_retained", ProbePackage + "," + ProbePackage},
+		{"cold_launcher", "M0-10.cold_relaunch", "com.example.other/.MainActivity"},
 		{"initial_tap", "M6-02.input.tap", "button " + strings.Repeat("a", 64)},
 		{"cold_retained_tap", "M0-10.cold.probe_visible", "swipe none " + tapped},
 		{"initial_left_button", "M6-02.input.swipe_left", "swipe left button " + strings.Repeat("a", 64)},
@@ -213,7 +258,7 @@ func checkLaunchEvidence(t *testing.T, r *Report) {
 		checkReportEvidence(t, r, false)
 	})
 	t.Run("probe_before_binding", func(t *testing.T) {
-		i, j := find("M6-01.binding_matches_node"), find("M6-02.input.probe_visible")
+		i, j := find("M6-01.binding_matches_node"), find("M6-02.apk_upload")
 		a, b := r.Assertions[i], r.Assertions[j]
 		defer func() { r.Assertions[i], r.Assertions[j] = a, b }()
 		r.Assertions[i], r.Assertions[j] = b, a
@@ -337,6 +382,70 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 				checkReportEvidence(t, r, true)
 				frames[n-1] -= 2e-9
 				r.Measurements[i] = summarize(metric, frames)
+				checkReportEvidence(t, r, false)
+			})
+			t.Run("shared_interval", func(t *testing.T) {
+				const metric = "checkpoint_cycle"
+				i := slices.IndexFunc(r.Measurements, func(m Measurement) bool { return m.Metric == metric })
+				last := slices.IndexFunc(r.Assertions, func(a Assertion) bool { return a.Cycle == n })
+				if i < 0 || last < 1 {
+					t.Fatal("missing cycle boundary")
+				}
+				original, finish, assertions := r.Cycles, r.FinishedAt, r.Assertions
+				samples, summary := r.samples[metric], r.Measurements[i]
+				defer func() {
+					r.Cycles, r.FinishedAt, r.Assertions = original, finish, assertions
+					r.samples[metric], r.Measurements[i] = samples, summary
+				}()
+				r.Assertions = slices.Clone(assertions)
+				r.Cycles = slices.Clone(original)
+				r.samples[metric] = slices.Clone(samples)
+				// Insert one gap at the last cycle boundary, plus unrelated
+				// idle time at the end. Either cycle can use the gap alone.
+				extra := finish.Sub(r.StartedAt) + time.Second
+				for j := last; j < len(r.Assertions); j++ {
+					r.Assertions[j].AtSecond += extra.Seconds()
+				}
+				r.FinishedAt = finish.Add(2 * extra)
+				extend := func(j int) {
+					r.Cycles[j].TotalSeconds += extra.Seconds()
+					r.samples[metric][j] = r.Cycles[j].TotalSeconds
+					r.Measurements[i] = summarize(metric, r.samples[metric])
+				}
+				extend(n - 2)
+				checkReportEvidence(t, r, true)
+				extend(n - 1)
+				r.Cycles[n-2] = original[n-2]
+				r.samples[metric][n-2] = samples[n-2]
+				r.Measurements[i] = summarize(metric, r.samples[metric])
+				checkReportEvidence(t, r, true)
+				// Both isolated claims fit. Together they exceed the available time.
+				extend(n - 2)
+				checkReportEvidence(t, r, false)
+			})
+			t.Run("cycle_interval", func(t *testing.T) {
+				const metric = "checkpoint_cycle"
+				i := slices.IndexFunc(r.Measurements, func(m Measurement) bool { return m.Metric == metric })
+				if i < 0 {
+					t.Fatal("missing cycle latency")
+				}
+				samples, summary := r.samples[metric], r.Measurements[i]
+				c := &r.Cycles[n-1]
+				total, finish := c.TotalSeconds, r.FinishedAt
+				defer func() {
+					c.TotalSeconds, r.FinishedAt = total, finish
+					r.samples[metric], r.Measurements[i] = samples, summary
+				}()
+				// Extra time after cleanup cannot extend the last cycle, even
+				// when the measured sample and its published summary agree.
+				extra := finish.Sub(r.StartedAt) + time.Second
+				r.FinishedAt = finish.Add(extra)
+				checkReportEvidence(t, r, true)
+				c.TotalSeconds += extra.Seconds()
+				values := slices.Clone(samples)
+				values[n-1] = c.TotalSeconds
+				r.samples[metric] = values
+				r.Measurements[i] = summarize(metric, values)
 				checkReportEvidence(t, r, false)
 			})
 			t.Run("verification_interval", func(t *testing.T) {

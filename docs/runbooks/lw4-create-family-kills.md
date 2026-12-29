@@ -162,12 +162,12 @@ the same ID:
 | fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:203`, `internal/hostruntime/fleet.go:604` |
 | owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:912` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
-| disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:136`, `internal/hostruntime/persistent_linux.go:228-229` |
+| disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:170`, `internal/hostruntime/persistent_linux.go:241-242` |
 | ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{kernel-intent,prepared,launched,receipt}.json` | `internal/hostruntime/persistent_ownership_linux.go:203-230` |
-| network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:134-135` |
+| network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:168-169` |
 | network claim | `$WS/persistent-network/<OP>.{intent,staged,activation-intent,active,released}.json` | `internal/hostruntime/network_pool_linux.go:362` |
 | host veth and nft tables | `acpo<OP[:10]>` (host), `acpi<OP[:10]>` (namespace); `inet acpn_<OP[:12]>` in the host, and `inet` + `arp` `acpn_<OP[:12]>` in the namespace; `tap0` in the namespace | `internal/hostruntime/network_pool_linux.go:83` |
-| cgroup leaf | `$H/persistent/<OP>` | `internal/hostruntime/persistent_linux.go:134` |
+| cgroup leaf | `$H/persistent/<OP>` | `internal/hostruntime/persistent_linux.go:168` |
 | node inbox | `<state>/command-inbox/<id>.command.json`, `.receipt.json` | `internal/nodeclient/commands.go:29` |
 | CP | machine row and `observed_state`; the reservation's `compute_released_at` | `internal/machines/stop.go:286` |
 

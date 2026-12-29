@@ -13,33 +13,71 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Private read-only review. The caller independently authenticates the
-// current host, original verification records and retained witness key.
-// The DATA lock spans both nonce exchanges and all local observations.
-// A match authorizes no installation, journal change or checkpoint update.
-func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check teardownproof.RetainedDisclosureCheck) bool {
-	if check == nil || w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(originals) != len(prior) {
-		return false
-	}
-	prior = slices.Clone(prior)
-	w.key = bytes.Clone(w.key)
+// Both the original verification and subsequent witness review require
+// independently retained inputs for every installation in the prefix.
+func cloneRetainedInstallations(originals []retainedInstallation) []retainedInstallation {
 	// At most 32 installations. Own each plan and decision before any
 	// filesystem or witness callback can change the caller's buffers.
 	originals = slices.Clone(originals)
 	for i, v := range originals {
 		if len(v.plan) > maxConfigFile || len(v.decision) > MaxDecisionBytes {
-			return false
+			return nil
 		}
 		originals[i].plan = bytes.Clone(v.plan)
 		originals[i].decision = bytes.Clone(v.decision)
 	}
+	return originals
+}
+
+func retainedInstallationsMatch(host Host, pins []retainedPin, journals []retainedJournal, originals []retainedInstallation, held func() bool) bool {
+	for _, v := range originals {
+		if !held() || !v.expected.matchesRetainedPlan(host, v.plan) {
+			return false
+		}
+	}
+	return retainedDecisionsMatch(host, pins, journals, originals) && held()
+}
+
+// Private read-only review. The caller independently authenticates the
+// current host, original verification records and retained witness key.
+// The DATA lock spans both nonce exchanges and all local observations.
+// A match authorizes no installation, journal change or checkpoint update.
+func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check teardownproof.RetainedDisclosureCheck) bool {
+	return w.reviewHistoryLocked(ctx, env, root, host, prior, o, originals, check, false)
+}
+
+// The caller supplies independent archive identities, never local journal
+// bytes. Retain the same lock through both witness exchanges.
+func (w retainedWitness) reviewDiskLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, anchors []Anchor, targets map[string]Identity, originals []retainedInstallation, check teardownproof.RetainedDisclosureCheck) bool {
+	if !retainedWitnessPins(prior) || len(targets) == 0 {
+		return false
+	}
+	o := retainedObservation{Journals: make([]retainedJournal, len(prior)), Anchors: anchors, Targets: targets}
+	for i, pin := range prior {
+		o.Journals[i].Name = pin.PlanSHA256
+	}
+	return w.reviewHistoryLocked(ctx, env, root, host, prior, o, originals, check, true)
+}
+
+func (w retainedWitness) reviewHistoryLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check teardownproof.RetainedDisclosureCheck, fromDisk bool) bool {
+	if check == nil || w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(originals) != len(prior) {
+		return false
+	}
+	prior = slices.Clone(prior)
+	w.key = bytes.Clone(w.key)
+	originals = cloneRetainedInstallations(originals)
+	if originals == nil {
+		return false
+	}
 	return withRetainedLock(ctx, env, root, host, o, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
-		for _, v := range originals {
-			if !held() || !v.expected.matchesRetainedPlan(host, v.plan) {
+		var initial []retainedJournalStamp
+		if fromDisk {
+			initial = readRetainedPrefix(ctx, data, host, prior, o, held)
+			if initial == nil {
 				return false
 			}
 		}
-		if !retainedDecisionsMatch(host, prior, o.Journals, originals) || !held() {
+		if !retainedInstallationsMatch(host, prior, o.Journals, originals, held) {
 			return false
 		}
 		fetch := w.fetch
@@ -55,7 +93,7 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 		}
 		// Pin local identities before the first challenge. Matching bytes
 		// alone cannot show whether a file survived either exchange.
-		journals := inspectRetainedJournals(ctx, data, host, prior, o)
+		journals := inspectRetainedAfterRead(ctx, data, host, prior, o, initial)
 		if journals == nil || !held() {
 			return false
 		}
@@ -77,11 +115,15 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 					PlanSHA256: pin.PlanSHA256, ReceiptSHA256: pin.ReceiptSHA256,
 					Installation: originals[i].expected.localInstallation(),
 				}
-				if !held() || !check(step, request) || !held() {
+				// A disclosure can block while another process replaces a
+				// journal or archive owner without taking DATA. Recheck
+				// the original stamps before requesting another disclosure
+				// or the closing witness challenge.
+				if !held() || !check(step, request) || !unchanged() {
 					return false
 				}
 			}
-			return unchanged()
+			return true
 		}) && unchanged()
 	})
 }
@@ -137,7 +179,7 @@ func withRetainedLock(ctx context.Context, env Environment, root *fsys, host Hos
 		original, e2 := mountIDAt(data, "")
 		return e == nil && e2 == nil && original == mount && strconv.FormatUint(mount, 10) == host.MountID &&
 			unix.Fstat(named, &now) == nil && now.Dev == st.Dev && now.Ino == st.Ino && now.Ctim == st.Ctim &&
-			fsidentity.ExclusiveFlockHeld(data, st.Ino)
+			fsidentity.ExclusiveFlockHeld(data, st.Ino) && checkpointLive(ctx)
 	}
 	return held() && review(ctx, fs, data, held, o) && held()
 }

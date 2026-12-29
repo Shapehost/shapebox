@@ -107,6 +107,7 @@ func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input 
 	socket.Close()
 	beforeWait := intact()
 	waitErr := cmd.Wait()
+	l.waitedAt = time.Now().UTC()
 	afterWait := intact()
 
 	if waitErr != nil || diagnostics.buf.Len() != 0 {
@@ -125,14 +126,18 @@ func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input 
 type installedParent struct {
 	life     *installedLifetime
 	input    installedObservationInput
+	trust    string
 	listener UpgradeListener
 }
 
 func newInstalledParent(owner context.Context, scope upgradeLaunchScope, grant *upgradeLaunchGrant, observation string, input installedObservationInput, listener UpgradeListener) (*installedParent, error) {
 	var evidence upgradePlanEvidence
 	if upgradeReviewExpired(owner) || input.stages != nil || input.protected == nil || input.catalog.NodeID != scope.node ||
-		len(observation) > 128<<10 || hash([]byte(observation)) != scope.observation || decode([]byte(observation), &evidence) != nil ||
-		input.trustDigest(evidence.Installed.NodeCA.SHA256) == "" {
+		len(observation) > 128<<10 || hash([]byte(observation)) != scope.observation || decode([]byte(observation), &evidence) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	trust := input.trustDigest(evidence.Installed.NodeCA.SHA256)
+	if trust == "" {
 		return nil, ErrRecoveryRequired
 	}
 	input = input.cloneTrust()
@@ -144,7 +149,7 @@ func newInstalledParent(owner context.Context, scope upgradeLaunchScope, grant *
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	return &installedParent{life: life, input: input, listener: pinned}, nil
+	return &installedParent{life: life, input: input, trust: trust, listener: pinned}, nil
 }
 
 // The independent owner retains the pinned root, listener and image through
@@ -176,11 +181,14 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
 		}
 	}()
-	// Parent validation alone does not dispatch an upgrade. Once the
-	// exchange begins, require a verified terminal before releasing the pin.
+	// Reserve before exec, including when a reply or the supervisor itself
+	// will be lost. A forward receipt cannot clear the durable reservation.
 	attempted = true
+	if l.reserveLaunch(parent.trust) != nil {
+		return terminal, ErrRecoveryRequired
+	}
 	var witnessed forwardWitness
-	raw, err := l.exchangeChild(binary, []string{"installed-upgrade-child"}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
+	raw, err := l.exchangeChild(binary, []string{installedUpgradeChildCommand}, scope.admissionTicket(parent.trust), func(ctx context.Context, peer installedStagePeer) error {
 		peer.forward = &witnessed
 		return serveInstalledObservations(ctx, peer, reviewed, plan, observation, parent.input, protect, parent.listener, ready)
 	})
@@ -243,7 +251,7 @@ func readForwardReceipt(l *installedLifetime, data *os.File, plan string, termin
 	err = l.guard(l.forward, func(context.Context) error {
 		var err error
 		before, err = scan()
-		if err != nil || !witnessed.matches(data.Name(), before, evidence) || !before.matchesForwardReceipt(plan, report, evidence) {
+		if err != nil || !witnessed.matches(data.Name(), before, evidence) || !before.matchesForwardReceipt(plan, report, evidence, l.waitedAt) {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -260,7 +268,7 @@ func readForwardReceipt(l *installedLifetime, data *os.File, plan string, termin
 	return nil
 }
 
-func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgradeReport, evidence upgradePlanEvidence) bool {
+func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgradeReport, evidence upgradePlanEvidence, observed time.Time) bool {
 	if s == nil || len(s.attempts) == 0 {
 		return false
 	}
@@ -270,6 +278,13 @@ func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgra
 	var receipt upgradeJournalReceipt
 	if len(dir) != 69 || dir[5:] != report.Plan || records["plan.json"] != plan || !report.matchesReceipt(records["receipt.json"]) ||
 		!canonicalUpgradeRecord(records["receipt.json"], &receipt) || !receipt.ValidCompletion() {
+		return false
+	}
+	// ValidCompletion checks the timestamps are ordered. Bound the whole
+	// sequence by the parent's first post-Wait observation, before an
+	// owner callback could delay the read until a future stage appears due.
+	times := receipt.Completion.StageTimes
+	if observed.IsZero() || times[len(times)-1].After(observed) {
 		return false
 	}
 	source := s.install["complete.json"]

@@ -94,14 +94,16 @@ run_cases ./internal/serviceinstall 'UpgradeIssuer(CheckpointRestoreDrift|Public
   UpgradeIssuerPublicationAcrossClusters/reservation_{reserved,uncommitted,committed}_{outage,restart} \
   UpgradeIssuerPublicationAcrossClusters/reservation_{restored_genesis,restored_history,reconciled_history} \
   UpgradeIssuerPublicationAcrossClusters/reservation_{stale,divergent,locked,unlocked}_checkpoint
+run_cases ./internal/cprecovery 'BackupReceiptSnapshot|InheritedSignerAcrossClusters' \
+  InheritedSignerAcrossClusters BackupReceiptSnapshot{,/wrong_pin,/wrong_schema,/wrong_prefix,/unpinned_receipt_drift,/active_signer_drift,/unpinned,/pinned}
 run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
   RoleSplitBackupRestoreRoundTrip{,/pruned_outbox_replay,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
 # Build the control plane only for the loopback startup drill. Both
 # schedules remove the source before restoring to the second cluster.
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
   Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
-  ScheduledTakeoverAcrossClusters/{missing_receipt,changed_receipt,contradictory_receipt,wrong_signer,ready} \
-  ScheduledFencedStartup/compromised_preflight ScheduledFencedStartup/ca_switch_{0,1,2,3}{,/source_verify,/displaced_receipt,/first,/second,/retirement,/restart} \
+  ScheduledTakeoverAcrossClusters/{missing_receipt,changed_receipt,contradictory_receipt,missing_history,wrong_signer,ready} \
+  ScheduledFencedStartup/compromised_preflight ScheduledFencedStartup/source_compromise ScheduledFencedStartup/ca_switch_{0,1,2,3}{,/source_verify,/displaced_receipt,/first,/second,/retirement,/restart} \
   ScheduledFencedStartup/{copied_verify,missing_receipt,wrong_plan,retired_conflict}_{0,1,2,3} ScheduledFencedStartup/stale_{receipt,pinned_receipt,ca,execution}_{1,2,3}
 for attempt in 0 1 2 3; do
   [[ $(grep -c "verified CLI custody and refused alternate recovery point attempt=$attempt" "$tmp/results") == 1 ]] || {

@@ -78,13 +78,9 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 	}
 	dsn := strings.TrimSpace(string(secret))
 	clear(secret)
-	conn, err := parseConnection(dsn)
+	base, conn, err := recoveryConfig(dsn)
 	if err != nil {
 		return r, refuse("restore_check", "scratch "+err.Error())
-	}
-	base, err := pgx.ParseConfig(dsn)
-	if err != nil {
-		return r, refuse("restore_check", "invalid scratch database URL")
 	}
 	delete(base.RuntimeParams, "search_path")
 	admin := stdlib.OpenDB(*base.Copy())

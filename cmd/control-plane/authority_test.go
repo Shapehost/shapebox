@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/cprecovery"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/metrics"
 	"github.com/shapehost/shapebox/internal/metrics/rulecheck"
@@ -50,7 +51,7 @@ func newTestAuthority(t *testing.T, created time.Time) testAuthority {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testAuthority{state: newAuthorityState(issuer, caPEM, signer.KeyID()), caPEM: caPEM, created: created, notAfter: created.AddDate(1, 0, 0), keyID: signer.KeyID()}
+	return testAuthority{state: newAuthorityState(issuer, caPEM, signer.KeyID(), nil), caPEM: caPEM, created: created, notAfter: created.AddDate(1, 0, 0), keyID: signer.KeyID()}
 }
 
 // clockedMetrics returns control-plane metrics whose authority gauges read
@@ -335,5 +336,71 @@ func TestAuthorityStartupWarning(t *testing.T) {
 		if strings.Count(out, "\n") != 1 || !strings.Contains(out, c.want) || !strings.Contains(out, "node CA "+prefix) || strings.Contains(out, "BEGIN") {
 			t.Errorf("%s: warning %q, want one line naming %s and containing %q", c.name, out, prefix, c.want)
 		}
+	}
+}
+
+func TestTakeoverRotationDue(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	a := newTestAuthority(t, now)
+	m := clockedMetrics(t, &now)
+	rules, err := rulecheck.ParseFile("../../packaging/prometheus/control-plane-alerts.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const metric = "shapebox_authority_rotation_due"
+	if !math.IsNaN(gaugeValue(t, exposition(t, m), metric)) {
+		t.Fatal("uninitialized rotation status")
+	}
+	takeover := &cprecovery.Receipt{Mode: cprecovery.ModeTakeover, Completed: true}
+	for _, tc := range []struct {
+		name             string
+		receipt          *cprecovery.Receipt
+		ca, signer, want bool
+	}{
+		{"ordinary", nil, true, true, false},
+		{"takeover", takeover, true, true, true},
+		{"ca only", takeover, true, false, true},
+		{"signer only", takeover, false, true, true},
+		// Defensive constructor control. Restore refuses a keyless backup.
+		{"keyless", takeover, false, false, false},
+		{"fenced", &cprecovery.Receipt{Mode: cprecovery.ModeFenced, Completed: true}, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var issuer *nodepki.Issuer
+			var pem []byte
+			var key string
+			if tc.ca {
+				issuer = a.state.nodeCA
+				pem = a.caPEM
+			}
+			if tc.signer {
+				key = a.keyID
+			}
+			state := newAuthorityState(issuer, pem, key, tc.receipt)
+			for _, sink := range []*controlPlaneMetrics{nil, m} {
+				var log bytes.Buffer
+				reportAuthority(&log, sink, state, now)
+				if strings.Contains(log.String(), "#shapeboxauthorityrotationdue") != tc.want || strings.Contains(log.String(), a.keyID) || strings.Contains(log.String(), a.state.nodeCAHash) {
+					t.Fatal("unexpected startup warning")
+				}
+			}
+			m.authority.setRotationPhase("cut_over")
+			values := exposition(t, m)
+			want := 0.0
+			if tc.want {
+				want = 1
+			}
+			if got := gaugeValue(t, values, metric); got != want {
+				t.Fatalf("rotation due %v want %v", got, want)
+			}
+			firing := alertsFiring(t, rules, values, "ShapeboxAuthorityRotationDue")
+			if len(firing) != int(want) {
+				t.Fatalf("takeover alert mismatch %v", firing)
+			}
+		})
+	}
+	state := newAuthorityState(a.state.nodeCA, a.caPEM, a.keyID, takeover)
+	if got := authorityWarnings(state, a.notAfter); len(got) != 2 {
+		t.Fatal("missing simultaneous expiry and takeover warnings")
 	}
 }

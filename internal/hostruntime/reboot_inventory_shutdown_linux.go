@@ -37,26 +37,6 @@ import (
 // filesystem proofs encodes to well under 4 KiB.
 const shutdownRecordBound = 65536
 
-func shutdownIntentEvidence(s ShutdownEvidence) ShutdownEvidence {
-	return ShutdownEvidence{Version: s.Version, StopOperationID: s.StopOperationID, StartOperationID: s.StartOperationID, StartCommandSHA256: s.StartCommandSHA256, GuestBootID: s.GuestBootID}
-}
-
-func shutdownRequestEvidence(s ShutdownEvidence) ShutdownEvidence {
-	e := shutdownIntentEvidence(s)
-	e.AgentEpoch = s.AgentEpoch
-	e.RequestSHA256 = s.RequestSHA256
-	return e
-}
-
-func shutdownFallbackEvidence(s ShutdownEvidence) ShutdownEvidence {
-	e := s
-	e.Outcome = "unconfirmed_exit"
-	e.ProcessExited = false
-	e.ExitCode = nil
-	e.Forced = false
-	return e
-}
-
 func (s *recoveryInventorySnapshot) inspectShutdownHistory(owner RecoveryOwnerProfile, stops map[string]PersistentStatus) error {
 	base := "fleet/" + owner.OwnerOperationID + "/" + persistentShutdownFamily
 	if directory, ok := s.dirs[base]; ok && (directory.UID != 0 || directory.Mode != 0700) {
@@ -92,19 +72,8 @@ func (s *recoveryInventorySnapshot) inspectShutdownHistory(owner RecoveryOwnerPr
 			}
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedShutdown, Path: path}
 		}
-		final := *stop.Shutdown
-		want := map[string]ShutdownEvidence{"intent": shutdownIntentEvidence(final)}
-		if final.RequestSHA256 != "" {
-			want["request"] = shutdownRequestEvidence(final)
-		}
-		switch final.Outcome {
-		case "forced_termination":
-			want["fallback"] = shutdownFallbackEvidence(final)
-		case "unconfirmed_exit":
-			if _, present := phases["fallback"]; present {
-				want["fallback"] = shutdownFallbackEvidence(final)
-			}
-		}
+		_, fallback := phases["fallback"]
+		want := shutdownPhases(*stop.Shutdown, fallback)
 		for phase := range want {
 			if _, present := phases[phase]; !present {
 				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalMissingShutdownProvenance, Path: base + "/" + id + "." + phase + ".json"}

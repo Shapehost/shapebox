@@ -190,7 +190,7 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 	if !ok {
 		return m.active, ErrRecoveryRequired
 	}
-	result, e := backend.Shutdown(ctx, evidence, m.recordShutdown)
+	result, e := m.shutdownOriginalLocked(ctx, backend, evidence, nil)
 	if e != nil {
 		return m.active, e
 	}
@@ -237,4 +237,48 @@ func (f *PersistentFleet) StopAuthorized(ctx context.Context, id, hash, stopID s
 	defer f.mu.Unlock()
 	defer f.releaseIdle()
 	return m.StopAuthorized(ctx, id, hash, stopID)
+}
+
+// Only the original backend return can supply a timeout observation. Keep
+// its exact error and evidence together under m.mu, before any cleanup.
+// The public stop path does not request a verification challenge.
+func (m *PersistentManager) shutdownOriginalLocked(ctx context.Context, backend shutdownBackend, intent ShutdownEvidence, timeout func(shutdownBackend, ShutdownEvidence, error)) (ShutdownEvidence, error) {
+	result, err := backend.Shutdown(ctx, intent, m.recordShutdown)
+	if timeout != nil && err == ErrPersistentSourceTimeout && ctx.Err() == nil {
+		timeout(backend, result, err)
+	}
+	return result, err
+}
+
+func shutdownIntentEvidence(s ShutdownEvidence) ShutdownEvidence {
+	return ShutdownEvidence{Version: s.Version, StopOperationID: s.StopOperationID, StartOperationID: s.StartOperationID, StartCommandSHA256: s.StartCommandSHA256, GuestBootID: s.GuestBootID}
+}
+
+func shutdownRequestEvidence(s ShutdownEvidence) ShutdownEvidence {
+	e := shutdownIntentEvidence(s)
+	e.AgentEpoch = s.AgentEpoch
+	e.RequestSHA256 = s.RequestSHA256
+	return e
+}
+
+func shutdownFallbackEvidence(s ShutdownEvidence) ShutdownEvidence {
+	e := s
+	e.Outcome = "unconfirmed_exit"
+	e.ProcessExited = false
+	e.ExitCode = nil
+	e.Forced = false
+	return e
+}
+
+// Project a validated terminal observation back to the phases that
+// had to be durable before the guest request and forced cleanup.
+func shutdownPhases(final ShutdownEvidence, fallback bool) map[string]ShutdownEvidence {
+	want := map[string]ShutdownEvidence{"intent": shutdownIntentEvidence(final)}
+	if final.RequestSHA256 != "" {
+		want["request"] = shutdownRequestEvidence(final)
+	}
+	if final.Outcome == "forced_termination" || final.Outcome == "unconfirmed_exit" && fallback {
+		want["fallback"] = shutdownFallbackEvidence(final)
+	}
+	return want
 }

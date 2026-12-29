@@ -14,6 +14,46 @@ import (
 	"time"
 )
 
+type operationSnapshot struct {
+	raw      json.RawMessage
+	Status   string
+	Revision *int64
+}
+
+// A direct read and a watch must agree on what constitutes a valid snapshot.
+// Preserve opaque state verbatim, including case-sensitive keys and large numbers.
+func (c *Client) readOperationSnapshot(ctx context.Context, project, id string) (operationSnapshot, error) {
+	if !identifier.MatchString(project) {
+		return operationSnapshot{}, errors.New("project ID required")
+	}
+	if !identifier.MatchString(id) {
+		return operationSnapshot{}, errors.New("operation ID required")
+	}
+	data, _, err := c.request(ctx, "/v1/projects/"+project+"/operations/"+id, "GET", nil, true)
+	if err != nil {
+		return operationSnapshot{}, err
+	}
+	var wire struct {
+		ID, ProjectID, Status string
+		Revision              json.RawMessage
+		ProjectAlias          json.RawMessage `json:"project_id"`
+	}
+	if !uniqueObjectKeys(data, false) || json.Unmarshal(data, &wire) != nil || wire.ID != id || wire.ProjectID != project || wire.ProjectAlias != nil {
+		return operationSnapshot{}, errors.New("operation response does not match request")
+	}
+	switch wire.Status {
+	case "pending", "running", "succeeded", "failed", "canceled":
+	default:
+		return operationSnapshot{}, errors.New("unknown operation status")
+	}
+	// Legacy servers can omit the field. An explicit null is not a revision.
+	var rev *int64
+	if wire.Revision != nil && (json.Unmarshal(wire.Revision, &rev) != nil || rev == nil || *rev < 0) {
+		return operationSnapshot{}, errors.New("operation revision could not be verified")
+	}
+	return operationSnapshot{raw: data, Status: wire.Status, Revision: rev}, nil
+}
+
 // Watch consumes lifecycle notifications, but only operation GET determines
 // status. A new process starts at revision zero; no history gaps are skipped.
 func (c *Client) Watch(ctx context.Context, project, operation string, interval time.Duration, emit func(json.RawMessage) error) error {
@@ -31,10 +71,10 @@ func (c *Client) Watch(ctx context.Context, project, operation string, interval 
 		if e := ctx.Err(); e != nil {
 			return false, e
 		}
-		var data json.RawMessage
+		var op operationSnapshot
 		var e error
 		for {
-			data, e = c.Get(ctx, project, "operation", operation)
+			op, e = c.readOperationSnapshot(ctx, project, operation)
 			if e == nil {
 				break
 			}
@@ -49,29 +89,17 @@ func (c *Client) Watch(ctx context.Context, project, operation string, interval 
 				return false, e
 			}
 		}
-		var op struct {
-			Status   string
-			Revision *int64
-		}
-		if json.Unmarshal(data, &op) != nil {
-			return false, errors.New("invalid operation")
-		}
-		switch op.Status {
-		case "pending", "running", "succeeded", "failed", "canceled":
-		default:
-			return false, errors.New("unknown operation status")
-		}
 		// Older responses may omit Revision. Once a revision has been
 		// observed, a missing or contradictory revision cannot prove success.
 		// A delivered notification proves that at least that revision
 		// committed. Older numbered replies cannot consume the event.
-		if op.Revision != nil && (*op.Revision < 0 || *op.Revision < minRevision) ||
+		if op.Revision != nil && *op.Revision < minRevision ||
 			lastRevision != nil && (op.Revision == nil || *op.Revision < *lastRevision ||
 				*op.Revision == *lastRevision && op.Status != lastStatus) {
 			return false, errors.New("operation revision could not be verified")
 		}
 		lastRevision, lastStatus = op.Revision, op.Status
-		if e = emit(data); e != nil {
+		if e = emit(op.raw); e != nil {
 			return false, e
 		}
 		if e = ctx.Err(); e != nil {

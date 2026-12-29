@@ -23,10 +23,10 @@ func artifactBound(limits []int64) (int64, error) {
 	}
 	return bound, nil
 }
-func validateDiskArtifactBudget(p Profile) error {
+func validateDiskArtifactBudget(p Profile, stat func(string) (os.FileInfo, error)) error {
 	var total int64
 	for _, a := range []Artifact{p.RootFS, p.DataDisk} {
-		st, e := os.Stat(a.Path)
+		st, e := stat(a.Path)
 		if e != nil {
 			return e
 		}

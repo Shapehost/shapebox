@@ -152,7 +152,7 @@ and its soak waits for a slot the owner agrees (W6 is done, 6 Dec).
 | 5 | Hosted CI and branch protection (GOV-01; PR #697) | GOV-01 (high); release provenance | Merge #697; require the fast jobs; protect `main` and the integration branch with a recorded owner bypass | Cheap |
 | 6 | Guest egress model: DNS and TCP 80/443 (SEC-06; SEC-25) **[SEC]** | Blocker 3; SEC-06 (high) | For a capped beta, accept 1.1.1.1:53 and open 80/443 under the per-guest limits, with an abuse procedure; revisit after the lab run | Cheap now |
 | 7 | Capacity, SLO and recovery objectives, plus the soak window (D-06; OPS-01; OPS-02; OPS-06; OPS-19) | Blockers 9, 10, 11; OPS-06 (high) | "You generate, I confirm": the coordinator measures on lab02 and proposes; book a 72 h soak window after M5 W6 | Cheap |
-| 8 | Commission the human security review (SEC-01; reboot contract Q1–Q11; CKP-10 Q3/Q5/Q6/Q8, since decided by the owner, for a second look) **[SEC]** | Blocker 1; reboot contract steps 3+; CKP-10 slices | Name a reviewer and a date; give them the threat model §8 checklist and the two designs | Cheap |
+| 8 | Commission the human security review (SEC-01; reboot contract Q1–Q11; CKP-10 Q3/Q5/Q6/Q8/Q10, since decided by the owner, for a second look) **[SEC]** | Blocker 1; reboot contract steps 3+; CKP-10 slices | Name a reviewer and a date; give them the threat model §8 checklist and the two designs | Cheap |
 | 9 | Product name, module path, CLI name and licence (D-03; REL-04; REL-06) | M7-05 notices; first real release | Pick the name now (`bothy` was recommended), Apache-2.0, public GitHub source | Costly later |
 | 10 | Vulnerability-reporting channel and support window (REL-01; REL-07) | Blocker 7; any external user | GitHub private vulnerability reporting, 5 business-day acknowledgement, 90-day disclosure | Cheap |
 
@@ -200,15 +200,15 @@ Blocks: OPS-36 (high).
   [runbook](runbooks/node-ca-replacement.md) lab drill, and raise the default lifetime to 3
   years in a later slice.
 
-**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A). Q4 and Q7 are built for the node CA** ([#1000](https://github.com/Shapehost/shapebox/pull/1000)): `shapebox node trust-stage` delivers a new CA to a node, and `node-ca-rotation cutover` refuses until every non-revoked node reports it, except `--exclude` nodes recorded with the cut-over. Q6 waits for K6's `rotation_due`.
+**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A). Q4 and Q7 are built for the node CA** ([#1000](https://github.com/Shapehost/shapebox/pull/1000)): `shapebox node trust-stage` delivers a new CA to a node, and `node-ca-rotation cutover` refuses until every non-revoked node reports it, except `--exclude` nodes recorded with the cut-over. Q6 has an [advisory takeover warning](runbooks/alerts.md#shapeboxauthorityrotationdue). Verified rotation across restart remains open.
 - Q4, new CA delivery: node-local operator command (proposed), or CP-delivered signed by the old CA. **Recommend node-local.** It keeps "never fetch trust roots".
 - Q6, takeover follow-up: enforced deadline, or alert only. **Recommend alert only** for beta (proposed).
 - Q7, laggards: refuse cut-over until every node reports, or sign per node. **Recommend refuse, with named exclusions** (proposed).
 
-**K5. Fenced restore key disposition** (OPS-05 Q5, Q5a, Q5b) **[SEC]**, cheap. **Decided 2026-12-05: as recommended (batch A). Q5a is built** ([#974](https://github.com/Shapehost/shapebox/pull/974)): `restore --mode fenced` refuses without `--source-execution-key retained|compromised` and names both choices. Q5b stays a later slice.
+**K5. Fenced restore key disposition** (OPS-05 Q5, Q5a, Q5b) **[SEC]**, cheap. **Decided 2026-12-05: as recommended (batch A). Q5a is built** ([#974](https://github.com/Shapehost/shapebox/pull/974)): `restore --mode fenced` refuses without `--source-execution-key retained|compromised` and names both choices. Q5b has an [offline receipt procedure](runbooks/disaster-recovery.md#suspected-source-signer-after-fenced-restore).
 - Q5 base: verify the bundle in custody (`verify-key-bundle`) instead of opening it on the target. **Recommend accept.** #698 already does this.
 - Q5a: `--source-execution-key` defaults to `retained`. Options: default `compromised`, or require the flag. **Recommend requiring the flag.** Forgetting it after a compromise silently keeps the old key as verify-only.
-- Q5b: a supported way to change the disposition later. **Recommend yes, as a later slice;** today it needs a hand edit of a protected receipt.
+- Q5b: a supported way to change the disposition later. **Decided yes, as a later slice.** The command prepares a separate receipt for review when a retained signer becomes suspect.
 
 **K6. K7 successor key in beta** (OPS-05 Q8) **[SEC]**, costly. **Decided 2026-12-05: no K7 in beta.**
 Have a dormant fleet-wide trust-replacement key, or visit every node as root after an execution-key compromise?
@@ -255,7 +255,7 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 **S4. Damaged checkpoint product questions** (CKP-10 Q1, Q2, Q4, Q7), cheap. **Decided 2026-12-05: as recommended (batch A); Q4e (D5 persistence) on 2026-12-06: "3 diagnoses, 10 min apart (Recommended)".** Q2 drops the reset slice S7 for beta. The Q4 periods are configuration with these defaults, built in the CKP-10 S1 slice ([checkpoint damage](operator/checkpoint-damage.md#configuration)).
 **Recommend:** Q1, the tenant sees a class-level reason and the disposal receipt hash; Q2, no reset in beta (delete is the only exit; reset can be added later); Q4, the proposed periods (7 days for operator disposal, 30-day forensic hold, 15-minute plans, at least 1 year for receipts); Q7, charge a platform account while the checkpoint awaits an operator, so tenants do not pay for an operator queue.
 
-**S5. Damaged checkpoint security questions** (CKP-10 Q3, Q5, Q6, Q8) **[SEC]**; part of top 8 (reviewer). **Decided: Q6 on 2026-12-05 (batch C: no old-boot recovery until the reboot contract review); Q3, Q5 and Q8 on 2026-12-06: "Accept all three (Recommended)", as recommended below.**
+**S5. Damaged checkpoint security questions** (CKP-10 Q3, Q5, Q6, Q8, Q10) **[SEC]**; part of top 8 (reviewer). **Decided: Q6 on 2026-12-05 (batch C: no old-boot recovery until the reboot contract review); Q3, Q5 and Q8 on 2026-12-06: "Accept all three (Recommended)", as recommended below.** On 2026-12-27 the owner chose a separate operator-only hold for a damaged ownership journal (Q10). No automated disposal, record deletion or storage release is authorized.
 **Recommend:** Q3, a second administrator for D4 and D7 (proposed); Q5, open an incident with maintenance mode, but allow a cold restart from the source pair (proposed); Q6, no old-boot recovery (S6b) until the reboot contract review; Q8, a content match is enough for existing checkpoints, and a disk-seal digest for new ones in a later slice (costly: a new on-disk record).
 
 **S6. Checkpoint accounting residuals** (CKP-38, CKP-104, CKP-02 Q6, CKP-103, CKP-29), cheap. **Decided 2026-12-05: as recommended (batches A, B, C): CKP-104 option B, CKP-103 abandon (a) for beta and (b) before GA.**
