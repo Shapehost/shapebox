@@ -54,8 +54,22 @@ a modified input or a missing measurement requires investigation.
 Elapsed times use a monotonic clock and include full profile validation.
 The serial pass uses the service planner's protected profile loader and
 checks the digest of the exact profile bytes against the independent pin.
-The paired pass uses the previously decoded profile with parallel disk reads.
+The paired pass uses the previously decoded profile with parallel disk reads,
+as in [fleet startup](../../internal/hostruntime/fleet.go). It covers only
+the validator, excluding cgroup setup, locks, recovery and readiness.
 The second pass may benefit from the first pass filling the page cache.
 Compare them with the [individual operations](../reports/android-qualification-2026-12-15.md#timing-evidence)
 including queue, launch and cleanup costs. Only the installed workflow
 can establish whether it meets its deadlines.
+
+## Deciding whether to continue
+
+Before issuing a ticket, compare the paired duration with the actual
+[generation deadlines](../../internal/localhelper/generation.go). The
+helper allows 45 seconds including queue time. Operator and reboot
+clients allow 35 seconds. If the disk check alone reaches a required
+deadline, stop and investigate the host before enrollment. Record the
+timings even when both digest checks succeeded. A faster result still
+needs enough time for the rest of the operation, including contention.
+Repeat the measurement on the target guest after a hardware change.
+Do not treat this check as evidence of a boot or a completed cycle.
