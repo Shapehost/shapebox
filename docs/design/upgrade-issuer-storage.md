@@ -266,6 +266,25 @@ exercise custody, live enrollment changes, cancellation and competing
 locks using fixture service observations. A production caller must still
 supply the independent owner and verify the running installation.
 
+### Comparing an authorization response
+
+The [Linux receipt check](../../internal/serviceinstall/upgrade_issuer_receipt_linux.go)
+answers one question. Does the response match the administrator's
+original request for this installation, and is it still within its
+validity window and unused in the local journal?
+
+Supply the original request fields, administrator ID, request key
+digest, trust and installation pins independently of the response.
+Keep DATA locked throughout the comparison and cancel on any loss of
+protection. The check verifies the signed bytes, both witnesses, the
+issuer prefix and the exact row for the administrator and key. A retry
+may refer to a row before the latest grant. An expired or consumed
+response fails even when that row matches.
+
+This comparison cannot detect a control-plane void. It grants no
+permission to execute, consume the authorization or advance either
+checkpoint. The caller still needs a current review before use.
+
 ## Restored checkpoint session
 
 At `f6556a533`, the [private adapter](../../internal/serviceinstall/upgrade_issuer_postgres.go)
