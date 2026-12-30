@@ -17,9 +17,16 @@ type upgradeLaunchScope struct {
 	data                                           installer.DataIdentity
 	units                                          [3]string
 	forward, until                                 time.Time
+	intent                                         writerIntentPermit // Nonzero only for a separately approved reservation.
 }
 
 func installedLaunchScope(reviewed, plan, observation string, forward time.Time) (upgradeLaunchScope, error) {
+	return deriveInstalledScope(reviewed, plan, observation, forward, writerIntentPermit{})
+}
+
+// A distinct, signed reservation can cover at most the initial intent.
+// Every ordinary launch still requires automatic rollback eligibility.
+func deriveInstalledScope(reviewed, plan, observation string, forward time.Time, intent writerIntentPermit) (upgradeLaunchScope, error) {
 	var zero upgradeLaunchScope
 	o := stageObserver{reviewed: reviewed}
 	e := &o.evidence
@@ -30,10 +37,19 @@ func installedLaunchScope(reviewed, plan, observation string, forward time.Time)
 	if err != nil || string(raw) != observation || !o.acceptsProposal(plan, e.NodeID, time.Now()) {
 		return zero, ErrRecoveryRequired
 	}
-	// A candidate may have started before its durable stage was recorded.
-	disposition, err := rollbackDisposition(upgradeHistoricalProof{upgradePlanEvidence: *e}, 7)
+	if intent == (writerIntentPermit{}) {
+		// A candidate may have started before its durable stage was recorded.
+		disposition, err := rollbackDisposition(upgradeHistoricalProof{upgradePlanEvidence: *e}, 7)
+		if err != nil || disposition != upgradeInspectBackups {
+			return zero, ErrRecoveryRequired
+		}
+	} else if floors, err := satisfiesRollbackFloors(*e, 7); err != nil || !floors ||
+		!intent.covers(reviewed, hash(raw), forward, intent.approval.trust) ||
+		e.Compat == nil || !e.Compat.Record.HelperStartWritesState {
+		return zero, ErrRecoveryRequired
+	}
 	data := e.Host.DataIdentity()
-	if err != nil || disposition != upgradeInspectBackups || !fsidentity.ValidUUID(data.BootID) ||
+	if !fsidentity.ValidUUID(data.BootID) ||
 		!fsidentity.ValidUUID(data.FilesystemUUID) || data.DataDevice == 0 || data.DataDevice != e.Installed.Snapshot.DataDevice ||
 		e.Host.DataDir != e.Installed.Config.Installer.DataDir {
 		return zero, ErrRecoveryRequired
@@ -46,7 +62,7 @@ func installedLaunchScope(reviewed, plan, observation string, forward time.Time)
 	s := upgradeLaunchScope{
 		reviewed: reviewed, boot: data.BootID, installation: e.Installed.Digest, node: e.NodeID,
 		generation: e.Generation.SHA256(), dataDir: e.Host.DataDir, data: data,
-		observation: hash(raw), forward: forward, until: until,
+		observation: hash(raw), forward: forward, until: until, intent: intent,
 	}
 	units := installationUnits(e.Installed)
 	if copy(s.units[:], units) != len(units) {
@@ -67,6 +83,14 @@ func (s upgradeLaunchScope) admissionTicket(trust string) []byte {
 	if !validHash(trust) || !validHash(s.reviewed) || !validHash(s.observation) || !fsidentity.ValidUUID(s.boot) {
 		return nil
 	}
+	if s.intent != (writerIntentPermit{}) {
+		if !s.intent.covers(s.reviewed, s.observation, s.forward, trust) {
+			return nil
+		}
+		const domain = "shapebox/installed-intent-admission/v1"
+		digest := hash(append([]byte(domain+"\x00"+trust+hash(s.intent.signature[:])), s.ticket()...))
+		return []byte(domain + "\n" + digest + "\n")
+	}
 	const domain = "shapebox/installed-admission/v1"
 	digest := hash(append([]byte(domain+"\x00"+trust), s.ticket()...))
 	return []byte(domain + "\n" + digest + "\n")
@@ -74,7 +98,7 @@ func (s upgradeLaunchScope) admissionTicket(trust string) []byte {
 
 func (s upgradeLaunchScope) confirms(plan string, terminal upgradegrant.Terminal) bool {
 	var p upgradeJournalPlan
-	return terminal.Valid() && terminal.Plan == s.reviewed && canonicalUpgradeRecord(plan, &p) && p.Version == 1 &&
+	return s.intent == (writerIntentPermit{}) && terminal.Valid() && terminal.Plan == s.reviewed && canonicalUpgradeRecord(plan, &p) && p.Version == 1 &&
 		hash([]byte(plan)) == s.reviewed && terminal.Authorization == p.Binding.AuthorizationSHA256
 }
 

@@ -88,29 +88,51 @@ func (r writerIntentInspection) evidence(path string, next upgradeProposal, forw
 	return e, nil
 }
 
+// These installer inputs are independent of the owner and observer
+// configuration. Freeze the public history before invoking any callback.
+type writerIntentRequest struct {
+	path    string
+	opt     *os.File
+	issuer  upgradeIssuerWitness
+	catalog upgradeCurrentSource
+	prior   upgradeIssuerHead
+	rows    []string
+	next    upgradeProposal
+	forward time.Time
+	observe func(context.Context) (upgradeGenesisObservation, error)
+}
+
+func (q *writerIntentRequest) prepare(ctx, owner context.Context, r writerIntentInspection) (upgradePlanEvidence, error) {
+	path, opt := q.path, q.opt
+	if upgradeReviewExpired(ctx) || upgradeReviewExpired(owner) || r.root == nil || opt == nil ||
+		r.pin.occupied == nil || r.pin.occupied.Load() || r.lost == nil || r.check == nil || q.observe == nil ||
+		rootPath(path, true) != nil || rootPath(opt.Name(), true) != nil || rootPath(r.root.Name(), true) != nil {
+		return upgradePlanEvidence{}, ErrRecoveryRequired
+	}
+	a := r.approved
+	e, err := r.evidence(path, q.next, q.forward)
+	if err != nil || r.input.protected == nil || r.input.trustDigest(e.Installed.NodeCA.SHA256) != a.trust || !r.input.matchesInstaller(q.issuer, q.catalog, q.prior, q.rows) {
+		return upgradePlanEvidence{}, ErrRecoveryRequired
+	}
+	for _, other := range []string{path, opt.Name()} {
+		if other == r.root.Name() || strings.HasPrefix(other, r.root.Name()+"/") || strings.HasPrefix(r.root.Name(), other+"/") {
+			return upgradePlanEvidence{}, ErrRecoveryRequired
+		}
+	}
+	q.issuer.Key, q.catalog, q.rows = slices.Clone(q.issuer.Key), q.catalog.clonePins(), slices.Clone(q.rows)
+	return e, nil
+}
+
 // compare borrows a separately protected DATA path and release root.
 // The observer must notify loss continuously, even between guard calls.
 // Only the two owner challenges enclose the issuer and inventory review.
 // Once the closing guard has returned there are no external callbacks.
 func (r writerIntentInspection) compare(ctx, owner context.Context, path string, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, forward time.Time, observe func(context.Context) (upgradeGenesisObservation, error)) (err error) {
-	if upgradeReviewExpired(ctx) || upgradeReviewExpired(owner) || r.root == nil || opt == nil ||
-		r.pin.occupied == nil || r.pin.occupied.Load() || r.lost == nil || r.check == nil || observe == nil ||
-		rootPath(path, true) != nil || rootPath(opt.Name(), true) != nil || rootPath(r.root.Name(), true) != nil {
+	q := writerIntentRequest{path, opt, w, s, prior, rows, next, forward, observe}
+	e, err := q.prepare(ctx, owner, r)
+	if err != nil {
 		return ErrRecoveryRequired
 	}
-	a := r.approved
-	e, err := r.evidence(path, next, forward)
-	if err != nil || r.input.protected == nil || r.input.trustDigest(e.Installed.NodeCA.SHA256) != a.trust || !r.input.matchesInstaller(w, s, prior, rows) {
-		return ErrRecoveryRequired
-	}
-	for _, other := range []string{path, opt.Name()} {
-		if other == r.root.Name() || strings.HasPrefix(other, r.root.Name()+"/") || strings.HasPrefix(r.root.Name(), other+"/") {
-			return ErrRecoveryRequired
-		}
-	}
-	// Freeze the installer's inputs before any caller code. The independent
-	// observer retains its own pins and guards throughout the comparison.
-	w.Key, s, rows = slices.Clone(w.Key), s.clonePins(), slices.Clone(rows)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	live := func() bool {
@@ -155,9 +177,19 @@ func (r writerIntentInspection) compare(ctx, owner context.Context, path string,
 			err = ErrRecoveryRequired
 		}
 	}()
+	_, err = r.verifyLocked(ctx, owner, data, q, e, intact)
+	return err
+}
+
+// Both paths use the same read-only verification under the original
+// owner and DATA locks. This method has no write continuation.
+func (r writerIntentInspection) verifyLocked(ctx, owner context.Context, data *os.File, q writerIntentRequest, e upgradePlanEvidence, intact func() bool) (writerIntentFiles, error) {
+	var zero writerIntentFiles
+	a, opt, next, forward := r.approved, q.opt, q.next, q.forward
+	w, s, prior, rows, observe := q.issuer, q.catalog, q.prior, q.rows, q.observe
 	before, err := r.files(ctx, data, opt, s, e)
 	if err != nil || !intact() || before.root.Dev == r.pin.dir.Dev && before.root.Ino == r.pin.dir.Ino {
-		return ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
 	// Pin the observer separately. Changes to the borrowed public trust
 	// material invalidate the sample even though we verify a private copy.
@@ -189,15 +221,15 @@ func (r writerIntentInspection) compare(ctx, owner context.Context, path string,
 		return w.reviewLockedProposal(step, data, opt, s, prior, rows, next, a.journal, &a.operator, probe, nil, &facts)
 	}
 	if r.witness.check(ctx, owner, r.lost, r.expected, a, r.input, inspect) != nil || !intact() {
-		return ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
 	verified := writerIntentReview{input: r.input, pins: facts.pins, head: facts.head, signature: facts.signature, proposal: next, forward: forward}
 	if !trusted() || !r.input.matchesInstaller(w, s, prior, rows) || !r.expected.matches(owner, r.lost, time.Now().UTC(), a, verified) {
-		return ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
 	after, err := r.files(ctx, data, opt, s, e)
 	if err != nil || !reflect.DeepEqual(before, after) || !intact() {
-		return ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
-	return nil
+	return after, nil
 }

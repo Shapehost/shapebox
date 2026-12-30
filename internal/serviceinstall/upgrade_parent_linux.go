@@ -33,7 +33,7 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 // Raw output on refusal is for rehearsal diagnostics only.
 func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input []byte, serve func(context.Context, installedStagePeer) error) (raw string, result error) {
 	l.mu.Lock()
-	if l.started || !l.live() {
+	if l.started || !l.live() || l.scope.intent != (writerIntentPermit{}) {
 		l.mu.Unlock()
 		return "", ErrRecoveryRequired
 	}

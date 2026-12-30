@@ -74,6 +74,9 @@ func readOwnerAttempt(root *os.File, expected string) (upgradeJournalStamp, bool
 // Reconstruct comparison bytes exclusively from the independently retained
 // pre-launch scope and pins. Never derive them by parsing the occupied slot.
 func (s upgradeLaunchScope) ownerRecord(trust string, dir, lock, empty upgradeJournalStamp) []byte {
+	if s.intent != (writerIntentPermit{}) && s.intent.slot != intentSlotDigest(dir, lock, empty) {
+		return nil
+	}
 	ticket := s.admissionTicket(trust)
 	if len(ticket) == 0 || s.data.BootID != s.boot || !validHash(s.installation) || !validHash(s.generation) {
 		return nil
