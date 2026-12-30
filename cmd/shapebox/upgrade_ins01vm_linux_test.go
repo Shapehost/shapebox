@@ -103,8 +103,8 @@ func TestINS01VMInstalledHelper(t *testing.T) {
 		out.String() != "supervisor_channel_verified\n" {
 		t.Fatal("same-image supervision failed")
 	}
-	if serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation) != nil {
-		t.Fatal("installed R1 helper observation failed")
+	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
+		t.Fatalf("installed R1 helper observation failed at %s", step)
 	}
 	changed := func(pin string) string {
 		if pin[0] == '0' {
@@ -112,14 +112,18 @@ func TestINS01VMInstalledHelper(t *testing.T) {
 		}
 		return "0" + pin[1:]
 	}
-	for _, pins := range [][2]string{{changed(agent), generation}, {agent, changed(generation)}} {
-		if serviceinstall.CheckINS01VMHelper(ctx, p, pins[0], pins[1]) != serviceinstall.ErrRecoveryRequired || ctx.Err() != nil {
-			t.Fatal("changed pin did not receive a clean refusal")
+	for _, tc := range []struct{ agent, generation, want string }{
+		{changed(agent), generation, "agent-pin"},
+		{agent, changed(generation), "generation-pin"},
+	} {
+		step, err := serviceinstall.CheckINS01VMHelper(ctx, p, tc.agent, tc.generation)
+		if err != serviceinstall.ErrRecoveryRequired || step != tc.want || ctx.Err() != nil {
+			t.Fatalf("changed pin refused at %s, expected %s", step, tc.want)
 		}
 	}
 	// Bracket the refusals with a successful live read, so a stopped helper
 	// cannot satisfy the negative cases on its own.
-	if serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation) != nil {
-		t.Fatal("installed R1 helper observation changed")
+	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
+		t.Fatalf("installed R1 helper observation changed at %s", step)
 	}
 }
