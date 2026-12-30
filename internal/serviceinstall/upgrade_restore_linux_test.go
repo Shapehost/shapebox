@@ -15,12 +15,29 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Bind each risk to the release and grant before constructing a journal.
+// The candidate's own floor applies only after it could have started.
+func restoreRiskFixture(t *testing.T, fault string) lockedCatalogFixture {
+	t.Helper()
+	return newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+		switch fault {
+		case "state_writer":
+			f.e.Compat.Record.HelperStartWritesState = true
+		case "data_floor":
+			f.e.DataFloor = "v1.4.0"
+		case "candidate_floor":
+			f.e.Compat.Record.NodeRollbackFloor = "v1.4.0"
+		}
+	})
+}
+
 func TestRestoreStoppedSwap(t *testing.T) {
-	for _, fault := range []string{"mixed", "reopen", "backup", "units_pin", "config_pin", "authority", "late_journal", "late_files", "verify", "reload", "transition",
+	for _, fault := range []string{"mixed", "state_writer", "data_floor", "candidate_floor", "reopen", "backup", "units_pin", "config_pin", "authority", "late_journal", "late_files", "verify", "reload", "transition",
 		"reload_authority", "reload_marker", "reload_files", "reload_transition"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx := t.Context()
-			c := newLockedCatalogFixture(t, "initial")
+			c := restoreRiskFixture(t, fault)
+			retain := fault == "state_writer" || fault == "data_floor"
 			data := c.j.data
 			prior, tail := interruptedUpgradeFixture(t, c.f, 6)
 			pins, err := c.s.initialPins(ctx, upgradeSnapshot{
@@ -81,7 +98,12 @@ func TestRestoreStoppedSwap(t *testing.T) {
 			}
 			intent := filepath.Join(dir, "rollback_intent.json")
 			reloads := 0
-			check := func(context.Context) error { return nil }
+			check := func(context.Context) error {
+				if retain {
+					t.Fatal("entered recovery with unsafe state")
+				}
+				return nil
+			}
 			revalidate := func(context.Context) error {
 				if fault == "authority" || fault == "reload_authority" && reloads > 0 {
 					return ErrRecoveryRequired
@@ -141,11 +163,13 @@ func TestRestoreStoppedSwap(t *testing.T) {
 			input := *files
 			changedPin := fault == "units_pin" || fault == "config_pin"
 			var interrupted upgradeFormScan
+			if changedPin || retain {
+				interrupted, err = files.scan(ctx)
+				journalOK(t, err)
+			}
 			if changedPin {
 				// The same directory through another descriptor passes the file
 				// review, but cannot be used by the locked replacement writer.
-				interrupted, err = files.scan(ctx)
-				journalOK(t, err)
 				pin := &input.units
 				if fault == "config_pin" {
 					pin = &input.config
@@ -157,7 +181,7 @@ func TestRestoreStoppedSwap(t *testing.T) {
 			}
 			start := time.Now().UTC()
 			after, err := restoreStoppedSwap(ctx, roots, input, before, in, tail.Proof, plan, held, stopped, check, revalidate, manager)
-			if fault == "mixed" {
+			if fault == "mixed" || fault == "candidate_floor" {
 				journalOK(t, err)
 				current, e := scanUpgradeRecords(data)
 				journalOK(t, e)
@@ -193,21 +217,21 @@ func TestRestoreStoppedSwap(t *testing.T) {
 					t.Fatal("marker changed")
 				}
 			}
-			wantReload := fault == "mixed" || fault == "reload" || fault == "transition" || strings.HasPrefix(fault, "reload_")
+			wantReload := fault == "mixed" || fault == "candidate_floor" || fault == "reload" || fault == "transition" || strings.HasPrefix(fault, "reload_")
 			if reloads > 1 || (reloads == 1) != wantReload {
 				t.Fatal("reloads", reloads)
 			}
 			_, e := os.Stat(intent)
-			if changedPin {
+			if changedPin || retain {
 				_, _, confirmErr := files.confirm(ctx, interrupted)
 				journalOK(t, confirmErr)
 				current, scanErr := scanUpgradeRecords(data)
 				journalOK(t, scanErr)
 				if !reflect.DeepEqual(current, held) {
-					t.Fatal("journal changed after directory pin mismatch")
+					t.Fatal("journal changed after recovery refusal")
 				}
 			}
-			wantIntent := !changedPin && fault != "reopen" && fault != "backup" && fault != "authority"
+			wantIntent := !changedPin && !retain && fault != "reopen" && fault != "backup" && fault != "authority"
 			if wantIntent && e != nil || !wantIntent && !os.IsNotExist(e) {
 				t.Fatal("intent", e)
 			}
