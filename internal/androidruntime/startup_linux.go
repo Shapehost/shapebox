@@ -199,7 +199,8 @@ func Run(ctx context.Context) (err error) {
 	if e != nil || json.Unmarshal(raw, &info) != nil || info.DockerRootDir != "/data/runtime/docker" || info.Driver != "overlay2" {
 		return ErrUnconfirmed
 	}
-	if e := Start(ctx, r); e != nil {
+	var sample startupInspection
+	if e := startWithInspection(ctx, r, &sample); e != nil {
 		return e
 	}
 	stage = "adb_connect"
@@ -209,7 +210,15 @@ func Run(ctx context.Context) (err error) {
 		b, e := r.Run(ready, "/usr/bin/adb", "connect", "127.0.0.1:5555")
 		if e == nil && (strings.TrimSpace(string(b)) == "connected to 127.0.0.1:5555" || strings.TrimSpace(string(b)) == "already connected to 127.0.0.1:5555") {
 			stage = "text_helper"
-			return setupTextHelper(ready, r)
+			if e := setupTextHelper(ready, r, sample.epoch); e != nil {
+				return e
+			}
+			// Still under the startup lock. A missing diagnostic leaves evidence
+			// open without making service availability depend on its storage.
+			if sample.before > 0 && ready.Err() == nil {
+				publishStartupReceipt(ready, sample)
+			}
+			return nil
 		}
 		select {
 		case <-ready.Done():
@@ -220,8 +229,8 @@ func Run(ctx context.Context) (err error) {
 
 }
 
-func setupTextHelper(ctx context.Context, r localRunner) error {
-	id, run, err := textStartupRunner(ctx, r)
+func setupTextHelper(ctx context.Context, r localRunner, epoch string) error {
+	id, run, err := textStartupRunner(ctx, r, epoch)
 	if err != nil {
 		return err
 	}

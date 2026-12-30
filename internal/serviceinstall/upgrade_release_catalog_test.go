@@ -131,8 +131,75 @@ func testUpgradeReleaseCatalog(t *testing.T, variant string) {
 		if len(got.Releases) != 2 || pins.manifestSHA256 != f.initial.ManifestSHA256 || pins.release != f.initial.Version || pins.securityFloor != 0 {
 			t.Fatal("legacy installation lost its manifest, release or epoch")
 		}
+		pair := modernNodeSource{f.initial.ManifestSHA256, f.e.Installed.Agent.SHA256}
+		got, err = source.withReleaseCatalog(t.Context(), bytes.NewReader(raw), hash(raw), archives, publishers, pub(issuer), pair)
+		if err != ErrRecoveryRequired || !reflect.DeepEqual(got, upgradeCurrentSource{}) {
+			t.Fatal("approval substituted for missing compatibility evidence")
+		}
 		return
 	}
+	t.Run("controlled rollback", func(t *testing.T) {
+		raw := upgradeJSON(t, index)
+		manifest, err := release.Canonical(f.e.Manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := modernNodeSource{f.initial.ManifestSHA256, f.e.Installed.Agent.SHA256}
+		second := modernNodeSource{hash(manifest), f.b.TargetAgentSHA256}
+		other := modernNodeSource{first.manifest, second.agent}
+		for _, tc := range []struct {
+			name string
+			pins []modernNodeSource
+			want int
+		}{
+			{"no implicit approval", nil, 0},
+			{"only source", []modernNodeSource{first}, 1},
+			{"both explicit", []modernNodeSource{first, second}, 2},
+			{"mismatched agent", []modernNodeSource{other}, -1},
+			{"absent archive", []modernNodeSource{first, {hash(nil), first.agent}}, -1},
+			{"empty manifest", []modernNodeSource{{"", first.agent}}, -1},
+			{"invalid agent", []modernNodeSource{{first.manifest, strings.Repeat("x", 64)}}, -1},
+			{"duplicate", []modernNodeSource{first, first}, -1},
+			{"conflicting", []modernNodeSource{first, other}, -1},
+			{"legacy overlap", []modernNodeSource{first}, -1},
+			{"mixed inputs", []modernNodeSource{first}, -1},
+			{"unverified existing", nil, -1},
+			{"oversized", make([]modernNodeSource, maxUpgradeCatalogEntries+1), -1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := source
+				switch tc.name {
+				case "legacy overlap":
+					s.rollbackSource = legacyNodeSource(first)
+				case "mixed inputs":
+					s.modernSources = map[string]string{second.manifest: second.agent}
+				case "unverified existing":
+					s.modernSources = map[string]string{other.manifest: other.agent}
+				}
+				pairs := slices.Clone(tc.pins)
+				reader := upgradeCatalogRead(func(buf []byte, off int64) (int, error) {
+					// Caller mutations cannot change the approved identities.
+					clear(pairs)
+					return bytes.NewReader(raw).ReadAt(buf, off)
+				})
+				got, err := s.withReleaseCatalog(t.Context(), reader, hash(raw), archives, publishers, pub(issuer), pairs...)
+				if tc.want < 0 {
+					if err != ErrRecoveryRequired || !reflect.DeepEqual(got, upgradeCurrentSource{}) {
+						t.Fatal("invalid source approval returned a catalog", err)
+					}
+					return
+				}
+				if err != nil || len(got.modernSources) != tc.want || s.modernSources != nil {
+					t.Fatal("changed the scope of source approval", err)
+				}
+				for _, pair := range tc.pins {
+					if got.modernSource(pair.manifest) != pair {
+						t.Fatal("lost an exact source identity")
+					}
+				}
+			})
+		}
+	})
 	for _, name := range []string{"valid", "digest", "empty", "oversized", "unterminated", "canceled", "cancel during read", "version", "duplicate", "reverse", "too many", "no initial", "drifted initial", "initial version", "other key", "bad publisher", "wrong version", "misfiled signed release", "publisher substitution", "bad manifest", "bad signature", "bad archive", "symlink archive root", "symlink publisher", "writable key", "relative root", "unclean root", "issuer publisher", "journal publisher", "overlapping witnesses", "injected catalog", "extra field", "duplicate field", "trailing", "traversal"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())

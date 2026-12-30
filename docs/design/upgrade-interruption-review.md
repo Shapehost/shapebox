@@ -100,6 +100,26 @@ without a receipt, the reader accepts a matching pending marker and refuses
 a well-formed completion report for the same plan and authorization. Each
 case checks that ordinary replay stays closed and the evidence is unchanged.
 
+Active recovery checks the same [rollback decision](../../internal/serviceinstall/upgrade_interruption.go)
+before inspecting a stopped swap or sampling the running candidate's
+resources. A signed startup writer or a data floor above the installed
+release blocks both paths. The candidate's own rollback floor applies
+from `swapped` onward because startup can precede `helper_started`.
+The [journal writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+checks the authenticated predecessor again before recording rollback
+intent. Independently, the [stage observer](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+requires both an allowed stage (`swap_intent` or `helper_started`) and
+the same rollback decision before it consults a service guard. Passing
+these checks alone gives no authority to stop a service or replace a file.
+
+The [stopped swap tests](../../internal/serviceinstall/upgrade_restore_linux_test.go),
+[running candidate tests](../../internal/serviceinstall/upgrade_candidate_restore_linux_test.go)
+and [observer tests](../../internal/serviceinstall/upgrade_stage_observer_linux_test.go)
+use signed fixtures. They check that a refusal leaves the journal and
+service files unchanged, with no recovery callbacks. The stopped swap
+fixture also demonstrates that a higher candidate floor alone does not
+block restoration before the candidate can start.
+
 The journal review cannot detect evidence removed before observation.
 The optional [file comparison](#backup-comparison-under-the-installation-lock)
 requires a separate observer. Service health, workspace safety, installed
@@ -778,6 +798,20 @@ Each must be a regular file owned by root with group root, one link
 and no group or other write permission. This applies to the system
 slice and both services. A current value of zero alone cannot exclude
 another writer. The earlier run below predates these checks.
+
+On Ubuntu 24.04, systemd delegated the helper directory to root with
+group 61002. The helper's `supervisor`, `smoke` and `persistent`
+directories and their own freeze and event files inherited this group.
+The [running observer](../../internal/serviceinstall/upgrade_running_linux.go)
+accepts group 0 or the configured service group on that helper directory.
+The three children must match their parent. A child freeze or event file
+read during observation must match its directory and remain a single-link
+regular file owned by root, with no group or other write access. The
+helper's own request and event files still require group 0. The freezer
+pins the directory group and rechecks it before using the controls.
+The hierarchy root, system slice, node and forwarding groups retain
+group 0. After both services stopped in the VM, their groups were absent.
+The empty retained helper case has separate fixture coverage.
 
 Ten selected Linux ARM64 tests passed three shuffled runs without
 skips. Each run included 37 unit cases, 37 group cases and 46 locked
@@ -1481,6 +1515,101 @@ Modern preflight requires the clock. Installed operation still needs
 supervisor provisioning, continuous exclusion, protected replacement
 files and installed dispatch and interruption tests.
 Stage capture alone grants no restart or release authority.
+
+### Retaining the intent reservation
+
+Before replying to `plan`, the installed supervisor stores the reserved
+UTC time in a [private observation](../../internal/serviceinstall/upgrade_intent_archive_linux.go).
+The record binds the node, plan, admission ticket digest, observation digest
+and historical proof digest. It contains no credentials. Keep this archive
+in a separate, persistent, root-owned mode 0700 directory outside DATA.
+The owner lock and `service-attempt.pending` retain their existing formats
+and lifetimes. No archive operation can clear the pending attempt.
+
+The supervisor creates `<plan>.intent` exclusively, syncs the file and
+directory and sends a commitment to the exact bytes and file identity
+over the authenticated custody channel. For an installed launch this
+commitment also covers the exact bytes and post-write identity of
+`service-attempt.pending`. The record itself identifies the empty slot.
+The occupied stamp detects a later change to the same inode, including
+a rewrite that preserves its contents but changes its metadata.
+An independently provisioned custodian selects the node, plan and
+`intent.` role. Its version 3
+`<plan>.intent.pin` has a separate name and operation from operator
+confirmation and rollback health. Use a dedicated authenticated peer
+for this role and grant publication only to the designated supervisor.
+The [listener](../../internal/serviceinstall/upgrade_listener.go)
+selects `ServeIntentPin` before accepting the peer. Configure a separate
+read-only `IntentPinClient` identity for recovery. Each publication
+or read uses a fresh mutually authenticated connection.
+Preserve the pin against deletion and rollback. Every read checks the
+custodian before and after opening the protected file. A missing pin,
+uncertain sync, lost reply or changed evidence stops the exchange.
+Never recreate a pin from local evidence.
+
+For same-boot diagnosis after supervisor loss, the independent owner
+must retain its original directory, lock and empty-slot pins, launch
+scope, trust digest and reviewed observation. Supply fresh exclusion
+checks and an irrevocable loss signal. The [occupied-slot reader](../../internal/serviceinstall/upgrade_owner_readback_linux.go)
+takes the service owner lock before DATA and refuses either busy lock.
+It reconstructs the expected claim from the original pins and checks the
+occupied record across the signed review. It never uses local bytes to
+select the installation or supply authority. An unbound intent pin cannot
+satisfy this review. A launch deadline cannot authorize a new attempt.
+
+The reader reconstructs the historical proof, checks the signed issuer
+and inventory histories,
+then confirms custody and the unchanged locked journal and releases.
+A reservation alone cannot prove that the writer appended intent.
+Only the existing interruption classifications are available. No
+classification authorizes dispatch, retry, rollback or settlement.
+
+The signed transport fixtures discard the supervisor's historical
+proof before inspecting staged releases. A lost custody reply leaves a
+plan without an intent. The [supervisor exit drill](../../internal/serviceinstall/upgrade_stage_supervisor_exit_linux_test.go)
+also ends the supervisor process after it acknowledges staging and
+reaps the simulated writer. A separate reader opens the archive,
+reacquires the DATA lock and checks the signed journal with an
+independently held pin. Withholding that pin prevents diagnosis.
+The additional `signed_owner_exit` case needs a private disk-backed
+`/root` and `SHAPEBOX_TEST_STAGE_OWNER=1` in the same isolated harness.
+It uses the launch lease and persistent pending slot. It checks contention,
+lost exclusion, a copied slot and a same-byte rewrite. The drills use
+fixture service ownership and private sockets. They cover neither an
+in-flight writer at supervisor death nor host power loss. Production custody
+and persistent storage across host failure still need verification.
+Installed launch remains disabled pending owner exclusion, trusted
+provisioning and an installed recovery drill.
+
+### Identifying an interrupted rollback under an occupied slot
+
+The [owner reader](../../internal/serviceinstall/upgrade_owner_readback_linux.go)
+keeps forward and rollback diagnosis separate. The forward reader
+refuses a rollback intent. The rollback reader recovers the original
+observation time under independent custody, opens the backup directory
+for the reviewed plan under locked DATA, then locks the unit and
+configuration directories. Its installed path needs stopped-service
+observations and a stable cgroup hierarchy.
+
+The [rollback comparison](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+checks issuer history, the linked rollback intent, both agent releases,
+the original backups and the installed files. It repeats the custody
+challenge after the first service observations. Service states, groups,
+files, executable identities, journal and locks are checked again before
+return. A true entry means that the target file remains. A false entry
+means the live bytes match the original. A failure discards the entire
+map. Neither result authorizes a restart or release of the slot.
+
+The opt-in [writer interruption test](../../internal/serviceinstall/upgrade_owner_rollback_linux_test.go)
+uses the `signed_owner_rollback` case in the same disposable harness.
+It preserves the staged writer's signed plan, releases, timestamp and
+backups. It simulates the intervening service journal entries, swaps
+the actual fixture files and exits a separate restore writer after
+the helper rename. A fresh read must identify the original helper and
+the two remaining target files. The installed reader refuses without
+a service manager. Only the diagnostic with fixture unit and cgroup
+observations may return the expected comparison. This leaves real
+service transitions, restored health, reboot and power loss open.
 
 ### Delivery to independent readers
 

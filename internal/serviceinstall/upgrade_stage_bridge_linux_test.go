@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,13 +24,14 @@ type bridgePublicInput struct {
 	Initial           upgradeInitialInstall
 	Issuer, Inventory ed25519.PublicKey
 	Publishers        map[string]ed25519.PublicKey
+	ModernSources     map[string]string
 	Prior             upgradeIssuerHead
 	Rows              []string
 }
 
 // TestInstalledStageTransport has already required the dedicated tmpfs
 // mounts. Never write into a populated service directory or replace a file.
-func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePublicInput) {
+func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePublicInput, replaceForms bool) {
 	t.Helper()
 	if _, err := os.Stat("/run/systemd/system"); !os.IsNotExist(err) {
 		t.Fatal("requires a disposable container without a service manager")
@@ -43,7 +45,11 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 	write := func(path string, raw []byte, mode os.FileMode) {
 		t.Helper()
 		journalOK(t, exclusive(path, raw, mode))
-		trackBridgePath(t, path)
+		// The interrupted-restore fixture tracks the three new live
+		// inodes only after checking their contents against both plans.
+		if !replaceForms || path == "/tmp/"+bridgePublicFile {
+			trackBridgePath(t, path)
+		}
 	}
 	p := e.Installed
 	preflight, err := DeriveTeardownFile(p, configRoot+"/preflight.json", []byte(public.Initial.HelperPreflight))
@@ -54,11 +60,17 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 	write("/tmp/"+bridgePublicFile, upgradeJSON(t, public), 0400)
 }
 
-func checkStageBridge(t *testing.T, boot, name, sentinel string) {
+func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (lockedCatalogFixture, upgradeProposal, upgradeLaunchScope) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+	var approve fixtureSourceApproval
+	if stagesBridgeRelease(name) || name == "signed_owner_rollback" || name == "signed_source_drift" {
+		// The disposable owner chooses one exact source. The signed
+		// candidate never gains approval as a side effect of verification.
+		approve = func(manifest string) modernNodeSource {
+			return modernNodeSource{manifest: manifest, agent: hash([]byte("old"))}
+		}
+	}
+	c := buildLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
 		f.now = time.Now().UTC().Truncate(time.Second)
 		f.a.IssuedAt, f.a.ExpiresAt = f.now, f.now.Add(30*time.Minute)
 		f.e.CertificateExpires = f.now.Add(time.Hour)
@@ -68,7 +80,7 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 		f.e.Generation.ResourceEnvelope = nil
 		f.b.GenerationSHA256 = f.e.Generation.SHA256()
 		f.a.GenerationSHA256 = f.b.GenerationSHA256
-	})
+	}, false, approve)
 	next := nextUpgradeFixture(t, c.f)
 	reviewed := hash([]byte(next.Plan))
 	// Challenge the synthetic issuer and current inventory under the
@@ -76,18 +88,38 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	scan := func(s upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
 		return readUpgradeJournal(c.j.data, upgradeJournalPins{s.InstallIntentSHA256, s.InstallReceiptSHA256, s.HeadSHA256}, verify)
 	}
+	var pins upgradeHistoryPins
+	next.history = &pins
 	_, err := c.w.verifyNext(ctx, c.s, scan, c.prior, c.rows, next, reviewed)
 	journalOK(t, err)
+	next.history = nil
+	if approve != nil {
+		var plan upgradeJournalPlan
+		source := c.s.modernSource(pins.manifestSHA256)
+		if len(c.s.modernSources) != 1 || !canonicalUpgradeRecord(next.Plan, &plan) || !source.eligible(pins, c.f.e, plan) {
+			t.Fatal("signed predecessor is ineligible for controlled rollback")
+		}
+	}
 	journalOK(t, c.j.data.Close())
 	scope, err := installedLaunchScope(reviewed, next.Plan, next.Observation, time.Now().UTC().Add(20*time.Second))
 	journalOK(t, err)
 	public := bridgePublicInput{
 		Plan: next.Plan, Observation: next.Observation, Forward: scope.forward, Initial: c.s.Initial,
 		Issuer: c.w.Key, Inventory: c.s.Witness, Publishers: make(map[string]ed25519.PublicKey),
-		Prior: c.prior, Rows: c.rows,
+		Prior: c.prior, Rows: c.rows, ModernSources: maps.Clone(c.s.modernSources),
 	}
 	for digest, archive := range c.s.Releases {
 		public.Publishers[digest] = archive.Key
+	}
+	if approve != nil {
+		mirror := public.testInput(t, scope)
+		original := admissionInputFixture(t, scope, next.Plan)
+		original.witness, original.catalog, original.prior, original.rows = c.w, c.s, c.prior, c.rows
+		ca := c.f.e.Installed.NodeCA.SHA256
+		trust := original.trustDigest(ca)
+		if !mirror.matchesInstaller(c.w, c.s, c.prior, c.rows) || trust == "" || mirror.trustDigest(ca) != trust {
+			t.Fatal("bridge changed the approved history or admission trust")
+		}
 	}
 	if name == "signed_invalid" {
 		var bad upgradeJournalPlan
@@ -96,11 +128,19 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 		bad.Binding.AuthorizationSHA256 = hash(upgradeJSON(t, bad.Authorization))
 		public.Plan = string(upgradeJSON(t, bad))
 	}
-	provisionStageBridge(t, c.f.e, public)
-	if stagesBridgeRelease(name) {
+	provisionStageBridge(t, c.f.e, public, name == "signed_owner_rollback")
+	if stagesBridgeRelease(name) || name == "signed_owner_rollback" {
 		provisionBridgeRelease(t, ctx, c)
 	}
+	return c, next, scope
+}
 
+func checkStageBridge(t *testing.T, boot, name, sentinel string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	c, next, scope := prepareSignedBridge(t, ctx, boot, name)
+	reviewed := scope.reviewed
 	input := admissionInputFixture(t, scope, next.Plan)
 	input.catalog, input.witness, input.prior, input.rows = c.s, c.w, c.prior, c.rows
 	_, listener := witnessExchangeFixture(t)
@@ -140,12 +180,17 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	defer binary.Close()
 	image, err := upgradeLauncherStamp(binary)
 	journalOK(t, err)
+	writer, reader, _ := intentArchiveFixture(t, scope.node, reviewed, name == "signed_reservation_reply_loss")
+	admission := hash(scope.admissionTicket(parent.trust))
+	retain := func(step context.Context, at time.Time, historical string) error {
+		return writer.retain(step, scope, admission, at, historical, (*os.File).Sync)
+	}
 	serve := func(step context.Context, child installedStagePeer) error {
 		defer child.socket.Close()
 		if child.lifetime != life || !life.acceptsObservation(step, reviewed, next.Plan, next.Observation) {
 			return ErrRecoveryRequired
 		}
-		return peer.serveStages(step, child.socket, child.pid, image)
+		return peer.serveStages(step, child.socket, child.pid, image, retain)
 	}
 	args := []string{"-test.run=^TestInstalledStageTransport$", "--", "stage-transport-child", name}
 	clean, err := life.runChild(binary, args, scope.admissionTicket(parent.trust), serve, sentinel)
@@ -157,13 +202,29 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	}
 	actual, err := scanUpgradeRecords(peer.state.data)
 	journalOK(t, err)
-	if name == "signed_invalid" || name == "signed_trust" {
+	if name == "signed_invalid" || name == "signed_trust" || name == "signed_source_drift" {
 		if checks != 0 || peer.journal != nil || len(actual.attempts) != 0 {
 			t.Fatal("untrusted request reached begin or created an attempt")
 		}
 		return
 	}
 	dir := "0001-" + reviewed
+	if name == "signed_reservation_reply_loss" {
+		if peer.journal != nil || len(peer.times) != 0 || !reflect.DeepEqual(actual.records[dir], map[string]string{"plan.json": next.Plan}) {
+			t.Fatal("lost custody reply advanced the journal")
+		}
+		if _, err := reader.load(ctx); err != nil {
+			t.Fatal("fixture did not lose an actual publication reply", err)
+		}
+		data, err := lockData(scope.dataDir)
+		journalOK(t, err)
+		defer data.Close()
+		got, present, err := c.w.reviewReservedReleasesLocked(ctx, data, peer.roots.opt, c.s, c.prior, c.rows, reviewed, next.Observation, admission, reader)
+		if got != upgradeRetainUnknown || present || err != ErrRecoveryRequired {
+			t.Fatal("a reservation was mistaken for a durable intent")
+		}
+		return
+	}
 	binding := upgradeReplayBinding{FromReceiptSHA256: c.f.b.FromReceiptSHA256, PlanSHA256: reviewed, AuthorizationSHA256: c.f.b.AuthorizationSHA256}
 	intent := upgradeJSON(t, upgradeJournalStage{"intent", binding, reviewed})
 	want := map[string]string{"plan.json": next.Plan, "intent.json": string(intent)}
@@ -177,7 +238,9 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 		if injected != (name == "signed_stage_parent_loss") {
 			t.Fatal("unexpected staging interruption")
 		}
-		reviewBridgeRelease(t, ctx, c, peer, actual, name)
+		// Do not use any historical proof from the surviving observer.
+		peer.historical = ""
+		reviewBridgeRelease(t, ctx, c, peer, actual, name, reader, next.Observation, admission)
 		return
 	}
 	if name == "signed_parent_loss" || name == "signed_replaced_plan" {
@@ -189,9 +252,7 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	}
 }
 
-// Load a separate public copy before consuming the launch ticket. No
-// fixture path or process identity is selected by the ticket or argv.
-func runStageBridgeChild(t *testing.T, boot, name string) {
+func readBridgePublic(t *testing.T) bridgePublicInput {
 	t.Helper()
 	const path = "/tmp/" + bridgePublicFile
 	const limit = 256 << 10
@@ -205,6 +266,26 @@ func runStageBridgeChild(t *testing.T, boot, name string) {
 	if len(raw) > limit || decode(raw, &public) != nil {
 		t.Fatal("invalid bridge fixture")
 	}
+	return public
+}
+
+func (public bridgePublicInput) testInput(t *testing.T, scope upgradeLaunchScope) installedObservationInput {
+	t.Helper()
+	input := admissionInputFixture(t, scope, public.Plan)
+	input.witness.Key, input.catalog.Witness = public.Issuer, public.Inventory
+	input.catalog.Initial, input.prior, input.rows = public.Initial, public.Prior, public.Rows
+	input.catalog.modernSources = maps.Clone(public.ModernSources)
+	for digest, key := range public.Publishers {
+		input.catalog.Releases[digest] = upgradeReleaseArchive{Key: key}
+	}
+	return input
+}
+
+// Load a separate public copy before consuming the launch ticket. No
+// fixture path or process identity is selected by the ticket or argv.
+func runStageBridgeChild(t *testing.T, boot, name string) {
+	t.Helper()
+	public := readBridgePublic(t)
 	scope, err := installedLaunchScope(hash([]byte(public.Plan)), public.Plan, public.Observation, public.Forward)
 	if name == "signed_invalid" {
 		if err != ErrRecoveryRequired {
@@ -225,22 +306,23 @@ func runStageBridgeChild(t *testing.T, boot, name string) {
 	if !pipes.separate(image, control, stage) {
 		t.Fatal("invalid bridge descriptors")
 	}
-	input := admissionInputFixture(t, scope, public.Plan)
-	input.witness.Key, input.catalog.Witness = public.Issuer, public.Inventory
-	input.catalog.Initial, input.prior, input.rows = public.Initial, public.Prior, public.Rows
-	for digest, key := range public.Publishers {
-		input.catalog.Releases[digest] = upgradeReleaseArchive{Key: key}
-	}
+	input := public.testInput(t, scope)
 	if name == "signed_trust" {
 		input.witness.Key[0]++
+	}
+	if name == "signed_source_drift" {
+		if len(input.catalog.modernSources) != 1 {
+			t.Fatal("missing approved source in fixture")
+		}
+		input.catalog.modernSources = nil
 	}
 	var evidence upgradePlanEvidence
 	journalOK(t, decode([]byte(public.Observation), &evidence))
 	trust := input.trustDigest(evidence.Installed.NodeCA.SHA256)
 	ticket, err := readInstalledTicket(ctx, pipes.input, scope, trust)
-	if name == "signed_trust" {
+	if name == "signed_trust" || name == "signed_source_drift" {
 		if trust == "" || err != ErrRecoveryRequired || len(ticket) != 0 || ctx.Err() != nil {
-			t.Fatal("accepted a different issuer")
+			t.Fatal("accepted different admission trust")
 		}
 		journalOK(t, image.Close())
 		journalOK(t, control.Close())
@@ -342,6 +424,12 @@ func checkStageBridgeWriter(t *testing.T, ctx context.Context, client *stageClie
 	}
 	in := upgradeCompletionInput{stage: stage, stageClock: client}
 	at, err := in.stageTime(ctx, "plan", time.Now().UTC(), stable)
+	if name == "signed_reservation_reply_loss" {
+		if err != ErrRecoveryRequired || !at.IsZero() || !client.failed.Load() || o.journal != nil {
+			t.Fatal("writer accepted an unacknowledged reservation")
+		}
+		return
+	}
 	journalOK(t, err)
 	if !at.Equal(o.last) || !reflect.DeepEqual(planned, o.journal) {
 		t.Fatal("mirror did not confirm the published plan")

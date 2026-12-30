@@ -3,10 +3,11 @@
 **B.1 and B.3a passed for `4328c71c157462e79cd441763a595cd52b09c832`.**
 The coordinator verified the fresh candidate `candidate-HhKzHJPb` and
 replayed the earlier candidate against its own release. Both returned
-`qualified: false`. Installed qualification, registration and the 100
-managed cycles remain open. The existing installation pins are unchanged.
-The [installation attempt](android-qualification-2026-12-29.md) stopped
-before enrollment when the helper missed its startup deadline.
+`qualified: false`. The [first installation](android-qualification-2026-12-29.md)
+stopped before enrollment when the helper missed its startup deadline.
+The [AMD pilot](android-qualification-amd-2026-12-29.md) later verified
+the installed smoke receipt and registered a pending template for the
+fresh release. The 100 managed cycles remain open.
 
 ## Release and handoff
 

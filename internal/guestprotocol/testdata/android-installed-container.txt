@@ -1,0 +1,81 @@
+96 51 0:32 / / rw,relatime shared:46 - overlay overlay @overlay-options@
+97 96 0:41 / /proc rw,nosuid,nodev,noexec,relatime shared:47 - proc proc rw
+98 96 0:42 / /dev rw,nosuid shared:49 - tmpfs tmpfs rw,size=65536k,mode=755
+99 98 0:43 / /dev/pts rw,nosuid,noexec,relatime shared:50 - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+100 96 0:44 / /sys rw,nosuid,nodev,noexec,relatime shared:54 - sysfs sysfs rw
+101 100 0:26 /system.slice/docker-@container@.scope /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:55 - cgroup2 cgroup rw,nsdelegate,memory_recursiveprot
+102 98 0:39 / /dev/mqueue rw,nosuid,nodev,noexec,relatime shared:52 - mqueue mqueue rw
+103 98 0:45 / /dev/shm rw,nosuid,nodev,noexec,relatime shared:53 - tmpfs shm rw,size=65536k
+104 96 254:16 /android /data rw,relatime shared:57 - ext4 /dev/vdb rw
+105 96 254:16 /runtime/docker/containers/@container@/hostname /etc/hostname rw,relatime shared:58 - ext4 /dev/vdb rw
+106 96 254:16 /runtime/docker/containers/@container@/hosts /etc/hosts rw,relatime shared:59 - ext4 /dev/vdb rw
+107 96 254:16 /runtime/docker/containers/@container@/resolv.conf /etc/resolv.conf rw,relatime shared:60 - ext4 /dev/vdb rw
+48 96 0:32 /system/etc /etc rw,relatime shared:61 - overlay overlay @overlay-options@
+49 99 0:34 / /dev/pts rw,relatime shared:51 - devpts devpts rw,mode=600,ptmxmode=000
+50 97 0:35 / /proc rw,relatime shared:48 - proc proc rw,gid=3009,hidepid=invisible
+53 100 0:18 / /sys/fs/selinux rw,relatime shared:56 - selinuxfs selinuxfs rw
+54 96 0:36 / /mnt rw,nosuid,nodev,noexec,relatime shared:62 - tmpfs tmpfs rw,mode=755,gid=1000
+55 96 0:37 / /apex rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,mode=755
+56 96 0:38 / /linkerconfig rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,mode=755
+57 54 0:36 /user /mnt/installer rw,nosuid,nodev,noexec,relatime shared:63 master:62 - tmpfs tmpfs rw,mode=755,gid=1000
+80 54 0:36 /user /mnt/androidwritable rw,nosuid,nodev,noexec,relatime shared:64 master:62 - tmpfs tmpfs rw,mode=755,gid=1000
+81 56 0:38 /bootstrap /linkerconfig rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,mode=755
+82 55 0:32 /system/apex/com.android.adbd /apex/com.android.adbd rw,relatime shared:46 - overlay overlay @overlay-options@
+83 55 0:32 /system/apex/com.android.adservices /apex/com.android.adservices rw,relatime shared:46 - overlay overlay @overlay-options@
+84 55 0:32 /system/apex/com.android.appsearch /apex/com.android.appsearch rw,relatime shared:46 - overlay overlay @overlay-options@
+85 55 0:32 /system/apex/com.android.art /apex/com.android.art rw,relatime shared:46 - overlay overlay @overlay-options@
+86 55 0:32 /system/apex/com.android.btservices /apex/com.android.btservices rw,relatime shared:46 - overlay overlay @overlay-options@
+87 55 0:32 /system/apex/com.android.configinfrastructure /apex/com.android.configinfrastructure rw,relatime shared:46 - overlay overlay @overlay-options@
+88 55 0:32 /system/apex/com.android.conscrypt /apex/com.android.conscrypt rw,relatime shared:46 - overlay overlay @overlay-options@
+89 55 0:32 /system/apex/com.android.devicelock /apex/com.android.devicelock rw,relatime shared:46 - overlay overlay @overlay-options@
+90 55 0:32 /system/apex/com.android.extservices /apex/com.android.extservices rw,relatime shared:46 - overlay overlay @overlay-options@
+91 55 0:32 /system/apex/com.android.healthfitness /apex/com.android.healthfitness rw,relatime shared:46 - overlay overlay @overlay-options@
+92 55 0:32 /system/apex/com.android.i18n /apex/com.android.i18n rw,relatime shared:46 - overlay overlay @overlay-options@
+93 55 0:32 /system/apex/com.android.ipsec /apex/com.android.ipsec rw,relatime shared:46 - overlay overlay @overlay-options@
+95 55 0:32 /system/apex/com.android.media /apex/com.android.media rw,relatime shared:46 - overlay overlay @overlay-options@
+108 55 0:32 /system/apex/com.android.media.swcodec /apex/com.android.media.swcodec rw,relatime shared:46 - overlay overlay @overlay-options@
+109 55 0:32 /system/apex/com.android.mediaprovider /apex/com.android.mediaprovider rw,relatime shared:46 - overlay overlay @overlay-options@
+110 55 0:32 /system/apex/com.android.neuralnetworks /apex/com.android.neuralnetworks rw,relatime shared:46 - overlay overlay @overlay-options@
+111 55 0:32 /system/apex/com.android.ondevicepersonalization /apex/com.android.ondevicepersonalization rw,relatime shared:46 - overlay overlay @overlay-options@
+112 55 0:32 /system/apex/com.android.os.statsd /apex/com.android.os.statsd rw,relatime shared:46 - overlay overlay @overlay-options@
+113 55 0:32 /system/apex/com.android.permission /apex/com.android.permission rw,relatime shared:46 - overlay overlay @overlay-options@
+114 55 0:32 /system/apex/com.android.resolv /apex/com.android.resolv rw,relatime shared:46 - overlay overlay @overlay-options@
+115 55 0:32 /system/apex/com.android.rkpd /apex/com.android.rkpd rw,relatime shared:46 - overlay overlay @overlay-options@
+116 55 0:32 /system/apex/com.android.runtime /apex/com.android.runtime rw,relatime shared:46 - overlay overlay @overlay-options@
+117 55 0:32 /system/apex/com.android.scheduling /apex/com.android.scheduling rw,relatime shared:46 - overlay overlay @overlay-options@
+118 55 0:32 /system/apex/com.android.sdkext /apex/com.android.sdkext rw,relatime shared:46 - overlay overlay @overlay-options@
+119 55 0:32 /system/apex/com.android.tethering /apex/com.android.tethering rw,relatime shared:46 - overlay overlay @overlay-options@
+120 55 0:32 /system/apex/com.android.tzdata /apex/com.android.tzdata rw,relatime shared:46 - overlay overlay @overlay-options@
+121 55 0:32 /system/apex/com.android.uwb /apex/com.android.uwb rw,relatime shared:46 - overlay overlay @overlay-options@
+122 55 0:32 /system/apex/com.android.virt /apex/com.android.virt rw,relatime shared:46 - overlay overlay @overlay-options@
+123 55 0:32 /system/apex/com.android.vndk.current /apex/com.android.vndk.v34 rw,relatime shared:46 - overlay overlay @overlay-options@
+124 55 0:32 /system/apex/com.android.wifi /apex/com.android.wifi rw,relatime shared:46 - overlay overlay @overlay-options@
+126 50 0:40 / /proc/sys/fs/binfmt_misc rw,relatime shared:66 - binfmt_misc binfmt_misc rw
+127 98 0:46 / /dev/binderfs rw,relatime shared:67 - binder binder rw,max=1048576,stats=global
+128 100 0:47 / /sys/fs/bpf rw,nosuid,nodev,noexec,relatime shared:68 - bpf bpf rw
+129 100 0:27 / /sys/fs/pstore rw,nosuid,nodev,noexec,relatime shared:69 - pstore pstore rw
+130 50 254:16 /android/.empty /proc/vmallocinfo rw,relatime shared:57 - ext4 /dev/vdb rw
+131 100 254:16 /android/.empty /sys/power/state rw,relatime shared:57 - ext4 /dev/vdb rw
+132 96 0:36 /user/0 /storage rw,nosuid,nodev,noexec,relatime master:62 - tmpfs tmpfs rw,mode=755,gid=1000
+133 96 0:48 / /data_mirror rw,nosuid,nodev,noexec,relatime shared:70 - tmpfs tmpfs rw,mode=700,gid=1000
+134 133 254:16 /android/user /data_mirror/data_ce/null rw,relatime shared:57 - ext4 /dev/vdb rw
+135 133 254:16 /android/user_de /data_mirror/data_de/null rw,relatime shared:57 - ext4 /dev/vdb rw
+136 133 254:16 /android/misc_ce /data_mirror/misc_ce/null rw,relatime shared:57 - ext4 /dev/vdb rw
+137 133 254:16 /android/misc_de /data_mirror/misc_de/null rw,relatime shared:57 - ext4 /dev/vdb rw
+138 133 254:16 /android/misc/profiles/cur /data_mirror/cur_profiles rw,relatime shared:57 - ext4 /dev/vdb rw
+139 133 254:16 /android/misc/profiles/ref /data_mirror/ref_profiles rw,relatime shared:57 - ext4 /dev/vdb rw
+140 104 254:16 /android/data /data/user/0 rw,relatime shared:57 - ext4 /dev/vdb rw
+141 134 254:16 /android/data /data_mirror/data_ce/null/0 rw,relatime shared:57 - ext4 /dev/vdb rw
+1236 54 0:89 / /mnt/user/0/emulated rw,nosuid,nodev,noexec,noatime shared:65 - fuse /dev/fuse rw,lazytime,user_id=0,group_id=0,allow_other
+1281 57 0:89 / /mnt/installer/0/emulated rw,nosuid,nodev,noexec,noatime shared:72 master:65 - fuse /dev/fuse rw,lazytime,user_id=0,group_id=0,allow_other
+1265 80 0:89 / /mnt/androidwritable/0/emulated rw,nosuid,nodev,noexec,noatime shared:71 master:65 - fuse /dev/fuse rw,lazytime,user_id=0,group_id=0,allow_other
+1264 132 0:89 / /storage/emulated rw,nosuid,nodev,noexec,noatime master:65 - fuse /dev/fuse rw,lazytime,user_id=0,group_id=0,allow_other
+1297 54 254:16 /android/media /mnt/pass_through/0/emulated rw,relatime shared:57 - ext4 /dev/vdb rw
+2154 1236 254:16 /android/media/0/Android/data /mnt/user/0/emulated/0/Android/data rw,relatime shared:57 - ext4 /dev/vdb rw
+2209 1264 254:16 /android/media/0/Android/data /storage/emulated/0/Android/data rw,relatime master:57 - ext4 /dev/vdb rw
+2183 1265 254:16 /android/media/0/Android/data /mnt/androidwritable/0/emulated/0/Android/data rw,relatime shared:74 master:57 - ext4 /dev/vdb rw
+2155 1281 254:16 /android/media/0/Android/data /mnt/installer/0/emulated/0/Android/data rw,relatime shared:73 master:57 - ext4 /dev/vdb rw
+2254 1236 254:16 /android/media/0/Android/obb /mnt/user/0/emulated/0/Android/obb rw,relatime shared:57 - ext4 /dev/vdb rw
+2309 1264 254:16 /android/media/0/Android/obb /storage/emulated/0/Android/obb rw,relatime master:57 - ext4 /dev/vdb rw
+2283 1265 254:16 /android/media/0/Android/obb /mnt/androidwritable/0/emulated/0/Android/obb rw,relatime shared:76 master:57 - ext4 /dev/vdb rw
+2255 1281 254:16 /android/media/0/Android/obb /mnt/installer/0/emulated/0/Android/obb rw,relatime shared:75 master:57 - ext4 /dev/vdb rw

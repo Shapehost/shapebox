@@ -18,7 +18,7 @@ import (
 // A new lock primitive anywhere in the module fails the guard until it either
 // applies the fence or is classified here.
 var nonOwnerLockSites = map[string]string{
-	"internal/serviceinstall/upgrade_owner_lease_linux.go:acquireUpgradeOwnerLease":                "service supervisor exclusion on a pre-existing service-owner.lock, no owner workspace writes",
+	"internal/serviceinstall/upgrade_owner_lease_linux.go:lockUpgradeServiceOwner":                 "supervisor and diagnostic exclusion on the same pre-existing service-owner.lock, no owner workspace writes",
 	"internal/hostruntime/fleet_handoff_linux.go:FleetHandoff.ClaimFleet":                          "installer handoff of the existing host-global fleet identity lease, no workspace access",
 	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":                        "independent rollback confirmation digest directory outside installation DATA and owner workspaces",
 	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":                         "independent inventory custodian digest directory outside installation DATA and owner workspaces",
@@ -63,6 +63,7 @@ var nonOwnerLockSites = map[string]string{
 	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                 "fixed installer configuration directory pinned for teardown and configuration archival",
 	"internal/machines/preview_customer_operator_config_linux.go:openCustomerReview": "shared read lock on the regular review file during DNS verification or operator approval",
 	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                     "pinned CA configuration directory during trust staging, restricted to trustStageApply below",
+	"internal/nodeclient/guest_exec.go:Client.ReconcileExec":                         "shared cycle lock on the pinned node agent state directory, outside host owner workspaces",
 
 	// Engine.open holds the journal lock for every engine session (enter,
 	// Sweep, pruneQuarantine). The engine runs only in the guest (guest-agent's
@@ -82,7 +83,7 @@ var nonOwnerLockSites = map[string]string{
 // These sites are classified for exactly one acquisition on the reviewed
 // descriptor. Additional acquisitions or different modes need fresh review.
 var singleLockCalls = map[string]string{
-	"internal/serviceinstall/upgrade_owner_lease_linux.go:acquireUpgradeOwnerLease":  "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/serviceinstall/upgrade_owner_lease_linux.go:lockUpgradeServiceOwner":   "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/hostruntime/fleet_handoff_linux.go:FleetHandoff.ClaimFleet":            "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":          "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":           "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
@@ -90,6 +91,7 @@ var singleLockCalls = map[string]string{
 	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                 "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/machines/preview_customer_operator_config_linux.go:openCustomerReview": "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)",
 	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                     "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/nodeclient/guest_exec.go:Client.ReconcileExec":                         "syscall.Flock(int(root.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)",
 }
 
 // persistentLockArgs are the only arguments a direct persistentLock caller may
@@ -370,7 +372,7 @@ func TestOwnerLockGuardPinsClassifiedCalls(t *testing.T) {
 		{"internal/serviceinstall/upgrade_operator_pin.go", "(operatorPinStore) lock", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/serviceinstall/upgrade_inventory_pins.go", "(inventoryPins) lock", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/serviceinstall/upgrade_agent_lock_linux.go", "pinUpgradeAgentLock", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
-		{"internal/serviceinstall/upgrade_owner_lease_linux.go", "acquireUpgradeOwnerLease", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
+		{"internal/serviceinstall/upgrade_owner_lease_linux.go", "lockUpgradeServiceOwner", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/nodeteardown/apply_linux.go", "(*applier) lockConfiguration", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/machines/preview_customer_operator_config_linux.go", "openCustomerReview", "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)"},
 		{"internal/nodeclient/trust_stage.go", "lockTrustStageDirectory", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
@@ -384,6 +386,23 @@ func TestOwnerLockGuardPinsClassifiedCalls(t *testing.T) {
 			if violations, _ := scanOwnerLocks(t, []lockSource{src}); len(violations) == 0 {
 				t.Errorf("unreviewed call in %s: %s", site.fn, body)
 			}
+		}
+	}
+}
+
+func TestOwnerLockGuardRestrictsExecCycle(t *testing.T) {
+	const path = "internal/nodeclient/guest_exec.go"
+	const shared = "syscall.Flock(int(root.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)"
+	for _, body := range []string{
+		shared + "; " + shared,
+		"syscall.Flock(int(root.Fd()), syscall.LOCK_SH)",
+		"syscall.Flock(int(root.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)",
+		"syscall.Flock(int(workspace.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)",
+	} {
+		src := lockSource{path: path, raw: []byte("package nodeclient\nfunc (*Client) ReconcileExec() { " + body + " }")}
+		violations, _ := scanOwnerLocks(t, []lockSource{src})
+		if len(violations) != 1 || !strings.Contains(violations[0], path+":Client.ReconcileExec changed its classified lock acquisition") {
+			t.Errorf("unexpected classification for %s: %v", body, violations)
 		}
 	}
 }

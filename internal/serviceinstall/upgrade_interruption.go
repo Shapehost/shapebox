@@ -123,26 +123,41 @@ func classifyUpgradeInterruption(prior upgradeReplayHistory, tail upgradeInterru
 // Apply the same state and rollback floor checks to a verified forward
 // prefix before recording rollback intent or classifying an interruption.
 func rollbackDisposition(proof upgradeHistoricalProof, count int) (upgradeDisposition, error) {
-	c := proof.Compat.Record
-	if c.HelperStartWritesState {
+	if proof.Compat == nil {
+		return upgradeRetainUnknown, ErrRecoveryRequired
+	}
+	if proof.Compat.Record.HelperStartWritesState {
 		return upgradeRetainStateRisk, nil
 	}
-	if order, err := release.CompareVersions(proof.InstalledRelease, proof.DataFloor); err != nil {
-		return upgradeRetainUnknown, ErrRecoveryRequired
-	} else if order < 0 {
+	ok, err := satisfiesRollbackFloors(proof.upgradePlanEvidence, count)
+	if err != nil {
+		return upgradeRetainUnknown, err
+	}
+	if !ok {
 		return upgradeRetainStateRisk, nil
+	}
+	return upgradeInspectBackups, nil
+}
+
+// Passing both floors alone never permits automatic rollback.
+func satisfiesRollbackFloors(e upgradePlanEvidence, count int) (bool, error) {
+	if order, err := release.CompareVersions(e.InstalledRelease, e.DataFloor); err != nil {
+		return false, ErrRecoveryRequired
+	} else if order < 0 {
+		return false, nil
 	}
 	// Starting the candidate may precede the helper_started record.
 	if count >= 7 {
-		order, err := release.CompareVersions(proof.InstalledRelease, c.NodeRollbackFloor)
+		if e.Compat == nil {
+			return false, ErrRecoveryRequired
+		}
+		order, err := release.CompareVersions(e.InstalledRelease, e.Compat.Record.NodeRollbackFloor)
 		if err != nil {
-			return upgradeRetainUnknown, ErrRecoveryRequired
+			return false, ErrRecoveryRequired
 		}
-		if order < 0 {
-			return upgradeRetainStateRisk, nil
-		}
+		return order >= 0, nil
 	}
-	return upgradeInspectBackups, nil
+	return true, nil
 }
 
 // ErrUpgradedInstallation signals the presence of the upgrade directory.

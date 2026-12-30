@@ -19,6 +19,20 @@ import (
 )
 
 func main() {
+	// This fixed read-only command accepts no paths, flags or unit names.
+	if len(os.Args) == 2 && os.Args[1] == "--android-startup-observation" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		raw, err := androidruntime.ObserveStartup(ctx)
+		if err != nil {
+			os.Exit(1)
+		}
+		if n, err := os.Stdout.Write(raw); err != nil || n != len(raw) {
+			os.Exit(1)
+		}
+		return
+	}
+
 	port := flag.Uint("port", 1024, "guest vsock control port")
 	androidDesktop := flag.Bool("android-desktop", false, "run the fixed native Android viewer and input service")
 	androidStartup := flag.Bool("android-startup", false, "start or validate the fixed pinned Android guest container")
@@ -50,8 +64,8 @@ func main() {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		if androidruntime.Run(ctx) != nil {
-			fmt.Fprintln(os.Stderr, "Android startup unconfirmed")
+		if err := androidruntime.Run(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, androidruntime.StartupFailureMessage(err))
 			os.Exit(1)
 		}
 		return

@@ -376,7 +376,7 @@ func TestPrivilegeVerdictFlagsEachViolation(t *testing.T) {
 func TestExternalObserverPrivilegeEnvelope(t *testing.T) {
 	ref := MachineRef{ID: "m1", OperationID: strings.Repeat("a", 32), CurrentOperationID: strings.Repeat("b", 32)}
 	body := func(over string) string {
-		return `{"version":1,"verb":"privilege","machine_id":"m1","owner_operation":"` + ref.OperationID + `","current_operation":"` + ref.CurrentOperationID + `","runtime_uid":70000,"runtime_gid":80000,"runtime_network_mode":"isolated_no_nic","ownership_verified":true,"vmm_pid":42,"vmm_exe":"firecracker","vmm_cgroup":"x","vmm_threads":[],"helper_cgroup_members":[],"host_container_runtimes":[],"host_android_processes":[],"guest_container_id":"","guest_container_privileged":false` + over + `}`
+		return `{"version":1,"verb":"privilege","machine_id":"m1","owner_operation":"` + ref.OperationID + `","current_operation":"` + ref.CurrentOperationID + `","runtime_uid":70000,"runtime_gid":80000,"runtime_network_mode":"isolated_no_nic","ownership_verified":true,"vmm_pid":42,"vmm_exe":"firecracker","vmm_cgroup":"x","vmm_threads":[],"helper_cgroup_members":[],"host_container_runtimes":[],"host_android_processes":[],"guest_container_id":"` + strings.Repeat("c", 64) + `","guest_container_privileged":false,"startup":{"binding_sha256":"` + strings.Repeat("d", 64) + `","before_bytes":65536,"after_bytes":8192}` + over + `}`
 	}
 	ok := observerScript(t, `test "$1 $2 $3 $5 $7" = "privilege --machine m1 `+ref.OperationID+` `+ref.CurrentOperationID+`" || exit 9; echo '`+body("")+`'`)
 	if r, e := ok.Privilege(context.Background(), ref); e != nil || r.VMMPID != 42 || r.RuntimeUID != 70000 {
@@ -388,6 +388,12 @@ func TestExternalObserverPrivilegeEnvelope(t *testing.T) {
 		"foreign owner":    `echo '` + strings.Replace(body(""), ref.OperationID, strings.Repeat("c", 32), 1) + `'`,
 		"foreign current":  `echo '` + strings.Replace(body(""), ref.CurrentOperationID, strings.Repeat("c", 32), 1) + `'`,
 		"wrong verb":       `echo '` + strings.Replace(body(""), `"privilege"`, `"identity"`, 1) + `'`,
+		"missing count":    `echo '` + strings.Replace(body(""), `"before_bytes":65536,`, "", 1) + `'`,
+		"duplicate count":  `echo '` + strings.Replace(body(""), `"after_bytes":8192`, `"after_bytes":0,"after_bytes":8192`, 1) + `'`,
+		"count overflow":   `echo '` + strings.Replace(body(""), "65536", "65537", 1) + `'`,
+		"null count":       `echo '` + strings.Replace(body(""), "8192", "null", 1) + `'`,
+		"alias":            `echo '` + strings.Replace(body(""), "before_bytes", "BEFORE_BYTES", 1) + `'`,
+		"duplicate sample": `echo '` + body(`,"startup":{}`) + `'`,
 		"wrong version":    `echo '` + strings.Replace(body(""), `"version":1`, `"version":2`, 1) + `'`,
 		"observer refused": `echo refused >&2; exit 3`,
 	} {
@@ -404,6 +410,47 @@ func observerScript(t *testing.T, body string) ExternalObserver {
 		t.Fatal(e)
 	}
 	return ExternalObserver{Path: p}
+}
+
+func TestExternalObserverIdentitySSHHostKeys(t *testing.T) {
+	ref := MachineRef{ID: "m1", OperationID: "o", CurrentOperationID: "c"}
+	const field = `,"ssh_host_keys_sha256":`
+	digest := strings.Repeat("a", 64)
+	// Same keys and order as the independently pinned Python observer.
+	prefix := `{"version":1,"verb":"identity","machine_id":"m1","android_data_inode":1234,"os_machine_id_sha256":"` + digest + `","hostname_sha256":"` + digest + `"`
+	suffix := `,"android_id_sha256":"` + digest + `","adb_keys_sha256":"","container_id":"` + digest + `","owner_operation":"o","current_operation":"c"}`
+	for _, tc := range []struct {
+		name, fields, want string
+		valid              bool
+	}{
+		{"confirmed absent", field + `""`, "", true},
+		{"present", field + `"` + digest + `"`, digest, true},
+		{"missing", "", "", false},
+		{"null", field + "null", "", false},
+		{"non-string", field + "false", "", false},
+		{"short", field + `"abc"`, "", false},
+		{"non-hex", field + `"` + strings.Repeat("g", 64) + `"`, "", false},
+		{"uppercase", field + `"` + strings.ToUpper(digest) + `"`, "", false},
+		{"alias", strings.ToUpper(field) + `""`, "", false},
+		{"duplicate", field + `"` + digest + `"` + field + `""`, "", false},
+		{"mixed alias", field + `""` + strings.ToUpper(field) + `""`, "", false},
+		{"unknown", field + `"","extra":false`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := observerScript(t, "printf '%s' '"+prefix+tc.fields+suffix+"'")
+			got, err := o.Identity(t.Context(), ref)
+			if (err == nil) != tc.valid || got.SSHHostKeys != tc.want {
+				t.Fatalf("unexpected SSH host key evidence, err=%v", err)
+			}
+		})
+	}
+	for _, field := range []string{"android_id_sha256", "os_machine_id_sha256", "hostname_sha256", "adb_keys_sha256", "container_id"} {
+		raw := prefix + `,"ssh_host_keys_sha256":""` + suffix
+		bad := strings.Replace(raw, `"`+field+`":"`, `"`+field+`":"z`, 1)
+		if _, err := observerScript(t, "printf '%s' '"+bad+"'").Identity(t.Context(), ref); err == nil {
+			t.Errorf("accepted malformed %s", field)
+		}
+	}
 }
 
 func TestExternalObserverStrictEnvelope(t *testing.T) {
@@ -473,6 +520,49 @@ func TestExternalObserverStrictEnvelope(t *testing.T) {
 	}
 }
 
+func TestOutcomeRequiresExactGuestRefusal(t *testing.T) {
+	op, machine, command := hexN(1, 32), hexN(2, 32), hexN(3, 64)
+	b := androidops.Binding{Version: 2, GuestBootID: "00000001-0000-0000-0000-000000000001",
+		AgentEpoch: hexN(4, 32), ProfileSHA256: hexN(5, 64), ContainerID: hexN(6, 64), ContainerEpoch: hexN(7, 64)}
+	q := AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: hexN(8, 32)}
+	a := ClientAPI{Project: hexN(9, 32)}
+	check := func(req AndroidRequest, x guestexec.Result) bool {
+		r := machines.ExecRecord{ID: op, ProjectID: a.Project, MachineID: machine, CommandSHA256: command, Status: "completed", Result: &x}
+		o := a.outcome(AndroidOutcome{OperationID: op, Status: r.Status}, r, machine, req)
+		return o.Refused
+	}
+	one, two := 1, 2
+	valid := guestexec.Result{Version: 1, ExecID: op, CommandSHA256: command, Status: "completed", ExitCode: &one}
+	if refusedOutcome(AndroidOutcome{Status: "rejected_at_admission", OperationID: op, Refused: true}, nil) ||
+		refusedOutcome(AndroidOutcome{Status: "completed", Refused: true}, nil) {
+		t.Fatal("credited refusal without a completed, identified operation")
+	}
+	if !check(q, valid) {
+		t.Fatal("lost explicit no-editor refusal")
+	}
+	if check(AndroidRequest{Action: "list", Binding: &b}, valid) || check(AndroidRequest{Action: "text"}, valid) {
+		t.Fatal("credited an unrelated or invalid request")
+	}
+	for name, mutate := range map[string]func(*guestexec.Result){
+		"other exit":   func(x *guestexec.Result) { x.ExitCode = &two },
+		"missing exit": func(x *guestexec.Result) { x.ExitCode = nil },
+		"stdout":       func(x *guestexec.Result) { x.Stdout = []byte(" ") },
+		"stderr":       func(x *guestexec.Result) { x.Stderr = []byte("\n") },
+		"error":        func(x *guestexec.Result) { x.ErrorCode = "busy" },
+		"timeout":      func(x *guestexec.Result) { x.TimedOut = true },
+		"canceled":     func(x *guestexec.Result) { x.Canceled = true },
+		"truncated":    func(x *guestexec.Result) { x.Truncated = true },
+		"version":      func(x *guestexec.Result) { x.Version = 0 },
+		"command":      func(x *guestexec.Result) { x.CommandSHA256 = hexN(10, 64) },
+	} {
+		x := valid
+		mutate(&x)
+		if check(q, x) {
+			t.Errorf("%s counted as a guest refusal", name)
+		}
+	}
+}
+
 func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
 	op := strings.Repeat("a", 32)
 	machine := strings.Repeat("d", 32)
@@ -487,8 +577,8 @@ func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
 	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, stdout), machine, q); o.Result == nil || o.Result.Packages[0] != ProbePackage {
 		t.Fatalf("valid result rejected: %+v", o)
 	}
-	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &one, stdout), machine, q); o.Result != nil || !o.Refused || !strings.Contains(o.Detail, "exit=1") {
-		t.Fatalf("failed command accepted or not a refusal: %+v", o)
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &one, stdout), machine, q); o.Result != nil || o.Refused || !strings.Contains(o.Detail, "exit=1") {
+		t.Fatalf("credited failed list or lost its diagnostic: %+v", o)
 	}
 	if o := a.outcome(AndroidOutcome{OperationID: op}, record("unknown", &zero, stdout), machine, q); o.Result != nil || o.Refused {
 		t.Fatal("unknown status accepted or counted as a refusal")
