@@ -5,11 +5,14 @@ package serviceinstall
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/release"
 	"golang.org/x/sys/unix"
 )
@@ -109,11 +112,26 @@ func readINS01PairInputs(p Plan, planPath string) (map[string]ins01PairInput, er
 	return inputs, nil
 }
 
-// CheckINS01VMSignedPair compares two test releases and a read-only projection.
-// It neither authorizes a transition nor proves that the candidate can run.
-func CheckINS01VMSignedPair(ctx context.Context, p Plan, planPath, pin string) (string, error) {
+// INS01VMEnrollment holds public observations from the disposable control
+// plane. It must come from the active enrollment, never from node state.
+type INS01VMEnrollment struct {
+	Node, Generation string
+	Fingerprint      [32]byte
+	LeafDER          []byte
+}
+
+type ins01VerifiedRelease struct {
+	manifest release.Manifest
+	compat   *release.CompatRecord
+	agent    release.Entry
+}
+
+// CheckINS01VMSignedPair compares test releases against a running installation.
+// Extraction is exclusive to a fresh directory on the disposable VM. No files
+// under the installation are written. No authority or writer lease is acquired.
+func CheckINS01VMSignedPair(ctx context.Context, p Plan, planPath, pin string, enrollment INS01VMEnrollment) (string, error) {
 	plan, err := PlanFileBytes(p)
-	if err != nil || upgradeReviewExpired(ctx) || os.Geteuid() != 0 || p.Snapshot.Architecture != "amd64" || p.Forwarding != nil || !validHash(pin) {
+	if err != nil || upgradeReviewExpired(ctx) || os.Geteuid() != 0 || p.Snapshot.Architecture != "amd64" || p.Forwarding != nil || p.RuntimeTrust == nil || !validHash(pin) {
 		return "preflight", ErrRecoveryRequired
 	}
 	inputs, err := readINS01PairInputs(p, planPath)
@@ -135,9 +153,9 @@ func CheckINS01VMSignedPair(ctx context.Context, p Plan, planPath, pin string) (
 	if err != nil || release.KeyID(pub) != review.Publisher {
 		return "publisher", ErrRecoveryRequired
 	}
-	verify := func(version string, want ins01ReleasePins) (release.Manifest, release.Entry, bool) {
+	verify := func(version string, want ins01ReleasePins) (ins01VerifiedRelease, bool) {
 		if len(want.Source) != 40 || !validHash(want.Archive) {
-			return release.Manifest{}, release.Entry{}, false
+			return ins01VerifiedRelease{}, false
 		}
 		base := ins01PairDir + "/" + ins01PairBase(version)
 		m, compat, digests, err := release.VerifyWithDigests(ctx, base+".manifest.json", base+".manifest.sig", base+".tar.gz", pub, release.Expectation{
@@ -147,19 +165,19 @@ func CheckINS01VMSignedPair(ctx context.Context, p Plan, planPath, pin string) (
 		agent, ok := release.UpgradeNodeAgent(m, compat, review.CPSchemaVersion)
 		if err != nil || !ok || compat == nil || compat.Record.Version != 2 || compat.Epoch() != review.MinSecurityEpoch ||
 			compat.Record.CPMinSchemaVersion != review.CPSchemaVersion || !compat.Record.HelperStartWritesState {
-			return release.Manifest{}, release.Entry{}, false
+			return ins01VerifiedRelease{}, false
 		}
 		got := ins01ReleasePins{
 			Agent: agent.SHA256, Archive: m.Archive.SHA256, Compat: compat.SHA256,
 			Manifest: digests.ManifestSHA256, Signature: digests.SignatureSHA256, Source: m.SourceCommit,
 		}
-		return m, agent, got == want
+		return ins01VerifiedRelease{m, compat, agent}, got == want
 	}
-	r1, current, ok := verify(review.PreviousRelease, review.R1)
-	if !ok || current.Size != installedUpgradeAgentSize(p) {
+	r1, ok := verify(review.PreviousRelease, review.R1)
+	if !ok || r1.agent.Size != installedUpgradeAgentSize(p) {
 		return "current", ErrRecoveryRequired
 	}
-	r2, candidate, ok := verify(review.CPRelease, review.R2)
+	r2, ok := verify(review.CPRelease, review.R2)
 	if !ok {
 		return "candidate", ErrRecoveryRequired
 	}
@@ -167,15 +185,16 @@ func CheckINS01VMSignedPair(ctx context.Context, p Plan, planPath, pin string) (
 	wrongSource, wrongArchive := review.R2, review.R2
 	wrongSource.Source, wrongArchive.Archive = review.R1.Source, review.R1.Archive
 	for _, wrong := range []ins01ReleasePins{wrongSource, wrongArchive} {
-		if _, _, accepted := verify(review.CPRelease, wrong); accepted || upgradeReviewExpired(ctx) {
+		if _, accepted := verify(review.CPRelease, wrong); accepted || upgradeReviewExpired(ctx) {
 			return "mismatch", ErrRecoveryRequired
 		}
 	}
-	target, ok := upgradedPlan(p, r2)
+	current, candidate := r1.agent, r2.agent
+	target, ok := upgradedPlan(p, r2.manifest)
 	if !ok || target.Digest == p.Digest || target.Agent.SHA256 != candidate.SHA256 || installedUpgradeAgentSize(target) != candidate.Size {
 		return "target-plan", ErrRecoveryRequired
 	}
-	back, ok := upgradedPlan(target, r1)
+	back, ok := upgradedPlan(target, r1.manifest)
 	restored, err := PlanFileBytes(back)
 	if !ok || err != nil || !bytes.Equal(plan, restored) || ValidatePlan(p) != nil {
 		return "reverse-plan", ErrRecoveryRequired
@@ -199,9 +218,128 @@ func CheckINS01VMSignedPair(ctx context.Context, p Plan, planPath, pin string) (
 			return "unit-files", ErrRecoveryRequired
 		}
 	}
+	base := ins01PairDir + "/" + ins01PairBase(ins01R2)
+	archive := upgradeReleaseArchive{Manifest: base + ".manifest.json", Signature: base + ".manifest.sig", Archive: base + ".tar.gz", Key: pub}
+	if step := checkINS01VMPreIntent(ctx, p, enrollment, review, archive, r1, r2); step != "" {
+		return step, ErrRecoveryRequired
+	}
 	final, err := readINS01PairInputs(p, planPath)
 	if err != nil || !reflect.DeepEqual(inputs, final) || upgradeReviewExpired(ctx) {
 		return "final-read", ErrRecoveryRequired
 	}
 	return "", nil
+}
+
+// Exercise the real read-only checks that precede an intent. The only history
+// inputs here are the signed releases. In particular there is no invented
+// authorization, replay history, owner or prior installation receipt.
+func checkINS01VMPreIntent(ctx context.Context, p Plan, enrollment INS01VMEnrollment, review ins01PairReview, a upgradeReleaseArchive, r1, r2 ins01VerifiedRelease) string {
+	evidence := upgradePlanEvidence{
+		Installed: p, InstalledRelease: r1.manifest.Version, DataFloor: r1.compat.Record.NodeRollbackFloor,
+		Manifest: r2.manifest, Compat: r2.compat, SecurityFloor: &review.MinSecurityEpoch,
+	}
+	if !a.matches(ctx, evidence) {
+		return "archive"
+	}
+	// The production launch policy must reject a state-writing helper even
+	// when both signed rollback floors allow the installed release.
+	if evidence.DataFloor != ins01R1 || evidence.Compat.Record.NodeRollbackFloor != ins01R1 {
+		return "floor"
+	}
+	disposition, err := rollbackDisposition(upgradeHistoricalProof{upgradePlanEvidence: evidence}, 7)
+	if err != nil || disposition != upgradeRetainStateRisk {
+		return "rollback"
+	}
+	ca, err := readPinned(Pin{configRoot + "/node-ca.pem", p.NodeCA.SHA256}, nodepki.MaxPEMBytes)
+	if err != nil {
+		return "ca"
+	}
+	expiry, err := genesisCertificateExpiry(enrollment.Node, enrollment.Fingerprint, ca, enrollment.LeafDER)
+	if err != nil {
+		return "leaf"
+	}
+	wrong := enrollment.Fingerprint
+	wrong[0] ^= 1
+	if _, err := genesisCertificateExpiry(enrollment.Node, wrong, ca, enrollment.LeafDER); err != ErrRecoveryRequired {
+		return "leaf-mismatch"
+	}
+	trust, err := readPinned(Pin{configRoot + "/runtime-trust.json", p.RuntimeTrust.SHA256}, maxJSON)
+	var keys runtimeTrustDocument
+	if err != nil || validateRuntimeTrust(trust) != nil || decode(trust, &keys) != nil || keys.NodeID != enrollment.Node {
+		return "trust"
+	}
+	opt, err := os.Open("/opt")
+	if err != nil {
+		return "opt"
+	}
+	defer opt.Close()
+	dest, err := upgradeDestination(ctx, opt, p, r2.agent.SHA256, true)
+	if err != nil || !rollbackRootMatches(opt, "/opt") {
+		return "destination"
+	}
+	live, err := observeRunningUpgrade(ctx, p, p.Agent.SHA256)
+	if err != nil || dest.installed[1] != live.process.executable || dest.installed[1] != live.nodeProcess.executable {
+		return "installed-image"
+	}
+	step := ""
+	after, err := withRunningProcesses(ctx, live.node.MainPID, live.helper.MainPID, func() (runningUpgradeUnits, error) {
+		if step = checkINS01VMSource(ctx, a, review, r2); step != "" {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		observation, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		g, err := runningGenesis(observation, p)
+		if err != nil || g.RuntimeTrustSHA256 != p.RuntimeTrust.SHA256 || g.Helper.SHA256 != enrollment.Generation {
+			step = "genesis-sample"
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		if checkUpgradeHost(p, g.Host, g.Helper.Generation, expiry, time.Now()) != nil || upgradeReviewExpired(observation) {
+			step = "host"
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return observeRunningUpgrade(observation, p, p.Agent.SHA256)
+	})
+	if step != "" {
+		return step
+	}
+	if err != nil || live != after {
+		return "live-change"
+	}
+	final, err := upgradeDestination(ctx, opt, p, r2.agent.SHA256, true)
+	if err != nil || final != dest || !rollbackRootMatches(opt, "/opt") {
+		return "destination-change"
+	}
+	return ""
+}
+
+// Release extraction is exclusive and uses a separate guest-local path. The
+// guest is destroyed after the observation. Never install or execute this copy.
+func checkINS01VMSource(ctx context.Context, a upgradeReleaseArchive, review ins01PairReview, r2 ins01VerifiedRelease) string {
+	const out = "/root/ins01vm/verified-r2"
+	want := release.Expectation{
+		Version: ins01R2, OS: "linux", Arch: "amd64", MinSecurityEpoch: review.MinSecurityEpoch,
+		ExpectedSourceCommit: review.R2.Source, ExpectedArchiveSHA256: review.R2.Archive,
+	}
+	m, c, err := release.ExtractWithCompat(ctx, a.Manifest, a.Signature, a.Archive, a.Key, want, out)
+	if err != nil || !reflect.DeepEqual(m, r2.manifest) || !reflect.DeepEqual(c, r2.compat) {
+		return "extraction"
+	}
+	path := out + "/" + r2.agent.Path
+	if rootPath(path, false) != nil {
+		return "source-path"
+	}
+	source, err := os.Open(path)
+	if err != nil {
+		return "source-open"
+	}
+	defer source.Close()
+	var before, after, named unix.Stat_t
+	if unix.Fstat(int(source.Fd()), &before) != nil || before.Mode != unix.S_IFREG|0755 ||
+		before.Size != r2.agent.Size || before.Nlink != 1 || before.Uid != 0 || before.Gid != 0 ||
+		streamUpgradeAgent(ctx, source, io.Discard, r2.agent.SHA256, r2.agent.Size) != nil ||
+		unix.Fstat(int(source.Fd()), &after) != nil || unix.Lstat(path, &named) != nil ||
+		interruptedStamp(before) != interruptedStamp(after) || interruptedStamp(before) != interruptedStamp(named) {
+		return "source-stream"
+	}
+	return ""
 }
