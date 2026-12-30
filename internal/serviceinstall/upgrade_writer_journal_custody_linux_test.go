@@ -24,6 +24,7 @@ type testJournalCustody struct {
 	binding        string
 	used           atomic.Bool
 	inspected      atomic.Bool
+	interrupt      context.CancelFunc // Optional fixture cancellation at the custody boundary.
 }
 
 func prepareTestJournal(ctx context.Context, t *testing.T, r writerIntentReservation, v writerIntentTransport) (context.Context, *os.File, UpgradeEndpoint) {
@@ -139,6 +140,9 @@ func reserveTestJournal(ctx context.Context, r writerIntentReservation, v writer
 	}
 	step := context.WithValue(ctx, stagePeerKey{}, func() bool { return check() == nil })
 	retain := func(step context.Context, at time.Time, historical string) error {
+		if j.interrupt != nil {
+			j.interrupt()
+		}
 		if !live() || at.Before(v.review.pins.lastObservationFloor) || !at.Before(s.forward) ||
 			l.retainOwnedIntent(step, j.writer, hash(ticket), at, historical) != nil ||
 			!live() || !j.retained(step, v, at, historical) || !live() {

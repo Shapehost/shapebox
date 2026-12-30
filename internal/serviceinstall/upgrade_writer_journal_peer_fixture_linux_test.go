@@ -132,7 +132,7 @@ func writerWireProtection(t *testing.T, ctx context.Context, v *writerIntentTran
 	}
 }
 
-func checkWriterWire(t *testing.T, boot string) {
+func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 	t.Helper()
 	binary, err := os.Open("/proc/self/exe")
 	journalOK(t, err)
@@ -225,6 +225,43 @@ func checkWriterWire(t *testing.T, boot string) {
 	if data.Close() != nil || err != nil || !reflect.DeepEqual(before, files.journal) {
 		t.Fatal("changed pre-launch journal")
 	}
+	// Interrupt the supervisor after the child has synced the exact plan
+	// and backups, immediately before the parent retains the observation.
+	// Use a fresh fixture. The failed exchange cannot be tried again.
+	if cancelBeforeRetention {
+		custody := prepared.Value(testJournalKey{}).(*testJournalCustody)
+		peer, abort := context.WithCancel(prepared)
+		defer abort()
+		custody.interrupt = abort
+		issued, err := launchWriterWire(peer, r, v, permit, dir, binary, image, arm)
+		if err != ErrRecoveryRequired || !issued.IsZero() || peer.Err() != context.Canceled ||
+			!custody.used.Load() || !r.life.started || r.life.running || r.life.waitedAt.IsZero() {
+			t.Fatal("canceled journal exchange did not stop at retention")
+		}
+		called := false
+		again, err := reserveTestJournal(prepared, r, v, permit, func() error { called = true; return nil })
+		if err != ErrRecoveryRequired || !again.IsZero() || called {
+			t.Fatal("replayed the canceled request for an intent time")
+		}
+		if _, err := launchWriterWire(prepared, r, v, permit, dir, nil, image, nil); err != ErrRecoveryRequired {
+			t.Fatal("replayed a canceled journal exchange")
+		}
+		data, err := lockData(path)
+		journalOK(t, err)
+		stopped, err := scanUpgradeRecords(data)
+		if data.Close() != nil || err != nil || len(stopped.attempts) != 1 ||
+			len(stopped.records[stopped.attempts[0]]) != 1 || stopped.records[stopped.attempts[0]]["plan.json"] != next.Plan ||
+			!custody.writer.provisioned(v.scope, root) || !custody.reader.provisioned(v.scope, root) ||
+			!custody.unchanged(prepared, v, permit) {
+			t.Fatal("canceled exchange left more than the prepared plan and backups")
+		}
+		journalOK(t, r.Close())
+		final, ok := readOwnerAttempt(root, record)
+		if !ok || final != occupied || !pin.occupied.Load() || upgradeReviewExpired(prepared) {
+			t.Fatal("canceled exchange changed the occupied owner slot")
+		}
+		return
+	}
 	issued, err := launchWriterWire(prepared, r, v, permit, dir, binary, image, arm)
 	if err != nil || issued.IsZero() || !r.life.started || r.life.running || r.life.waitedAt.IsZero() ||
 		!r.holds(r.life.forward, v) || r.life.intact(r.life.forward) != nil {
@@ -235,7 +272,15 @@ func checkWriterWire(t *testing.T, boot string) {
 	}
 	// inspectTestJournal retires the reaped lifetime before re-locking.
 	// Its context retains custody state independently of the lifetime.
+	other := prepared.Value(testJournalKey{}).(*testJournalCustody).reader
+	other.owner = hash([]byte("different occupied owner"))
+	if got, err := other.load(prepared); err != ErrRecoveryRequired || got != (reservedUpgradeIntent{}) {
+		t.Fatal("accepted the same record under a different owner")
+	}
 	journalOK(t, inspectTestJournal(prepared, r, v, permit, issued))
+	if inspectTestJournal(prepared, r, v, permit, issued) != ErrRecoveryRequired {
+		t.Fatal("replayed post-exit journal inspection")
+	}
 	final, ok := readOwnerAttempt(root, record)
 	if !ok || final != occupied || !pin.occupied.Load() || r.life.lease.held != nil || upgradeReviewExpired(prepared) {
 		t.Fatal("lost custody of the interrupted fixture")
