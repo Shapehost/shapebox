@@ -31,6 +31,7 @@ const supervisorExitReady = "staged fixture writer reaped\n"
 type supervisorExitBootstrap struct {
 	Custodian []byte
 	Admission string
+	OwnerPin  string
 }
 
 // The harness pins ephemeral public leaves over private inherited pipes,
@@ -56,35 +57,61 @@ func exitStream(t *testing.T, file *os.File) net.Conn {
 // The controller owns the issuer, inventory, release archives, custodian
 // and a separate read-only TLS identity. Only the public fixture is shared
 // with the supervisor. That process in turn launches the unchanged writer.
-func checkStagedSupervisorExit(t *testing.T, boot, checked string) {
+func checkStagedSupervisorExit(t *testing.T, boot, checked, mode string) {
+	owned := mode != "signed_supervisor_exit"
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	if args := flag.Args(); len(args) != 0 {
+		if mode == "signed_owner_rollback" && len(args) == 3 && args[0] == restoreExitMode {
+			runInterruptedRestore(t, ctx, args[1], args[2])
+			t.Fatal("disposable writer returned")
+		}
 		if len(args) != 1 || args[0] != supervisorExitMode {
 			t.Fatal("invalid supervisor fixture mode")
 		}
-		runExitingSupervisor(t, ctx, boot, checked)
+		runExitingSupervisor(t, ctx, boot, checked, owned)
 		t.Fatal("disposable supervisor returned")
 	}
-	c, next, scope := prepareSignedBridge(t, ctx, boot, "signed_staged")
+	fixture := "signed_staged"
+	if mode == "signed_owner_rollback" {
+		fixture = mode
+	}
+	c, next, scope := prepareSignedBridge(t, ctx, boot, fixture)
 	input := admissionInputFixture(t, scope, next.Plan)
 	input.catalog, input.witness, input.prior, input.rows = c.s, c.w, c.prior, c.rows
-	ticket := scope.admissionTicket(input.trustDigest(c.f.e.Installed.NodeCA.SHA256))
+	trust := input.trustDigest(c.f.e.Installed.NodeCA.SHA256)
+	ticket := scope.admissionTicket(trust)
 	if len(ticket) == 0 {
 		t.Fatal("unbound original review")
 	}
-	local, remote := t.TempDir(), t.TempDir()
+	var owner occupiedUpgradeReview
+	var ownerPin, local string
+	if owned {
+		base := rootFixture(t)
+		local = filepath.Join(base, "intent")
+		journalOK(t, os.Mkdir(local, 0700))
+		journalOK(t, os.Mkdir(filepath.Join(base, "owner"), 0700))
+		root := ownerAttemptFixture(t, filepath.Join(base, "owner"))
+		pin, err := pinUpgradeOwner(root)
+		journalOK(t, err)
+		owner = occupiedUpgradeReview{root: root, pin: pin, scope: scope, trust: trust,
+			lost: make(chan struct{}), check: func(step context.Context) error { return step.Err() }}
+		ownerPin = fixtureOwnerPin(t, pin)
+	} else {
+		local = t.TempDir()
+	}
+	remote := t.TempDir()
 	journalOK(t, os.Chmod(local, 0700))
 	journalOK(t, os.Chmod(remote, 0700))
 	custodian, err := os.Open(remote)
 	journalOK(t, err)
 	defer custodian.Close()
 	readerTLS, serverTLS := custodyTLSFixture(t)
-	bootstrap := supervisorExitBootstrap{serverTLS.Certificates[0].Certificate[0], hash(ticket)}
+	bootstrap := supervisorExitBootstrap{serverTLS.Certificates[0].Certificate[0], hash(ticket), ownerPin}
 	waitForSupervisorExit(t, ctx, local, custodian, scope, bootstrap, serverTLS, readerTLS)
 
-	// Open all reader descriptors after the supervisor is known dead.
+	// Open the archive and DATA after the supervisor is known dead.
 	// Neither its stage observer nor its reserved time is available here.
 	dir, err := os.Open(local)
 	journalOK(t, err)
@@ -126,6 +153,14 @@ func checkStagedSupervisorExit(t *testing.T, boot, checked string) {
 	if before.pending != "" || !reflect.DeepEqual(before.attempts, []string{attempt}) || !reflect.DeepEqual(before.records[attempt], want) {
 		t.Fatal("unexpected post-exit journal")
 	}
+	if mode == "signed_owner_rollback" {
+		checkOccupiedRollback(t, ctx, owner, reader, data, opt, c, next.Observation, before)
+		return
+	}
+	if owned {
+		checkOccupiedReview(t, ctx, owner, reader, data, opt, c, next.Observation, before)
+		return
+	}
 	review := func() (upgradeDisposition, bool, error) {
 		return c.w.reviewReservedReleasesLocked(ctx, data, opt, c.s, c.prior, c.rows, scope.reviewed, next.Observation, bootstrap.Admission, reader)
 	}
@@ -152,9 +187,15 @@ func checkStagedSupervisorExit(t *testing.T, boot, checked string) {
 // deadline and reap. A timeout, panic or ordinary exit cannot pass.
 func waitForSupervisorExit(t *testing.T, ctx context.Context, local string, custodian *os.File, scope upgradeLaunchScope, bootstrap supervisorExitBootstrap, serverTLS, readerTLS *tls.Config) {
 	t.Helper()
-	cmd := exec.Command("/proc/self/exe", "-test.run=^TestInstalledStageTransport$/^signed_supervisor_exit$", "--", supervisorExitMode)
+	name := "signed_supervisor_exit"
+	env := []string{"PATH=/usr/bin:/bin", "SHAPEBOX_TEST_STAGE_TRANSPORT=1"}
+	if bootstrap.OwnerPin != "" {
+		name = "signed_owner_exit"
+		env = append(env, "SHAPEBOX_TEST_STAGE_OWNER=1")
+	}
+	cmd := exec.Command("/proc/self/exe", "-test.run=^TestInstalledStageTransport$/^"+name+"$", "--", supervisorExitMode)
 	cmd.Dir = local
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "SHAPEBOX_TEST_STAGE_TRANSPORT=1"}
+	cmd.Env = env
 	cmd.Stdin = bytes.NewReader(upgradeJSON(t, bootstrap))
 	var result, diagnostics boundedOutput
 	cmd.Stdout, cmd.Stderr = &result, &diagnostics
@@ -211,12 +252,17 @@ func waitForSupervisorExit(t *testing.T, ctx context.Context, local string, cust
 	}
 }
 
-func runExitingSupervisor(t *testing.T, ctx context.Context, boot, checked string) {
+func runExitingSupervisor(t *testing.T, ctx context.Context, boot, checked string, owned bool) {
 	t.Helper()
 	const name = "signed_staged"
 	dir, err := os.Getwd()
-	if err != nil || !strings.HasPrefix(dir, "/tmp/TestInstalledStageTransport") || rootPath(dir, true) != nil ||
-		os.Getpid() <= 1 || os.Getppid() <= 1 {
+	disposable := strings.HasPrefix(dir, "/tmp/TestInstalledStageTransport")
+	if owned {
+		base := filepath.Dir(dir)
+		disposable = filepath.Dir(base) == "/root" && strings.HasPrefix(filepath.Base(base), "service-install-test-") &&
+			filepath.Base(dir) == "intent"
+	}
+	if err != nil || !disposable || rootPath(dir, true) != nil || os.Getpid() <= 1 || os.Getppid() <= 1 {
 		t.Fatal("unexpected disposable supervisor")
 	}
 	local, err := os.Open(dir)
@@ -224,7 +270,7 @@ func runExitingSupervisor(t *testing.T, ctx context.Context, boot, checked strin
 	defer local.Close()
 	var bootstrap supervisorExitBootstrap
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, 8193))
-	if err != nil || len(raw) > 8192 || !canonicalUpgradeRecord(string(raw), &bootstrap) {
+	if err != nil || len(raw) > 8192 || !canonicalUpgradeRecord(string(raw), &bootstrap) || owned != (bootstrap.OwnerPin != "") {
 		t.Fatal("invalid supervisor bootstrap")
 	}
 	clientTLS, _ := custodyTLSFixture(t)
@@ -266,7 +312,24 @@ func runExitingSupervisor(t *testing.T, ctx context.Context, boot, checked strin
 	}
 	input := public.testInput(t, scope)
 	_, listener := witnessExchangeFixture(t)
-	grant := newUpgradeLaunchGrant(scope, make(chan struct{}), func(step context.Context) error { return step.Err() })
+	lost := make(chan struct{})
+	check := func(step context.Context) error { return step.Err() }
+	var grant *upgradeLaunchGrant
+	if owned {
+		root, err := os.Open(filepath.Join(filepath.Dir(dir), "owner"))
+		journalOK(t, err)
+		defer root.Close()
+		pin, err := pinUpgradeOwner(root)
+		if err != nil || fixtureOwnerPin(t, pin) != bootstrap.OwnerPin {
+			t.Fatal("changed pre-launch owner identity")
+		}
+		lease, err := acquireUpgradeOwnerLease(ctx, root, pin, scope, lost, check)
+		journalOK(t, err)
+		defer lease.finishLaunch(false)
+		grant = lease.grant
+	} else {
+		grant = newUpgradeLaunchGrant(scope, lost, check)
+	}
 	parent, err := newInstalledParent(ctx, scope, grant, public.Observation, input, listener)
 	journalOK(t, err)
 	life := parent.life
@@ -274,6 +337,9 @@ func runExitingSupervisor(t *testing.T, ctx context.Context, boot, checked strin
 	ticket := scope.admissionTicket(parent.trust)
 	if len(ticket) == 0 || hash(ticket) != bootstrap.Admission {
 		t.Fatal("supervisor received another scope")
+	}
+	if owned {
+		journalOK(t, life.reserveLaunch(parent.trust))
 	}
 	opened := 0
 	archive := upgradeIntentArchive{dir: local, pin: IntentPinClient{Node: scope.node, Plan: scope.reviewed}}
@@ -286,6 +352,9 @@ func runExitingSupervisor(t *testing.T, ctx context.Context, boot, checked strin
 		return upgradegrant.OpenCustodyStream(step, tls.Client(conn, clientTLS), serverPin)
 	}
 	retain := func(step context.Context, at time.Time, historical string) error {
+		if owned {
+			return life.retainOwnedIntent(step, archive, bootstrap.Admission, at, historical)
+		}
 		return archive.retain(step, scope, bootstrap.Admission, at, historical, (*os.File).Sync)
 	}
 	var checks int

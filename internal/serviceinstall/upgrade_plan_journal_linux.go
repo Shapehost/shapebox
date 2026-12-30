@@ -17,7 +17,7 @@ import (
 // The caller must retain the DATA pin and installation lock throughout.
 // Checking the next proposal grants no permission to mutate the journal.
 func (s upgradeCurrentSource) checkNext(ctx context.Context, data *os.File, next upgradeProposal) error {
-	if next.Clock == nil {
+	if upgradeReviewExpired(ctx) || !next.journalOnly() {
 		return ErrRecoveryRequired
 	}
 	timer := upgradeReviewClock{clock: next.Clock}
@@ -60,7 +60,7 @@ func (s upgradeCurrentSource) verifyJournal(ctx context.Context, data *os.File, 
 		if next == nil {
 			return true
 		}
-		if next.Clock == nil || next.Clock().IsZero() || upgradeReviewExpired(ctx) {
+		if next.Clock == nil || !next.validAt(s, next.Clock()) || upgradeReviewExpired(ctx) {
 			return false
 		}
 		stamp, err := lockedUpgradeDataStamp(data)

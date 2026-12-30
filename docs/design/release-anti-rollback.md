@@ -59,7 +59,7 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:63-73`, `:291` |
 | F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/units.go:28`, `internal/nodeclient/revocation.go:35-39`, `internal/nodeclient/client.go:393` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/runtimeartifacts/artifacts.go:14`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:152-158` |
-| F16 | Upgrade planning checks the supplied floor. The history checks do not encode a floor override. Installed upgrade supervision still needs qualification. | [INS-01](../security/findings-register.md#ins-01), `internal/serviceinstall/upgrade_plan_authority.go:243-245`, `internal/serviceinstall/upgrade_plan_source.go:138` |
+| F16 | Upgrade planning checks the supplied floor. The history checks do not encode a floor override. Installed upgrade supervision still needs qualification. | [INS-01](../security/findings-register.md#ins-01), `internal/serviceinstall/upgrade_plan_authority.go:245-247`, `internal/serviceinstall/upgrade_plan_source.go:138` |
 
 ## 2. Threat and constraints
 
