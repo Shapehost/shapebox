@@ -83,7 +83,8 @@ func TestUpgradeSourcePolicy(t *testing.T) {
 				return upgradeConsumption{a.Intent.AuthorizationSHA256: a.AuthorizationID}, e
 			})
 			if name == "completed" || name == "rolled_back" {
-				if err != nil || len(history.used) != 1 || history.pins.sourceWithoutCompat != (idx == 0) || history.pins.dataFloor != f.initial.Version || history.pins.securityFloor < *f.e.SecurityFloor {
+				if err != nil || len(history.used) != 1 || history.pins.sourceWithoutCompat != (idx == 0) || history.pins.sourceHelperStartWritesState ||
+					history.pins.dataFloor != f.initial.Version || history.pins.securityFloor < *f.e.SecurityFloor {
 					t.Fatal("source history", err, history.pins.dataFloor)
 				}
 			} else if err != ErrRecoveryRequired || history.used != nil {
