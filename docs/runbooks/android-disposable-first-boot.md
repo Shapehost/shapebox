@@ -72,6 +72,14 @@ alone cannot confirm delivery or refusal. Keep raw replies and guest
 identifiers out of this diagnostic. Use a fresh plan and disks after a
 failure. Never repeat an uncertain operation.
 
+Only on a matching `android_action_unconfirmed` reply to the text probe,
+the observer may spend up to 12 seconds of the remaining budget checking
+for the IME's named listening socket. It compares startup identity before
+and after one filtered read of the container's Unix socket table. It
+keeps only `single_match`, `no_match` or `unknown`. A match after failure
+cannot prove earlier availability, peer identity or delivery. The check
+never connects to the listener or changes the failed result.
+
 Require `inputs_checked` in the private result, with
 `no_editor_refused` and `stale_epoch_refused` true, `distinct_display_epochs`
 equal to 3 and `final_orientation` equal to `portrait`. The two original

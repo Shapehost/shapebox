@@ -383,7 +383,8 @@ class InputChecks(unittest.TestCase):
                 return part
 
             result = {}
-            with self.subTest(status=status, changes=changes), patch.object(cold.socket, 'socket') as sock:
+            with self.subTest(status=status, changes=changes), patch.object(cold.socket, 'socket') as sock, \
+                    patch.object(d, 'failed_text_listener', return_value='no_match') as listener:
                 stream = sock.return_value.__enter__.return_value
                 stream.connect.side_effect = lambda _: replies.extend(b'OK 3\n')
                 stream.sendall.side_effect = send
@@ -393,7 +394,61 @@ class InputChecks(unittest.TestCase):
             self.assertEqual(operations, ['describe', 'text'])
             self.assertFalse(hasattr(rt, '_cold_input'))
             self.assertGreaterEqual(result['input_probe'].pop('elapsed_ms'), 0)
-            self.assertEqual(result, {'phase': 'text without editor', 'input_probe': {'status': status}})
+            expected = {'status': status}
+            if status == 'unconfirmed':
+                listener.assert_called_once_with(rt, cold, binding, 'e'*64)
+                expected['listener'] = 'no_match'
+            else:
+                listener.assert_not_called()
+            self.assertEqual(result, {'phase': 'text without editor', 'input_probe': expected})
+
+    def test_text_listener_filters_in_guest_and_rechecks_incarnation(self):
+        import re
+        binding = dict(container_id='d'*64)
+        sample = dict(container_epoch='e'*64, observation_sha256='a'*64)
+        changed = dict(sample, container_epoch='f'*64)
+        pattern = d.IME_LISTENER.replace('[[:space:]]', ' ')
+        row = '00000000: 00000002 00000000 00010000 0001 01  402 @agents-cloud-managed-text-v1'
+        self.assertRegex(row, pattern)
+        for invalid in [row+'-other', row.replace('00010000', '00000000'),
+                        row.replace('0001 01', '0002 01'), row.replace('0001 01', '0001 03')]:
+            self.assertIsNone(re.fullmatch(pattern, invalid))
+        good = dict(exit_code=0, timed_out=False, stdout='1\n', stderr='')
+        for first, last, reply, status in (
+                (sample, sample, good, 'single_match'),
+                (sample, sample, dict(good, exit_code=1, stdout='0\n'), 'no_match'),
+                (sample, sample, dict(good, timed_out=True), 'unknown'),
+                (sample, sample, dict(good, exit_code=True, stdout='0\n'), 'unknown'),
+                (sample, sample, dict(good, exit_code=2), 'unknown'),
+                (sample, sample, dict(good, stderr='private'), 'unknown'),
+                (sample, sample, dict(good, stdout='2\n'), 'unknown'),
+                (sample, sample, dict(good, stdout='1\nprivate'), 'unknown'),
+                (changed, sample, good, 'unknown'), (sample, changed, good, 'unknown'),
+                (sample, dict(sample, observation_sha256='b'*64), good, 'unknown'),
+                (sample, RuntimeError('private'), good, 'unknown')):
+            rt = SimpleNamespace(deadline=100, command=Mock(return_value=reply))
+            with patch.object(d.time, 'monotonic', return_value=2), \
+                    patch.object(d, 'startup', side_effect=[first, last]) as startup:
+                self.assertEqual(d.failed_text_listener(rt, cold, binding, 'e'*64), status)
+            self.assertEqual(rt.deadline, 100)
+            if first == changed:
+                rt.command.assert_not_called()
+            else:
+                self.assertEqual(startup.call_count, 2)
+                rt.command.assert_called_once_with('/usr/bin/docker', 'exec', '--user', '0', 'd'*64,
+                                                   '/system/bin/toybox', 'grep', '-E', '-c', d.IME_LISTENER,
+                                                   '/proc/net/unix', allow_failure=True)
+        for deadline, budget in [(100, 14), (3, 3)]:
+            rt = SimpleNamespace(deadline=deadline, command=Mock(return_value=good))
+            with patch.object(d.time, 'monotonic', side_effect=[2, 2, budget]), \
+                    patch.object(d, 'startup', return_value=sample):
+                self.assertEqual(d.failed_text_listener(rt, cold, binding, 'e'*64), 'unknown')
+            self.assertEqual(rt.deadline, deadline)
+        with patch.object(d, 'startup') as startup:
+            for deadline, cid in [(0, 'd'*64), (float('inf'), 'private')]:
+                rt = SimpleNamespace(deadline=deadline)
+                self.assertEqual(d.failed_text_listener(rt, cold, dict(container_id=cid), 'e'*64), 'unknown')
+            startup.assert_not_called()
 
     def test_explicit_scope_and_confirmation(self):
         plan = d.schema(dict(example(), scope=d.INPUT_SCOPE))

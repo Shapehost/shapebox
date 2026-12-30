@@ -392,6 +392,39 @@ def display_probe(rt, cold, operation, body, binding, orientation=None):
     return epoch
 
 
+# Match one listening stream socket. Filter in the container so other
+# socket names never enter the observer. This is not peer authentication.
+IME_LISTENER = (r'^[0-9a-fA-F]+:[[:space:]]+[0-9a-fA-F]{8}[[:space:]]+00000000'
+                r'[[:space:]]+00010000[[:space:]]+0001[[:space:]]+01[[:space:]]+'
+                r'[1-9][0-9]*[[:space:]]+@agents-cloud-managed-text-v1$')
+
+
+def failed_text_listener(rt, cold, binding, epoch):
+    """Sample only after a bound unconfirmed reply. Never connect or retry."""
+    original = getattr(rt, 'deadline', 0)
+    if time.monotonic() >= original or not is_pin(binding.get('container_id')):
+        return 'unknown'
+    try:
+        rt.deadline = min(original, time.monotonic() + 12)
+        before = startup(rt, cold, binding, include_epoch=True)
+        if before['container_epoch'] != epoch:
+            return 'unknown'
+        reply = rt.command('/usr/bin/docker', 'exec', '--user', '0', binding['container_id'],
+                           '/system/bin/toybox', 'grep', '-E', '-c', IME_LISTENER,
+                           '/proc/net/unix', allow_failure=True)
+        after = startup(rt, cold, binding, include_epoch=True)
+        if (time.monotonic() < rt.deadline and before == after and type(reply['exit_code']) is int
+                and reply['timed_out'] is False and reply['stderr'] == ''):
+            return {(0, '1\n'): 'single_match', (1, '0\n'): 'no_match'}.get(
+                (reply['exit_code'], reply['stdout']), 'unknown')
+    except Exception:
+        # Keep the original action failure and never include raw diagnostics.
+        pass
+    finally:
+        rt.deadline = original
+    return 'unknown'
+
+
 def check_inputs(rt, cold, ready, binding, container_epoch, result):
     # This ID is local to the offline probe. No control plane or managed machine is involved.
     need('android-actions-v2' in ready['capabilities'] and is_pin(container_epoch), 'missing action identity')
@@ -411,6 +444,8 @@ def check_inputs(rt, cold, ready, binding, container_epoch, result):
             if isinstance(error, TimeoutError):
                 probe['status'] = 'timeout'
             probe['elapsed_ms'] = min(1320000, max(0, int((time.monotonic() - start)*1000)))
+            if action == 'text' and probe['status'] == 'unconfirmed':
+                probe['listener'] = failed_text_listener(rt, cold, binding, container_epoch)
             result['input_probe'] = probe
             raise
         finally:
