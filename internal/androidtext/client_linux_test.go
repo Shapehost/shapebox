@@ -5,10 +5,110 @@ package androidtext
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+// The client call is bounded more tightly than the signed action. Even a
+// timely refusal is uncertain until a second complete verification succeeds.
+func TestClientDeadlineIsIndependentOfPostVerification(t *testing.T) {
+	for _, name := range []string{"commit", "no editor", "late client", "late verification", "canceled before client", "canceled verification"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				defer cancel()
+				before, after, attempts, checks := 0, 0, 0, 0
+				run := func(step context.Context, binary string, args ...string) ([]byte, error) {
+					if attempts == 0 {
+						before++
+					} else {
+						after++
+						if after == 1 {
+							switch name {
+							case "late verification":
+								time.Sleep(24 * time.Second)
+							case "canceled verification":
+								cancel()
+							default:
+								time.Sleep(2 * time.Second)
+							}
+						}
+					}
+					if step.Err() != nil {
+						return nil, ErrUnconfirmed
+					}
+					return helperRunner("")(step, binary, args...)
+				}
+				client := func(step context.Context, _ []string, _ []byte) (string, error) {
+					attempts++
+					until, ok := step.Deadline()
+					if !ok || time.Until(until) != 8*time.Second {
+						t.Fatal("wrong client budget")
+					}
+					time.Sleep(7 * time.Second)
+					if name == "late client" {
+						time.Sleep(2 * time.Second)
+					}
+					if name == "commit" {
+						return "AC_TEXT_COMMITTED\n", nil
+					}
+					return "AC_TEXT_NO_EDITOR\n", nil
+				}
+				check := func() error {
+					checks++
+					if name == "canceled before client" && checks == 2 {
+						cancel()
+					}
+					return nil
+				}
+				got := send(ctx, run, client, strings.Repeat("c", 64), strings.Repeat("a", 32), "literal", check)
+				want, clients := ErrUnconfirmed, 1
+				switch name {
+				case "commit":
+					want = nil
+				case "no editor":
+					want = ErrNoEditor
+				case "canceled before client":
+					clients = 0
+				}
+				if got != want || attempts != clients || before != 8 || (want != ErrUnconfirmed && (after != 8 || checks != 3)) ||
+					(name == "late client" || clients == 0) && after != 0 {
+					t.Fatalf("unexpected result %v, client calls %d, checks %d/%d/%d", got, attempts, before, after, checks)
+				}
+			})
+		})
+	}
+}
+
+func TestClientReplyLimit(t *testing.T) {
+	// Hide WriteTo, as in the OS pipe read by os/exec. An embedded
+	// bytes.Buffer would let io.Copy use ReadFrom and bypass Write.
+	for _, size := range []int{64, 65, 65536} {
+		var out smallOutput
+		raw := strings.Repeat("x", size)
+		n, err := io.Copy(&out, struct{ io.Reader }{strings.NewReader(raw)})
+		if size == 64 {
+			if err != nil || n != 64 || out.String() != raw {
+				t.Fatal("lost a bounded reply")
+			}
+		} else if err != ErrUnconfirmed || n != 0 || out.String() != "" {
+			t.Fatal("accepted oversized client output")
+		}
+	}
+	var out smallOutput
+	if _, err := out.Write([]byte("AC_TEXT_NO_EDITOR\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Write(make([]byte, 64)); err != ErrUnconfirmed || out.String() != "" {
+		t.Fatal("retained valid prefix after overflow")
+	}
+	if _, err := out.Write([]byte("x")); err != ErrUnconfirmed {
+		t.Fatal("reopened overflowed output")
+	}
+}
 
 func TestTextTransportStdinBindingAndUnknownOutcome(t *testing.T) {
 	for _, failure := range []string{"", "before", "after", "client", "ack", "replacement", "cancel"} {
@@ -97,6 +197,54 @@ func TestManagedSetupRefusesForeignPathsBeforeInstall(t *testing.T) {
 			}
 			if setup(context.Background(), run, strings.Repeat("c", 64)) == nil || mutations != 0 {
 				t.Fatal("foreign path changed", mutations)
+			}
+		})
+	}
+}
+
+func TestNoEditorRequiresVerifiedClientReply(t *testing.T) {
+	for _, name := range []string{"refused", "no newline", "extra", "nonzero", "lost reply", "late", "replacement", "changed container"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls, checks := 0, 0
+			run := func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+				mode := ""
+				if calls > 0 && name == "replacement" {
+					mode = "newuid"
+				}
+				return helperRunner(mode)(ctx, bin, args...)
+			}
+			client := func(context.Context, []string, []byte) (string, error) {
+				calls++
+				switch name {
+				case "no newline":
+					return "AC_TEXT_NO_EDITOR", nil
+				case "extra":
+					return "AC_TEXT_NO_EDITOR\nAC_TEXT_COMMITTED\n", nil
+				case "nonzero":
+					return "AC_TEXT_NO_EDITOR\n", ErrUnconfirmed
+				case "lost reply":
+					return "", nil
+				case "late":
+					cancel()
+				}
+				return "AC_TEXT_NO_EDITOR\n", nil
+			}
+			check := func() error {
+				checks++
+				if name == "changed container" && checks == 3 {
+					return ErrUnconfirmed
+				}
+				return nil
+			}
+			err := send(ctx, run, client, strings.Repeat("c", 64), strings.Repeat("a", 32), "literal", check)
+			want := ErrUnconfirmed
+			if name == "refused" {
+				want = ErrNoEditor
+			}
+			if err != want || calls != 1 {
+				t.Fatal("unconfirmed editor state", err, calls)
 			}
 		})
 	}
