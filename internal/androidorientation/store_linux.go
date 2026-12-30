@@ -202,8 +202,14 @@ func (s Store) Rotate(ctx context.Context, owner, oldEpoch, orientation string, 
 	defer unlock()
 	value, e := s.read()
 	w, h := Dimensions(orientation)
-	if e != nil || value.Owner != owner || value.Epoch != oldEpoch || w == 0 {
+	if e != nil || value.Owner != owner || !ValidEpoch(oldEpoch) || w == 0 {
 		return Snapshot{}, ErrInvalid
+	}
+	if value.Epoch != oldEpoch {
+		if !value.Ready || ctx.Err() != nil {
+			return Snapshot{}, ErrInvalid
+		}
+		return Snapshot{}, ErrStaleEpoch
 	}
 	id, e := nonce()
 	if e != nil {
