@@ -43,7 +43,8 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
 	ownerMode := os.Getenv("SHAPEBOX_INS01_VM_OWNER_REVIEW")
-	if ownerMode != "" && (ownerMode != "inspect-v1" || enrollment.CycleApproval == "") {
+	reserve := ownerMode == "reserve-intent-v1"
+	if ownerMode != "" && (ownerMode != "inspect-v1" && !reserve || enrollment.CycleApproval == "") {
 		t.Fatal("issue failed at owner-mode")
 	}
 	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
@@ -58,6 +59,13 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	raw := []byte(os.Getenv("SHAPEBOX_INS01_GRANT_REVIEW"))
 	if len(raw) == 0 || len(raw) > 2048 || ins01Digest(raw) != os.Getenv("SHAPEBOX_INS01_GRANT_REVIEW_SHA256") || json.Unmarshal(raw, &approved) != nil {
 		t.Fatal("issue failed at review")
+	}
+	// A separate opt-in pins the reviewed request to this installation.
+	// Never infer consent from the presence of the test owner alone.
+	permit := os.Getenv("SHAPEBOX_INS01_VM_RESERVE_SHA256")
+	want := ins01Digest([]byte("shapebox/ins01-reserve-intent-test/v1\x00" + pair + complete + generation + ins01Digest(raw)))
+	if reserve && permit != want || !reserve && permit != "" {
+		t.Fatal("issue failed at reservation-mode")
 	}
 	canonical, err := json.Marshal(approved)
 	q := approved.Proposal
@@ -170,7 +178,8 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 			return machines.ReadUpgradeIssuerSnapshot(readCtx, db, "root", schema, q.NodeID, complete, prior.PublicKey)
 		},
 	}
-	if ownerMode == "inspect-v1" {
+	if ownerMode != "" {
+		echo.ReserveIntent = reserve
 		// Simulate an independent owner lifetime beyond the 25s review.
 		var end context.CancelFunc
 		until := time.Now().Add(2 * time.Minute)
@@ -189,7 +198,9 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	if enrollment.CycleApproval != "" {
 		t.Log("locked proposal checked, changed journal and document refused, no admission")
 	}
-	if echo.OwnerReview != nil {
+	if reserve {
+		t.Log("owner reservation verified, replay refused, no journal")
+	} else if echo.OwnerReview != nil {
 		t.Log("owner challenges checked, slot vacant, no admission")
 	}
 }
