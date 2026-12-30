@@ -87,3 +87,16 @@ python3 -IB scripts/release/android_guest_inventory.py \
   --transfer-sha256 9dea6e412d41b1776c151211e0724aeff57816ddf080031e2d274ba73581cb20 \
   "$transfer"
 ```
+
+The reader streamed the selected transfer without extracting its disks.
+It found 136 Ubuntu packages plus the root disk record. The package table
+matches the earlier build. The root and manifest pins, document namespace
+and resulting unsigned SPDX 2.3 document differ. Four selections returned
+exit status 2 with empty standard output when given the new bytes. Those
+selections were the default, 29 December, 30 December without a digest
+and 30 December with the first transfer's digest.
+
+| Output | SHA-256 |
+| --- | --- |
+| `packages.tsv` | `5b13b94ae5453af9a22f34b5a8a31f67d4f59758b07c37d5e8f221b23fd51b5a` |
+| SPDX JSON, 79,312 bytes including the trailing newline | `4971e9a9c773f302a6b85a999f4c1097893d47e8ebf4e54a1b8e314fe3b1cb6d` |
