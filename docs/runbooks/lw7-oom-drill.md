@@ -41,7 +41,7 @@ the [multi-process load test](lab-load-test.md) covers.
 | ID | Prerequisite | Who | Notes |
 |---|---|---|---|
 | P-1 | LW1 passed: release N on lab02, node Ready, release N contains #701, #713 and #734 | delegate | a REV_S3 helper never sends the header, and a REV_S3 CP refuses the report route |
-| P-2 | Install A's plan has a `resource_policy` (resource envelope). Record whether it sets `helper_memory_limit` | delegate | read-only, from the installed plan (`internal/serviceinstall/plan.go:53-55`) |
+| P-2 | Install A's plan has a `resource_policy` (resource envelope). Record whether it sets `helper_memory_limit` | delegate | read-only, from the installed plan (`internal/serviceinstall/plan.go:54-56`) |
 | P-3 | Only fixture machines exist on lab02 for the whole window | delegate | a helper OOM, and an OOM under `OOMPolicy=stop`, kill **every** VMM on the host ([INS-04 map (b)](../ins-04-oom-capacity.md#b-the-helper-itself-is-oom-killed)) |
 | P-4 | **Gap G1 closed**: the payloads below committed under [`scripts/lab/lw_lab02/`](../../scripts/lab/lw_lab02/README.md) with tests and pinned ([pins](#pins-of-the-lw7-payloads)) | delegate drafts, independent review | see [Gaps](#gaps-before-this-window-can-run); not run on any host |
 | P-5 | LW6 passed | delegate | plan order; LW7 does not depend on LW6's results |
@@ -53,7 +53,7 @@ survives. The standing operator rule applies (Mac on AC power, lid open).
 ### `helper_memory_limit`: one variant per install
 
 `helper_memory_limit` is fixed when the plan is built. The service install is
-fresh-only (`internal/serviceinstall/plan.go:471`), so the window cannot switch
+fresh-only (`internal/serviceinstall/plan.go:480`), so the window cannot switch
 it on or off. The opt-in renders `MemoryMax = H + R` on the helper unit
 (`internal/serviceinstall/units.go:93-97`,
 `internal/serviceinstall/units.go:109-123`). From the release carrying

@@ -18,7 +18,7 @@ import (
 )
 
 func TestCustodyListenerPublication(t *testing.T) {
-	for _, role := range []string{"confirmation", "witness"} {
+	for _, role := range []string{"confirmation", "witness", "intent"} {
 		for _, scenario := range []string{"publication_while_waiting", "existing_pin_replaced", "writer_directory_change", "unsafe_reader_directory"} {
 			t.Run(role+"/"+scenario, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -55,6 +55,10 @@ func TestCustodyListenerPublication(t *testing.T) {
 				if role == "witness" {
 					store.role = witnessPin
 					serve, publish, current = listener.ServeWitnessPin, WitnessPinClient(c).Publish, WitnessPinClient(c).Current
+				}
+				if role == "intent" {
+					store.role = intentPin
+					serve, publish, current = listener.ServeIntentPin, IntentPinClient(c).Publish, IntentPinClient(c).Current
 				}
 				writer := scenario == "writer_directory_change"
 				digest := hash([]byte("committed"))

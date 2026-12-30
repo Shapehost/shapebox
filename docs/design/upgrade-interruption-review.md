@@ -1496,6 +1496,53 @@ supervisor provisioning, continuous exclusion, protected replacement
 files and installed dispatch and interruption tests.
 Stage capture alone grants no restart or release authority.
 
+### Retaining the intent reservation
+
+Before replying to `plan`, the installed supervisor stores the reserved
+UTC time in a [private observation](../../internal/serviceinstall/upgrade_intent_archive_linux.go).
+The record binds the node, plan, admission ticket digest, observation digest
+and historical proof digest. It contains no credentials. Keep this archive
+in a separate, persistent, root-owned mode 0700 directory outside DATA.
+The owner lock and `service-attempt.pending` retain their existing formats
+and lifetimes. No archive operation can clear the pending attempt.
+
+The supervisor creates `<plan>.intent` exclusively, syncs the file and
+directory and sends a commitment to the exact bytes and file identity
+over the authenticated custody channel. An independently provisioned
+custodian selects the node, plan and `intent.` role. Its version 3
+`<plan>.intent.pin` has a separate name and operation from operator
+confirmation and rollback health. Use a dedicated authenticated peer
+for this role and grant publication only to the designated supervisor.
+The [listener](../../internal/serviceinstall/upgrade_listener.go)
+selects `ServeIntentPin` before accepting the peer. Configure a separate
+read-only `IntentPinClient` identity for recovery. Each publication
+or read uses a fresh mutually authenticated connection.
+Preserve the pin against deletion and rollback. Every read checks the
+custodian before and after opening the protected file. A missing pin,
+uncertain sync, lost reply or changed evidence stops the exchange.
+Never recreate a pin from local evidence.
+
+For diagnosis after supervisor loss, supply the independently reviewed
+observation and admission commitment. The reader reconstructs the
+historical proof, checks the signed issuer and inventory histories,
+then confirms custody and the unchanged locked journal and releases.
+A reservation alone cannot prove that the writer appended intent.
+Only the existing interruption classifications are available. No
+classification authorizes dispatch, retry, rollback or settlement.
+
+The signed transport fixtures discard the supervisor's historical
+proof before inspecting staged releases. A lost custody reply leaves a
+plan without an intent. The [supervisor exit drill](../../internal/serviceinstall/upgrade_stage_supervisor_exit_linux_test.go)
+also ends the supervisor process after it acknowledges staging and
+reaps the simulated writer. A separate reader opens the archive,
+reacquires the DATA lock and checks the signed journal with an
+independently held pin. Withholding that pin prevents diagnosis.
+The drill uses fixture service ownership and private sockets. It covers
+neither an in-flight writer nor host power loss. Production custody
+and persistent storage across host failure still need verification.
+Installed launch remains disabled pending owner exclusion, trusted
+provisioning and an installed recovery drill.
+
 ### Delivery to independent readers
 
 The installed supervisor observes backups and original files with the

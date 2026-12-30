@@ -268,6 +268,12 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 			return refuse()
 		}
 	}
+	if releases != nil && releases.confirmIntent != nil {
+		if rollingBack || observe != nil || retained != nil || releases.stopped != nil || releases.confirmRollback != nil ||
+			releases.confirmIntent(ctx) != nil || !unchanged() {
+			return refuse()
+		}
+	}
 	if releases != nil && releases.confirmRollback != nil {
 		if !rollingBack || observe == nil || releases.confirmRollback(ctx) != nil || !unchanged() {
 			return refuse()
