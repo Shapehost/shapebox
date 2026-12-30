@@ -73,12 +73,10 @@ func TestINS01VMSupervisorTransport(t *testing.T) {
 	}
 }
 
-// Run only in the disposable systemd VM after a verified R1 install. The
-// caller supplies the installation digest, signed manifest's agent digest and
-// current authenticated inventory generation independently of the helper.
-func TestINS01VMInstalledHelper(t *testing.T) {
+func ins01VMServicePins(t *testing.T) (context.Context, serviceinstall.Plan, string, string, string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	if os.Getenv("SHAPEBOX_INS01_VM") != "1" || runtime.GOARCH != "amd64" ||
 		os.Getuid() != 0 || os.Geteuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
 		t.Fatal("requires explicit disposable Linux amd64 VM opt-in and root")
@@ -89,13 +87,22 @@ func TestINS01VMInstalledHelper(t *testing.T) {
 	if err != nil || string(comm) != "systemd\n" || vm.Run() != nil {
 		t.Fatal("requires a systemd virtual machine")
 	}
-	p, err := serviceinstall.LoadPlan(os.Getenv("SHAPEBOX_INS01_R1_PLAN"))
+	path := os.Getenv("SHAPEBOX_INS01_R1_PLAN")
+	p, err := serviceinstall.LoadPlan(path)
 	agent := os.Getenv("SHAPEBOX_INS01_R1_AGENT_SHA256")
 	generation := os.Getenv("SHAPEBOX_INS01_CP_GENERATION_SHA256")
 	if err != nil || p.Digest != os.Getenv("SHAPEBOX_INS01_R1_PLAN_SHA256") ||
 		p.Agent.SHA256 != agent || len(generation) != 64 {
 		t.Fatal("missing or inconsistent independent pins")
 	}
+	return ctx, p, path, agent, generation
+}
+
+// Run only in the disposable systemd VM after a verified R1 install. The
+// caller supplies the installation digest, signed manifest's agent digest and
+// current authenticated inventory generation independently of the helper.
+func TestINS01VMInstalledHelper(t *testing.T) {
+	ctx, p, _, agent, generation := ins01VMServicePins(t)
 
 	// The installation digest labels this transport check only.
 	var out bytes.Buffer
