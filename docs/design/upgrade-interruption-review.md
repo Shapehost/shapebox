@@ -1603,9 +1603,18 @@ exercise does not publish an intent or stage a release.
 The [journal fixture](../../internal/serviceinstall/upgrade_writer_journal_peer_fixture_linux_test.go)
 starts with a new reservation. A separate owner signature binds the
 occupied record to the reviewed transport, an independent archive and
-two distinct TLS certificate pins. The original slot and its admission
+four distinct TLS certificate pins. The original slot and its admission
 stay unchanged. Neither the reservation nor the comparison ticket can
 replace the second signature.
+
+The [two custody processes](../../internal/serviceinstall/upgrade_writer_journal_process_linux_test.go)
+use different client and server identities. They generate their own
+test keys and exchange only public certificates over private sockets.
+Each request opens a fresh mutually authenticated loopback connection.
+The recovery process refuses publication while the store is empty.
+The publisher permits one publish followed by two reads and exits
+before recovery reads the record. Both processes use the same private
+disk volume. This exercises process separation on a single test host.
 
 The [test child](../../internal/serviceinstall/upgrade_writer_journal_child_linux_test.go)
 takes its own DATA lock and publishes the exact plan and backups.

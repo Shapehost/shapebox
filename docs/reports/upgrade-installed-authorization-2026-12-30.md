@@ -378,3 +378,39 @@ durable intent on the installation, a service transition or settlement.
 | Result | `7db414266bdc04628146f8ab740497d8959155c3022b9ff6af10e072dd72e162` |
 | Review | `3a643ec11d62d03a057875e4529f063bceefcf1c2bf0e71e9be3454770dd3178` |
 | Cleanup | `c81ccf724d111897c7e776cbf7ebf877b88a531a943da12c0f106725985a4106` |
+
+## Separate publication and recovery identities
+
+A second run used observer `206c0da9116d4d237dbf30a12fcb55fbe21a1e0b`.
+The [installed comparison](../testing/upgrade-installed-helper.md#compare-journal-permission-on-an-occupied-installation)
+requires a separate approval for four certificate pins. The earlier
+single-pair approval cannot authorize this test. The installed observer
+rejected a swapped pair, a repeated pair and a change to either peer.
+The archive remained empty. The original owner slot stayed occupied.
+The heartbeat sequence advanced from 1 to 2, 4 and 5. All eight database
+checks passed. The protected issuance and review took 19.615 seconds.
+The guest powered off after 214.87 seconds. Removing its disposable disks
+and inputs recovered 2,493,341,696 bytes.
+
+In the [container exercise](../testing/upgrade-installed-helper.md#rehearse-a-journal-write-in-a-disposable-container),
+the recovery client authenticated with its own certificate and could
+not publish into an empty store. The publisher accepted one publish and
+two reads, then exited. A separate process served eleven reads on fresh
+mutually authenticated connections. Those reads included the negative
+check for the wrong owner. The single linked intent survived reopening
+and verification under the original occupied slot. Cancellation before
+retention left the plan and backups without an intent. Both exercises
+reaped the two custody processes.
+
+The container used modeled services and a common test volume. The
+installed comparison made no connection and wrote no intent. These tests
+leave independent custody on another host, installed journal publication
+and service transitions open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `9a1a2b733ba912c23e4ec820b93d9f004ed07cc5d935767f8ed23fcb6f7bdb8c` |
+| Occupied slot | `19ef8019949eb2f7c1234113f4d16c1b60792128d32ebd998b108e4b21fb41fe` |
+| Result | `a8e6dff6454b3b8df613dd807c39f92f66c8290b7780dbadc6b9408db3181616` |
+| Review | `30d2477f1576a379372f8e63994b6e54ffca27c94189d5942f71aaf04ff71c2e` |
+| Cleanup | `f32023b14f93fa949cc562560f8405fd6cc11b267d2e6cf96a9e373454c3e5a3` |

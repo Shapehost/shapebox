@@ -31,9 +31,14 @@ SHAPEBOX_TEST_STAGE_OWNER=1 SHAPEBOX_TEST_WRITER_JOURNAL=1 \
 ```
 
 Require both `signed_writer_journal` and `signed_writer_journal_cancel`
-to pass without skips or a race report. Check that the isolated volume
-is released with the container. Continue with the VM procedure below
-only for the separate read-only and reservation exercises.
+to pass without skips or a race report. Keep loopback available inside
+the isolated container. The test starts separate publisher and recovery
+processes, verifies the read-only client's refusal to publish while the
+store is empty, and requires publisher exit before recovery readback.
+Cancellation must leave the store unchanged and both processes reaped.
+Check that the isolated volume is released with the container. Continue
+with the VM procedure below only for the separate read-only and
+reservation exercises.
 
 ## Pin the inputs
 
