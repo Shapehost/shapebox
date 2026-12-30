@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -110,13 +109,54 @@ func readExecRecord(file *os.File) ([]byte, error) {
 	}
 	return raw, syncJournal(file)
 }
+
+// All exec records must stay on the directory protected for this cycle.
+// Each operation retains its own descriptor across a rename (SEC-90).
+// A missing state root is never a missing inbox or retirement record.
+func (c *Client) pinExecRoot() (*os.File, error) {
+	root, err := pinStateRoot(c.cfg.StateDirectory)
+	if os.IsNotExist(err) {
+		return nil, errUnsafeStateDirectory
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !c.ownsExecRoot(root) {
+		root.Close()
+		return nil, errUnsafeStateDirectory
+	}
+	return root, nil
+}
+
+// Reopen the name after a blocking operation. The original shared lock
+// still covers the cycle, but its directory may have moved in the meantime.
+func (c *Client) checkExecRoot() error {
+	root, err := c.pinExecRoot()
+	if err != nil {
+		return err
+	}
+	return root.Close()
+}
+
+func (c *Client) openExecInbox(create bool) (*os.File, error) {
+	root, err := c.pinExecRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if create {
+		return ensureJournalBelow(root, "guest-execs")
+	}
+	return openPrivateBeneath(root, "guest-execs", errUnsafeCommandInbox)
+}
+
 func (c *Client) saveExec(s execState) error {
 	if !validExecState(s) {
 		return errors.New("invalid exec inbox state")
 	}
 	// The journal is created, checked and written by descriptor beneath the
 	// pinned state directory (SEC-90).
-	dir, e := c.ensureCommandJournal("guest-execs")
+	dir, e := c.openExecInbox(true)
 	if e != nil {
 		return e
 	}
@@ -134,7 +174,7 @@ func (c *Client) readExecs() (map[string]execState, error) {
 	out := map[string]execState{}
 	// The inbox is read by descriptor beneath the pinned state directory
 	// (SEC-86).
-	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "guest-execs"))
+	dir, e := c.openExecInbox(false)
 	if os.IsNotExist(e) {
 		return out, nil
 	} else if e != nil {
@@ -281,6 +321,9 @@ func (c *Client) flushExec(ctx context.Context, s execState) error {
 				if e = c.saveExec(s); e != nil {
 					return e
 				}
+				if e = c.checkExecRoot(); e != nil {
+					return e
+				}
 				end := time.Now().Add(35 * time.Second)
 				if command.ExpiresAt.Before(end) {
 					end = command.ExpiresAt
@@ -328,7 +371,7 @@ func (c *Client) flushExec(ctx context.Context, s execState) error {
 
 // ReconcileExec is independent from lifecycle reconciliation. One invocation
 // recovers durable work before receiving at most one new command.
-func (c *Client) ReconcileExec(ctx context.Context) error {
+func (c *Client) ReconcileExec(ctx context.Context) (err error) {
 	c.execMu.Lock()
 	defer c.execMu.Unlock()
 	if e := ctx.Err(); e != nil {
@@ -341,6 +384,33 @@ func (c *Client) ReconcileExec(ctx context.Context) error {
 	if !open {
 		return errors.New("client closed")
 	}
+	// A cooperating observer can exclude whole cycles between iterations.
+	// Contention returns to the worker's cancellable retry loop before even
+	// retirement discovery. Never defer an individual write or floor update.
+	root, err := c.pinExecRoot()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := root.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	if err := syscall.Flock(int(root.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := c.checkExecRoot(); err != nil {
+		return err
+	}
+	defer func() {
+		if err == nil {
+			// Include a nil /next reply in the final ownership check.
+			err = c.checkExecRoot()
+		}
+	}()
 	if e := c.flushExecRetirement(ctx); e != nil {
 		return e
 	}

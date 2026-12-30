@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"golang.org/x/sys/unix"
 )
 
@@ -71,6 +72,27 @@ func openStateRoot(state string) (*os.File, error) {
 		return nil, e
 	}
 	return root, nil
+}
+
+// ownsExecRoot checks the opened directory and the original lifetime lock
+// without reacquiring it. A pathname replacement cannot inherit either pin.
+func (c *Client) ownsExecRoot(root *os.File) bool {
+	info, err := root.Stat()
+	if err != nil || c.stateRootAtOpen == nil || !os.SameFile(info, c.stateRootAtOpen) || info.Mode().Perm()&0o077 != 0 {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock == nil {
+		return false
+	}
+	held, err := journalStat(c.lock)
+	if err != nil || held.Mode != unix.S_IFREG|0o600 || held.Size != 0 || held.Nlink != 1 || int(held.Uid) != os.Geteuid() {
+		return false
+	}
+	named, err := lstatJournalAt(root, "lock")
+	return err == nil && named.Dev == held.Dev && named.Ino == held.Ino &&
+		fsidentity.ExclusiveFlockHeld(int(c.lock.Fd()), held.Ino)
 }
 
 // openPrivateBeneath opens the journal directory name below the pinned

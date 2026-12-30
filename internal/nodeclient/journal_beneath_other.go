@@ -29,3 +29,5 @@ func mkdirJournalAt(*os.File, string, uint32) error  { return errJournalRequires
 func linkJournalAt(*os.File, string, string) error   { return errJournalRequiresLinux }
 func renameJournalAt(*os.File, string, string) error { return errJournalRequiresLinux }
 func journalStat(*os.File) (unix.Stat_t, error)      { return unix.Stat_t{}, errJournalRequiresLinux }
+
+func (c *Client) ownsExecRoot(*os.File) bool { return false }

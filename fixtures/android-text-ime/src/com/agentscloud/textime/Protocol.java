@@ -32,11 +32,26 @@ public final class Protocol {
         out.writeInt(MAGIC); out.write(request.operation.getBytes(StandardCharsets.US_ASCII));
         out.writeInt(raw.length); out.write(raw); out.flush();
     }
-    public static void readReply(InputStream input, String operation) throws IOException {
+    public enum Outcome { UNKNOWN, COMMITTED, NO_EDITOR }
+
+    public static void writeReply(OutputStream stream, String operation, Outcome outcome) throws IOException {
+        if (outcome != Outcome.COMMITTED && outcome != Outcome.NO_EDITOR) throw new IOException("unconfirmed");
+        DataOutputStream reply = new DataOutputStream(stream);
+        reply.writeInt(MAGIC);
+        reply.writeByte(outcome == Outcome.COMMITTED ? 1 : 2);
+        reply.write(operation.getBytes(StandardCharsets.US_ASCII));
+        reply.flush();
+    }
+    public static Outcome readReply(InputStream input, String operation) throws IOException {
         DataInputStream reply = new DataInputStream(input);
-        if (reply.readInt() != MAGIC || reply.readByte() != 1) throw new IOException("unconfirmed");
+        if (reply.readInt() != MAGIC) throw new IOException("protocol");
+        int status = reply.readUnsignedByte();
+        if (status != 1 && status != 2) throw new IOException("unconfirmed");
         byte[] id = new byte[32]; reply.readFully(id);
-        if (!operation.equals(new String(id, StandardCharsets.US_ASCII))) throw new IOException("operation");
+        if (!operation.equals(new String(id, StandardCharsets.US_ASCII)) || reply.read() != -1) {
+            throw new IOException("operation");
+        }
+        return status == 1 ? Outcome.COMMITTED : Outcome.NO_EDITOR;
     }
     private Protocol() {}
 }

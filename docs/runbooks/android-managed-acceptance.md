@@ -3,10 +3,13 @@
 `cmd/android-acceptance` runs the managed Android acceptance sequence against an
 installed control plane (CP) and one enrolled Android-capable node, through the
 same browser-facing API a user has. `scripts/lab/android_acceptance_observer.py`
-is its read-only node-side observer. This runbook is the one-command procedure for
-a later lab run. **Nothing here has run against a managed node yet**: the driver,
-observer and their unit tests are source evidence only, and the tracker keeps
-M6-01–05 and M0-10 open until a real run is reviewed.
+is its read-only node-side observer. The [29 December managed pilot](../reports/android-qualification-amd-2026-12-29.md)
+timed out during cold readiness and completed zero cycles. The
+[first isolated boot](../reports/android-first-boot-2026-12-30.md#observations)
+passed. A [second build](../reports/android-first-boot-2026-12-30.md#second-build-and-input-checks)
+failed during readiness. A [fresh boot](../reports/android-first-boot-2026-12-30.md#fresh-input-recheck)
+failed at the text check. Keep both builds out of managed use pending fresh review.
+M6-01–05 and M0-10 remain open pending the applicable reviewed runs below.
 
 Use the following order. Each run needs authorization.
 
@@ -29,8 +32,12 @@ refused), and never resubmits a mutation. Each mutation has a fresh run-scoped
 request name. Polls are reads that stop at a deadline. A failed read or a missed
 deadline fails the assertion. Reads must finish strictly before the deadline,
 including the confirming frame of a graphics swipe. A canceled or late
-confirmation cannot produce a successful swipe window. Every assertion is recorded in the report, passed or
-failed. After a failed step, the steps that depend on it are recorded as skipped;
+confirmation cannot produce a successful swipe window. After action admission,
+the three-minute default budget covers every poll, response body and terminal
+result check. A shorter caller deadline takes precedence. Keep the operation ID
+for diagnosis. A late reply proves neither success nor refusal.
+The report records whether each assertion passed or failed.
+After a failed step, the steps that depend on it are recorded as skipped,
 nothing is attempted against unknown state. A step that stops the run without
 a failed assertion fails as its step name, and a context that ends before every
 step has run fails `run_complete`, so an interrupted run never passes. Teardown
@@ -42,12 +49,25 @@ always runs, unless `--keep-on-failure` is given.
 | Create and cold readiness | `M6-01.create`, `M6-01.cold_readiness`: the CP reports running, then the node observer reports typed stages `agent → container → storage → android → binder → adb → display → ready`. Each stage's first-seen and completed time is recorded. |
 | Describe and first frame | `M6-01.describe`, `M6-01.binding_matches_node` (API boot/container equals the node's), `M6-02.first_frame` (complete native 720×1280 RFB frame through the gateway) |
 | APK | `M6-02.apk_upload` (committed transfer matching the machine, transfer ID, filename, length and pinned hash, also required for every M6-04 upload), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
-| Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` (720×1280 with an epoch distinct from both the original portrait and landscape epochs) |
+| Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (guest reports no editor), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (guest refuses a stale display epoch), `M6-02.orientation_portrait`/`_frame` (720×1280 with an epoch distinct from both the original portrait and landscape epochs) |
 | Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
 | Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.startup_inspection_bytes` (both full Docker inspection lengths match the initial source and its running container), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (require an explicit TCP refusal on every configured target) |
-| Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `M6-02.apk_uninstall` (remove only the fork's probe), `M6-02.apk_removed` (new list confirms absence), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ and the hostname is `ac-<fork-machine-id>`), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must return to the initial swipe colour and button image, then reproduce the first launch’s single-tap image. |
+| Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `M6-02.apk_uninstall` (remove only the fork's probe), `M6-02.apk_removed` (new list confirms absence), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id and hostname change, the hostname is `ac-<fork-machine-id>`, and the fork has a fresh SSH host key even if the source explicitly reported none), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must return to the initial swipe colour and button image, then reproduce the first launch’s single-tap image. |
 | N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same guest boot, agent epoch, profile digest, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed by ordered host readings. All three readings must be positive and guest seconds must fit in milliseconds), `M0-10.display`, `M0-10.app_state` (same button-region digest and recognized swipe colour), `M0-10.input_after_resume` (swipe flips colour for the next cycle without changing the tap count), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
 | Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
+
+For each typed Android action, retain the current start operation ID
+from the verified machine inventory. Use the fork's own start after
+restore and use the new source start after each restart or resume.
+A missing or malformed expected start prevents submission. If admission
+names another start, fail the action even if later reads agree with that
+admission. The expected start is local evidence and stays off the wire.
+
+Both M6-02 refusal checks require an on-time read of the completed guest
+operation matching the admission and command digest. The guest must return
+exit code 1, empty stdout and stderr, and no error, timeout, cancellation
+or truncation. Admission errors such as a busy machine, exhausted quota
+or an invalid request fail these checks.
 
 For M6-05, require one complete `ss -H -ltn` table from each of the host
 and guest. Each row needs the LISTEN state, both queues and both numeric
@@ -66,8 +86,8 @@ fork would need capacity for a third runtime.
 
 Known limits of the evidence. Record these in the report; do not paper over them:
 
-- Typing: the probe has no editable field, so the run checks only that typed text
-  with no focused field is not reported as delivered. The [Chromium test](../android-managed-text.md#literal-text-in-chromium-on-26-december)
+- The probe has no editable field, so the run verifies only the guest's
+  explicit no-editor refusal. The [Chromium test](../android-managed-text.md#literal-text-in-chromium-on-26-december)
   verifies submission against simulated replies. For positive delivery,
   retain an installed browser receipt with the focused package, helper pin,
   display epoch, matching submitted and observed probe hashes and exactly
@@ -222,11 +242,14 @@ Known limits of the M6-04 evidence:
 1. **Authorization and host ownership.** You have a written run scope naming the
    node, the CP and the run window. Do not use a host reserved for another run.
    No other acceptance run holds that node's capacity.
-2. **Installed product.** The CP and node run one reviewed composition that
-   includes typed Android actions (`android-actions-v2`), the desktop relay
-   (`EnableDesktopRelay`, TLS required), the file-stream relay, and the raw-access
-   refusal (`raw_android_access_not_offered`). Record the exact source revision and
-   binary SHA-256s. The node is enrolled, qualified with the pinned Android kernel
+2. **Installed product.** The CP and node run one reviewed composition with
+   typed Android actions (`android-actions-v2`). Use TLS and start the CP with
+   `--terminal-relay --desktop-relay --file-stream-relay` as in the
+   [packaged unit](../../packaging/systemd/shapebox-control-plane.service).
+   The terminal endpoint must return 403 with `raw_android_access_not_offered`
+   for Android. Disabling the endpoint returns 404 and fails this check.
+   Record the exact source revision and binary SHA-256s. The node is enrolled,
+   qualified with the pinned Android kernel
    and candidate artifacts, and has `auto_qualification`, `runtime_reconciliation`,
    `lifecycle_reconciliation`, `exec_reconciliation`, `desktop_relay` and
    `file_stream_relay` enabled. It also supports historical checkpoint collection
@@ -255,6 +278,14 @@ Known limits of the M6-04 evidence:
    against the same revision as the driver. It runs as root (it reads the 0600 helper ownership records and the
    jailer vsock). `--workspace` is the installed helper's runtime-profile
    `workspace`: the directory that holds `fleet/<operation>/persistent-ownership`.
+   For cold start, fork and restart, keep the same guest boot and container
+   IDs from their first observations through readiness. An unavailable
+   agent may leave IDs empty for a poll. A later change fails the phase.
+   While `agents-cloud-android.service` is activating, a live 1280×720 or
+   720×1280 frame counts only as `display`. The observer must see a fresh
+   720×1280 frame between two reads of `ActiveState=active` and
+   `Result=success`. A failed unit, a different geometry or landscape
+   after startup fails the check. The original boot deadline still applies.
    Record `sha256sum` of the staged observer script. Its `cpu` verb (used only
    by the M6-04 graphics profile) reads `cpu.stat` of the runtime's helper
    cgroup after binding to the owned runtime. The node observer, ownership
@@ -982,11 +1013,20 @@ of any unexplained failures.
 
 ### Snapshot identity and cleanup
 
-For M6-03 the driver checks the capture against the stopped machine's
-assignment, node generation, start and stop operations. This is the first
+Before M6-03, the first stop receipt must name the source machine,
+node and original start operation and include the startup command
+digest. The inventory row must retain the admitted assignment,
+assignment epoch, generation, node and operation IDs. Require
+`desired_state` and `observed_state` both set to `stopped`,
+`runtime_current: true`, `checkpoint_held: false` and the stop
+operation ID from that receipt. Any mismatch fails `M6-01.stop`
+before a snapshot request. Normal teardown still runs.
+
+For M6-03 the driver checks the capture against that stopped runtime
+and the startup command digest in the stop receipt. This is the first
 stop of a fresh machine, so the disk owner and current operation must
-both be the creation operation. It pins the creation command before
-polling. A ready manifest must describe both disks, match its digest and
+both be the creation operation. The driver pins the snapshot creation
+command before polling. A ready manifest must describe both disks, match its digest and
 carry that exact command. The deleted snapshot must retain the same
 command and ready manifest digest even after a source restart.
 

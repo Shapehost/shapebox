@@ -17,11 +17,13 @@ from android_smoke import IMAGE_ID
 BOOT = '01234567-89ab-cdef-0123-456789abcdef'
 CONTAINER = 'c' * 64
 OP = 'a' * 32
+SERVICE = ('/usr/bin/systemctl', 'show', 'agents-cloud-android.service', '--property=ActiveState', '--property=Result')
 
 
 class FakeRuntime:
     def __init__(self, outputs, stage='ready', agent_up=True, unconfirmed=False):
-        self.outputs, self.stage, self.agent_up, self.unconfirmed = outputs, stage, agent_up, unconfirmed
+        self.outputs = {SERVICE: 'ActiveState=active\nResult=success\n', **outputs}
+        self.stage, self.agent_up, self.unconfirmed = stage, agent_up, unconfirmed
         self.requests = []
 
     def request(self, request):
@@ -49,7 +51,7 @@ class FakeRuntime:
         return {'exit_code': 0, 'timed_out': False, 'stdout': value, 'stderr': ''}
 
 
-INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{{.Id}}', 'agents-cloud-android')
+INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--type', 'container', '--format', '{{.Id}}', 'agents-cloud-android')
 
 
 STARTUP = ('/usr/local/bin/guest-agent', '--android-startup-observation')
@@ -93,6 +95,53 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(observer.readiness(rt), {'stage': 'binder', 'guest_boot_id': BOOT, 'container_id': CONTAINER})
         self.assertEqual(rt.requests[1]['android']['container_id'], CONTAINER)
         self.assertEqual(observer.readiness(FakeRuntime({INSPECT: CONTAINER}))['stage'], 'ready')
+
+    def test_readiness_waits_for_completed_startup_and_fresh_portrait(self):
+        starting = 'ActiveState=activating\nResult=success\n'
+        active = 'Result=success\nActiveState=active\n'
+
+        class Runtime(FakeRuntime):
+            def __init__(self, states, geometry=(720, 1280), foreign=False):
+                super().__init__({INSPECT: CONTAINER})
+                self.states, self.geometry, self.foreign = iter(states), geometry, foreign
+                self.events = []
+
+            def command(self, *argv, **opts):
+                if argv == SERVICE:
+                    self.events.append('service')
+                    return {'stdout': next(self.states)}
+                return super().command(*argv, **opts)
+
+            def request(self, request):
+                reply = super().request(request)
+                if request['op'] == 'android_observe':
+                    self.events.append('sample')
+                    value = reply['android']
+                    value['width'], value['height'] = self.geometry
+                    if self.foreign:
+                        value['binding'] = dict(value['binding'], container_id='d' * 64)
+                return reply
+
+        for screen in ((1280, 720), (720, 1280)):
+            rt = Runtime([starting, active, active], screen)
+            expected = {'guest_boot_id': BOOT, 'container_id': CONTAINER}
+            with self.subTest(screen=screen):
+                self.assertEqual(observer.readiness(rt), dict(expected, stage='display'))
+                self.assertEqual(rt.events, ['service', 'sample'])
+                rt.geometry = (720, 1280)
+                self.assertEqual(observer.readiness(rt), dict(expected, stage='ready'))
+                self.assertEqual(rt.events, ['service', 'sample', 'service', 'sample', 'service'])
+                self.assertNotEqual(rt.requests[1]['id'], rt.requests[3]['id'])
+
+        for reason, rt in [
+                ('display geometry', Runtime([starting], (800, 600))),
+                ('display geometry', Runtime([active], (1280, 720))),
+                ('startup changed', Runtime([active, starting])),
+                ('not successful', Runtime(['ActiveState=failed\nResult=exit-code\n'])),
+                ('not successful', Runtime([active, active.replace('success', 'timeout')])),
+                ('Foreign Android observation', Runtime([starting], foreign=True))]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(RuntimeError, reason):
+                observer.readiness(rt)
 
     def test_readiness_unobservable_agent_or_container_is_agent_stage(self):
         self.assertEqual(observer.readiness(FakeRuntime({}, agent_up=False))['stage'], 'agent')
