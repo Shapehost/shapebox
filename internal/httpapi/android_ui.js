@@ -2,6 +2,9 @@ import { FileStreamController } from "/file-stream-controller.js";
 
 const key = () => "exec-v2-" + Math.floor(Date.now() / 1000) + "-" + crypto.randomUUID().replaceAll("-", "");
 const LIMIT = 64 * 1024 * 1024;
+// Only this local mismatch can surface a specific text error. Service,
+// transport and parser diagnostics may include the user's literal input.
+class TextRuntimeMismatch extends Error {}
 // Server-provided template statements are rendered only as text. A missing or
 // unrecognized block is shown as unqualified rather than silently omitted.
 export function androidLimitationLines(l) {
@@ -124,7 +127,9 @@ export class AndroidUI {
       if (this.pending) advice = " Check the same operation; do not submit a replacement.";
       else if (active && !active.input) advice = " Cancel the upload and select a readable APK.";
       else if (active) advice = this.skipInstall ? " Retry cancellation to confirm release." : " Retry the same APK upload or cancel it.";
-      this.status.textContent = (this.pending?.action === "text" ? "Text input outcome is unresolved" : e.message) + "." + advice;
+      const message = this.pending?.action !== "text" ? e.message :
+        e instanceof TextRuntimeMismatch ? "Text runtime binding mismatch" : "Text input outcome is unresolved";
+      this.status.textContent = message + "." + advice;
     } finally { this.busy = false; this.render(); }
   }
   async resumeUpload(method) {
@@ -239,7 +244,7 @@ export class AndroidUI {
       }
       this.binding = decoded.binding;
     }
-    if (this.pending.action === "text" && (!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]))) throw Error("Text runtime binding mismatch");
+    if (this.pending.action === "text" && (!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]))) throw new TextRuntimeMismatch("Text runtime binding mismatch");
     if (this.pending.action === "logcat") {
       if ((!decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k]) || Object.keys(decoded.binding).length !== Object.keys(this.pending.binding).length) || typeof (decoded.log ?? "") !== "string" || new TextEncoder().encode(decoded.log || "").length > 1024) throw Error("Log binding or size mismatch");
       this.logs.textContent = (decoded.log_truncated ? "[Tail limited to 1 KiB]\n" : "") + (decoded.log || "[No recent main-buffer entries]");

@@ -408,6 +408,23 @@ test("stale epoch on replayed rotation clears the display until explicit reconne
   assert.equal(ui.sendText.disabled, false);
 });
 
+test("a transport error cannot masquerade as the local binding warning or echo input", async t => {
+  const {operation} = refusedInput();
+  let posts = 0;
+  const ui = displayPanel(t, async (path, method) => {
+    if (method === "POST") { posts++; return {operation}; }
+    throw Error("Text runtime binding mismatch: private input");
+  });
+  ui.text.value = "private input";
+  await ui.sendText.onclick();
+  await ui.check.onclick();
+  assert.equal(posts, 1);
+  assert.equal(ui.operationID, operation.id);
+  assert.equal(ui.sendText.disabled, true);
+  assert.match(ui.status.textContent, /^Text input outcome is unresolved/);
+  assert.doesNotMatch(ui.status.textContent, /private input|runtime binding mismatch/i);
+});
+
 test("ambiguous or foreign text results stay locked to a single admission", async t => {
   const {operation, record} = refusedInput(), other = "9".repeat(32), digest = other + other;
   let reply = operation, posts = 0, reads = 0;
