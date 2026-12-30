@@ -1,7 +1,7 @@
 # Android first boot on 30 December 2026
 
-**The first isolated build passed in 427.698 seconds. A second build failed
-during readiness.** The first guest
+**The first isolated build passed in 427.698 seconds. The second failed
+during readiness and later at the text check on a fresh boot.** The first guest
 advanced past the storage step that had blocked the
 [AMD pilot](android-qualification-amd-2026-12-29.md). This run started
 no managed cycles. It supplied no production qualification or template
@@ -95,6 +95,44 @@ the operator verified shutdown and released the disposable disks and
 inspection scratch. The pinned inputs, compressed transfer and
 redacted receipts remain available. This separate cleanup leaves the
 failed result unchanged.
+
+## Fresh input recheck
+
+**The second build reached ready on fresh disks. Its text check failed.**
+Another isolated 4-vCPU, 12 GiB guest verified the same transfer under a
+new plan, boot identity and 40 GiB XFS volume. Both readiness samples
+and startup observations agreed. The guest reported storage, ADB and
+ready, then confirmed a 720 × 1280 portrait display. The next operation
+raised `RuntimeError` in `text without editor`. The 698.382 seconds
+cover the entire run including cleanup. There is no confirmed refusal,
+text delivery, rotation, stale-epoch rejection or shutdown acknowledgment.
+The observer stopped after the failed request.
+
+| Record | SHA-256 |
+| --- | --- |
+| New plan with `--check-inputs` | `57bc6875ff6e984514077ad24a19976ecc757e8f4bed6fad1aa1e1f0ec934fbf` |
+| Failed result | `612eacb0a67485f18837206e59b44a6dcdaa80ce8b7c902c559b06ebd8df3c0b` |
+| Passive cgroup sample record | `43e802fbd30189ddba432202338000150cc0494a93f94fa790c0f37acd96884b` |
+
+The isolated VMM used two vCPUs and 4096 MiB of guest memory. Across
+136 passive samples, the cgroup recorded 3,418 throttled CPU periods
+out of 6,880 and a 6 GiB memory peak. It recorded no out-of-memory
+kills. These counters do not identify the cause of the failed action.
+
+The runtime stopped and the outer guest powered off. Two readers
+verified that the source disk remained unchanged, replaying the ext4
+journal only on separate memory-backed copies. The recovered state
+showed a running container and the selected IME. It contained no
+operation marker. The recovered APK contents were incomplete despite
+successful live startup checks. Missing data on these copies cannot
+establish whether the service bound its socket or handled the request.
+
+Both readers unmounted the source and powered off. The operator checked
+the receipts and released their scratch space and the disposable guest
+disks. The failed run still records `cleanup_verified: false`,
+`work_retained: true`, `qualified: false` and `managed_cycles: 0`.
+Keep this build on hold. Any change to the guest or observer requires
+fresh inputs and a new review. Never resend an uncertain text operation.
 
 ## Remaining checks
 

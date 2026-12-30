@@ -7,7 +7,8 @@ is its read-only node-side observer. The [29 December managed pilot](../reports/
 timed out during cold readiness and completed zero cycles. The
 [first isolated boot](../reports/android-first-boot-2026-12-30.md#observations)
 passed. A [second build](../reports/android-first-boot-2026-12-30.md#second-build-and-input-checks)
-failed during readiness. Keep both out of managed use pending fresh review.
+failed during readiness. A [fresh boot](../reports/android-first-boot-2026-12-30.md#fresh-input-recheck)
+failed at the text check. Keep both builds out of managed use pending fresh review.
 M6-01–05 and M0-10 remain open pending the applicable reviewed runs below.
 
 Use the following order. Each run needs authorization.

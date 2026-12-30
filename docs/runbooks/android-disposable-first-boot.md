@@ -63,6 +63,15 @@ final rotation must restore portrait with a third distinct epoch. Every
 successful action must match the boot, agent, profile, container, startup
 epoch and operation. An uncertain reply fails the run without retry.
 
+If a request fails, `input_probe` records only the last step reached
+and its monotonic duration in milliseconds, capped at 1,320,000. The
+fixed status distinguishes liveness, transport, timeout and reply
+handling. A recognized rejection needs an exact error envelope with the
+matching operation ID and integer protocol version. An execution reply
+alone cannot confirm delivery or refusal. Keep raw replies and guest
+identifiers out of this diagnostic. Use a fresh plan and disks after a
+failure. Never repeat an uncertain operation.
+
 Require `inputs_checked` in the private result, with
 `no_editor_refused` and `stale_epoch_refused` true, `distinct_display_epochs`
 equal to 3 and `final_orientation` equal to `portrait`. The two original
