@@ -85,13 +85,37 @@ func (first ins01VMFirst) cycleFiles(expected string) ([3]upgradeJournalStamp, b
 	return stamps, rollbackRootMatches(dir, configRoot) && rollbackRootMatches(units, TeardownUnitDir)
 }
 
+// Bind the observed files to their original identities in the pinned
+// installation record, even when a replacement has the same contents.
+func (first ins01VMFirst) cycleReceipt(done InstallCompletion, expected string, stamps [3]upgradeJournalStamp) bool {
+	paths := [...]string{configRoot + "/node.json", unitPath(nodeUnitName), unitPath(helperUnitName)}
+	bodies := [...]string{expected, first.plan.NodeUnit, first.plan.HelperUnit}
+	for i, path := range paths {
+		found := false
+		for _, file := range done.Files {
+			if file.Path != path {
+				continue
+			}
+			if found || file.SHA256 != hash([]byte(bodies[i])) || file.Device != stamps[i].Dev ||
+				file.Inode != stamps[i].Ino || verifyRecord(file, false) != nil {
+				return false
+			}
+			found = true
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 // Standalone genesis only. Observe the same watermark across more than
 // two ordinary exec periods with both service lifetimes under observation.
 // Inspect metadata only. The caller also checks progress outside this lock.
 func (first ins01VMFirst) proveCycle(ctx context.Context) string {
 	sample := func() (upgradeJournalStamp, bool) {
 		var st unix.Stat_t
-		if first.in.protected(ctx) != nil ||
+		if first.in.protected(ctx) != nil || !upgradeAgentRecordAbsent(first.in.state.agent, "exec-retention.json.pending") ||
 			unix.Fstatat(int(first.in.state.agent.Fd()), "exec-retention.json", &st, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 			st.Mode != unix.S_IFREG|0600 || st.Uid != UID || st.Gid != GID || st.Nlink != 1 || st.Size <= 0 || st.Size > maxJSON {
 			return upgradeJournalStamp{}, false
@@ -139,7 +163,8 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 	expected := string(installedNodeConfig(p, cfg))
 	config, ok := first.cycleFiles(expected)
 	done, err := DecodeInstallCompletion(p, []byte(initial.Completion))
-	if !ok || err != nil || first.in.protected(ctx) != nil || !state.intactInstallation(p, p.Snapshot, false) {
+	if !ok || err != nil || !first.cycleReceipt(done, expected, config) ||
+		first.in.protected(ctx) != nil || !state.intactInstallation(p, p.Snapshot, false) {
 		return "cycle-install"
 	}
 
@@ -183,6 +208,7 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		var named unix.Stat_t
 		return ok && current == parent && currentMount == mount && bound && serviceMount == bind &&
 			same && stamp == config && state.intactInstallation(p, p.Snapshot, false) &&
+			upgradeAgentRecordAbsent(state.agent, "exec-retention.json.pending") &&
 			unix.Fstatat(fd, "lock", &named, unix.AT_SYMLINK_NOFOLLOW) == nil && validUpgradeAgentLock(named) &&
 			interruptedStamp(named) == interruptedStamp(lock) && fsidentity.ExclusiveFlockHeld(fd, parent.Ino) &&
 			!upgradeReviewExpired(ctx)
