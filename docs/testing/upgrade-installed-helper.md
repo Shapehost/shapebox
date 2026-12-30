@@ -54,9 +54,13 @@ from the control plane. The [test binary](../../cmd/shapebox/upgrade_ins01vm_lin
 dispatches only the supervisor rehearsal and generation probe on the
 inherited executable descriptor. It refuses the installed upgrade child.
 The [reader](../../internal/serviceinstall/upgrade_ins01vm_linux.go)
-checks the running executable, invocation, cgroup and boot across a
-node-account generation query. Two matching reads bracket changed-pin
-refusals. The channel tests can run separately in a root-owned disposable
+checks the executable, invocation and cgroup of both services on the
+same boot. It holds both process descriptors across a node-account
+generation query and repeats the production observation. The altered
+agent pin must fail the plan comparison. The altered generation pin
+must fail the generation comparison with both services still stable.
+Successful observations bracket both refusals. The channel tests can
+run separately in a root-owned disposable
 Linux test container.
 
 These are point-in-time checks. The probe holds no owner or DATA lease.
