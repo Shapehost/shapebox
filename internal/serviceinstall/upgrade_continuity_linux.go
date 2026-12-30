@@ -207,6 +207,7 @@ func stoppedUpgradeRoot(root *os.File) bool {
 	const path = "/sys/fs/cgroup"
 	if root == nil || rootPath(path, true) != nil || unix.Lstat(path, &named) != nil ||
 		unix.Fstat(int(root.Fd()), &opened) != nil || opened.Dev != named.Dev || opened.Ino != named.Ino ||
+		opened.Gid != 0 || named.Gid != 0 ||
 		unix.Fstatfs(int(root.Fd()), &fs) != nil || fs.Type != unix.CGROUP2_SUPER_MAGIC {
 		return false
 	}
@@ -382,7 +383,7 @@ func readUpgradeGroupMembers(root *os.File, groups [7]hostruntime.ResourceCgroup
 		fd, err := interruptedOpen(int(root.Fd()), path, unix.O_DIRECTORY)
 		if group.Path == nodeMemoryCgroup && control == "" && err == unix.ENOENT {
 			// Require the independently verified parent to still exist.
-			if unix.Fstatat(int(root.Fd()), "system.slice", &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Ino != ids[1] || !stoppedGroupDir(st, device) {
+			if unix.Fstatat(int(root.Fd()), "system.slice", &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Ino != ids[1] || !upgradeGroupDir(st, device, false) {
 				return ids, ErrRecoveryRequired
 			}
 			continue
@@ -391,7 +392,8 @@ func readUpgradeGroupMembers(root *os.File, groups [7]hostruntime.ResourceCgroup
 			return ids, ErrRecoveryRequired
 		}
 		defer unix.Close(fd)
-		if unix.Fstat(fd, &st) != nil || !stoppedGroupDir(st, device) {
+		child := helperUpgradeChild(group.Path)
+		if unix.Fstat(fd, &st) != nil || !upgradeGroupDir(st, device, child || group.Path == helperMemoryCgroup) {
 			return ids, ErrRecoveryRequired
 		}
 		ids[i] = st.Ino
@@ -414,8 +416,12 @@ func readUpgradeGroupMembers(root *os.File, groups [7]hostruntime.ResourceCgroup
 				frozen = "1"
 			}
 		}
+		var controlGID uint32
+		if child {
+			controlGID = st.Gid
+		}
 		if !stoppedGroupValue(fd, "memory.max", group.MemoryMax+"\n") || !stoppedGroupValue(fd, "memory.swap.max", group.MemorySwapMax+"\n") ||
-			!stoppedGroupValue(fd, "cgroup.type", "domain\n") || !stoppedGroupValue(fd, "cgroup.freeze", request+"\n") {
+			!stoppedGroupValue(fd, "cgroup.type", "domain\n") || !upgradeGroupValue(fd, "cgroup.freeze", request+"\n", controlGID) {
 			return ids, ErrRecoveryRequired
 		}
 		// A freeze request can precede the frozen event. Check both even
@@ -424,7 +430,7 @@ func readUpgradeGroupMembers(root *os.File, groups [7]hostruntime.ResourceCgroup
 		if group.Path == "/system.slice" || group.Path == helperMemoryCgroup || group.Path == helperMemoryCgroup+"/supervisor" || group.Path == nodeMemoryCgroup && nodePID != 0 {
 			populated = "1"
 		}
-		if !stoppedGroupValue(fd, "cgroup.events", "populated "+populated+"\nfrozen "+frozen+"\n") {
+		if !upgradeGroupValue(fd, "cgroup.events", "populated "+populated+"\nfrozen "+frozen+"\n", controlGID) {
 			return ids, ErrRecoveryRequired
 		}
 		if group.Path == "/system.slice" {
@@ -459,7 +465,11 @@ func stoppedGroupChildren(fd int, helper bool) bool {
 		return false
 	}
 	expected := map[string]bool{}
+	var parent unix.Stat_t
 	if helper {
+		if unix.Fstat(fd, &parent) != nil || !upgradeGroupDir(parent, uint64(parent.Dev), true) {
+			return false
+		}
 		expected = map[string]bool{"persistent": true, "smoke": true, "supervisor": true}
 	}
 	for _, name := range names {
@@ -470,7 +480,7 @@ func stoppedGroupChildren(fd int, helper bool) bool {
 		switch st.Mode & unix.S_IFMT {
 		case unix.S_IFREG:
 		case unix.S_IFDIR:
-			if !expected[name] {
+			if !expected[name] || !stoppedGroupDir(st, uint64(parent.Dev)) || st.Gid != parent.Gid {
 				return false
 			}
 			delete(expected, name)
@@ -481,11 +491,32 @@ func stoppedGroupChildren(fd int, helper bool) bool {
 	return len(expected) == 0
 }
 
+// systemd can assign the helper's configured group to the delegated
+// directory. Its three children can inherit that group. Only the exact
+// helper hierarchy may use it, and root must retain exclusive write access.
+func helperUpgradeChild(path string) bool {
+	switch path {
+	case helperMemoryCgroup + "/supervisor", helperMemoryCgroup + "/persistent", helperMemoryCgroup + "/smoke":
+		return true
+	}
+	return false
+}
+
+func upgradeGroupDir(st unix.Stat_t, device uint64, helper bool) bool {
+	return stoppedGroupDir(st, device) && (st.Gid == 0 || helper && st.Gid == GID)
+}
+
 func stoppedGroupDir(st unix.Stat_t, device uint64) bool {
 	return uint64(st.Dev) == device && st.Ino != 0 && st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Uid == 0 && st.Mode&0022 == 0
 }
 
 func stoppedGroupValue(fd int, name, want string) bool {
+	return upgradeGroupValue(fd, name, want, 0)
+}
+
+// Only the three helper children inherit their directory group on the
+// read-only samples. Requests made against the helper itself stay root:root.
+func upgradeGroupValue(fd int, name, want string, controlGID uint32) bool {
 	n, err := interruptedOpen(fd, name, 0)
 	if err != nil {
 		return false
@@ -494,7 +525,7 @@ func stoppedGroupValue(fd int, name, want string) bool {
 	defer f.Close()
 	if name == "cgroup.freeze" || name == "cgroup.events" {
 		var st unix.Stat_t
-		if unix.Fstat(n, &st) != nil || !trustedFreezerFile(st) {
+		if unix.Fstat(n, &st) != nil || !trustedFreezerSample(st, controlGID) {
 			return false
 		}
 	}
