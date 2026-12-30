@@ -417,8 +417,11 @@ func qualificationConfigurationFits(p Profile, limits FleetLimits, reserve Quali
 // visible CPU count. The helper repeats this check before opening the lane and
 // separately checks the workspace, journal and artifact staging budget.
 func (p Profile) ValidateQualificationReserve(limits FleetLimits, reserve QualificationReserve, cpus int64) error {
-	shape := p.RuntimeShape()
-	if reserve.VCPUs != shape.VCPUs || reserve.MemoryMiB != shape.MemoryBudgetMiB() || reserve.DiskMiB != shape.DiskBudgetMiB() {
+	matchesProfile := reserve.VCPUs == p.RuntimeShape().VCPUs &&
+		reserve.MemoryMiB == p.RuntimeShape().MemoryBudgetMiB() &&
+		reserve.DiskMiB == p.RuntimeShape().DiskBudgetMiB()
+	if !matchesProfile {
+		shape := p.RuntimeShape()
 		return fmt.Errorf("qualification reserve must match smoke profile (vcpus=%d, memory_mib=%d, disk_mib=%d)", shape.VCPUs, shape.MemoryBudgetMiB(), shape.DiskBudgetMiB())
 	}
 	if !reserve.Valid() || !limits.Valid() {
