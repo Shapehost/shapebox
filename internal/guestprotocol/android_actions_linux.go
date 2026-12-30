@@ -134,13 +134,15 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		}
 		result.Package = q.Package
 	case "launch":
-		raw, err = android("cmd", "package", "resolve-activity", "--brief", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
-		component := strings.TrimSpace(string(raw))
+		// On Android 14 --brief prints resolver details before the name.
+		// Request only the component and reject extra output before launch.
+		raw, err = android("cmd", "package", "resolve-activity", "--components", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
+		component := strings.TrimSuffix(string(raw), "\n")
 		if err != nil || !androidops.ValidActivity(component, q.Package) {
 			return result, errAndroid
 		}
 		raw, err = android("am", "start", "-W", "--user", "0", "-n", component)
-		if err != nil || !strings.Contains(string(raw), "Status: ok\n") || !strings.Contains(string(raw), "Activity: "+component+"\n") {
+		if err != nil || !confirmedAndroidLaunch(raw, component) {
 			return result, errAndroid
 		}
 		result.Package = q.Package
@@ -187,6 +189,33 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		return result, errAndroid
 	}
 	return result, nil
+}
+
+// am start -W emits one status, the resolved activity and a final Complete
+// line. Startup and timing details cannot stand in for these fields.
+func confirmedAndroidLaunch(raw []byte, component string) bool {
+	status, activity := false, false
+	report, complete := strings.CutSuffix(string(raw), "Complete\n")
+	if !complete || !strings.HasSuffix(report, "\n") {
+		return false
+	}
+	for line := range strings.Lines(report) {
+		switch {
+		case strings.HasPrefix(line, "Status:"):
+			if status || line != "Status: ok\n" {
+				return false
+			}
+			status = true
+		case strings.HasPrefix(line, "Activity:"):
+			if !status || activity || line != "Activity: "+component+"\n" {
+				return false
+			}
+			activity = true
+		case line == "Complete\n":
+			return false
+		}
+	}
+	return status && activity
 }
 
 // packageInstall streams the sealed APK to the package manager and proves the
