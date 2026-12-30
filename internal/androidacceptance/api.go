@@ -243,22 +243,46 @@ func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest
 	if poll == 0 {
 		poll = time.Second
 	}
-	end := time.Now().Add(timeout)
+	// Keep every confirming read and poll delay inside the same budget.
+	// Use the earlier parent deadline too, even if its timer has not fired.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	end, _ := ctx.Deadline()
+	check := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !time.Now().Before(end) {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
 	for {
+		if err := check(); err != nil {
+			return o, fmt.Errorf("Android operation %s: %w", o.OperationID, err)
+		}
 		raw, e = a.C.AndroidOperation(ctx, a.Project, machine, o.OperationID)
 		var r machines.ExecRecord
 		if e = decodeInto(raw, e, &r); e != nil {
+			// The client intentionally masks transport errors on reads.
+			if err := check(); err != nil {
+				e = err
+			}
 			return o, fmt.Errorf("Android operation %s read failed: %w", o.OperationID, e)
 		}
-		o.Status = r.Status
 		if r.Status != "pending" {
-			return a.outcome(o, r, machine, q), nil
+			// A late or canceled reply proves neither success nor refusal.
+			terminal := o
+			terminal.Status = r.Status
+			terminal = a.outcome(terminal, r, machine, q)
+			if err := check(); err != nil {
+				return o, fmt.Errorf("Android operation %s: %w", o.OperationID, err)
+			}
+			return terminal, nil
 		}
-		if !time.Now().Before(end) {
-			return o, fmt.Errorf("Android operation %s still pending after %s", o.OperationID, timeout)
-		}
-		if e = pause(ctx, poll); e != nil {
-			return o, e
+		o.Status = r.Status
+		if e = pause(ctx, min(poll, time.Until(end))); e != nil {
+			return o, fmt.Errorf("Android operation %s: %w", o.OperationID, e)
 		}
 	}
 }

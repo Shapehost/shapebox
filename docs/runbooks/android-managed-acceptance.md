@@ -3,10 +3,10 @@
 `cmd/android-acceptance` runs the managed Android acceptance sequence against an
 installed control plane (CP) and one enrolled Android-capable node, through the
 same browser-facing API a user has. `scripts/lab/android_acceptance_observer.py`
-is its read-only node-side observer. This runbook is the one-command procedure for
-a later lab run. **Nothing here has run against a managed node yet**: the driver,
-observer and their unit tests are source evidence only, and the tracker keeps
-M6-01–05 and M0-10 open until a real run is reviewed.
+is its read-only node-side observer. The [29 December managed pilot](../reports/android-qualification-amd-2026-12-29.md)
+timed out during cold readiness and completed zero cycles. A subsequent
+isolated boot cannot qualify the managed sequence. M6-01–05 and M0-10 remain
+open pending the applicable reviewed runs below.
 
 Use the following order. Each run needs authorization.
 
@@ -29,8 +29,12 @@ refused), and never resubmits a mutation. Each mutation has a fresh run-scoped
 request name. Polls are reads that stop at a deadline. A failed read or a missed
 deadline fails the assertion. Reads must finish strictly before the deadline,
 including the confirming frame of a graphics swipe. A canceled or late
-confirmation cannot produce a successful swipe window. Every assertion is recorded in the report, passed or
-failed. After a failed step, the steps that depend on it are recorded as skipped;
+confirmation cannot produce a successful swipe window. After action admission,
+the three-minute default budget covers every poll, response body and terminal
+result check. A shorter caller deadline takes precedence. Keep the operation ID
+for diagnosis. A late reply proves neither success nor refusal.
+The report records whether each assertion passed or failed.
+After a failed step, the steps that depend on it are recorded as skipped,
 nothing is attempted against unknown state. A step that stops the run without
 a failed assertion fails as its step name, and a context that ends before every
 step has run fails `run_complete`, so an interrupted run never passes. Teardown
@@ -222,11 +226,14 @@ Known limits of the M6-04 evidence:
 1. **Authorization and host ownership.** You have a written run scope naming the
    node, the CP and the run window. Do not use a host reserved for another run.
    No other acceptance run holds that node's capacity.
-2. **Installed product.** The CP and node run one reviewed composition that
-   includes typed Android actions (`android-actions-v2`), the desktop relay
-   (`EnableDesktopRelay`, TLS required), the file-stream relay, and the raw-access
-   refusal (`raw_android_access_not_offered`). Record the exact source revision and
-   binary SHA-256s. The node is enrolled, qualified with the pinned Android kernel
+2. **Installed product.** The CP and node run one reviewed composition with
+   typed Android actions (`android-actions-v2`). Use TLS and start the CP with
+   `--terminal-relay --desktop-relay --file-stream-relay` as in the
+   [packaged unit](../../packaging/systemd/shapebox-control-plane.service).
+   The terminal endpoint must return 403 with `raw_android_access_not_offered`
+   for Android. Disabling the endpoint returns 404 and fails this check.
+   Record the exact source revision and binary SHA-256s. The node is enrolled,
+   qualified with the pinned Android kernel
    and candidate artifacts, and has `auto_qualification`, `runtime_reconciliation`,
    `lifecycle_reconciliation`, `exec_reconciliation`, `desktop_relay` and
    `file_stream_relay` enabled. It also supports historical checkpoint collection
