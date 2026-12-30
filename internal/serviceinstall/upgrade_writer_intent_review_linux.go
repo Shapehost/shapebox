@@ -72,23 +72,35 @@ func (r writerIntentInspection) files(ctx context.Context, data, opt *os.File, s
 	return writerIntentFiles{root, journal, dest, stamps}, nil
 }
 
+// Verify the independently supplied record digests before taking any
+// locks. The inner review still authenticates the complete signed history.
+func (r writerIntentInspection) evidence(path string, next upgradeProposal, forward time.Time) (upgradePlanEvidence, error) {
+	a := r.approved
+	var journal upgradeJournalPlan
+	var e upgradePlanEvidence
+	if next.history != nil || next.Clock == nil || len(next.Plan) > maxJSON || len(next.Observation) > 128<<10 || len(next.Review) > maxUpgradeReview ||
+		r.expected.digest == "" || r.expected != a.commitment() || forward != a.forward || !time.Now().Before(forward) ||
+		hash([]byte(next.Plan)) != a.journal || hash([]byte(next.Observation)) != a.observation || hash([]byte(next.Review)) != a.sealed ||
+		!next.canonicalRecords(&journal, &e) || e.Host.DataDir != path || e.Installed.Config.Installer.DataDir != path ||
+		journal.Binding.TargetAgentSHA256 != a.targetAgent || e.Installed.Agent.SHA256 != a.sourceAgent {
+		return upgradePlanEvidence{}, ErrRecoveryRequired
+	}
+	return e, nil
+}
+
 // compare borrows a separately protected DATA path and release root.
 // The observer must notify loss continuously, even between guard calls.
 // Only the two owner challenges enclose the issuer and inventory review.
 // Once the closing guard has returned there are no external callbacks.
 func (r writerIntentInspection) compare(ctx, owner context.Context, path string, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, forward time.Time, observe func(context.Context) (upgradeGenesisObservation, error)) (err error) {
-	a := r.approved
-	var journal upgradeJournalPlan
-	var e upgradePlanEvidence
 	if upgradeReviewExpired(ctx) || upgradeReviewExpired(owner) || r.root == nil || opt == nil ||
 		r.pin.occupied == nil || r.pin.occupied.Load() || r.lost == nil || r.check == nil || observe == nil ||
-		next.history != nil || next.Clock == nil || len(next.Plan) > maxJSON || len(next.Observation) > 128<<10 || len(next.Review) > maxUpgradeReview ||
-		r.expected.digest == "" || r.expected != a.commitment() || forward != a.forward || !time.Now().Before(forward) ||
-		hash([]byte(next.Plan)) != a.journal || hash([]byte(next.Observation)) != a.observation || hash([]byte(next.Review)) != a.sealed ||
-		!next.canonicalRecords(&journal, &e) || e.Host.DataDir != path || e.Installed.Config.Installer.DataDir != path ||
-		journal.Binding.TargetAgentSHA256 != a.targetAgent || e.Installed.Agent.SHA256 != a.sourceAgent ||
-		r.input.protected == nil || r.input.trustDigest(e.Installed.NodeCA.SHA256) != a.trust || !r.input.matchesInstaller(w, s, prior, rows) ||
 		rootPath(path, true) != nil || rootPath(opt.Name(), true) != nil || rootPath(r.root.Name(), true) != nil {
+		return ErrRecoveryRequired
+	}
+	a := r.approved
+	e, err := r.evidence(path, next, forward)
+	if err != nil || r.input.protected == nil || r.input.trustDigest(e.Installed.NodeCA.SHA256) != a.trust || !r.input.matchesInstaller(w, s, prior, rows) {
 		return ErrRecoveryRequired
 	}
 	for _, other := range []string{path, opt.Name()} {
@@ -147,9 +159,15 @@ func (r writerIntentInspection) compare(ctx, owner context.Context, path string,
 	if err != nil || !intact() || before.root.Dev == r.pin.dir.Dev && before.root.Ino == r.pin.dir.Ino {
 		return ErrRecoveryRequired
 	}
-	guard := r.input.protected
+	// Pin the observer separately. Changes to the borrowed public trust
+	// material invalidate the sample even though we verify a private copy.
+	borrowed := r.input
+	r.input = borrowed.cloneTrust()
+	trusted := func() bool {
+		return intact() && borrowed.trustDigest(e.Installed.NodeCA.SHA256) == a.trust && intact()
+	}
 	r.input.protected = func(step context.Context) error {
-		if !intact() || r.check(step) != nil || !intact() || guard(step) != nil || !intact() {
+		if !trusted() || r.check(step) != nil || !trusted() || borrowed.protected(step) != nil || !trusted() {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -174,7 +192,7 @@ func (r writerIntentInspection) compare(ctx, owner context.Context, path string,
 		return ErrRecoveryRequired
 	}
 	verified := writerIntentReview{input: r.input, pins: facts.pins, head: facts.head, signature: facts.signature, proposal: next, forward: forward}
-	if !r.input.matchesInstaller(w, s, prior, rows) || !r.expected.matches(owner, r.lost, time.Now().UTC(), a, verified) {
+	if !trusted() || !r.input.matchesInstaller(w, s, prior, rows) || !r.expected.matches(owner, r.lost, time.Now().UTC(), a, verified) {
 		return ErrRecoveryRequired
 	}
 	after, err := r.files(ctx, data, opt, s, e)

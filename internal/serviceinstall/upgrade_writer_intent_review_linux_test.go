@@ -60,12 +60,39 @@ func writerCatalog(t *testing.T, writes bool) (lockedCatalogFixture, upgradeProp
 	return c, next, approved, in
 }
 
+func TestWriterIntentInspectionHasNoContinuation(t *testing.T) {
+	t.Setenv("TMPDIR", rootFixture(t))
+	c, next, a, _ := writerCatalog(t, true)
+	opt := upgradeFixtureOpt(t)
+	fixtureInstalledAgent(t, opt, c.f)
+	var facts lockedProposalFacts
+	probe := func(context.Context) (upgradeGenesisObservation, error) {
+		t.Fatal("inspection probed with ambiguous purpose")
+		return upgradeGenesisObservation{}, ErrRecoveryRequired
+	}
+	run := func(*upgradeJournalSnapshot, upgradePlanEvidence, upgradeHistoryPins, upgradeReplayHistory) error {
+		t.Fatal("inspection reached write continuation")
+		return ErrRecoveryRequired
+	}
+	for _, op := range []*upgradeProjectionApproval{nil, &a.operator} {
+		var use lockedProposalContinuation
+		if op != nil {
+			use = run
+		}
+		err := c.w.reviewLockedProposal(t.Context(), c.j.data, opt, c.s, c.prior, c.rows, next, a.journal, op, probe, use, &facts)
+		if err != ErrRecoveryRequired || *c.reads != 0 || !reflect.DeepEqual(facts, lockedProposalFacts{}) {
+			t.Fatal("returned inspection facts or reached a witness without an exclusive review")
+		}
+	}
+}
+
 func TestWriterIntentInspection(t *testing.T) {
 	t.Setenv("TMPDIR", rootFixture(t))
 	for _, name := range []string{
 		"exact", "different source declaration", "short owner", "occupied", "busy owner", "busy DATA", "stale commitment", "changed document", "changed trust",
 		"unverified history", "history pointer", "changed head", "wrong issuing key", "changed probe", "lost in probe", "refused owner guard", "refused observer",
 		"changed close", "close lost", "close agent", "close completion", "close slot", "close lock", "close target", "close manifest", "close signature", "close archive", "close pending",
+		"owner approved wrong signature", "occupied slot", "owner key changed", "guard changed observer", "close changed observer",
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, next, a, in := writerCatalog(t, name != "different source declaration")
@@ -92,12 +119,23 @@ func TestWriterIntentInspection(t *testing.T) {
 			pub, key, err := ed25519.GenerateKey(nil)
 			journalOK(t, err)
 			defer clear(key)
+			if name == "owner approved wrong signature" {
+				a.signature = hash([]byte("another signed release"))
+			}
 			expected := a.commitment()
+			if expected.digest == "" {
+				t.Fatal("owner commitment is empty")
+			}
 			r := writerIntentInspection{root: root, pin: pin, lost: lost, approved: a, expected: expected, input: in}
 			order := ""
 			ownerChecks, observerChecks := 0, 0
 			slot := filepath.Join(root.Name(), upgradeOwnerAttemptName)
 			lock := filepath.Join(root.Name(), upgradeOwnerLockName)
+			originalSlot := ""
+			if name == "occupied slot" {
+				originalSlot = "prior attempt"
+				journalOK(t, os.WriteFile(slot, []byte(originalSlot), 0600))
+			}
 			locked := func() {
 				t.Helper()
 				test, err := os.Open(lock)
@@ -117,6 +155,9 @@ func TestWriterIntentInspection(t *testing.T) {
 			r.check = func(step context.Context) error {
 				ownerChecks++
 				locked()
+				if name == "guard changed observer" {
+					r.input.ca[0]++
+				}
 				if name == "refused owner guard" {
 					return ErrRecoveryRequired
 				}
@@ -148,6 +189,10 @@ func TestWriterIntentInspection(t *testing.T) {
 					switch name {
 					case "changed close":
 						reply.digest = hash([]byte("superseded"))
+					case "owner key changed":
+						pub[0]++
+					case "close changed observer":
+						r.input.rows[0] += " "
 					case "close lost":
 						close(lost)
 					case "close agent":
@@ -235,7 +280,8 @@ func TestWriterIntentInspection(t *testing.T) {
 				t.Fatalf("admitted %s: %v", name, err)
 			}
 			switch name {
-			case "short owner", "occupied", "busy owner", "busy DATA", "stale commitment", "changed document", "changed trust", "unverified history", "history pointer", "wrong issuing key", "refused owner guard", "refused observer":
+			case "short owner", "occupied", "busy owner", "busy DATA", "stale commitment", "changed document", "changed trust", "unverified history", "history pointer", "wrong issuing key", "refused owner guard", "refused observer",
+				"occupied slot", "guard changed observer":
 				if order != "" {
 					t.Fatalf("reached challenges %q", order)
 				}
@@ -261,7 +307,7 @@ func TestWriterIntentInspection(t *testing.T) {
 				defer held.Close()
 				journalOK(t, unix.Flock(int(held.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 			}
-			if b, err := os.ReadFile(slot); err != nil || len(b) != 0 {
+			if b, err := os.ReadFile(slot); err != nil || string(b) != originalSlot {
 				t.Fatal("attempt slot changed")
 			}
 			if _, err := os.Lstat(target); (name == "close target" && err != nil) || (name != "close target" && !os.IsNotExist(err)) {
