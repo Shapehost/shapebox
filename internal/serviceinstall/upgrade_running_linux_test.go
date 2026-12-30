@@ -311,11 +311,33 @@ func TestActiveHelperPin(t *testing.T) {
 	}
 }
 
+// The root unit has root:root freezer controls even under delegation.
+// Files created by the helper in its children inherit its service group.
+func setDelegatedHelperFixture(t *testing.T, helper string) {
+	t.Helper()
+	journalOK(t, os.Chown(helper, 0, int(GID)))
+	for _, name := range []string{"supervisor", "smoke", "persistent"} {
+		dir := filepath.Join(helper, name)
+		journalOK(t, os.Chown(dir, 0, int(GID)))
+		journalOK(t, os.Chmod(dir, 0700))
+		files, err := os.ReadDir(dir)
+		journalOK(t, err)
+		for _, file := range files {
+			journalOK(t, os.Chown(filepath.Join(dir, file.Name()), 0, int(GID)))
+		}
+	}
+}
+
 func TestRunningUpgradeGroups(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root-owned fixture directories")
 	}
-	for _, name := range []string{"stable", "node_extra", "supervisor_extra", "helper_extra", "node_child", "supervisor_child", "helper_child", "slice_freezing", "helper_frozen", "node_empty", "supervisor_threaded", "node_link"} {
+	for _, name := range []string{
+		"stable", "service_group", "helper_unknown_gid", "node_service_gid", "slice_service_gid", "root_service_gid",
+		"helper_freeze_gid", "child_events_gid", "child_freeze_writable", "smoke_gid", "persistent_writable",
+		"node_extra", "supervisor_extra", "helper_extra", "node_child", "supervisor_child", "helper_child",
+		"slice_freezing", "helper_frozen", "node_empty", "supervisor_threaded", "node_link",
+	} {
 		t.Run(name, func(t *testing.T) {
 			base := t.TempDir()
 			root, err := os.Open(base)
@@ -342,6 +364,28 @@ func TestRunningUpgradeGroups(t *testing.T) {
 			write(node, "cgroup.procs", "123\n")
 			write(supervisor, "cgroup.procs", "234\n")
 			switch name {
+			case "service_group", "child_events_gid", "child_freeze_writable", "smoke_gid", "persistent_writable":
+				setDelegatedHelperFixture(t, helper)
+				switch name {
+				case "child_events_gid":
+					journalOK(t, os.Chown(filepath.Join(supervisor, "cgroup.events"), 0, 0))
+				case "child_freeze_writable":
+					journalOK(t, os.Chmod(filepath.Join(supervisor, "cgroup.freeze"), 0664))
+				case "smoke_gid":
+					journalOK(t, os.Chown(filepath.Join(helper, "smoke"), 0, 1))
+				case "persistent_writable":
+					journalOK(t, os.Chmod(filepath.Join(helper, "persistent"), 0770))
+				}
+			case "helper_unknown_gid":
+				journalOK(t, os.Chown(helper, 0, 1))
+			case "node_service_gid":
+				journalOK(t, os.Chown(node, 0, int(GID)))
+			case "root_service_gid":
+				journalOK(t, os.Chown(base, 0, int(GID)))
+			case "slice_service_gid":
+				journalOK(t, os.Chown(slice, 0, int(GID)))
+			case "helper_freeze_gid":
+				journalOK(t, os.Chown(filepath.Join(helper, "cgroup.freeze"), 0, int(GID)))
 			case "node_extra":
 				write(node, "cgroup.procs", "123\n456\n")
 			case "supervisor_extra":
@@ -370,7 +414,7 @@ func TestRunningUpgradeGroups(t *testing.T) {
 			o.node.MainPID, o.helper.MainPID = 123, 234
 			before := o
 			err = o.readRunningGroups(int(root.Fd()))
-			if name == "stable" {
+			if name == "stable" || name == "service_group" {
 				journalOK(t, err)
 				for path, ino := range map[string]uint64{node: o.nodeInode, supervisor: o.supervisorInode, helper: o.cgroupInode} {
 					var st unix.Stat_t

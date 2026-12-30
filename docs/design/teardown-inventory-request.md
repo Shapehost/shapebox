@@ -228,7 +228,7 @@ would require `fleet/` to match that list.
 `service-apply` refuses because `DATA/service-install` already exists (`Apply` enters `replay`,
 `internal/serviceinstall/apply.go:151`). Its intent records another plan's digest, so `replay`
 returns `ErrRecoveryRequired` (`internal/serviceinstall/replay.go:86`,
-`internal/serviceinstall/plan.go:32`). Nothing new is needed. The product's recovery is the
+`internal/serviceinstall/plan.go:33`). Nothing new is needed. The product's recovery is the
 teardown: apply archives `service-install`, `service-agent` and every install path. A fresh
 `service-plan` + `service-apply` then passes `existingInstallationPaths`, and its
 `upgradePreflight` re-runs the drain verifier on the retained workspace. The new install
