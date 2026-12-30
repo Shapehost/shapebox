@@ -805,7 +805,7 @@ generation and boot. Template promotion remains on hold.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `b9d1c3476a845fb59895c1fbaded77b087a68a38e7eae709370154222449a65d` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `3a27c23201f65af7f9025fb2d1b7a8dd52dc11b607e2954604e1ab409a38748e` |
 | `scripts/lab/test_release_n_android.py` (M6-S5) | `79025c9ab7beb6193d520bb3e422b0f26eef66db14eeda93ece7a30519630194` |
 
 ## Tests

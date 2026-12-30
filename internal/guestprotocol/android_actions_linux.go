@@ -89,6 +89,9 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		if err = store.Lease(ctx, owner, state, func() error {
 			return androidtext.Send(ctx, b.run, binding.ContainerID, operation, q.Text, checkIncarnation)
 		}); err != nil {
+			if err == androidtext.ErrNoEditor && checkIncarnation() != nil {
+				return result, errAndroid
+			}
 			return result, err
 		}
 	case "logcat":
@@ -108,6 +111,11 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 				return b.rotateDisplay(ctx, binding.ContainerID, q.Orientation, w, h, checkIncarnation)
 			})
 			if e != nil {
+				// A dispatched rotation returns the newly written snapshot,
+				// even on failure. Only a pre-dispatch refusal is definite.
+				if e == androidorientation.ErrStaleEpoch && (current.Epoch != "" || checkIncarnation() != nil) {
+					return result, errAndroid
+				}
 				return result, e
 			}
 		}

@@ -21,7 +21,7 @@ from boot_smoke import BASE, RUNTIME, PINS, run
 from checkpoint_smoke import UID, require, clone
 
 BUSYBOX_SHA = 'dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14'
-TEXT_IME_SHA = '4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de'
+TEXT_IME_SHA = 'c2b9ade73ba122ad427d5f6d8daa78a1b0f71f3af9707590de651e9b2fd00cd1'
 PROFILE_FILES = {'android-text-ime.apk', 'android-profile.json', 'android-startup.service', 'android-adb.service', 'android-file-stream.service', 'android-desktop.service'}
 GIB = 1024**3
 GEOMETRY = {'root.ext4': 4*GIB, 'data.ext4': 8*GIB}
