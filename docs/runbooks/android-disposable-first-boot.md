@@ -142,6 +142,21 @@ Two fixed startup observations must agree
 across a fresh readiness query. Acknowledgment must include drain and
 sync, followed by a clean VMM exit.
 
+On a failed readiness poll, the private result may include
+`readiness_probe`. It counts up to 65,535 attempts or outcomes per fixed
+label. It records time to launch and check the jail, elapsed polling time
+and, if observed, the time from the first poll to a usable container ID.
+Timings use monotonic milliseconds capped at 1,320,000. The lookup is
+limited to Docker containers. A partial reply at timeout has no authority.
+
+If the startup unit reports an exit-code failure, the isolated observer
+makes one bounded read of the current boot's volatile journal for that
+unit and guest executable. Only one exact, recognized failure message can
+supply a stage label. An unavailable, ambiguous or malformed response
+yields `unknown`. The report excludes journal text, command output, raw
+IDs and exception messages from this diagnostic. It cannot grant readiness,
+change the deadline or trigger another start.
+
 Require exit zero, `passed` and `cleanup_verified` true, `work_retained`
 false, and exactly one `reports/cold-*/result.json` matching the returned
 `result_sha256`. Verify source pins and both jail samples in the private

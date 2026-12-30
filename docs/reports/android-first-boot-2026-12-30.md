@@ -1,6 +1,7 @@
 # Android first boot on 30 December 2026
 
-**The isolated first boot passed in 427.698 seconds.** The new guest
+**The first isolated build passed in 427.698 seconds. A second build failed
+during readiness.** The first guest
 advanced past the storage step that had blocked the
 [AMD pilot](android-qualification-amd-2026-12-29.md). This run started
 no managed cycles. It supplied no production qualification or template
@@ -46,6 +47,54 @@ shutdown, drained and synced, then exited with status zero. The result
 recorded `cleanup_verified: true`, `work_retained: false`,
 `managed_cycles: 0` and `qualified: false`. Both disposable outer guests
 powered off and their temporary storage was retired.
+
+## Second build and input checks
+
+**Readiness failed before the input probes ran.** The
+[second transfer](android-builder-2026-12-30.md#second-transfer-for-the-input-checks)
+was built from `1a9d7f413cb66cf1d5099052e54180c2887c4306` with the new IME.
+Both disks passed independent readback. A fresh CPU-only 4-vCPU, 12 GiB
+guest with a 40 GiB XFS volume checked both admissions. The runtime
+passed launch and initial jail checks. The disposable observer then
+reported `RuntimeError` in `readiness` with no accepted stage samples.
+The recorded 782.879 seconds include staging and teardown. That number
+alone cannot identify a service timeout. There was no successful text,
+orientation, stale epoch or shutdown assertion.
+
+| Record | SHA-256 |
+| --- | --- |
+| Cold plan with `--check-inputs` | `ddb21e9de7441f5c174a7f827b545bd2dc0591150b73cde13325dad73d9cba5d` |
+| Failed result | `567e953354dabec436a6099fcef8112eb27406605015047b2ba3d7f48948f2c6` |
+
+The runner recorded `passed: false`, `work_retained: true`,
+`cleanup_verified: false`, `qualified: false` and `managed_cycles: 0`.
+The outer guest powered off. Keep this transfer on hold pending diagnosis
+and a fresh isolated pass. A successful offline archive review is
+insufficient for installation or template promotion.
+
+### What survived the failed boot
+
+An isolated reader checked the powered-off disk and verified the same
+digest before and after the read. The guest agent, IME APK, Android
+profile, import archive and expected Docker image were present. The
+serial log had no out-of-memory, no-space or ext4 error markers. The
+unrecovered filesystem showed one container directory without a readable
+configuration.
+
+A separate reader replayed the ext4 journal on a byte-verified copy in
+memory. The recovered configuration named the expected container and
+image. It recorded no start or finish, no out-of-memory kill and no
+restart. The Android data directory was empty. These observations narrow
+the investigation to container creation, inspection and startup. They
+cannot establish whether Docker returned a reply before teardown, or
+whether a later state remained in memory. They give no evidence of an
+IME failure.
+
+The runner reported that the runtime stopped. After both inspections
+the operator verified shutdown and released the disposable disks and
+inspection scratch. The pinned inputs, compressed transfer and
+redacted receipts remain available. This separate cleanup leaves the
+failed result unchanged.
 
 ## Remaining checks
 

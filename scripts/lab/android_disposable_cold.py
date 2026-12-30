@@ -418,17 +418,56 @@ def check_inputs(rt, cold, ready, binding, container_epoch, result):
                 distinct_display_epochs=3, final_orientation='portrait')
 
 
+STARTUP_STAGES = frozenset("""
+    startup_identity startup_lock storage docker_info firewall_input firewall_forward
+    image_list image_archive image_load image_inspect container_list container_create
+    container_inspect_before container_image_profile container_start container_inspect_after
+    adb_connect text_helper
+""".split())
+
+
+def failed_startup_stage(rt):
+    """Best effort, only after an explicit service failure. Never retain the journal."""
+    try:
+        # Keep the existing transport deadline. Ask for two records to reject ambiguous exits.
+        rt.alive()
+        reply = rt.command('/usr/bin/journalctl', '--boot=0', '--no-pager', '--quiet',
+                           '--lines=2', '--output=cat', '_SYSTEMD_UNIT=agents-cloud-android.service',
+                           '_EXE=/usr/local/bin/guest-agent', allow_failure=True)
+        if reply['exit_code'] == 0 and not reply['timed_out'] and not reply['stderr']:
+            match = re.fullmatch(r'Android startup unconfirmed \(stage=([a-z_]+)\)\n', reply['stdout'])
+            if match and match[1] in STARTUP_STAGES:
+                return match[1]
+    except Exception:
+        # An absent journal or a transport failure cannot change the original failure.
+        pass
+    return 'unknown'
+
+
 def exercise(rt, cold, result):
     result['phase'] = 'launch'
+    launching = time.monotonic()
     ready = rt.launch()
     result['phase'] = 'jail'
     result['jail'] = jail_proof(rt, cold)
     result['phase'] = 'readiness'
     stages = []
+    started = time.monotonic()
+    probe = rt._cold_probe = {'counts': {}, 'started': started}
     try:
-        binding = cold.observe(rt, ready, time.monotonic() + 1000, stages)
+        binding = cold.observe(rt, ready, started + 1000, stages)
         need(stages and cold.validate_observation(stages[-1], binding), 'no ready evidence')
+    except Exception:
+        if probe['counts']:
+            del probe['started']
+            probe['launch_and_jail_ms'] = min(1320000, max(0, int((started - launching) * 1000)))
+            probe['poll_ms'] = min(1320000, max(0, int((time.monotonic() - started) * 1000)))
+            if probe['latest'] == 'service_exit_code':
+                probe['startup_stage'] = failed_startup_stage(rt)
+            result['readiness_probe'] = probe
+        raise
     finally:
+        del rt._cold_probe
         # Keep the stage transition sequence, never a guest-defined object.
         result['stages'] = [s['stage'] for s in stages if isinstance(s, dict) and
                             s.get('stage') in ('container', 'storage', 'android', 'binder', 'adb', 'display', 'ready')]

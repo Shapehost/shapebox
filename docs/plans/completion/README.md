@@ -99,8 +99,10 @@ node was revoked and cleanup passed. The [new disk build](../../reports/android-
 The [29 December installed pilot](../../reports/android-qualification-amd-2026-12-29.md#managed-pilot)
 passed independent Linux smoke review and registered the isolated template.
 Cold readiness stopped at storage. The driver deleted its one machine and
-released its reservation. No managed cycle completed. M6-01 and M0-10
-remain open.
+released its reservation. The [first isolated build](../../reports/android-first-boot-2026-12-30.md#observations)
+reached ready. A [second build](../../reports/android-first-boot-2026-12-30.md#second-build-and-input-checks)
+failed during readiness before the input checks. No managed cycle completed.
+M6-01 and M0-10 remain open.
 
 The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026-12-16.md)
 matched two builds and both network inventories. The full inventory

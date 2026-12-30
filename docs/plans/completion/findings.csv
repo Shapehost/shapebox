@@ -437,10 +437,10 @@ CKP-118,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-118,verify o
 CKP-119,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-119,verify on impact,
 CKP-120,high,fixed,G5,,G5,../../security/findings-register.md#ckp-120,R8 step 10 passed on 9545c0926 after an ordinary workload delete. Mixed histories remain under INS-46.,../../reports/r8-fresh-install-drill-2026-12-15-sixth.md
 CKP-121,low,fixed,G5,,G5,../../security/findings-register.md#ckp-121,verify on impact,
-AND-01,high,open,S30,L15,G6,../../security/findings-register.md#and-01,The isolated first boot passed. The managed pilot and 100-cycle run remain open.,../../reports/android-first-boot-2026-12-30.md
+AND-01,high,open,S30,L15,G6,../../security/findings-register.md#and-01,The first isolated boot passed. A second build failed before the input checks. The managed pilot and 100-cycle run remain open.,../../reports/android-first-boot-2026-12-30.md
 AND-02,medium,open,S30,L15,G6,../../security/findings-register.md#and-02,The AMD pilot registered the template and reached storage. No managed cycles completed.,../../reports/android-qualification-amd-2026-12-29.md#managed-pilot
 AND-03,high,needs-lab-evidence,S31,L15,G6,../../security/findings-register.md#and-03,The retained driver predates per-swipe windows. Installed APK and viewer and fork acceptance remain open.,../../reports/android-builder-2026-12-26.md#viewer-measurement-scope
-AND-04,medium,needs-lab-evidence,S30,L15,G6,../../security/findings-register.md#and-04,A fresh guest reached ready through storage and ADB. Managed cold boot and reopen remain open.,../../reports/android-first-boot-2026-12-30.md#observations
+AND-04,medium,needs-lab-evidence,S30,L15,G6,../../security/findings-register.md#and-04,The first build reached ready. A second failed during isolated readiness. Managed cold boot and reopen remain open.,../../reports/android-first-boot-2026-12-30.md#second-build-and-input-checks
 AND-05,low,accepted-risk,S43,,G6,../../security/findings-register.md#and-05,check scope,
 AND-06,high,fixed,G6,,G6,../../security/findings-register.md#and-06,verify on impact,
 AND-07,low,fixed,G6,,G6,../../security/findings-register.md#and-07,verify on impact,
