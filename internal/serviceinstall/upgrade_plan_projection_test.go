@@ -11,6 +11,80 @@ import (
 	"github.com/shapehost/shapebox/internal/release"
 )
 
+func TestUpgradeWriterProjection(t *testing.T) {
+	for _, name := range []string{"writer", "missing acknowledgement", "unnecessary acknowledgement", "data floor", "candidate floor", "security floor"} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			f.e.Compat.Record.HelperStartWritesState = name != "unnecessary acknowledgement"
+			switch name {
+			case "data floor":
+				f.e.DataFloor = "v1.3.1"
+			case "candidate floor":
+				f.e.Compat.Record.NodeRollbackFloor = "v1.3.1"
+			case "security floor":
+				*f.e.SecurityFloor++
+			}
+			_, catalog := archiveUpgrade(t, f, "new")
+			initialUpgradeFixture(t, f, catalog)
+			key := func() ed25519.PublicKey {
+				pub, _, err := ed25519.GenerateKey(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return pub
+			}
+			w := upgradeIssuerWitness{Key: key()}
+			s := upgradeCurrentSource{Initial: f.initial, NodeID: f.a.NodeID, Releases: catalog, Witness: key()}
+			pin := upgradeReleasePin{f.b.ManifestSHA256, f.e.Manifest.Version, f.e.Manifest.KeyID}
+			raw := f.sign(t)
+			ack := upgradeAcknowledgements{NoAutomaticRollback: name != "missing acknowledgement"}
+			got, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), ack, func() time.Time { return f.now })
+			if name != "writer" {
+				if err != ErrRecoveryRequired || got.Plan != "" || got.Review != "" || got.Observation != "" || got.Clock != nil {
+					t.Fatal("unsafe writer projection", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Historical state writers have no acknowledgement field. They
+			// remain readable and never acquire authority to roll back.
+			legacy := nextUpgradeFixture(t, f)
+			if strings.Contains(legacy.Plan, "AcknowledgeNoAutomaticRollback") ||
+				strings.Replace(got.Plan, `,"AcknowledgeNoAutomaticRollback":true`, "", 1) != legacy.Plan ||
+				hash([]byte(got.Plan)) == hash([]byte(legacy.Plan)) {
+				t.Fatal("acknowledgement missing from journal pin or changed legacy encoding")
+			}
+			f.check(t, raw, nil)
+			f.b.AcknowledgeNoAutomaticRollback = true
+			f.check(t, raw, nil)
+			if got.Plan != nextUpgradeFixture(t, f).Plan {
+				t.Fatal("unexpected journal plan")
+			}
+			var doc upgradeReviewProjection
+			if !canonicalUpgradeRecord(got.Review, &doc) || len(doc.Acknowledgements) != 1 ||
+				doc.Acknowledgements[0] != "no_automatic_rollback" || !doc.Release.Compat.HelperStartWritesState {
+				t.Fatal("operator review omits state risk")
+			}
+			digest := doc.Digest
+			doc.Digest = ""
+			if digest != hash(upgradeJSON(t, doc)) {
+				t.Fatal("unbound operator document")
+			}
+			doc.Acknowledgements = []string{}
+			if digest == hash(upgradeJSON(t, doc)) {
+				t.Fatal("unsigned acknowledgement")
+			}
+			for _, count := range []int{6, 7, 8} {
+				if state, err := rollbackDisposition(upgradeHistoricalProof{f.e, f.now}, count); err != nil || state != upgradeRetainStateRisk {
+					t.Fatal("review changed rollback eligibility", count, err)
+				}
+			}
+		})
+	}
+}
+
 func TestUpgradePlanProjection(t *testing.T) {
 	for _, name := range []string{"forward", "acknowledged stop", "acknowledged downgrade", "no stop acknowledgement", "extra stop acknowledgement", "no downgrade acknowledgement", "extra downgrade acknowledgement", "substituted grant", "noncanonical grant", "oversized grant", "ambiguous observation", "oversized observation", "missing catalog entry", "wrong publisher", "issuer publisher", "journal publisher", "overlapping keys", "wrong version", "bad archive", "untrusted execution key", "consumed", "consumed ID", "missing history", "interrupted", "security floor", "changed generation", "changed manifest", "changed compatibility", "stale certificate", "observation after start", "rollback", "expired during review", "canceled", "mutated key buffer", "no clock"} {
 		t.Run(name, func(t *testing.T) {

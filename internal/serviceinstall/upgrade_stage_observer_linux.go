@@ -257,13 +257,14 @@ func (o *stageObserver) sampleRetained(ctx context.Context, stage string, remote
 		return refuse()
 	}
 	n := len(o.times)
+	proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
 	rollback := stage == "rollback_intent"
 	if o.journal == nil {
 		if stage != "plan" {
 			return refuse()
 		}
 	} else if rollback {
-		if n != 6 && n != 8 {
+		if (n != 6 && n != 8) || activeRollbackPredecessor(proof, n) == "" {
 			return refuse()
 		}
 	} else if n >= 8 || stage != upgradegrant.CompletedStages()[n] || (stage == "helper_started" && o.candidateFrom == 0) {
@@ -273,7 +274,6 @@ func (o *stageObserver) sampleRetained(ctx context.Context, stage string, remote
 	if stopped {
 		o.admissionClosed.Store(true)
 	}
-	proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
 	intact := func() bool {
 		if upgradeReviewExpired(ctx) || o.guard(ctx, stopped) != nil || !o.state.intact(proof) || upgradeReviewExpired(ctx) {
 			return false

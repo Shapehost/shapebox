@@ -63,6 +63,7 @@ var nonOwnerLockSites = map[string]string{
 	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                 "fixed installer configuration directory pinned for teardown and configuration archival",
 	"internal/machines/preview_customer_operator_config_linux.go:openCustomerReview": "shared read lock on the regular review file during DNS verification or operator approval",
 	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                     "pinned CA configuration directory during trust staging, restricted to trustStageApply below",
+	"internal/nodeclient/guest_exec.go:Client.ReconcileExec":                         "shared cycle lock on the pinned node agent state directory, outside host owner workspaces",
 
 	// Engine.open holds the journal lock for every engine session (enter,
 	// Sweep, pruneQuarantine). The engine runs only in the guest (guest-agent's
@@ -90,6 +91,7 @@ var singleLockCalls = map[string]string{
 	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                 "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/machines/preview_customer_operator_config_linux.go:openCustomerReview": "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)",
 	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                     "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/nodeclient/guest_exec.go:Client.ReconcileExec":                         "syscall.Flock(int(root.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)",
 }
 
 // persistentLockArgs are the only arguments a direct persistentLock caller may
@@ -384,6 +386,23 @@ func TestOwnerLockGuardPinsClassifiedCalls(t *testing.T) {
 			if violations, _ := scanOwnerLocks(t, []lockSource{src}); len(violations) == 0 {
 				t.Errorf("unreviewed call in %s: %s", site.fn, body)
 			}
+		}
+	}
+}
+
+func TestOwnerLockGuardRestrictsExecCycle(t *testing.T) {
+	const path = "internal/nodeclient/guest_exec.go"
+	const shared = "syscall.Flock(int(root.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)"
+	for _, body := range []string{
+		shared + "; " + shared,
+		"syscall.Flock(int(root.Fd()), syscall.LOCK_SH)",
+		"syscall.Flock(int(root.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)",
+		"syscall.Flock(int(workspace.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)",
+	} {
+		src := lockSource{path: path, raw: []byte("package nodeclient\nfunc (*Client) ReconcileExec() { " + body + " }")}
+		violations, _ := scanOwnerLocks(t, []lockSource{src})
+		if len(violations) != 1 || !strings.Contains(violations[0], path+":Client.ReconcileExec changed its classified lock acquisition") {
+			t.Errorf("unexpected classification for %s: %v", body, violations)
 		}
 	}
 }
