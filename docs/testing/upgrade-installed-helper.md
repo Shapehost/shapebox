@@ -131,6 +131,29 @@ only the reviewed digests and outcomes.
 See the [30 December evidence](../reports/upgrade-installed-pair-2026-12-30.md)
 for the signed inputs, refusal checks and remaining work.
 
+## Verify the first-grant observation
+
+Use a fresh isolated guest with the signed pair inputs above. Reserve the
+whole guest for this test. Exclude all other installation and enrollment
+operations. Pin the completion file at first installation and check it
+again against the reviewed plan and live control plane. Retain the SHA-256
+of the original bytes, including any final newline. Never obtain a
+replacement pin from the file at verification time.
+
+Use the same tagged test executable and public enrollment inputs. Set
+`SHAPEBOX_INS01_VM_GENESIS=disposable-empty-history-v1` and
+`SHAPEBOX_INS01_COMPLETION_SHA256` to the reviewed digest. After a fresh
+accepted heartbeat, run `-test.count=1 -test.run '^TestINS01VMGenesisLease$'`
+separately. Check the sequence and the identity file's device, inode,
+size and change time before and after without opening the identity. Treat
+any change as an inconclusive run and retain the refusal. Never suspend
+heartbeats or change a verifier deadline. Complete the other four checks,
+compare enrollment and replay, then dispose of the guest.
+
+The fixture uses independent keys held in memory for two simulated
+witnesses. It cancels the observation without handing it to an issuer.
+See the [first-grant observation report](../reports/upgrade-installed-genesis-2026-12-30.md).
+
 ## Measure helper startup
 
 Use separate disposable VMs for this part. Never use a machine with
