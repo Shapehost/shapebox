@@ -242,6 +242,25 @@ Do not retry issuance on contention, a lost observation, or an ambiguous
 SQL outcome. Preserve the evidence and use a new VM and request for
 a new rehearsal. This observer is confined to the test fixture.
 
+## Check the sealed proposal before admission
+
+Use the same worker-enabled observer and signed fixture. In the first
+authorization test, require the independent journal and document
+comparison after receipt verification. The fixture derives the proposed
+helper change from the authenticated grant, both releases and the
+original installed files. Both releases declare that helper startup may
+write state. The review explicitly acknowledges that automatic rollback
+is unavailable.
+
+Check the two altered digests separately. Both must fail before
+sampling the live services or asking either witness. With the original
+digests require a fresh observation, both signed witness pairs and the
+same protected files. Require the exact test message
+`locked proposal checked, changed journal and document refused, no admission`.
+Any missing message, changed service, new journal or staged target
+invalidates the rehearsal. The observer supplies no continuation.
+This fixture cannot grant the separate owner's approval.
+
 ## Measure helper startup
 
 Use separate disposable VMs for this part. Never use a machine with

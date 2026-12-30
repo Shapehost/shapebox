@@ -211,3 +211,39 @@ publish an installed intent, stage the target or settle an upgrade.
 See the [worker-enabled procedure](../testing/upgrade-installed-helper.md#repeat-first-authorization-with-exec-reconciliation-enabled).
 Independent production custody, installed upgrade, service health,
 recovery and settlement still require separate evidence.
+
+## Compare the sealed proposal on the installed node
+
+A fresh Ubuntu 24.04 guest repeated the worker-enabled test with
+observer `abbdbd7eedd4a5a6474cf3069996a860f25458af` and the same
+two signed releases. The observer rebuilt the proposed journal and
+operator document independently from the issued grant, signed
+manifests, current installation and recorded creation time. It
+compared the exact sealed bytes and the acknowledgement that
+automatic rollback is unavailable.
+
+Under the original data lock, a changed journal digest and a changed
+operator document digest each failed before a live probe or witness
+challenge. The original proposal passed with one fresh observation
+between four new signed challenges. The issuer, inventory, inventory
+and issuer responses brought the receipt and proposal total to 15.
+The test supplied no continuation. The installed launch check still
+refused this state-writing upgrade.
+
+The combined authorization, replay, receipt and proposal test took
+14.573 seconds. All eight database counts were one. Heartbeat sequence
+numbers advanced from 1 to 2, 4 and 5 with zero service restarts.
+The worker resumed, the install replay passed, the target remained
+absent and no upgrade journal appeared. The guest powered off after
+209.76 seconds. Its disposable storage was removed after verification.
+
+| Locked proposal test | SHA-256 |
+| --- | --- |
+| Test executable | `292ee1f6b349ce80e68c141d0be92e8befba70e6ce070cae95e5a1dc62cea9c5` |
+| Result | `8067cae4d1da57d944eb3e1088cf31ca02950058fcbd121d49bd35c19413ca05` |
+| Review | `45e39eac21bd2a4786d165bef198005992a7a219a258aecac1da585eff1d7156` |
+| Cleanup | `0a5df3bf443ffba1c367ffe4e74237e391201671dbf2b55e744daad1dcef3a81` |
+
+The [test procedure](../testing/upgrade-installed-helper.md#check-the-sealed-proposal-before-admission)
+uses guest-local test witnesses. Independent owner approval, upgrade
+execution, recovery and settlement remain open.
