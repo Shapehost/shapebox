@@ -25,7 +25,7 @@ type fixtureSourceApproval func(manifest string) modernNodeSource
 // Build a retained catalog outside DATA, with genuine signed archives and
 // the production release basenames. Only the publisher is shared between
 // the installation and candidate. Neither witness supplies a release path.
-func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey, legacy bool, approve fixtureSourceApproval) (upgradeCurrentSource, upgradeReleasePin) {
+func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey, legacy, initialWrites bool, approve fixtureSourceApproval) (upgradeCurrentSource, upgradeReleasePin) {
 	t.Helper()
 	root := t.TempDir()
 	archives, keys := filepath.Join(root, "archives"), filepath.Join(root, "keys")
@@ -37,7 +37,7 @@ func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSourc
 	journalOK(t, os.WriteFile(filepath.Join(keys, release.KeyID(pub)+".pem"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0600))
 	f.e.Manifest.Archive.Name = "shapebox-" + f.e.Manifest.Version + "-linux-amd64.tar.gz"
 	_, catalog := archiveUpgradeWithKey(t, f, "new", k)
-	initialUpgradeFixtureWithKey(t, f, catalog, k)
+	initialUpgradeFixtureWithDeclaration(t, f, catalog, k, upgradeNodeSource(t, f.e.Installed, f.e.NodeID), initialWrites)
 	if legacy {
 		legacyInitialRelease(t, f, catalog, k)
 	}
@@ -114,6 +114,11 @@ func newLegacyLockedCatalogFixture(t *testing.T) lockedCatalogFixture {
 
 func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture), legacy bool, approve fixtureSourceApproval) lockedCatalogFixture {
 	t.Helper()
+	return buildDeclaredLockedCatalog(t, name, configure, legacy, false, approve)
+}
+
+func buildDeclaredLockedCatalog(t *testing.T, name string, configure func(*upgradeFixture), legacy, initialWrites bool, approve fixtureSourceApproval) lockedCatalogFixture {
+	t.Helper()
 	j := newUpgradeJournal(t, 0)
 	root := j.data.Name()
 	journalOK(t, os.Chmod(root, 0700))
@@ -129,6 +134,12 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 	p.NodeConfig.SHA256 = hash(upgradeNodeSource(t, *p, f.a.NodeID))
 	p.HelperPreflight.SHA256 = hash(upgradeJSON(t, p.Config.Installer))
 	*p = sealFixture(*p)
+	if initialWrites {
+		// The owner comparison uses a live clock. The initial plan predates
+		// the observed running generation and its authorization.
+		p.CreatedAt, p.Snapshot.ObservedAt = f.now.Add(-time.Hour), f.now.Add(-time.Hour)
+		p.Digest = planHash(*p)
+	}
 	f.e.Host = p.Snapshot
 	f.e.Host.ObservedAt = f.now
 	f.b.FromPlanSHA256 = p.Digest
@@ -138,7 +149,7 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 	journalOK(t, err)
 	reply := upgradeCurrentReply{Proofs: []string{}}
 	node := f.a.NodeID
-	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer, legacy, approve)
+	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer, legacy, initialWrites, approve)
 	install := f.b.FromReceiptSHA256
 	intent := installIntentBytes(*p)
 	journalOK(t, os.WriteFile(root+"/service-install/intent.json", intent, 0600))
