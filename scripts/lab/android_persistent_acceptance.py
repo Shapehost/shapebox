@@ -31,7 +31,10 @@ PROFILE = {'version': 1, 'image_id': IMAGE_ID, 'container': 'agents-cloud-androi
 
 class PersistentRuntime(AndroidRuntime):
     def request(self, request):
+        action_probe = getattr(self, '_cold_input', None) if request.get('op') == 'android_action' else None
         self.alive()
+        if type(action_probe) is dict:
+            action_probe['status'] = 'transport'
         # A typed action may run for 30 seconds. Allow the same two seconds
         # of transport overhead as the managed host, without resending it.
         deadline = time.monotonic() + (32 if request.get('op') == 'android_action' else 20)
@@ -67,12 +70,24 @@ class PersistentRuntime(AndroidRuntime):
             require(0 < size <= 65536, 'Response frame too large')
             reply = json.loads(receive(stream, size), object_pairs_hook=unique_object)
             remaining()
+        if type(action_probe) is dict:
+            action_probe['status'] = 'invalid_reply'
         require(reply.get('version') == 1 and reply.get('id') == request['id'], 'Foreign response envelope')
         error = reply.get('error')
+        if type(action_probe) is dict and type(reply['version']) is int:
+            if set(reply) == {'version', 'id', 'error'} and type(error) is str:
+                action_probe['status'] = {
+                    'android_action_unconfirmed': 'unconfirmed',
+                    'invalid_android_action': 'invalid_action',
+                    'unsupported_android_action': 'unsupported',
+                    'stale_incarnation': 'stale_identity',
+                }.get(error, 'invalid_reply')
+            elif set(reply) == {'version', 'id', 'exec'}:
+                action_probe['status'] = 'execution_reply'
         if error == 'stale_incarnation' and request.get('op') == 'android_observe':
             _probe(self, 'observe', 'stale_identity')
         require(not error or (request['op'] == 'android_observe' and error == 'android_observation_unconfirmed'),
-                'Guest operation rejected: '+str(error))
+                'Guest operation rejected')
         return reply
 
 

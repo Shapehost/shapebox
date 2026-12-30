@@ -403,7 +403,18 @@ def check_inputs(rt, cold, ready, binding, container_epoch, result):
         body = dict(version=1, device_id=device, action=action, **fields)
         if action != 'describe':
             body['binding'] = current
-        return display_probe(rt, cold, uuid.uuid4().hex, body, current, expected)
+        probe = rt._cold_input = {'status': 'liveness'}
+        start = time.monotonic()
+        try:
+            return display_probe(rt, cold, uuid.uuid4().hex, body, current, expected)
+        except Exception as error:
+            if isinstance(error, TimeoutError):
+                probe['status'] = 'timeout'
+            probe['elapsed_ms'] = min(1320000, max(0, int((time.monotonic() - start)*1000)))
+            result['input_probe'] = probe
+            raise
+        finally:
+            del rt._cold_input
 
     initial = send('describe portrait', 'describe', 'portrait')
     send('text without editor', 'text', text='acceptance', display_epoch=initial)
