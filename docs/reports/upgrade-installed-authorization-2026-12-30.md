@@ -348,3 +348,33 @@ to write the journal, a service transition and settlement remain open.
 | Result | `a8acaac182c362802de313c90677461b97f89a02cd23d01f776419439d91c356` |
 | Review | `ed98dca2ff144d7b2db3e6805cecadf6ebf23d5baec1ffbdcdce30acdd056e8e` |
 | Cleanup | `6767e7bffea0dd98644f941469a6b204ccad614858936eb040e70031de937b36` |
+
+## Compare a second decision on an occupied installation
+
+A fresh Ubuntu 24.04 guest used observer `46c573b6740065df61ace4bbb5b8dbff7cc6bf2c`
+and the worker-enabled pair. All five preliminary checks passed. The
+installation replay and [comparison procedure](../testing/upgrade-installed-helper.md#compare-journal-permission-on-an-occupied-installation)
+used a fresh owner, an independent empty directory and separate
+certificate pins. The heartbeat sequence advanced from 1 to 2, 4 and 5.
+The worker resumed and both services retained their invocations.
+Issuance and review took 19.659 seconds. All eight database checks passed.
+
+The observer accepted a test owner's second signature only against the
+occupied reservation and running source. It rejected a changed signature,
+a changed copy of the slot stamp, another peer pin, the owner directory
+in place of the archive and each ticket in the other role. The directory
+remained empty. Closing the lease preserved the occupied slot and blocked
+another reservation. No upgrade child ran or wrote a journal.
+
+The guest powered off after 217.97 seconds. The operator recovered
+2,433,040,384 bytes of disposable storage. This check modeled the owner
+inside the observer. It did not establish an external custody connection,
+durable intent on the installation, a service transition or settlement.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `f85c6b768dbde9da1c0904ee8582045a85c7c78a2942a7adb2b5a19e99f16668` |
+| Occupied slot | `bc48b46effc288c134b68189d22ccebc71be38a512c8bf2865935f90103732a4` |
+| Result | `7db414266bdc04628146f8ab740497d8959155c3022b9ff6af10e072dd72e162` |
+| Review | `3a643ec11d62d03a057875e4529f063bceefcf1c2bf0e71e9be3454770dd3178` |
+| Cleanup | `c81ccf724d111897c7e776cbf7ebf877b88a531a943da12c0f106725985a4106` |
