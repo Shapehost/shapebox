@@ -38,23 +38,16 @@ func (first ins01VMFirst) compareOwner(ctx context.Context, opt *os.File, s upgr
 		}
 		return nil
 	}
-	// Probe both actual locks from independent open file descriptions
-	// during each challenge. Neither lock may be obtainable.
+	// Probe the pinned owner file and the installation observer's original
+	// DATA descriptor. Both are independent of the comparison's locks.
 	contended := func() bool {
 		fd, err := openOwnerFile(fixture.root, upgradeOwnerLockName, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
 		if err != nil {
 			return false
 		}
-		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
-		if unix.Close(fd) != nil || err != unix.EWOULDBLOCK {
-			return false
-		}
-		data, err := os.Open(path)
-		if err != nil {
-			return false
-		}
-		blocked := unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB) == unix.EWOULDBLOCK
-		return data.Close() == nil && blocked
+		stamp, ok := ownerFileStamp(fd, 0)
+		blocked := ok && stamp == fixture.pin.file && unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) == unix.EWOULDBLOCK
+		return unix.Close(fd) == nil && blocked && probeINS01VMData(first.in) == unix.EWOULDBLOCK
 	}
 	var opened [32]byte
 	probes, calls := 0, 0
