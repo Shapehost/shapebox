@@ -16,6 +16,8 @@ disk and returned six receipts. The coordinator compared the plan,
 build record and candidate manifest independently. Before boot, the
 archive check verified the two disk sizes, the size limits on the
 other 13 files and all 15 digests.
+See the [builder records and package inventory](android-builder-2026-12-30.md)
+for the transfer digest and the build-time package list.
 
 | Item | SHA-256 |
 | --- | --- |
