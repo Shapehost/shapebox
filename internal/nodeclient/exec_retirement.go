@@ -8,7 +8,6 @@ import (
 	"github.com/shapehost/shapebox/internal/guestexec"
 	"github.com/shapehost/shapebox/internal/machines"
 	"os"
-	"path/filepath"
 	"reflect"
 	"time"
 )
@@ -33,7 +32,7 @@ func (c *Client) saveExecRetirement(r machines.ExecRetirement) error {
 	if e != nil {
 		return e
 	}
-	root, e := pinStateRoot(c.cfg.StateDirectory)
+	root, e := c.pinExecRoot()
 	if e != nil {
 		return e
 	}
@@ -48,7 +47,7 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 		return nil
 	} // Legacy injected runtimes do not advertise maintenance.
 	var state machines.ExecRetirement
-	raw, e := readStateExecRecord(c.cfg.StateDirectory, execRetirementFile)
+	raw, e := c.readStateExecRecord(execRetirementFile)
 	hadJournal := e == nil
 	if os.IsNotExist(e) {
 		var next struct {
@@ -83,7 +82,7 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 	// The inbox records are read below the inbox's descriptor, opened beneath
 	// the pinned state directory (SEC-90); a missing inbox reads as missing
 	// records, as it did by path.
-	inbox, inboxErr := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "guest-execs"))
+	inbox, inboxErr := c.openExecInbox(false)
 	if inboxErr != nil && !os.IsNotExist(inboxErr) {
 		return inboxErr
 	}
@@ -123,6 +122,9 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 		if e = c.execPost(ctx, "/v1/nodes/exec/retirement-authorize", map[string]any{"command": command}, &grant); e != nil {
 			return e
 		}
+		if e = c.checkExecRoot(); e != nil {
+			return e
+		}
 		receipt, err := helper(ctx, socket, command, grant)
 		if err != nil {
 			return err
@@ -160,13 +162,13 @@ func (c *Client) flushExecRetirement(ctx context.Context) error {
 	if !sameRetirementCompletions(ack.Completions, state.Completions) || ack.Validate() != nil || other != h || !ack.Acknowledged || ack.Receipt == nil || *ack.Receipt != *state.Receipt {
 		return errors.New("invalid exec retirement ACK")
 	}
-	return removeStateRecord(c.cfg.StateDirectory, execRetirementFile)
+	return c.removeStateRecord(execRetirementFile)
 }
 
 // readStateExecRecord reads the exec record name below the pinned state
 // directory (SEC-90 slice 3).
-func readStateExecRecord(state, name string) ([]byte, error) {
-	root, e := pinStateRoot(state)
+func (c *Client) readStateExecRecord(name string) ([]byte, error) {
+	root, e := c.pinExecRoot()
 	if e != nil {
 		return nil, e
 	}
@@ -176,8 +178,8 @@ func readStateExecRecord(state, name string) ([]byte, error) {
 
 // removeStateRecord removes the record name below the pinned state
 // directory and fsyncs the directory through it (SEC-90 slice 3).
-func removeStateRecord(state, name string) error {
-	root, e := pinStateRoot(state)
+func (c *Client) removeStateRecord(name string) error {
+	root, e := c.pinExecRoot()
 	if e != nil {
 		return e
 	}
@@ -209,7 +211,7 @@ func sameRetirementCompletions(a, b []machines.ExecCompletion) bool {
 // opened beneath the pinned state directory, and the inbox is fsynced
 // through it (SEC-90). A missing inbox fails here, as its fsync by path did.
 func (c *Client) collectRetiredExecs(entries []guestexec.RetirementEntry) error {
-	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "guest-execs"))
+	dir, e := c.openExecInbox(false)
 	if e != nil {
 		return e
 	}

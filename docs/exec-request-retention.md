@@ -37,6 +37,23 @@ The existing 1,024 limits remain unchanged. Unknown work can still exhaust them 
 
 Migration 44 introduced request windows and project watermarks; migration 45 adds default-false helper eligibility and bounded per-owner retirement state. Deploy compatible helper, node and control-plane binaries together. Existing old-helper results are not retroactively eligible. This implementation has focused local protocol, race and PostgreSQL tests; it does not itself establish installed sustained-network acceptance or upgrade live lab state.
 
+### Inspecting node state between bounded execution cycles
+
+The Linux worker takes a shared, nonblocking lock on the node state directory
+before polling for retirement. It keeps that descriptor until the cycle ends,
+including any helper call, receipt processing and journal sync. The separate
+`lock` file stays exclusively held for the client lifetime. If a cooperating
+observer already holds the directory exclusively, the worker backs off before
+contacting the control plane or changing the rejection floor. After release,
+the next cycle runs the normal retention and recovery checks.
+
+An observer must independently verify a participating agent build, the live
+directory and the service identities. Taking a directory lock alone cannot
+establish cooperation from an older binary. Bound the observation and keep
+checking for unrelated writes, including heartbeat and certificate changes.
+The lock covers only bounded execution cycles. It grants no upgrade authority
+and does not quiesce other workers.
+
 ### Lifecycle admission while helper retirement awaits acknowledgement
 
 Migration 46 preserves the existing lifecycle fence and adds a specific PostgreSQL diagnostic identity. Suspend, Stop, Delete and checkpoint-delete return HTTP 409 with `error: exec_retirement_pending`, `admission_status: not_admitted`, and `retryable: true` only after that exact fence refusal and successful transaction rollback. Generic constraint violations, conflicts, server failures and transport uncertainty do not carry this proof. Existing successful idempotency replay remains available.

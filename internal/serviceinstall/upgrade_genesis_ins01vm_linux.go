@@ -252,17 +252,29 @@ func (first ins01VMFirst) exercise(ctx context.Context, initial upgradeInitialIn
 	// This descriptor was opened separately from the lock held by the
 	// verifier. Losing the observer invalidates evidence synchronously,
 	// while the consumer still owns DATA until Close.
-	fd := int(in.state.data.Fd())
-	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != unix.EWOULDBLOCK {
+	if probeINS01VMData(in) != unix.EWOULDBLOCK {
 		return "genesis-unlocked"
 	}
 	cancel()
-	if _, ok := lease.Evidence(); ok || lease.Context().Err() == nil || unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != unix.EWOULDBLOCK {
+	if _, ok := lease.Evidence(); ok || lease.Context().Err() == nil || probeINS01VMData(in) != unix.EWOULDBLOCK {
 		return "genesis-loss"
 	}
 	lease.Close()
-	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil || unix.Flock(fd, unix.LOCK_UN) != nil || len(seen) != len(order) {
+	if probeINS01VMData(in) != nil || len(seen) != len(order) {
 		return "genesis-release"
 	}
 	return ""
+}
+
+// probeINS01VMData uses the installation observer's independent open
+// description. Only contention proves exclusion. A successful probe must
+// immediately release the lock, even when contention was expected.
+func probeINS01VMData(in installedObservationInput) error {
+	if err := unix.Flock(int(in.state.data.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return err
+	}
+	if unix.Flock(int(in.state.data.Fd()), unix.LOCK_UN) != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
