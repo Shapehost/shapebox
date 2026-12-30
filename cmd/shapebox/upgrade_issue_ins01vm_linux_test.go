@@ -36,7 +36,7 @@ const ins01Origin = "https://127.0.0.1:17443"
 // session and execution key are used. No publisher key or grant leaves it.
 func TestINS01VMFirstAuthorization(t *testing.T) {
 	ctx, p, path, agent, generation := ins01VMServicePins(t)
-	if os.Getenv("SHAPEBOX_INS01_VM_ISSUE") != "isolated-issuer-v1" || p.Snapshot.DataDir != "/var/lib/agents-cloud" {
+	if os.Getenv("SHAPEBOX_INS01_VM_ISSUE") != "isolated-issuer-v1" || p.Snapshot.DataDir != "/var/lib/shapebox" {
 		t.Fatal("requires a fresh isolated issuer fixture")
 	}
 	pair := os.Getenv("SHAPEBOX_INS01_PAIR_SHA256")

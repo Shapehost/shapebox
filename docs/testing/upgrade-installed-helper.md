@@ -154,6 +154,58 @@ The fixture uses independent keys held in memory for two simulated
 witnesses. It cancels the observation without handing it to an issuer.
 See the [first-grant observation report](../reports/upgrade-installed-genesis-2026-12-30.md).
 
+## Verify first authorization in a disposable guest
+
+This variant issues a real grant in a disposable test database. Do not
+run it on a shared installation or carry the database, private keys,
+credentials or signed grant out of the guest. Use the same signed pair,
+enrollment pins and independent approval steps as above.
+
+1. Prepare a fresh Ubuntu 24.04 Linux amd64 VM with PostgreSQL 16, local
+   Unix peer authentication and a new throwaway issuer. Use
+   `/var/lib/shapebox` for DATA. Plan restricted Linux networking with
+   automatic qualification, runtime and lifecycle reconciliation and no
+   resource envelope. The [measured fixture](../reports/upgrade-installed-authorization-2026-12-30.md)
+   disabled optional exec reconciliation **before** installation. Its
+   periodic watermark updates can invalidate the directory observation.
+   Never change a live configuration, ignore a directory change or suspend
+   an agent to obtain a pass.
+2. Extract the verified R2 archive outside all installed roots. Migrate
+   database `sbins` with the R2 CLI as a separate temporary owner. Disable
+   owner login and remove its URL file. Use a nonsuperuser runtime role
+   named `root` for peer authentication inside this isolated VM. Start
+   only a loopback TLS control plane at `https://127.0.0.1:17443` with
+   `/etc/shapebox-input/server.json`. Use the fixture paths and checks in
+   [the tagged test](../../cmd/shapebox/upgrade_issue_ins01vm_linux_test.go).
+   Do not configure retired keys, a restored database or an external
+   identity provider. The test installs a ten-minute session freshness
+   check only in its private handler.
+3. Enroll the installed R1 node and verify the five preceding checks.
+   Authenticate the disposable administrator `ins01-operator@example.test`.
+   Confirm there are no machines, reservations or upgrade history. Review
+   a policy changing only the helper to R2. Cordon the node with drain-only
+   mode off. Wait for a new Ready heartbeat and recheck the certificate.
+4. Retain the five-check inputs. Separately approve compact JSON in the
+   exact Go field order `Actor`, `Class`, `KeySHA256`, `TargetPolicySHA256`,
+   `Proposal`. Use class `ii`, a fresh 32-character lowercase hexadecimal
+   request key hashed as ASCII and the target policy's manifest digest.
+   Encode `Proposal` as `machines.UpgradeAuthorizationInput` with the
+   reviewed node, installation receipt, generation, R2 manifest, policy
+   ID and 600-second lifetime. Supply the reviewed public JSON and the
+   SHA-256 of those exact bytes without a trailing newline as
+   `SHAPEBOX_INS01_GRANT_REVIEW` and `SHAPEBOX_INS01_GRANT_REVIEW_SHA256`.
+5. With `SHAPEBOX_INS01_VM_ISSUE=isolated-issuer-v1`, run the pinned
+   executable once with `-test.count=1 -test.run '^TestINS01VMFirstAuthorization$'`.
+   The guest controller passes one bounded JSON object on an anonymous
+   stdin pipe. Its fields are `Session`, `CSRF`, `Actor`, `Policy`,
+   `Manifest` and `RequestKey`. Never log the input, use shell interpolation
+   for secrets or place them in arguments or environment variables.
+6. Require one passing test, no skips, stable identities and sequence,
+   the expected database and audit counts, no installed candidate or
+   upgrade journal, and unchanged services after installation replay.
+   Stop the services, shut down the guest and remove its disposable
+   storage. Preserve only redacted results and digests.
+
 ## Measure helper startup
 
 Use separate disposable VMs for this part. Never use a machine with
