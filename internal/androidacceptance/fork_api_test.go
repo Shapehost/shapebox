@@ -29,6 +29,9 @@ func TestClientForkOperationBinding(t *testing.T) {
 		case "POST /v1/projects/project/machines":
 			w.WriteHeader(http.StatusAccepted)
 			enc.Encode(map[string]any{"machine": m, "replayed": true})
+		case "POST /v1/projects/project/machines/source/stop":
+			w.WriteHeader(http.StatusAccepted)
+			enc.Encode(map[string]any{"stop": machines.StopRequest{MachineID: "source", NodeID: "node", CreateOperationID: "start", OperationID: "stop", CommandSHA256: hexN(8, 64)}, "replayed": false})
 		case "POST /v1/projects/project/machines/source/start":
 			start := m
 			start.ID, start.OperationID, start.CurrentOperationID = "source", "owner", "start"
@@ -74,6 +77,10 @@ func TestClientForkOperationBinding(t *testing.T) {
 	start, err := a.StartMachine(t.Context(), "start-request", "source")
 	if err != nil || start.OperationID != "owner" || start.CurrentOperationID != "start" || start.AssignmentID != "next" || start.Generation != 2 || start.ObservedState != "pending" {
 		t.Fatalf("start admission %+v: %v", start, err)
+	}
+	stop, err := a.StopMachine(t.Context(), "stop-request", "source")
+	if err != nil || stop.MachineID != "source" || stop.NodeID != "node" || stop.CreateOperationID != start.CurrentOperationID || stop.OperationID != "stop" || stop.CommandSHA256 != hexN(8, 64) {
+		t.Fatalf("stop admission %+v: %v", stop, err)
 	}
 	f, err := a.RestoreSnapshot(t.Context(), "fork-request", "snap")
 	if err != nil {

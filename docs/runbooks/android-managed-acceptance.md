@@ -1003,11 +1003,20 @@ of any unexplained failures.
 
 ### Snapshot identity and cleanup
 
-For M6-03 the driver checks the capture against the stopped machine's
-assignment, node generation, start and stop operations. This is the first
+Before M6-03, the first stop receipt must name the source machine,
+node and original start operation and include the startup command
+digest. The inventory row must retain the admitted assignment,
+assignment epoch, generation, node and operation IDs. Require
+`desired_state` and `observed_state` both set to `stopped`,
+`runtime_current: true`, `checkpoint_held: false` and the stop
+operation ID from that receipt. Any mismatch fails `M6-01.stop`
+before a snapshot request. Normal teardown still runs.
+
+For M6-03 the driver checks the capture against that stopped runtime
+and the startup command digest in the stop receipt. This is the first
 stop of a fresh machine, so the disk owner and current operation must
-both be the creation operation. It pins the creation command before
-polling. A ready manifest must describe both disks, match its digest and
+both be the creation operation. The driver pins the snapshot creation
+command before polling. A ready manifest must describe both disks, match its digest and
 carry that exact command. The deleted snapshot must retain the same
 command and ready manifest digest even after a source restart.
 
