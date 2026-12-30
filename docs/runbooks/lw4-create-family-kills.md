@@ -279,7 +279,7 @@ at `internal/hostruntime/fleet.go:418-481`) sums the memory budget
 (`memory_mib + overhead_mib`) of every active runtime, adds the new one and the
 qualification reserve, checks the ancestor cgroups, and refuses with `ErrBusy`
 when `MemAvailable` is below that sum plus 256 MiB
-(`internal/hostruntime/qualification_lane.go:139-169`,
+(`internal/hostruntime/qualification_lane.go:148-178`,
 `internal/hostruntime/fleet_linux.go:18-57`). This happens before the route
 record is written (`internal/hostruntime/fleet.go:604`). `ErrBusy`'s text is
 `smoke busy` (`internal/hostruntime/journal.go:16`). If fleet admission

@@ -3,6 +3,7 @@ package hostruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"os"
 	"path/filepath"
@@ -409,5 +410,28 @@ func (l *qualificationLane) clean(ctx context.Context) (string, error) {
 }
 
 func qualificationConfigurationFits(p Profile, limits FleetLimits, reserve QualificationReserve, cpus int64) bool {
-	return reserve.Valid() && reserve.VCPUs == p.RuntimeShape().VCPUs && reserve.MemoryMiB == p.RuntimeShape().MemoryBudgetMiB() && reserve.DiskMiB == p.RuntimeShape().DiskBudgetMiB() && limits.Valid() && p.RestrictedNetwork && limits.VCPUs+reserve.VCPUs <= cpus && !(p.UID >= limits.UIDBase && p.UID < limits.UIDBase+1024) && !(p.GID >= limits.GIDBase && p.GID < limits.GIDBase+1024)
+	return p.ValidateQualificationReserve(limits, reserve, cpus) == nil
+}
+
+// ValidateQualificationReserve checks a loaded profile against the fleet and
+// visible CPU count. The helper repeats this check before opening the lane and
+// separately checks the workspace, journal and artifact staging budget.
+func (p Profile) ValidateQualificationReserve(limits FleetLimits, reserve QualificationReserve, cpus int64) error {
+	shape := p.RuntimeShape()
+	if reserve.VCPUs != shape.VCPUs || reserve.MemoryMiB != shape.MemoryBudgetMiB() || reserve.DiskMiB != shape.DiskBudgetMiB() {
+		return fmt.Errorf("qualification reserve must match smoke profile (vcpus=%d, memory_mib=%d, disk_mib=%d)", shape.VCPUs, shape.MemoryBudgetMiB(), shape.DiskBudgetMiB())
+	}
+	if !reserve.Valid() || !limits.Valid() {
+		return errors.New("invalid qualification reserve or fleet capacity")
+	}
+	if !p.RestrictedNetwork {
+		return errors.New("qualification requires restricted network")
+	}
+	if limits.VCPUs+reserve.VCPUs > cpus {
+		return errors.New("fleet and qualification vCPUs exceed available CPUs")
+	}
+	if (p.UID >= limits.UIDBase && p.UID < limits.UIDBase+1024) || (p.GID >= limits.GIDBase && p.GID < limits.GIDBase+1024) {
+		return errors.New("qualification identity overlaps fleet range")
+	}
+	return nil
 }
