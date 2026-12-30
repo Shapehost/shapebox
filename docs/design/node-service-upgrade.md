@@ -2057,6 +2057,23 @@ The release has an empty source hash because its destination must be absent.
 The changed units include the forwarding unit when configured. The original
 network configuration remains bound to the initial installation (§3.8).
 
+For a new class (ii) review of a release that declares
+`helper_start_writes_state: true`, the operator must separately acknowledge
+`no_automatic_rollback`. The constructor checks the declaration against the
+signed archive. It binds the acknowledgement to the private journal as
+`AcknowledgeNoAutomaticRollback` and includes it in the outer review digest.
+A non-writing release rejects this acknowledgement. Omitting the field on
+older journals preserves their exact bytes and permits historical diagnosis.
+
+The [locked review tests](../../internal/serviceinstall/upgrade_catalog_review_linux_test.go)
+check both independently retained digests. Removing the operator document
+cannot convert a state writer into a journal-only review. The installed
+release must still meet the current data floor and the candidate's rollback
+floor. The target must still meet the data and security floors. This review
+does not authorize an installed launch, a rollback, or a retry. The
+[launch check](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+continues to reject state writers.
+
 Only the installed preflight's agent self pin changes. Replay starts from the
 original completion's installed preflight digest and verifies the exact old
 bytes on every attempt. Completion advances that digest and rollback preserves
