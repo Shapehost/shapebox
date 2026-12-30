@@ -171,7 +171,8 @@ func (o *runningUpgradeUnits) pinRunningGroups() error {
 
 func (o *runningUpgradeUnits) readRunningGroups(root int) error {
 	var st unix.Stat_t
-	if unix.Fstat(root, &st) != nil || st.Dev == 0 || o.node.MainPID <= 1 || o.helper.MainPID <= 1 || o.node.MainPID == o.helper.MainPID {
+	if unix.Fstat(root, &st) != nil || st.Dev == 0 || !upgradeGroupDir(st, uint64(st.Dev), false) ||
+		o.node.MainPID <= 1 || o.helper.MainPID <= 1 || o.node.MainPID == o.helper.MainPID {
 		return ErrRecoveryRequired
 	}
 	device := uint64(st.Dev)
@@ -184,6 +185,7 @@ func (o *runningUpgradeUnits) readRunningGroups(root int) error {
 		pid    int
 		fd     int
 		ino    uint64
+		gid    uint32
 	}{
 		slice:      {name: "system.slice", parent: -1},
 		helper:     {name: helperUnitName, parent: slice},
@@ -203,13 +205,22 @@ func (o *runningUpgradeUnits) readRunningGroups(root int) error {
 			return ErrRecoveryRequired
 		}
 		defer unix.Close(fd)
-		if unix.Fstat(fd, &st) != nil || !stoppedGroupDir(st, device) || st.Gid != 0 ||
-			!stoppedGroupValue(fd, "cgroup.type", "domain\n") ||
-			!stoppedGroupValue(fd, "cgroup.freeze", "0\n") ||
-			!stoppedGroupValue(fd, "cgroup.events", "populated 1\nfrozen 0\n") {
+		if unix.Fstat(fd, &st) != nil || !upgradeGroupDir(st, device, i == helper || i == supervisor) {
 			return ErrRecoveryRequired
 		}
-		g.fd, g.ino = fd, st.Ino
+		var controlGID uint32
+		if i == supervisor {
+			if st.Gid != groups[helper].gid {
+				return ErrRecoveryRequired
+			}
+			controlGID = st.Gid
+		}
+		if !stoppedGroupValue(fd, "cgroup.type", "domain\n") ||
+			!upgradeGroupValue(fd, "cgroup.freeze", "0\n", controlGID) ||
+			!upgradeGroupValue(fd, "cgroup.events", "populated 1\nfrozen 0\n", controlGID) {
+			return ErrRecoveryRequired
+		}
+		g.fd, g.ino, g.gid = fd, st.Ino, st.Gid
 		if i == slice {
 			continue // system.slice includes unrelated services
 		}
@@ -228,7 +239,7 @@ func (o *runningUpgradeUnits) readRunningGroups(root int) error {
 			return ErrRecoveryRequired
 		}
 		err = unix.Fstat(named, &st)
-		if unix.Close(named) != nil || err != nil || !stoppedGroupDir(st, device) || st.Ino != g.ino || st.Gid != 0 {
+		if unix.Close(named) != nil || err != nil || !stoppedGroupDir(st, device) || st.Ino != g.ino || st.Gid != g.gid {
 			return ErrRecoveryRequired
 		}
 	}
@@ -256,8 +267,9 @@ func runningUpgradeCgroup() (uint64, uint64, error) {
 	var fs unix.Statfs_t
 	if unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.CGROUP2_SUPER_MAGIC ||
 		unix.Fstat(int(root.Fd()), &parent) != nil || parent.Dev == 0 ||
-		unix.Fstat(fd, &st) != nil || !stoppedGroupDir(st, uint64(parent.Dev)) || st.Gid != 0 ||
-		unix.Lstat("/sys/fs/cgroup"+helperMemoryCgroup, &named) != nil || named.Dev != st.Dev || named.Ino != st.Ino || !stoppedUpgradeRoot(root) {
+		unix.Fstat(fd, &st) != nil || !upgradeGroupDir(st, uint64(parent.Dev), true) ||
+		unix.Lstat("/sys/fs/cgroup"+helperMemoryCgroup, &named) != nil || named.Dev != st.Dev || named.Ino != st.Ino ||
+		named.Uid != st.Uid || named.Gid != st.Gid || named.Mode != st.Mode || !stoppedUpgradeRoot(root) {
 		return 0, 0, ErrRecoveryRequired
 	}
 	return uint64(st.Dev), st.Ino, nil

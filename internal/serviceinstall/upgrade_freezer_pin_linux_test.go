@@ -56,6 +56,29 @@ func TestUpgradeFreezerPin(t *testing.T) {
 			t.Fatalf("got %q at %s, want %q", got, path, want)
 		}
 	}
+	t.Run("delegated helper directory", func(t *testing.T) {
+		f := setup(t)
+		journalOK(t, os.Chown(f.group, 0, int(GID)))
+		p := open(t, f)
+		journalOK(t, os.Chown(f.group, 0, 0))
+		if p.intact() {
+			t.Fatal("changed directory group retained a freezer pin")
+		}
+	})
+	for _, control := range []string{"cgroup.events", "cgroup.freeze"} {
+		t.Run("helper control group "+control, func(t *testing.T) {
+			f := setup(t)
+			journalOK(t, os.Chown(f.group, 0, int(GID)))
+			p := open(t, f)
+			journalOK(t, os.Chown(f.group+"/"+control, 0, int(GID)))
+			if p.intact() {
+				t.Fatal("helper control file inherited the service group")
+			}
+			if next, err := pinUpgradeFreezer(f.root, f.device, f.inode); next != nil || err != ErrRecoveryRequired {
+				t.Fatal("reopened helper control with the service group")
+			}
+		})
+	}
 	t.Run("independent request and acknowledgement", func(t *testing.T) {
 		f := setup(t)
 		p := open(t, f)
