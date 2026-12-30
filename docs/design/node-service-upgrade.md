@@ -2113,6 +2113,23 @@ still recheck local files and custody after the last callback.
 use in-memory responders. There is no provisioned owner service or
 production launch path for this comparison.
 
+
+The [locked comparison](../../internal/serviceinstall/upgrade_writer_intent_review_linux.go)
+takes the provisioned owner lock before DATA and requires the original
+empty attempt file throughout. It rechecks owner custody and observer
+trust on both sides of the challenges and of the running-service probe.
+Under both locks it authenticates the issuer head, inventory, signed
+source and target, and reconstructs the journal and sealed operator
+document. After the closing response it checks the exact approval and
+compares the release files, installed executable, absent target, complete
+journal and directory identities again.
+
+This path only reports whether that comparison succeeded. Its
+[tests](../../internal/serviceinstall/upgrade_writer_intent_review_linux_test.go)
+cover lock contention, changed public pins, different owner and issuer
+answers, and replacement of files during the final response. The
+comparison cannot reserve an attempt, obtain a write continuation, stage
+the target or make a state-writing release eligible for automatic rollback.
 Only the installed preflight's agent self pin changes. Replay starts from the
 original completion's installed preflight digest and verifies the exact old
 bytes on every attempt. Completion advances that digest and rollback preserves
