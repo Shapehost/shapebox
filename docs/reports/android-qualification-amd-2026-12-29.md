@@ -130,3 +130,7 @@ root disk, repeat the service plan and qualification reviews, then
 review the new pins before a fresh two-cycle pilot. The receipt for
 the retired node cannot qualify another machine. The 100-cycle run and
 template promotion remain separate decisions.
+
+On 30 December a [fresh isolated guest](android-first-boot-2026-12-30.md)
+passed the storage check and reached readiness. The managed two-cycle
+pilot still requires its own installation and receipts.
