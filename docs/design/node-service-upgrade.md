@@ -87,8 +87,8 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
 `shapebox node service-plan --config C --output P` builds a plan, and `shapebox node service-apply
 --plan P` applies it (`cmd/shapebox/main.go:71-72`, `cmd/shapebox/services.go:37-68`). `BuildPlan`
 pins every input by SHA-256, observes the host and runs the upgrade preflight
-(`internal/serviceinstall/plan.go:153-246`). The digest covers the whole plan
-(`internal/serviceinstall/plan.go:247`). The single executable is installed content-addressed at
+(`internal/serviceinstall/plan.go:162-255`). The digest covers the whole plan
+(`internal/serviceinstall/plan.go:256`). The single executable is installed content-addressed at
 `/opt/shapebox-services/releases/<sha256>/node-agent`, and both units name it
 (`internal/serviceinstall/units.go:11`, `:23`, `:76`). The forwarding unit names it too
 (`internal/serviceinstall/forwarding.go:111`).
@@ -122,11 +122,11 @@ path that existed before the intent might belong to someone else: a hand install
 removal or another tool. Adopting it would mean guessing ownership. The fail-closed answer
 is `existing installation path requires explicit reconciliation`, with no override. The
 same rule makes a second plan with a new digest fail (`ErrRecoveryRequired`,
-`internal/serviceinstall/plan.go:32`). The journal holds one intent, so a second intent has nowhere to go
+`internal/serviceinstall/plan.go:33`). The journal holds one intent, so a second intent has nowhere to go
 (`internal/serviceinstall/replay.go:68`).
 
 The preflight's refusals (`internal/serviceinstall/upgrade_preflight.go:18-25`) are `ErrUpgradeRuntimeNotDrained`
-and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`internal/serviceinstall/plan.go:239`). Today
+and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`internal/serviceinstall/plan.go:248`). Today
 they protect only a fresh install over a reused workspace, because no upgrade path exists.
 
 ### 1.2 What the M5 installed transition provides
@@ -821,7 +821,7 @@ services are stopped across the renames, so no process observes a mixed set.
 
 `Ready` is not part of the node-side receipt. It needs qualification and policy. The CP side
 reports it (§3.7). Service health is not enrollment, qualification or Ready
-(`internal/serviceinstall/plan.go:471`, last default action).
+(`internal/serviceinstall/plan.go:480`, last default action).
 
 ### 3.6 Rollback and recovery
 
@@ -1194,7 +1194,7 @@ nor a new release.
 | Runtime trust is decoded strictly: an unknown field, trailing bytes or an invalid key refuses | `internal/localhelper/runtime.go:104-121`; `:53-68` |
 | The verifier is chosen by the grant's `key_id`; an unknown `key_id` falls back to the current key, which then refuses | `internal/localhelper/runtime.go:44-51` |
 | The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:447`; `internal/localhelper/operator_recovery.go:57`, `:61`, `:89` |
-| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
+| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:66`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
 | The ordinary CP heartbeat checks `host_generation_sha256`, `host_stack` and known node CA trust reports. It stores the capabilities as JSONB with a 16 KiB input bound. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:335`, `:343-349`, `:352-356`, `:362-366`, `:403` |
 | The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:888`, `:963` |
@@ -1562,7 +1562,7 @@ exists. U3a stays unimplemented. Here is why each class (i) input is blocked.
 | Input | Why it cannot change today | Needs |
 |---|---|---|
 | `server-ca.pem` (§2.1) | The agent binds the SHA-256 of the server CA bytes in `identity.json`, as it binds the node CA (`server_ca_sha256`, set at first open, `internal/nodeclient/client.go:439`). At every open it refuses other bytes with `node state trust mismatch` (`internal/nodeclient/client.go:454-455`). `TestNodeStateBindsBothCAFileHashes` pins this for the case "server CA replaced" (`internal/nodeclient/ca_pin_test.go:59`, `:92`). §2.1 missed this, and §7.3 designs a rebind only for `node-ca.pem`. A class (i) apply would restart the agent into that refusal. The tool may not write `identity.json` (§4.1), so it would need an agent-side rebind like `node_ca_rebind`. The server CA is what authenticates the CP to the node (`docs/design/authority-key-rotation.md` §1.2), so changing it with no CP authorization is a **[security design]** choice | a server-CA rebind design (a §7.3 analogue), then INS-01 **Q1** |
-| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:488`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
+| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:497`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
 | `node-ca.pem`, `runtime-trust.json` | Classes (i-T) and (i-R) are K3 and K4, not U3a (§7.8) | K3, K4; OPS-05 **Q4**, **Q7**; INS-01 **Q1** |
 | any input, without a CP authorization | §2.1 and §7.2 propose that class (i) needs none. That is the open part of Q1, "Is class (i) exempt?" (§6) | INS-01 **Q1** |
 
