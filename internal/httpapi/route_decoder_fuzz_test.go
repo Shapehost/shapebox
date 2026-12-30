@@ -378,6 +378,44 @@ func FuzzCPRouteDecoders(f *testing.F) {
 	})
 }
 
+// Exercise the real session dispatcher without provisioning review evidence.
+func FuzzUpgradeAuthorizationRoute(f *testing.F) {
+	for _, body := range []string{
+		authzUpgradeAuthorize, authzEmpty, authzUpgradeAuthorize + "\n",
+		strings.Replace(authzUpgradeAuthorize, `"ii"`, `"iii"`, 1),
+		strings.Replace(authzUpgradeAuthorize, hex32a, strings.Repeat("b", 32), 1),
+		strings.Replace(authzUpgradeAuthorize, `{`, `{"class":"ii",`, 1),
+		strings.Replace(authzUpgradeAuthorize, `{`, `{"archive":"untrusted",`, 1),
+	} {
+		f.Add([]byte(body), false)
+		f.Add([]byte(body), true)
+	}
+	f.Fuzz(func(t *testing.T, body []byte, endless bool) {
+		_, valid := machines.ParseUpgradeAuthorization(hex32a, body)
+		for _, admin := range []bool{false, true} {
+			p := auth.Principal{User: auth.User{ID: hex32a, PlatformAdmin: admin}, SessionID: hex32a, ExpiresAt: time.Now().Add(time.Hour)}
+			reader := &cpCounter{r: bytes.NewReader(body)}
+			if endless {
+				reader.r = io.MultiReader(reader.r, cpEndless{})
+			}
+			r := httptest.NewRequest(http.MethodPost, "/v1/nodes/"+hex32a+"/upgrade-authorize", reader)
+			w := httptest.NewRecorder()
+			if !new(Handler).upgradeAuthorizationRequest(w, r, p) {
+				t.Fatal("authorization route skipped")
+			}
+			want := http.StatusBadRequest
+			if !admin {
+				want = http.StatusForbidden
+			} else if valid && !endless {
+				want = http.StatusNotFound
+			}
+			if w.Code != want || reader.n > (16<<10)+1 || !admin && reader.n != 0 {
+				t.Fatalf("admin=%v: got %d after reading %d bytes, want %d", admin, w.Code, reader.n, want)
+			}
+		}
+	})
+}
+
 // FuzzUpgradeHeartbeatRoute checks the actual dispatcher with no reviewer
 // installed. Only a canonical body for this operation may reach that gate.
 func FuzzUpgradeHeartbeatRoute(f *testing.F) {
