@@ -1598,6 +1598,31 @@ a copied handle, an unchanged occupied slot, unchanged installation files
 and no change to the journal. Service identities are modeled. This
 exercise does not publish an intent or stage a release.
 
+### Writing one intent in an isolated fixture
+
+The [journal fixture](../../internal/serviceinstall/upgrade_writer_journal_peer_fixture_linux_test.go)
+starts with a new reservation. A separate owner signature binds the
+occupied record to the reviewed transport, an independent archive and
+two distinct TLS certificate pins. The original slot and its admission
+stay unchanged. Neither the reservation nor the comparison ticket can
+replace the second signature.
+
+The [test child](../../internal/serviceinstall/upgrade_writer_journal_child_linux_test.go)
+takes its own DATA lock and publishes the exact plan and backups.
+The supervisor verifies the child and files, samples the time itself
+and retains the observation before returning that time to the child.
+The child appends a single linked intent and stops. A separate reader
+checks the protected copies, original signatures and custody proof
+after exit. A different occupied owner fails even for identical bytes.
+Repeating the launch or the final inspection also fails.
+
+Canceling the exchange before retention leaves the plan and backups
+with no intent. The supervisor reaps the child. Neither a second request
+for the timestamp nor a second launch is allowed. The occupied slot
+remains in both cases. These [container tests](../testing/upgrade-installed-helper.md#rehearse-a-journal-write-in-a-disposable-container)
+use modeled services. They do not authorize a live writer or establish
+recovery after a host failure.
+
 ### Identifying an interrupted rollback under an occupied slot
 
 The [owner reader](../../internal/serviceinstall/upgrade_owner_readback_linux.go)
