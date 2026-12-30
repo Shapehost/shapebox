@@ -338,3 +338,34 @@ retention. Exclude all other writers during the test.
 6. Retain the checks and digests, then discard the disposable VM. The
    [December measurements](../reports/upgrade-helper-start-2026-12-30.md)
    cover these fixtures only.
+
+## Reserve one intent slot without launching a child
+
+Use another disposable guest and another grant. Follow the worker-enabled
+procedure and provision a fresh owner directory as above. Verify the replay
+of the original installation before reviewing the grant. Use
+`SHAPEBOX_INS01_VM_OWNER_REVIEW=reserve-intent-v1` and supply
+`SHAPEBOX_INS01_VM_RESERVE_SHA256` for this invocation only. Compute the
+lowercase SHA-256 of the following concatenation.
+
+1. The ASCII string `shapebox/ins01-reserve-intent-test/v1` and one NUL byte.
+2. The 64-character lowercase hex review digest of the signed pair.
+3. The completion digest and the current host generation in the same format.
+4. The SHA-256 hex digest of the exact `SHAPEBOX_INS01_GRANT_REVIEW` value.
+
+Do not insert separators or newlines between the four digests. Cross-check
+the boot, both releases, completion, generation and grant inputs outside
+the guest before allowing this step. This consent is specific to the
+disposable test. The guest creates a separate in-memory owner key for the
+challenges and the reservation signature.
+
+Require `owner reservation verified, replay refused, no journal` exactly
+once. Verify that only the original attempt slot changed. Compare its
+directory, lock and original empty slot stamps with the retained inputs.
+Check the node, plan of the installed release, generation and DATA path.
+Retain only a digest of the occupied bytes. Check that the original
+services are still running, the target remains absent and no upgrade
+journal exists. An occupied slot forbids another reservation, including
+after closing the lease. Leave it intact until the disposable guest is
+powered off and retired. This procedure grants no service transition or
+rollback permission.
