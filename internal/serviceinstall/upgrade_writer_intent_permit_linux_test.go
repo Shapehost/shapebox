@@ -186,7 +186,14 @@ func TestWriterIntentReservation(t *testing.T) {
 				if scope.intent.approval != a || !pin.occupied.Load() || !res.life.lease.intact() {
 					t.Fatal("missing bounded lease")
 				}
+				var spent func()
+				if name == "valid" {
+					spent = checkWriterJournalPending(t, owner, r, res)
+				}
 				checkIntentOnlyScope(t, owner, r, q, scope, res.life)
+				if spent != nil {
+					spent()
+				}
 				if name == "lost after reservation" {
 					close(lost)
 					if res.Close() != ErrRecoveryRequired {

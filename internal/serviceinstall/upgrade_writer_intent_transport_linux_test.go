@@ -37,6 +37,7 @@ func TestWriterIntentTransport(t *testing.T) {
 		scope: s, pin: pin, key: p.key, expected: a.commitment(), review: review,
 		owner: owner, lost: make(chan struct{}), source: source,
 	}
+	t.Run("journal permission", func(t *testing.T) { checkWriterJournalPermission(t, step, v, signer) })
 	binding, ticket := v.binding(step), s.admissionTicket(a.trust)
 	if !validHash(binding) || binding == a.journal || !v.matches(step, binding, ticket) {
 		t.Fatal("refused exact observation")

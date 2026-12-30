@@ -21,6 +21,12 @@ import (
 // its directory, node, plan, role and permission to publish.
 func intentArchiveFixture(t *testing.T, node, plan string, loseReply bool) (upgradeIntentArchive, upgradeIntentArchive, *os.File) {
 	t.Helper()
+	writer, reader, custodian, _ := openIntentTestArchive(t, node, plan, loseReply, t.TempDir(), t.TempDir())
+	return writer, reader, custodian
+}
+
+func openIntentTestArchive(t *testing.T, node, plan string, loseReply bool, local, remote string) (upgradeIntentArchive, upgradeIntentArchive, *os.File, UpgradeEndpoint) {
+	t.Helper()
 	open := func(path string) *os.File {
 		t.Helper()
 		f, err := os.Open(path)
@@ -28,7 +34,6 @@ func intentArchiveFixture(t *testing.T, node, plan string, loseReply bool) (upgr
 		t.Cleanup(func() { f.Close() })
 		return f
 	}
-	local, remote := t.TempDir(), t.TempDir()
 	journalOK(t, os.Chmod(local, 0700))
 	journalOK(t, os.Chmod(remote, 0700))
 	writer, reader, custodian := open(local), open(local), open(remote)
@@ -55,7 +60,9 @@ func intentArchiveFixture(t *testing.T, node, plan string, loseReply bool) (upgr
 			return upgradegrant.OpenCustodyStream(step, tls.Client(conn, clientTLS), serverPin)
 		}}
 	}
-	return upgradeIntentArchive{dir: writer, pin: client(true)}, upgradeIntentArchive{dir: reader, pin: client(false)}, custodian
+	endpoint := UpgradeEndpoint{Address: "custodian.test:443", ServerName: clientTLS.ServerName, Roots: clientTLS.RootCAs,
+		Identity: clientTLS.Certificates[0], Peer: serverPin}
+	return upgradeIntentArchive{dir: writer, pin: client(true)}, upgradeIntentArchive{dir: reader, pin: client(false)}, custodian, endpoint
 }
 
 func TestUpgradeIntentArchive(t *testing.T) {

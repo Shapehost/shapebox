@@ -20,8 +20,12 @@ import (
 // empty environment and no supplementary groups. No test flag can inject
 // a signed scope or select a service path.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[0] == "/proc/self/fd/3" && os.Args[1] == writerIntentChildCommand {
-		os.Args = []string{os.Args[0], "-test.run=^TestInstalledStageTransport$", "--", "stage-transport-child", writerIntentChildCommand}
+	if len(os.Args) == 2 && os.Args[0] == "/proc/self/fd/3" {
+		switch os.Args[1] {
+		case writerIntentChildCommand, writerWireCommand:
+			writerWireExec = os.Args[1] == writerWireCommand
+			os.Args = []string{os.Args[0], "-test.run=^TestInstalledStageTransport$", "--", "stage-transport-child", os.Args[1]}
+		}
 	}
 	os.Exit(m.Run())
 }
@@ -164,19 +168,9 @@ func runWriterComparisonChild(t *testing.T, boot string) {
 	journalOK(t, child.runInherited(step, []string{writerIntentChildCommand}))
 }
 
-// Use both real process endpoints, signed catalog, owner reservation,
-// locked DATA and installed fixture files. Process observations and service
-// custody are modeled. No child has a stage client or a signing key.
-func checkWriterComparison(t *testing.T, boot, mode string) {
-	c, next, a, in := writerCatalogBoot(t, true, boot)
-	dataPath := c.j.data.Name()
-	before, err := scanUpgradeJournal(c.j.data, nil)
-	journalOK(t, err)
-	journalOK(t, c.j.data.Close())
-	owner, stop := context.WithDeadline(t.Context(), a.forward.Add(upgradeCleanupGrace))
-	defer stop()
-	step, cancel := context.WithDeadline(owner, a.forward)
-	defer cancel()
+// Both drills use fresh, independently signed disposable fixture files.
+func provisionWriterWireReleases(t *testing.T, step context.Context, c lockedCatalogFixture, next upgradeProposal, a writerIntentApproval) {
+	t.Helper()
 	pub := bridgePublicInput{Plan: next.Plan, Observation: next.Observation, Forward: a.forward, Initial: c.s.Initial, Issuer: c.w.Key, Inventory: c.s.Witness,
 		Publishers: make(map[string]ed25519.PublicKey), Prior: c.prior, Rows: c.rows}
 	for digest, x := range c.s.Releases {
@@ -194,6 +188,22 @@ func checkWriterComparison(t *testing.T, boot, mode string) {
 	}
 	provisionStageBridge(t, c.f.e, pub, false)
 	provisionBridgeRelease(t, step, c)
+}
+
+// Use both real process endpoints, signed catalog, owner reservation,
+// locked DATA and installed fixture files. Process observations and service
+// custody are modeled. No child has a stage client or a signing key.
+func checkWriterComparison(t *testing.T, boot, mode string) {
+	c, next, a, in := writerCatalogBoot(t, true, boot)
+	dataPath := c.j.data.Name()
+	before, err := scanUpgradeJournal(c.j.data, nil)
+	journalOK(t, err)
+	journalOK(t, c.j.data.Close())
+	owner, stop := context.WithDeadline(t.Context(), a.forward.Add(upgradeCleanupGrace))
+	defer stop()
+	step, cancel := context.WithDeadline(owner, a.forward)
+	defer cancel()
+	provisionWriterWireReleases(t, step, c, next, a)
 	root := ownerAttemptFixture(t, rootFixture(t))
 	pin, err := pinUpgradeOwner(root)
 	journalOK(t, err)
