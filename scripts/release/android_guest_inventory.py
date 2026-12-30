@@ -63,7 +63,16 @@ TRANSFERS = {
 
 # Keep the original date-only selections above. Each existing UTC date can
 # also have a tuple of independently published transfers selected by digest.
-ADDITIONAL_TRANSFERS = {}
+ADDITIONAL_TRANSFERS = {
+    '2026-12-30': (
+        Transfer(
+            1183981570,
+            '9dea6e412d41b1776c151211e0724aeff57816ddf080031e2d274ba73581cb20',
+            'e3300c1c19e4bc551792e6e09969a5a69dedfc68a9d2de2b48c34d5dd0689f96',
+            'd3ac27084d04774b1e1227c2c6dc84dfe526a9010c1543fa6498f307839d19df',
+            sorted_payloads=True),
+    ),
+}
 
 # scripts/lab/build-android-rootfs.sh runs dpkg-query before building the disks.
 DOCKER = '5:29.9.3-1~ubuntu.24.04~noble'

@@ -47,3 +47,43 @@ contents of ReDroid remain outside this inventory.
 | --- | --- |
 | `packages.tsv` | `5b13b94ae5453af9a22f34b5a8a31f67d4f59758b07c37d5e8f221b23fd51b5a` |
 | SPDX JSON, 79,312 bytes including the trailing newline | `d2f055fa97337890b6817eed3968442b97dece090d3fddeda63e760fe6eecfb5` |
+
+## Second transfer for the input checks
+
+A separate B.1 build at `1a9d7f413cb66cf1d5099052e54180c2887c4306`
+includes the [new test IME](evidence/android-text-ime-build-2026-12-30.json).
+The coordinator compared all 19 transferred files, extracted the guest
+agent and bootstrap from the release, and checked a fresh initramfs.
+A new disposable builder verified the root before handing off the
+candidate. A separate readback on the host checked all 15 files including
+both disk payloads against the 14 manifest entries and the manifest pin.
+The coordinator checked the receipt against this build's plan.
+This transfer also carries `qualified: false`.
+
+| Record | SHA-256 |
+| --- | --- |
+| B.1 build record | `6de92f2ca1ee58ac4593aef679eae5a75ce0069d2c3ff6d0321680bd05fbe1dc` |
+| Release archive | `096e7aa5311f8eed62246d79e3befab037ef4ffba0f91eee0a8dc7610580f514` |
+| Guest agent | `1430138a0651a4ada36c72646658eaf915d6e76adfde2eb4e6828a16b21fd7a2` |
+| Guest bootstrap | `5fdbaad8e0ec400fe2b945ce97e62580b05d658fccbbc2d8aa09faba4b54c0ab` |
+| Initramfs | `06c0a605bbadcc08345534bbf7a11af30a09f5bc5d5d07ae2e17aeec64d8eceb` |
+| Test IME APK | `c2b9ade73ba122ad427d5f6d8daa78a1b0f71f3af9707590de651e9b2fd00cd1` |
+| Candidate plan | `194fab5152fece4b2f18f58ec94ca0aa864345f691f0f69fa9a92f854abfccfb` |
+| Candidate receipt | `960a9a1e9341181a028606e5502815dcbcc556e98d2ebc92d770893afce42368` |
+| Coordinator verification output | `159a7bf46d88080de65d8968e6a3a8ebe17da27695f5725281fb876b67febe4d` |
+| Candidate manifest | `e3300c1c19e4bc551792e6e09969a5a69dedfc68a9d2de2b48c34d5dd0689f96` |
+| Android profile | `d983ed1d34365037e5f8ee959eb6bf253f4e38956e62e85bbed7047fb70f59e3` |
+| Root disk | `d3ac27084d04774b1e1227c2c6dc84dfe526a9010c1543fa6498f307839d19df` |
+| Data disk | `d4f6e5425b3c6f9a8073ba6076459cb16a590798bfc1be46087eb55fd26e36c2` |
+| Compressed transfer, 1,183,981,570 bytes | `9dea6e412d41b1776c151211e0724aeff57816ddf080031e2d274ba73581cb20` |
+
+Select the second transfer by **both** date and digest. A date alone
+continues to select the first transfer documented above. Use the published
+digest from the review record, never one computed from an unknown input.
+
+```sh
+python3 -IB scripts/release/android_guest_inventory.py \
+  --build-date 2026-12-30 \
+  --transfer-sha256 9dea6e412d41b1776c151211e0724aeff57816ddf080031e2d274ba73581cb20 \
+  "$transfer"
+```
