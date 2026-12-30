@@ -1079,7 +1079,9 @@ func (o fakeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, e
 		stage = "display"
 	}
 	b := f.binding()
-	if f.phase == "restart" && stage == "ready" {
+	// Keep the observer internally consistent for the independent API
+	// comparison in cold_restart_describe.
+	if f.phase == "restart" {
 		if o.w.on("foreign_restart_boot") {
 			b.GuestBootID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 		}
@@ -2085,6 +2087,68 @@ func TestSourceRestartRequiresForkAndSnapshotCleanup(t *testing.T) {
 				if a.ID == "M6-01.start" || a.ID == "M6-01.cold_restart_readiness" {
 					t.Fatalf("source restart attempted before cleanup after %s", fault)
 				}
+			}
+		})
+	}
+}
+
+// The observer is a separate process for each poll. Simulate a change
+// between polls while keeping the machine and both operation IDs fixed.
+type readinessPolls struct {
+	Observer
+	fault string
+}
+
+func (o readinessPolls) Readiness(ctx context.Context, m MachineRef) (Readiness, error) {
+	r, err := o.Observer.Readiness(ctx, m)
+	if err != nil {
+		return r, err
+	}
+	switch r.Stage {
+	case "agent":
+		r.ContainerID = ""
+		if o.fault == "early boot" {
+			r.GuestBootID = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+		} else {
+			r.GuestBootID = ""
+		}
+	case "container":
+		switch o.fault {
+		case "boot":
+			r.GuestBootID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		case "container":
+			r.ContainerID = hexN(999, 64)
+		case "missing":
+			r.ContainerID = ""
+		case "malformed":
+			r.GuestBootID = "invalid"
+		}
+	case "android":
+		// A temporary loss of visibility must not reset earlier identities.
+		r.Stage, r.GuestBootID, r.ContainerID = "agent", "", ""
+	case "binder":
+		r.Stage = "display"
+		if o.fault == "display" {
+			r.ContainerID = hexN(998, 64)
+		}
+	}
+	return r, nil
+}
+
+func TestReadinessPollsKeepIncarnation(t *testing.T) {
+	for _, fault := range []string{"stable", "early boot", "boot", "container", "missing", "malformed", "display"} {
+		t.Run(fault, func(t *testing.T) {
+			d := driver(newWorld(), 2)
+			d.Observer = readinessPolls{d.Observer, fault}
+			r := d.Run(t.Context())
+			if fault == "stable" {
+				if !r.Passed || len(r.Cycles) != 2 || r.Teardown["passed"] != true {
+					t.Fatalf("stable startup refused: %v", r.Failures)
+				}
+				return
+			}
+			if r.Passed || !failedIDs(r)["M6-01.cold_readiness"] || len(r.Cycles) != 0 || r.Teardown["passed"] != true {
+				t.Fatalf("passed=%t failures=%v cycles=%d teardown=%v", r.Passed, r.Failures, len(r.Cycles), r.Teardown)
 			}
 		})
 	}

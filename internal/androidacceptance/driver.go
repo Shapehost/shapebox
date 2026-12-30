@@ -267,6 +267,7 @@ func (d *Driver) awaitReady(ctx context.Context, phase string, admission machine
 	}
 	var m machines.Machine
 	var r Readiness
+	var incarnation readinessIncarnation
 	at := func() float64 { return d.Now().Sub(since).Seconds() }
 	_, e := d.wait(ctx, d.Config.ReadinessTimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
@@ -300,6 +301,9 @@ func (d *Driver) awaitReady(ctx context.Context, phase string, admission machine
 		}
 		if !r.matches(refOf(m)) || r.MachineID != m.ID {
 			return false, "", errors.New("readiness observation names a different runtime")
+		}
+		if !incarnation.observe(r) {
+			return false, "", errors.New("invalid or changed Android readiness identity")
 		}
 		t.observe(r.Stage, at())
 		return r.Stage == "ready", "stage " + r.Stage, nil
