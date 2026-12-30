@@ -227,6 +227,9 @@ func (a ClientAPI) DeleteSnapshot(ctx context.Context, name, snapshot string) er
 // operation. A transport loss after admission is reported, never resubmitted.
 func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest) (AndroidOutcome, error) {
 	var o AndroidOutcome
+	if !operationID.MatchString(q.ExpectedStartOperationID) {
+		return o, errors.New("Android action requires the expected start operation ID")
+	}
 	in := userclient.AndroidActionInput{Key: randomKey(), Action: q.Action, Binding: q.Binding, TransferID: q.TransferID, Package: q.Package, Text: q.Text, Orientation: q.Orientation, DisplayEpoch: q.DisplayEpoch}
 	raw, e := a.C.AndroidAction(ctx, a.Project, machine, in)
 	var admitted struct {
@@ -247,7 +250,7 @@ func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest
 		return o, nil
 	}
 	o.OperationID = op.ID
-	if op.ProjectID != a.Project || op.MachineID != machine || !operationID.MatchString(op.StartOperationID) ||
+	if op.ProjectID != a.Project || op.MachineID != machine || op.StartOperationID != q.ExpectedStartOperationID ||
 		!evidenceDigest.MatchString(op.CommandSHA256) {
 		o.Status, o.Detail = "invalid_result", "Android admission lacks the requested command binding"
 		return o, nil
