@@ -155,6 +155,23 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
 		t.Fatalf("issue failed at helper %s", step)
 	}
+	// Same single issuance and replay. The new reader can only retrieve
+	// committed history and never receives the execution signer or session.
+	step, finish := context.WithTimeout(ctx, 25*time.Second)
+	defer finish()
+	prior := h.prior
+	echo := serviceinstall.INS01VMReceipt{
+		Actor: approved.Actor, KeySHA256: approved.KeySHA256, Proposal: q, Prior: prior, Reply: string(h.raw),
+		Read: func(readCtx context.Context) ([]string, error) {
+			return machines.ReadUpgradeIssuerSnapshot(readCtx, db, "root", schema, q.NodeID, complete, prior.PublicKey)
+		},
+	}
+	if why := serviceinstall.CheckINS01VMReceipt(step, p, path, pair, complete, enrollment, echo); why != "" {
+		t.Fatalf("issue failed at %s", why)
+	}
+	if h.calls != 4 || h.review != nil || !h.current(step, enrollment) || step.Err() != nil {
+		t.Fatal("issue failed at echo-continuity")
+	}
 }
 
 func ins01Digest(raw []byte) string {

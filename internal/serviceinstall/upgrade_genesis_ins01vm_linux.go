@@ -42,6 +42,14 @@ type ins01VMFirst struct {
 type ins01VMConsumer func(context.Context, context.CancelFunc, ins01VMFirst, func(context.Context) (upgradegrant.GenesisLease, error)) string
 
 func withINS01VMGenesis(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, use ins01VMConsumer) string {
+	return withINS01VMInstallation(ctx, p, path, pair, completion, enrolled, func(first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
+		return first.exercise(ctx, initial, archive, use)
+	})
+}
+
+// Share the pinned installation, enrollment and process checks. Each
+// observation supplies its own witnesses and has no access to earlier keys.
+func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, check func(ins01VMFirst, upgradeInitialInstall, upgradeReleaseArchive) string) string {
 	plan, err := PlanFileBytes(p)
 	if err != nil || upgradeReviewExpired(ctx) || ValidatePlan(p) != nil || os.Geteuid() != 0 ||
 		p.Snapshot.Architecture != "amd64" || p.Forwarding != nil || p.RuntimeTrust == nil ||
@@ -123,7 +131,7 @@ func withINS01VMGenesis(ctx context.Context, p Plan, path, pair, completion stri
 	var step string
 	after, err := withRunningProcesses(ctx, live.node.MainPID, live.helper.MainPID, func() (runningUpgradeUnits, error) {
 		first := ins01VMFirst{p, review, live, in, pin, enrolled, expiry}
-		step = first.exercise(ctx, initial, archive, use)
+		step = check(first, initial, archive)
 		if step != "" {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
