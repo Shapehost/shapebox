@@ -15,6 +15,28 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestActiveRollbackPredecessor(t *testing.T) {
+	proof := upgradeHistoricalProof{upgradePlanEvidence: newUpgradeFixture(t).e}
+	want := map[int]string{6: "swap_intent", 7: "swapped", 8: "helper_started", 9: "helper_verified"}
+	for count := 0; count <= 13; count++ {
+		if got := activeRollbackPredecessor(proof, count); got != want[count] {
+			t.Fatalf("prefix %d returned %q", count, got)
+		}
+	}
+	proof.Compat.Record.NodeRollbackFloor = "v1.4.0"
+	if activeRollbackPredecessor(proof, 6) != "swap_intent" || activeRollbackPredecessor(proof, 7) != "" {
+		t.Fatal("candidate floor applied at the wrong stage")
+	}
+	proof.DataFloor = "invalid"
+	if activeRollbackPredecessor(proof, 6) != "" {
+		t.Fatal("invalid floor admitted")
+	}
+	proof.Compat = nil
+	if activeRollbackPredecessor(proof, 6) != "" {
+		t.Fatal("missing compatibility record admitted")
+	}
+}
+
 // Bind each risk to the release and grant before constructing a journal.
 // The candidate's own floor applies only after it could have started.
 func restoreRiskFixture(t *testing.T, fault string) lockedCatalogFixture {
