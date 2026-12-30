@@ -479,6 +479,49 @@ func TestExternalObserverStrictEnvelope(t *testing.T) {
 	}
 }
 
+func TestOutcomeRequiresExactGuestRefusal(t *testing.T) {
+	op, machine, command := hexN(1, 32), hexN(2, 32), hexN(3, 64)
+	b := androidops.Binding{Version: 2, GuestBootID: "00000001-0000-0000-0000-000000000001",
+		AgentEpoch: hexN(4, 32), ProfileSHA256: hexN(5, 64), ContainerID: hexN(6, 64), ContainerEpoch: hexN(7, 64)}
+	q := AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: hexN(8, 32)}
+	a := ClientAPI{Project: hexN(9, 32)}
+	check := func(req AndroidRequest, x guestexec.Result) bool {
+		r := machines.ExecRecord{ID: op, ProjectID: a.Project, MachineID: machine, CommandSHA256: command, Status: "completed", Result: &x}
+		o := a.outcome(AndroidOutcome{OperationID: op, Status: r.Status}, r, machine, req)
+		return o.Refused
+	}
+	one, two := 1, 2
+	valid := guestexec.Result{Version: 1, ExecID: op, CommandSHA256: command, Status: "completed", ExitCode: &one}
+	if refusedOutcome(AndroidOutcome{Status: "rejected_at_admission", OperationID: op, Refused: true}, nil) ||
+		refusedOutcome(AndroidOutcome{Status: "completed", Refused: true}, nil) {
+		t.Fatal("credited refusal without a completed, identified operation")
+	}
+	if !check(q, valid) {
+		t.Fatal("lost explicit no-editor refusal")
+	}
+	if check(AndroidRequest{Action: "list", Binding: &b}, valid) || check(AndroidRequest{Action: "text"}, valid) {
+		t.Fatal("credited an unrelated or invalid request")
+	}
+	for name, mutate := range map[string]func(*guestexec.Result){
+		"other exit":   func(x *guestexec.Result) { x.ExitCode = &two },
+		"missing exit": func(x *guestexec.Result) { x.ExitCode = nil },
+		"stdout":       func(x *guestexec.Result) { x.Stdout = []byte(" ") },
+		"stderr":       func(x *guestexec.Result) { x.Stderr = []byte("\n") },
+		"error":        func(x *guestexec.Result) { x.ErrorCode = "busy" },
+		"timeout":      func(x *guestexec.Result) { x.TimedOut = true },
+		"canceled":     func(x *guestexec.Result) { x.Canceled = true },
+		"truncated":    func(x *guestexec.Result) { x.Truncated = true },
+		"version":      func(x *guestexec.Result) { x.Version = 0 },
+		"command":      func(x *guestexec.Result) { x.CommandSHA256 = hexN(10, 64) },
+	} {
+		x := valid
+		mutate(&x)
+		if check(q, x) {
+			t.Errorf("%s counted as a guest refusal", name)
+		}
+	}
+}
+
 func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
 	op := strings.Repeat("a", 32)
 	machine := strings.Repeat("d", 32)
@@ -493,8 +536,8 @@ func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
 	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, stdout), machine, q); o.Result == nil || o.Result.Packages[0] != ProbePackage {
 		t.Fatalf("valid result rejected: %+v", o)
 	}
-	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &one, stdout), machine, q); o.Result != nil || !o.Refused || !strings.Contains(o.Detail, "exit=1") {
-		t.Fatalf("failed command accepted or not a refusal: %+v", o)
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &one, stdout), machine, q); o.Result != nil || o.Refused || !strings.Contains(o.Detail, "exit=1") {
+		t.Fatalf("credited failed list or lost its diagnostic: %+v", o)
 	}
 	if o := a.outcome(AndroidOutcome{OperationID: op}, record("unknown", &zero, stdout), machine, q); o.Result != nil || o.Refused {
 		t.Fatal("unknown status accepted or counted as a refusal")

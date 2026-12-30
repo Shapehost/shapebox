@@ -33,9 +33,21 @@ The IME exposes no text broadcast or receiver. Its service requires Android's
 `BIND_INPUT_METHOD` permission. A single bounded Unix-socket worker accepts only
 UID 0 peers; the client verifies the socket peer matches the freshly verified
 helper UID before sending text. A typed acknowledgment must carry the exact
-operation ID. The main thread commits only when a current input connection exists.
-A timeout before dispatch prevents injection; after dispatch, cancellation can
-leave an unknown outcome and does not prove rollback or application delivery.
+operation ID. On the main thread the helper checks for an active
+[editor and input connection](https://developer.android.com/reference/android/inputmethodservice/InputMethodService#getCurrentInputConnection()).
+It refuses the request before calling `commitText` if there is no editor,
+no connection or only a [key-event input target](https://developer.android.com/reference/android/text/InputType#TYPE_NULL).
+The helper never falls back to generating keys.
+
+The fixed client recognizes two single-frame replies. Code 1 confirms a
+commit and code 2 confirms refusal before dispatch. Both require the
+original operation ID and end of stream. The guest rechecks the helper,
+selected input method and container before reporting either outcome.
+A refused text action or a rotation refused under the display lock for a
+stale epoch produces a completed execution with exit code 1 and empty
+output. A lost reply, deadline, changed identity or unsuccessful commit
+leaves the outcome unconfirmed. The acceptance driver cannot credit an
+unknown outcome as a refusal.
 
 Each operation creates a private marker, syncs the file and containing directories,
 and then attempts input. A repeated operation ID cannot inject again across IME
@@ -61,16 +73,20 @@ actual installed bytes and selected default IME. Every setup command is fenced t
 one running container ID/PID/start-time/configuration. Existing foreign paths,
 symlinks, hardlinks or content are refused rather than overwritten.
 
-The reviewed candidate artifact is built locally at:
-`$HOME/.local/share/agents-cloud-text-ime-v4-20261116/android-text-ime.apk`.
-Its SHA-256 is
-`4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de`
-and its size is 16,849 bytes. The adjacent `build-receipt.json` pins sources,
-SDK/JDK/tools and reports Java contract checks plus APK signature verification.
-The offline builder uses a disposable candidate signing identity, destroys its
-private key and retains the immutable APK. This is not production signing or an
-upgrade-qualified helper; a future differently signed APK must not silently
-replace it on existing app data.
+The [30 December test build](reports/evidence/android-text-ime-build-2026-12-30.json)
+is 16,849 bytes, with SHA-256
+`c2b9ade73ba122ad427d5f6d8daa78a1b0f71f3af9707590de651e9b2fd00cd1`.
+The [offline builder](../scripts/lab/build_android_text_ime_apk.py) used
+the same seven tools and five runtime inputs as the
+[previous build](reports/evidence/android-text-ime-build.json). It generated a
+new disposable signer, verified the package and signature, and removed
+the signing key. Keep the APK matching the reviewed digest. Building
+again creates a different signed artifact.
+
+Use fresh app data with this candidate. Keep older images and their
+matching IME, guest and validator together. Never replace an existing
+IME with this differently signed helper. The artifact has no production
+signing or in-place upgrade approval.
 
 The rootfs builder now requires the pinned helper alongside the offline Android
 archive for persistent Android:
