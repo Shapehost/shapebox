@@ -88,7 +88,8 @@ type API interface {
 	CreateMachine(ctx context.Context, name, templateID string) (machines.Machine, error)
 	Machine(ctx context.Context, id string) (machines.Machine, error)
 	StartMachine(ctx context.Context, name, machine string) (machines.Machine, error)
-	Lifecycle(ctx context.Context, name, action, machine string) error
+	StopMachine(ctx context.Context, name, machine string) (machines.StopRequest, error)
+	DeleteMachine(ctx context.Context, name, machine string) error
 	// CheckpointAction admits suspend, resume or checkpoint-delete.
 	CheckpointAction(ctx context.Context, name, action, machine string) (machines.CheckpointOperation, error)
 	Checkpoint(ctx context.Context, id string) (machines.CheckpointOperation, error)

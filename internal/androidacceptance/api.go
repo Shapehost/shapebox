@@ -119,7 +119,7 @@ func inventoryMachine(raw json.RawMessage, id string) (machines.Machine, error) 
 		if row.ID != id {
 			continue
 		}
-		if found || (row.ObservedState == "deleted" && !row.Hold.seen) {
+		if found || ((row.ObservedState == "deleted" || row.ObservedState == "stopped") && !row.Hold.seen) {
 			return machines.Machine{}, errors.New("ambiguous or incomplete machine inventory")
 		}
 		result, found = row.Machine, true
@@ -131,11 +131,19 @@ func inventoryMachine(raw json.RawMessage, id string) (machines.Machine, error) 
 	return result, nil
 }
 
-func (a ClientAPI) Lifecycle(ctx context.Context, name, action, machine string) error {
-	if action != "stop" && action != "delete" {
-		return errors.New("unsupported lifecycle action")
+func (a ClientAPI) StopMachine(ctx context.Context, name, machine string) (machines.StopRequest, error) {
+	var out struct {
+		Stop machines.StopRequest `json:"stop"`
 	}
-	_, e := a.C.Mutate(ctx, name, a.Project, action, machine)
+	raw, e := a.C.Mutate(ctx, name, a.Project, "stop", machine)
+	if e = decodeInto(raw, e, &out); e != nil {
+		return machines.StopRequest{}, e
+	}
+	return out.Stop, nil
+}
+
+func (a ClientAPI) DeleteMachine(ctx context.Context, name, machine string) error {
+	_, e := a.C.Mutate(ctx, name, a.Project, "delete", machine)
 	return e
 }
 
