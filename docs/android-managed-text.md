@@ -27,7 +27,10 @@ explicitly use `docker exec --user 0`; the Android client independently checks i
 actual UID is zero. Its only executable is the fixed `app_process` client class
 from the pinned APK. Text travels over bounded stdin framing, never argv,
 environment, stdout, stderr or diagnostic messages. The client has an eight-second
-inner deadline within the signed 30-second command deadline.
+limit for one invocation. Verification after a timely reply uses the
+remaining time under the original signed 30-second command deadline.
+Output over 64 bytes, cancellation or any failed check leaves the
+operation unconfirmed. The guest never resends text.
 
 The IME exposes no text broadcast or receiver. Its service requires Android's
 `BIND_INPUT_METHOD` permission. A single bounded Unix-socket worker accepts only
@@ -124,19 +127,17 @@ unknown acknowledgments. PostgreSQL integration source includes text in the
 viewer, foreign-project and foreign-session denial checks; compile-only selection
 is not credited as execution.
 
-Actual Linux and PostgreSQL tests subsequently passed as recorded below.
-Android IME installation/binding, SELinux
-socket behavior, focused-app text entry, browser verification and durable replay
-on a real device remain pending coordinator validation. No guest image was built
-or remote runtime mutated by this change. Earlier failed APK build output is
-retained separately; only the pinned v4 artifact is the current candidate.
+The [Linux and PostgreSQL results](#reviewed-linux-and-postgresql-evidence)
+below cover the earlier implementation. The current v5 test helper was
+installed and selected on a [fresh isolated boot](reports/android-first-boot-2026-12-30.md#fresh-input-recheck).
+The no-editor probe failed before the observer could verify a refusal.
+Selection alone cannot establish that the IME has a listening socket.
+Service binding, peer checks, focused text entry, browser verification
+and replay protection still need live evidence.
 
-Orientation remains open: the signed display policy, RFB stream, native frame
-validation and pointer mapping currently require 720x1280. A rotation toggle must
-follow signed geometry negotiation and stale-frame/input fencing; changing Android
-settings alone would violate the current viewer contract. This change does not
-claim orientation, Android fork, repeated suspend/resume or full M6 completion.
-
+The isolated probe also checks rotation and stale display epochs after
+a verified refusal. It has yet to reach those checks. Managed orientation,
+fork and repeated suspend and resume need their own evidence.
 
 ## Reviewed Linux and PostgreSQL evidence
 
