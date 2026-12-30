@@ -39,13 +39,20 @@ type writerProcessPins struct {
 	Dir, Lock, Empty       upgradeJournalStamp
 }
 
-func writerTestPaths(source bool) upgradeReleaseArchive {
-	prefix := "/tmp/shapebox-test-intent-next"
-	if source {
-		prefix = "/tmp/shapebox-test-intent-current"
+func writerTestPaths(t *testing.T, digest string, source, target upgradeReleasePin) upgradeReleaseArchive {
+	t.Helper()
+	prefix, version := "/tmp/shapebox-test-intent-next", target.Version
+	if digest == source.ManifestSHA256 {
+		prefix, version = "/tmp/shapebox-test-intent-current", source.Version
+	} else if digest != target.ManifestSHA256 {
+		t.Fatal("foreign fixture entry")
+	}
+	if _, err := release.CompareVersions(version, version); err != nil || filepath.Base(version) != version {
+		t.Fatal("invalid fixture version")
 	}
 	// The verifier binds the original archive basename as well as its hash.
-	return upgradeReleaseArchive{Manifest: prefix + "/manifest.json", Signature: prefix + "/manifest.sig", Archive: prefix + "/release.tar.gz"}
+	base := prefix + "/shapebox-" + version + "-linux-amd64"
+	return upgradeReleaseArchive{Manifest: base + ".manifest.json", Signature: base + ".manifest.sig", Archive: base + ".tar.gz"}
 }
 
 func writerTestCopy(t *testing.T, path, dest string) {
@@ -82,10 +89,7 @@ func writerTestInput(t *testing.T, ctx, owner context.Context, lost <-chan struc
 	}
 	in := p.testInput(t, upgradeLaunchScope{node: e.NodeID})
 	for digest, ar := range in.catalog.Releases {
-		if digest != rec.Source.ManifestSHA256 && digest != rec.Operator.Release.ManifestSHA256 {
-			t.Fatal("foreign fixture entry")
-		}
-		a := writerTestPaths(digest == rec.Source.ManifestSHA256)
+		a := writerTestPaths(t, digest, rec.Source, rec.Operator.Release)
 		a.Key = ar.Key
 		in.catalog.Releases[digest] = a
 	}
@@ -177,7 +181,7 @@ func checkWriterComparison(t *testing.T, boot, mode string) {
 		Publishers: make(map[string]ed25519.PublicKey), Prior: c.prior, Rows: c.rows}
 	for digest, x := range c.s.Releases {
 		pub.Publishers[digest] = x.Key
-		dest := writerTestPaths(digest == a.source.ManifestSHA256)
+		dest := writerTestPaths(t, digest, a.source, a.operator.Release)
 		if filepath.Base(x.Archive) != filepath.Base(dest.Archive) {
 			t.Fatal("unexpected signed fixture archive name")
 		}
