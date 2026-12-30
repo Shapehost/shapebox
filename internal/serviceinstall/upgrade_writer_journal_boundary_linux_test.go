@@ -1,6 +1,7 @@
 package serviceinstall
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -20,7 +21,7 @@ func checkWriterJournalPermission(t *testing.T, step context.Context, v writerIn
 	occupied.Size = int64(len(s.ownerRecord(trust, pin.dir, pin.file, pin.empty)))
 	pins := writerJournalPins{
 		occupied: occupied, archive: upgradeJournalStamp{Dev: 1, Ino: 5},
-		client: [32]byte{2}, custodian: [32]byte{3},
+		client: [32]byte{2}, custodian: [32]byte{3}, reader: [32]byte{4}, readCustodian: [32]byte{5},
 	}
 	pins.archive.Changed.Sec = 1
 	msg := pins.message(step, v)
@@ -48,7 +49,8 @@ func checkWriterJournalPermission(t *testing.T, step context.Context, v writerIn
 	defer clear(other)
 	for _, name := range []string{
 		"missing", "reservation", "challenge", "another owner", "altered", "vacant", "rewritten", "archive", "owner archive",
-		"custodian", "client", "same peer", "enrolled", "process", "sealed", "issuer", "legacy", "stages", "expired", "lost",
+		"custodian", "client", "reader", "read custodian", "swapped roles", "empty reader", "empty read custodian",
+		"shared client", "shared server", "crossed roles", "enrolled reader", "old decision", "same peer", "enrolled", "process", "sealed", "issuer", "legacy", "stages", "expired", "lost",
 		"changed owner key", "changed source", "rollback list", "prior rows", "reservation changed",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -77,6 +79,28 @@ func checkWriterJournalPermission(t *testing.T, step context.Context, v writerIn
 				q.pins.custodian[1]++
 			case "client":
 				q.pins.client[1]++
+			case "reader":
+				q.pins.reader[1]++
+			case "read custodian":
+				q.pins.readCustodian[1]++
+			case "swapped roles":
+				q.pins.client, q.pins.reader = q.pins.reader, q.pins.client
+				q.pins.custodian, q.pins.readCustodian = q.pins.readCustodian, q.pins.custodian
+			case "empty reader":
+				q.pins.reader = [32]byte{}
+			case "empty read custodian":
+				q.pins.readCustodian = [32]byte{}
+			case "shared client":
+				q.pins.reader = q.pins.client
+			case "shared server":
+				q.pins.readCustodian = q.pins.custodian
+			case "crossed roles":
+				q.pins.reader = q.pins.custodian
+			case "enrolled reader":
+				q.pins.reader = v.review.input.enrolled
+			case "old decision":
+				previous := bytes.Replace(msg, []byte("journal-only/v2"), []byte("journal-only/v1"), 1)
+				q.signature = [64]byte(ed25519.Sign(signer, previous))
 			case "same peer":
 				q.pins.custodian = q.pins.client
 			case "enrolled":
@@ -112,7 +136,8 @@ func checkWriterJournalPermission(t *testing.T, step context.Context, v writerIn
 				changed.lost = lost
 			}
 			switch name {
-			case "vacant", "owner archive", "same peer", "enrolled", "rollback list":
+			case "vacant", "owner archive", "same peer", "enrolled", "rollback list", "empty reader", "empty read custodian",
+				"shared client", "shared server", "crossed roles", "enrolled reader":
 				if q.pins.message(ctx, changed) != nil {
 					t.Fatal("invalid pins were signable")
 				}
@@ -122,6 +147,13 @@ func checkWriterJournalPermission(t *testing.T, step context.Context, v writerIn
 			}
 		})
 	}
+}
+
+func testJournalEndpoint(t *testing.T) UpgradeEndpoint {
+	t.Helper()
+	client, server := custodyTLSFixture(t)
+	return UpgradeEndpoint{Address: "custodian.test:443", ServerName: client.ServerName, Roots: client.RootCAs,
+		Identity: client.Certificates[0], Peer: sha256.Sum256(server.Certificates[0].Certificate[0])}
 }
 
 // Exercise the parent-only file and endpoint checks under the real fixture
@@ -144,23 +176,28 @@ func checkWriterJournalPending(t *testing.T, owner context.Context, r writerInte
 	if !ok {
 		t.Fatal("unprotected fixture archive")
 	}
-	client, server := custodyTLSFixture(t)
-	endpoint := UpgradeEndpoint{Address: "custodian.test:443", ServerName: client.ServerName, Roots: client.RootCAs,
-		Identity: client.Certificates[0], Peer: sha256.Sum256(server.Certificates[0].Certificate[0])}
-	p := writerJournalPins{stamp, archive, sha256.Sum256(client.Certificates[0].Certificate[0]), endpoint.Peer}
-	other := endpoint
-	other.Peer[0]++
+	initial := writerJournalChannels{testJournalEndpoint(t), testJournalEndpoint(t)}
+	channels, p, ok := initial.prepare(r.input.enrolled, stamp, archive)
+	if !ok {
+		t.Fatal("invalid custody roles")
+	}
+	initial.recovery.Identity.Certificate[0][0] ^= 1
+	other := channels
+	other.recovery.Peer[0]++
+	swapped := writerJournalChannels{channels.recovery, channels.publisher}
+	repeated := writerJournalChannels{channels.publisher, channels.publisher}
 	rewritten := p
 	rewritten.occupied.Changed.Nsec++
 	wrong := v
 	wrong.lost = make(chan struct{})
-	if !p.matchesPendingFiles(res, v, dir, endpoint) || rewritten.matchesPendingFiles(res, v, dir, endpoint) ||
-		p.matchesPendingFiles(res, wrong, dir, endpoint) || p.matchesPendingFiles(res, v, r.root, endpoint) ||
-		p.matchesPendingFiles(res, v, dir, other) || l.started || !r.pin.occupied.Load() {
+	if !p.matchesPendingFiles(res, v, dir, channels) || rewritten.matchesPendingFiles(res, v, dir, channels) ||
+		p.matchesPendingFiles(res, wrong, dir, channels) || p.matchesPendingFiles(res, v, r.root, channels) ||
+		p.matchesPendingFiles(res, v, dir, other) || p.matchesPendingFiles(res, v, dir, swapped) ||
+		p.matchesPendingFiles(res, v, dir, repeated) || p.matchesPendingFiles(res, v, dir, initial) || l.started || !r.pin.occupied.Load() {
 		t.Fatal("journal custody preflight failed")
 	}
 	return func() {
-		if p.matchesPendingFiles(res, v, dir, endpoint) || !r.pin.occupied.Load() || !l.lease.intact() {
+		if p.matchesPendingFiles(res, v, dir, channels) || !r.pin.occupied.Load() || !l.lease.intact() {
 			t.Fatal("reused a spent lifetime or lost the pending slot")
 		}
 	}

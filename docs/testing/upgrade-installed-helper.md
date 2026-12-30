@@ -424,15 +424,16 @@ on a fresh disposable installation. Prepare an additional empty,
 root-owned directory at `/root/ins01vm/intent-review` on persistent
 storage with mode 0700. Record its device, inode, change time and
 empty contents separately from the owner directory before approval.
-Use `SHAPEBOX_INS01_VM_OWNER_REVIEW=compare-journal-v1` and the domain
-`shapebox/ins01-compare-journal-test/v1` in the reservation formula.
+Use `SHAPEBOX_INS01_VM_OWNER_REVIEW=compare-journal-v2` and the domain
+`shapebox/ins01-compare-journal-test/v2` in the reservation formula.
 Keep the NUL and all four reviewed digests.
 
 Require the exact message
-`occupied source and journal permission compared, drift and replay refused, no custody request or journal write`.
+`occupied source and separate publish and recovery permissions compared, drift and replay refused, no custody request or journal write`.
 Compare the archive directory with the original after the check.
 Require an unchanged empty directory, the original occupied slot and
-no upgrade journal. The test generates distinct client and server test
-certificates in memory. It issues a separate test signature after
-reservation and checks both admission tickets. No endpoint is contacted
-by the comparison. The operator cannot use its verdict to launch a child.
+no upgrade journal. The test generates separate client and server
+certificates for publication and recovery. The second test signature
+covers all four roles. The check rejects swapped roles, a repeated pair,
+a changed peer and the earlier single-pair approval. The comparison
+makes no connection and gives the operator no way to launch a child.

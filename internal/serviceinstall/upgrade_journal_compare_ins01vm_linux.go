@@ -23,7 +23,7 @@ import (
 type ins01JournalReview struct {
 	dir      *os.File
 	original upgradeJournalStamp
-	endpoint UpgradeEndpoint
+	channels writerJournalChannels
 }
 
 func openINS01Journal() (*ins01JournalReview, error) {
@@ -41,16 +41,23 @@ func openINS01Journal() (*ins01JournalReview, error) {
 		dir.Close()
 		return nil, ErrRecoveryRequired
 	}
-	endpoint, err := ins01JournalEndpoint()
+	publisher, err := ins01JournalEndpoint()
 	if err != nil {
 		dir.Close()
 		return nil, ErrRecoveryRequired
 	}
-	return &ins01JournalReview{dir, stamp, endpoint}, nil
+	reader, err := ins01JournalEndpoint()
+	if err != nil {
+		clear(publisher.Identity.PrivateKey.(ed25519.PrivateKey))
+		dir.Close()
+		return nil, ErrRecoveryRequired
+	}
+	return &ins01JournalReview{dir, stamp, writerJournalChannels{publisher, reader}}, nil
 }
 
 func (j *ins01JournalReview) close() error {
-	clear(j.endpoint.Identity.PrivateKey.(ed25519.PrivateKey))
+	clear(j.channels.publisher.Identity.PrivateKey.(ed25519.PrivateKey))
+	clear(j.channels.recovery.Identity.PrivateKey.(ed25519.PrivateKey))
 	stamp, ok := ownerDirectoryStamp(j.dir)
 	if j.dir.Close() != nil || !ok || stamp != j.original {
 		return ErrRecoveryRequired
@@ -119,9 +126,12 @@ func (j *ins01JournalReview) compare(ctx context.Context, r writerIntentReservat
 	if l == nil || upgradeReviewExpired(ctx) || l.intact(l.forward) != nil {
 		return "decision-life"
 	}
-	pins := writerJournalPins{occupied: occupied, archive: j.original, client: sha256.Sum256(j.endpoint.Identity.Leaf.Raw), custodian: j.endpoint.Peer}
+	channels, pins, ok := j.channels.prepare(v.review.input.enrolled, occupied, j.original)
+	if !ok {
+		return "decision-roles"
+	}
 	msg := pins.message(l.forward, v)
-	if len(msg) == 0 || !pins.matchesPendingFiles(r, v, j.dir, j.endpoint) || upgradeReviewExpired(ctx) {
+	if len(msg) == 0 || !pins.matchesPendingFiles(r, v, j.dir, channels) || upgradeReviewExpired(ctx) {
 		return "decision-pins"
 	}
 	permit := writerJournalPermit{pins: pins, signature: [ed25519.SignatureSize]byte(ed25519.Sign(key, msg))}
@@ -132,15 +142,20 @@ func (j *ins01JournalReview) compare(ctx context.Context, r writerIntentReservat
 	}
 	bad := permit
 	bad.signature[0] ^= 1
-	peer := j.endpoint
-	peer.Peer[0] ^= 1
+	peer := channels
+	peer.publisher.Peer[0] ^= 1
+	reader := channels
+	reader.recovery.Peer[0] ^= 1
+	reused := writerJournalChannels{channels.publisher, channels.publisher}
+	swapped := writerJournalChannels{channels.recovery, channels.publisher}
 	changed := pins
 	changed.occupied.Changed.Nsec++
-	if bad.compare(r, v, j.dir, j.endpoint) != ErrRecoveryRequired || pins.matchesPendingFiles(r, v, j.dir, peer) ||
-		changed.matchesPendingFiles(r, v, j.dir, j.endpoint) || pins.matchesPendingFiles(r, v, l.lease.root, j.endpoint) {
+	if bad.compare(r, v, j.dir, channels) != ErrRecoveryRequired || pins.matchesPendingFiles(r, v, j.dir, peer) ||
+		pins.matchesPendingFiles(r, v, j.dir, reader) || pins.matchesPendingFiles(r, v, j.dir, reused) ||
+		pins.matchesPendingFiles(r, v, j.dir, swapped) || changed.matchesPendingFiles(r, v, j.dir, channels) || pins.matchesPendingFiles(r, v, l.lease.root, channels) {
 		return "decision-negative"
 	}
-	if upgradeReviewExpired(ctx) || permit.compare(r, v, j.dir, j.endpoint) != nil || l.started || l.running || !r.holds(l.forward, v) || upgradeReviewExpired(ctx) {
+	if upgradeReviewExpired(ctx) || permit.compare(r, v, j.dir, channels) != nil || l.started || l.running || !r.holds(l.forward, v) || upgradeReviewExpired(ctx) {
 		return "decision-compare"
 	}
 	return ""

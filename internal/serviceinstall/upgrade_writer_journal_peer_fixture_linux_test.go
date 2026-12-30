@@ -3,7 +3,6 @@ package serviceinstall
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"io"
 	"os"
 	"reflect"
@@ -21,9 +20,10 @@ const writerWireFile = "/tmp/shapebox-test-journal-decision.json"
 // Nothing about the custodian connection, signing keys or grant source
 // can be selected by the child or supplied over either socket.
 type writerWirePublic struct {
-	Occupied, Archive upgradeJournalStamp
-	Client, Custodian [32]byte
-	Signature         [64]byte
+	Occupied, Archive     upgradeJournalStamp
+	Client, Custodian     [32]byte
+	Reader, ReadCustodian [32]byte
+	Signature             [64]byte
 }
 
 func writerWireStamp(path string) upgradeJournalStamp {
@@ -51,7 +51,7 @@ func writerWireDecision(t *testing.T, ctx context.Context, v *writerIntentTransp
 		writerWireStamp(writerWireFile) != stamp || !canonicalUpgradeRecord(string(raw), &record) {
 		t.Fatal("changed journal decision file")
 	}
-	p := writerJournalPermit{writerJournalPins{record.Occupied, record.Archive, record.Client, record.Custodian}, record.Signature}
+	p := writerJournalPermit{writerJournalPins{record.Occupied, record.Archive, record.Client, record.Custodian, record.Reader, record.ReadCustodian}, record.Signature}
 	if len(p.ticket(ctx, *v)) == 0 {
 		t.Fatal("unapproved journal scope")
 	}
@@ -191,12 +191,12 @@ func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 	if r.life.scope != v.scope || !r.holds(r.life.forward, v) {
 		t.Fatal("missing occupied journal slot")
 	}
-	prepared, dir, endpoint := prepareTestJournal(step, t, r, v)
+	prepared, dir, channels := prepareTestJournal(step, t, r, v)
 	if prepared == nil || dir == nil {
 		t.Fatal("missing journal custody context")
 	}
 	until, ok := prepared.Deadline()
-	if !ok || !until.Equal(a.forward) || upgradeReviewExpired(prepared) || endpoint.Prepare(map[[32]byte]bool{in.enrolled: true}) != nil {
+	if !ok || !until.Equal(a.forward) || upgradeReviewExpired(prepared) {
 		t.Fatal("invalid journal custody inputs")
 	}
 	record := string(v.scope.ownerRecord(a.trust, pin.dir, pin.file, pin.empty))
@@ -205,17 +205,20 @@ func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 	if !ok || !valid {
 		t.Fatal("unavailable owner pins")
 	}
-	pins := writerJournalPins{occupied, archive, sha256.Sum256(endpoint.Identity.Certificate[0]), endpoint.Peer}
+	channels, pins, ok := channels.prepare(in.enrolled, occupied, archive)
+	if !ok {
+		t.Fatal("invalid journal channels")
+	}
 	msg := pins.message(prepared, v)
 	if len(msg) == 0 {
 		t.Fatal("missing independent journal decision")
 	}
-	decision := writerWirePublic{occupied, archive, pins.client, pins.custodian, [64]byte(ed25519.Sign(signer, msg))}
+	decision := writerWirePublic{occupied, archive, pins.client, pins.custodian, pins.reader, pins.readCustodian, [64]byte(ed25519.Sign(signer, msg))}
 	clear(signer)
 	journalOK(t, exclusive(writerWireFile, upgradeJSON(t, decision), 0400))
 	trackBridgePath(t, writerWireFile)
 	permit := writerWireDecision(t, prepared, &v)
-	if permit.pins != pins || permit.signature != decision.Signature || permit.compare(r, v, dir, endpoint) != nil {
+	if permit.pins != pins || permit.signature != decision.Signature || permit.compare(r, v, dir, channels) != nil {
 		t.Fatal("refused independent journal comparison")
 	}
 	// Release the original DATA lock before starting the only writer.
@@ -254,6 +257,10 @@ func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 			!custody.writer.provisioned(v.scope, root) || !custody.reader.provisioned(v.scope, root) ||
 			!custody.unchanged(prepared, v, permit) {
 			t.Fatal("canceled exchange left more than the prepared plan and backups")
+		}
+		if !testPinSend(custody.publisher.control, []byte{'q'}) || !testPinSend(custody.recovery.control, []byte{'q'}) ||
+			!custody.publisher.wait() || !custody.recovery.wait() {
+			t.Fatal("custody changed or a process survived cancellation")
 		}
 		journalOK(t, r.Close())
 		final, ok := readOwnerAttempt(root, record)

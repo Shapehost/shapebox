@@ -36,6 +36,10 @@ func TestInstalledStageTransport(t *testing.T) {
 	}
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	journalOK(t, err)
+	if name == testPublishCommand || name == testReadCommand {
+		runTestPin(t, name == testPublishCommand)
+		return
+	}
 	if name == writerWireCommand {
 		runWriterWireChild(t, boot)
 		return
