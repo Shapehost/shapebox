@@ -154,9 +154,9 @@ func newInstalledParent(owner context.Context, scope upgradeLaunchScope, grant *
 
 // The independent owner retains the pinned root, listener and image through
 // return. No command handler is registered until both sides are provisioned.
-func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, pin upgradeOwnerPin, lost <-chan struct{}, ownerCheck func(context.Context) error, reviewed, plan, observation string, forward time.Time, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (terminal upgradegrant.Terminal, result error) {
+func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, pin upgradeOwnerPin, lost <-chan struct{}, ownerCheck func(context.Context) error, reviewed, plan, observation string, forward time.Time, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error, intent upgradeIntentArchive) (terminal upgradegrant.Terminal, result error) {
 	scope, err := installedLaunchScope(reviewed, plan, observation, forward)
-	if err != nil || ready == nil || protect == nil {
+	if err != nil || ready == nil || protect == nil || !intent.provisioned(scope, ownerRoot) {
 		return terminal, ErrRecoveryRequired
 	}
 	lease, err := acquireUpgradeOwnerLease(owner, ownerRoot, pin, scope, lost, ownerCheck)
@@ -190,6 +190,7 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 	var witnessed forwardWitness
 	raw, err := l.exchangeChild(binary, []string{installedUpgradeChildCommand}, scope.admissionTicket(parent.trust), func(ctx context.Context, peer installedStagePeer) error {
 		peer.forward = &witnessed
+		peer.intent = intent
 		return serveInstalledObservations(ctx, peer, reviewed, plan, observation, parent.input, protect, parent.listener, ready)
 	})
 	if err != nil {

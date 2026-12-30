@@ -17,13 +17,19 @@ type pinRole string
 const (
 	confirmationPin pinRole = ""
 	witnessPin      pinRole = "witness."
+	intentPin       pinRole = "intent."
 )
 
-func (role pinRole) valid() bool { return role == confirmationPin || role == witnessPin }
+func (role pinRole) valid() bool {
+	return role == confirmationPin || role == witnessPin || role == intentPin
+}
 
 // Keep the original confirmation format. A copied record from the other
 // namespace must fail validation even for the same node and plan.
 func (s operatorPinStore) filename() string {
+	if s.role == intentPin {
+		return s.plan + ".intent.pin"
+	}
 	if s.role == witnessPin {
 		return s.plan + ".health.pin"
 	}
@@ -31,6 +37,9 @@ func (s operatorPinStore) filename() string {
 }
 
 func (s operatorPinStore) version() int {
+	if s.role == intentPin {
+		return 3
+	}
 	if s.role == witnessPin {
 		return 2
 	}

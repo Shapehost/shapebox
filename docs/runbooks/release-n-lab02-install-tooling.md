@@ -610,6 +610,10 @@ reviewed manifest, candidate name, release agent and kernel pin. It
 cannot establish who produced the receipt or verify disk contents.
 Older manifest-only checks omit the receipt digest.
 
+After both comparisons, a separate [disposable first boot](android-disposable-first-boot.md)
+can exercise startup and shutdown before scheduling managed qualification.
+It uses new writable clones and earns zero managed cycles.
+
 For the second check, keep the image unmounted and free of writers on
 the disposable build guest. Use a trusted Linux build guest with
 a complete view of loop devices and the distribution's e2fsprogs.
