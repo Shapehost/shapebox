@@ -38,7 +38,7 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 	}
 	ctx, lose := context.WithTimeout(ctx, 25*time.Second)
 	defer lose()
-	return withINS01VMInstallation(ctx, p, path, pair, completion, enrolled, func(first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
+	return withINS01VMInstallation(ctx, p, path, pair, completion, enrolled, func(ctx context.Context, first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
 		pin, r := first.pin, first.review
 		prior := machines.UpgradeIssuerHead{InstallSHA256: completion, HeadSHA256: pin.Head.SHA256,
 			PublicKey: pin.ExecutionPublicKey, KeyID: executiongrant.KeyIDFor(pin.ExecutionPublicKey)}

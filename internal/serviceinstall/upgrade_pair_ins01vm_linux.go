@@ -18,11 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	ins01PairDir = "/root/ins01vm/pair"
-	ins01R1      = "v0.0.0-ci"
-	ins01R2      = "v0.0.0-ci.2"
-)
+const ins01PairDir = "/root/ins01vm/pair"
 
 type ins01ReleasePins struct {
 	Agent     string `json:"agent_sha256"`
@@ -119,6 +115,7 @@ type INS01VMEnrollment struct {
 	Node, Generation string
 	Fingerprint      [32]byte
 	LeafDER          []byte
+	CycleApproval    string // Separate operator input only for the ins01cycle test.
 }
 
 type ins01VerifiedRelease struct {
