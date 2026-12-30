@@ -6,6 +6,9 @@ normal initramfs and verifies typed readiness, startup measurements and
 shutdown. Even on success the result has `qualified: false` and
 `managed_cycles: 0`. It grants no enrollment, template or promotion credit.
 
+See the [30 December first-boot record](../reports/android-first-boot-2026-12-30.md)
+for the reviewed input hashes, observed startup stages and teardown checks.
+
 ## Prepare a separate plan
 
 Start with an approved Linux amd64 coordinator and a clean, reviewed
