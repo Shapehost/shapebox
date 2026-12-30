@@ -2150,6 +2150,15 @@ including after a lost reply. The
 use real locks, signed test releases and modeled services. The private
 reservation has no public caller. Writing the journal, staging a release,
 changing services and clearing the slot each require further controls.
+
+A [reserved process check](../../internal/serviceinstall/upgrade_writer_intent_transport_linux.go)
+can compare the two independently supplied observations once. The parent
+must still hold the original lease. Both endpoints check the owner's
+signature, release pins, installed state and the observed source. The
+reply binds the probe to this admission and child. The parent checks
+again after reaping the child. Even a failed comparison spends the
+attempt. There is no stage channel or permission to write an intent.
+
 Only the installed preflight's agent self pin changes. Replay starts from the
 original completion's installed preflight digest and verifies the exact old
 bytes on every attempt. Completion advances that digest and rollback preserves

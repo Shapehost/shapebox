@@ -1581,6 +1581,23 @@ and persistent storage across host failure still need verification.
 Installed launch remains disabled pending owner exclusion, trusted
 provisioning and an installed recovery drill.
 
+### Comparing the installed source under a writer reservation
+
+The same owner harness runs the [reserved process cases](../../internal/serviceinstall/upgrade_writer_intent_process_linux_test.go).
+Both signed fixtures declare that helper startup writes state. The
+parent verifies the proposal and reserves the original slot, holds
+DATA during the comparison and starts a separate test process. Both
+endpoints read protected copies of the releases and verify the
+versioned archive names. The child has no signing key.
+
+`writer_process_ok` checks agreement. `writer_process_drift` changes the
+child's modeled process identity. `writer_process_loss` changes the
+parent's sample after the probe. Both changes require recovery. All
+three cases require child exit, refusal of a second attempt even through
+a copied handle, an unchanged occupied slot, unchanged installation files
+and no change to the journal. Service identities are modeled. This
+exercise does not publish an intent or stage a release.
+
 ### Identifying an interrupted rollback under an occupied slot
 
 The [owner reader](../../internal/serviceinstall/upgrade_owner_readback_linux.go)
