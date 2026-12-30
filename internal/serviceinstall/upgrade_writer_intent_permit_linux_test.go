@@ -280,6 +280,22 @@ func checkIntentOnlyScope(t *testing.T, owner context.Context, r writerIntentIns
 	if raw, err := l.exchangeChild(nil, []string{"forbidden"}, ticket, nil); raw != "" || err != ErrRecoveryRequired || l.started {
 		t.Fatal("ordinary child exchange started")
 	}
+	res := writerIntentReservation{life: l}
+	v := writerIntentTransport{scope: s, pin: r.pin}
+	if !res.holds(l.forward, v) || res.holds(owner, v) {
+		t.Fatal("reserved observation escaped its original lifetime")
+	}
+	wrong := v
+	wrong.pin.empty.Ino++
+	if res.holds(l.forward, wrong) {
+		t.Fatal("reservation accepted a different empty slot")
+	}
+	// Failure before exec still consumes the one shared transport attempt.
+	copyOf := res
+	if res.exchange(nil, wrong) != ErrRecoveryRequired || !l.started || l.running ||
+		copyOf.exchange(nil, v) != ErrRecoveryRequired || !l.waitedAt.IsZero() || !l.lease.intact() {
+		t.Fatal("replayed, launched or retired a refused observation")
+	}
 	var p upgradeJournalPlan
 	journalOK(t, decode([]byte(q.next.Plan), &p))
 	terminal := upgradegrant.Terminal{Authorization: p.Binding.AuthorizationSHA256, Plan: a.journal, Receipt: hash(nil), Outcome: "completed"}

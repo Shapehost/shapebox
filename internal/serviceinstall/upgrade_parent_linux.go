@@ -32,8 +32,15 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 
 // Raw output on refusal is for rehearsal diagnostics only.
 func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input []byte, serve func(context.Context, installedStagePeer) error) (raw string, result error) {
+	return l.exchangeProcess(binary, args, input, serve, nil)
+}
+
+// An intent reservation takes no caller-selected arguments, input or stage
+// handler. Both modes consume the same lifetime before any owner callback.
+func (l *installedLifetime) exchangeProcess(binary *os.File, args []string, input []byte, serve func(context.Context, installedStagePeer) error, intent *writerIntentTransport) (raw string, result error) {
 	l.mu.Lock()
-	if l.started || !l.live() || l.scope.intent != (writerIntentPermit{}) {
+	reserved := l.scope.intent != (writerIntentPermit{})
+	if l.started || reserved != (intent != nil) || !l.live() {
 		l.mu.Unlock()
 		return "", ErrRecoveryRequired
 	}
@@ -44,6 +51,36 @@ func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input 
 		l.running = false
 		l.mu.Unlock()
 	}()
+	var match func(string) bool
+	if intent != nil {
+		if args != nil || input != nil || serve != nil {
+			return "", ErrRecoveryRequired
+		}
+		check := writerIntentReservation{life: l}
+		v := *intent
+		binding := v.binding(l.forward)
+		ok := func() bool {
+			return check.holds(l.forward, v) && l.intact(l.forward) == nil &&
+				v.intact(l.forward, binding) && l.intact(l.forward) == nil &&
+				v.binding(l.forward) == binding && check.holds(l.forward, v)
+		}
+		if binding == "" || !ok() {
+			return "", ErrRecoveryRequired
+		}
+		args = []string{writerIntentChildCommand}
+		input = l.scope.admissionTicket(v.scope.intent.approval.trust)
+		var reply string
+		serve = func(step context.Context, peer installedStagePeer) error {
+			image, err := upgradeLauncherStamp(peer.binary)
+			if err != nil || peer.lifetime != l || step != l.forward || !ok() ||
+				serveStageProbe(step, peer.socket, peer.pid, image, binding, l.scope.boot) != nil || !ok() {
+				return ErrRecoveryRequired
+			}
+			reply = writerIntentReply(binding, peer.pid)
+			return nil
+		}
+		match = func(raw string) bool { return reply != "" && raw == reply && ok() }
+	}
 	if serve == nil || len(args) == 0 || len(input) > 128<<10 || l.intact(l.forward) != nil {
 		return "", ErrRecoveryRequired
 	}
@@ -114,6 +151,12 @@ func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input 
 		return "", ErrRecoveryRequired
 	}
 	raw = out.buf.String()
+	if match != nil {
+		if !admitted || !beforeWait || !afterWait || !match(raw) {
+			return "", ErrRecoveryRequired
+		}
+		return "", nil
+	}
 	if !admitted || !beforeWait || !afterWait || l.intact(l.forward) != nil {
 		return raw, ErrRecoveryRequired
 	}
