@@ -31,10 +31,33 @@ function validRuntimeBinding(b) {
     hexID(b.agent_epoch) && digest(b.profile_sha256) && digest(b.container_id) && digest(b.container_epoch);
 }
 
+function validText(text) {
+  if (typeof text !== "string" || !text || text.includes("\0")) return false;
+  const bytes = new TextEncoder().encode(text);
+  // A leading U+FEFF is literal input. Preserve it when checking for unpaired surrogates.
+  return bytes.length <= 4096 && text === new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
+}
+
+// Only the pinned guest's pre-dispatch failures for these two commands
+// have an untyped terminal result. Require the exact request and wire shape.
+function displayRefusal(p, record) {
+  if (!validRuntimeBinding(p.binding) || !hexID(p.display_epoch) ||
+      p.transfer_id !== undefined || p.package !== undefined || p.upload !== undefined) return false;
+  const valid = p.action === "text" ? validText(p.text) && p.orientation === undefined :
+    p.action === "orientation" && ["portrait", "landscape"].includes(p.orientation) && p.text === undefined;
+  const x = record.result;
+  return valid && record.status === "completed" && record.android_refusal === undefined &&
+    x?.version === 1 && x.exec_id === record.id && x.command_sha256 === record.command_sha256 &&
+    x.status === record.status && x.exit_code === 1 && x.timed_out === false && x.canceled === false && x.truncated === false &&
+    (x.retirement_version === undefined || x.retirement_version === 1) &&
+    [x.stdout, x.stderr, x.error_code].every(v => v === undefined || v === "");
+}
+
 export class AndroidUI {
-  constructor({ root, api, project, machine, onDisplayChange, limitations, forkDisclosure }) {
+  constructor({ root, api, project, machine, startOperationID, onDisplayChange, limitations, forkDisclosure }) {
     this.onDisplayChange=onDisplayChange; this.display=null;
     this.root = root; this.api = api; this.project = project; this.machine = machine;
+    this.startOperationID = startOperationID; this.inputAdmission = null;
     this.base = `/v1/projects/${project}/machines/${machine}/android/actions`;
     this.dead = false; this.pending = null; this.binding = null;
     root.replaceChildren();
@@ -101,7 +124,7 @@ export class AndroidUI {
       if (this.pending) advice = " Check the same operation; do not submit a replacement.";
       else if (active && !active.input) advice = " Cancel the upload and select a readable APK.";
       else if (active) advice = this.skipInstall ? " Retry cancellation to confirm release." : " Retry the same APK upload or cancel it.";
-      this.status.textContent = e.message + "." + advice;
+      this.status.textContent = (this.pending?.action === "text" ? "Text input outcome is unresolved" : e.message) + "." + advice;
     } finally { this.busy = false; this.render(); }
   }
   async resumeUpload(method) {
@@ -129,15 +152,65 @@ export class AndroidUI {
       await this.resumeUpload("recover");
       return;
     }
-    if (!this.pending) return;
-    if (!this.operationID) { const r = await this.request(this.base, this.pending); this.operationID = r.operation.id; }
+    const pending = this.pending;
+    if (!pending) return;
+    if (!this.operationID && !this.inputAdmission) {
+      const op = (await this.request(this.base, pending))?.operation;
+      if (this.dead || pending !== this.pending) return;
+      this.operationID = op?.id;
+      if (pending.action === "text" || pending.action === "orientation") {
+        // Preserve the POST identity across pending reads and lost replies.
+        // Never retain an admission's private result or send these pins back.
+        const {id, project_id, machine_id, start_operation_id, command_sha256} = op || {};
+        const pendingOnly = op?.status === "pending" && op.result === undefined && op.android_refusal === undefined;
+        const refused = op?.status === "completed" && displayRefusal(pending, op);
+        this.inputAdmission = {id, project_id, machine_id, start_operation_id, command_sha256,
+          action:pending.action, key:pending.key, pendingOnly, refused};
+      }
+    }
+    const op = this.inputAdmission;
+    // Legacy ID-only responses can still supply a typed success, never a bare refusal.
+    const bound = op && [op.project_id, op.machine_id, op.start_operation_id, op.command_sha256].some(v => v !== undefined);
+    if (!hexID(this.operationID)) throw Error("Invalid operation identity");
+    if (bound && (op.id !== this.operationID || op.action !== pending.action || op.key !== pending.key ||
+        !hexID(op.project_id) || op.project_id !== this.project || !hexID(op.machine_id) || op.machine_id !== this.machine ||
+        !hexID(op.start_operation_id) || (this.startOperationID !== undefined && op.start_operation_id !== this.startOperationID) ||
+        !digest(op.command_sha256))) throw Error("Operation admission mismatch");
     const r = await this.request(this.base + "/" + this.operationID);
-    if (this.dead) return;
-    this.status.textContent = "Android " + this.pending.action + ": " + r.status;
-    if (r.status === "pending") return;
+    if (this.dead || pending !== this.pending) return;
     const result = r.result;
+    if (bound && (r.id !== op.id || r.project_id !== op.project_id || r.machine_id !== op.machine_id ||
+        r.start_operation_id !== op.start_operation_id || r.command_sha256 !== op.command_sha256 ||
+        (result != null && (result.exec_id !== op.id || result.status !== r.status || result.command_sha256 !== op.command_sha256)))) {
+      throw Error("Operation identity mismatch");
+    }
+    if (r.status === "pending") {
+      this.status.textContent = "Android " + pending.action + ": pending";
+      return;
+    }
+    const refused = bound && displayRefusal(pending, r);
+    // A replayed POST can already contain the terminal response. Do not
+    // release controls if it conflicts with the later GET. A bare exit
+    // also needs the selected inventory row's independent start ID.
+    if ((op?.refused && !refused) ||
+        (refused && ((!op.pendingOnly && !op.refused) || op.start_operation_id !== this.startOperationID))) {
+      throw Error("Input result differs from the original admission or runtime");
+    }
+    if (refused) {
+      if (pending.action === "orientation") {
+        this.display = null;
+        await this.onDisplayChange?.({ready:false});
+        if (this.dead || pending !== this.pending) return;
+        this.status.textContent = "Rotation refused because the display changed. Connect again to refresh the display.";
+      } else {
+        this.status.textContent = "Text input refused. No editor was ready. Focus a field before sending new text.";
+      }
+      this.pending = null; this.operationID = null; this.inputAdmission = null;
+      return;
+    }
     if (r.status !== "completed" || result?.exit_code !== 0 || result.timed_out || result.canceled || result.truncated) {
-      this.status.textContent += ". Outcome is unresolved; this panel will not repeat the action."; return;
+      this.status.textContent = "Android " + pending.action + " outcome is unresolved. This panel will not repeat the action.";
+      return;
     }
     const decoded = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.stdout), c => c.charCodeAt(0))));
     if (decoded.operation_id !== this.operationID || decoded.device_id !== this.machine || decoded.action !== this.pending.action) throw Error("Operation identity mismatch");
@@ -186,7 +259,7 @@ export class AndroidUI {
     if (describing && !this.display) this.status.textContent = "Connected without a display. Connect again to check display readiness.";
     else if (describing && !this.display.ready) this.status.textContent = "Connected. The display is not ready. Rotate to recover the display or connect again to check readiness.";
     if (this.pending.action === "text") this.status.textContent = "Text input command completed. Verify the focused Android field; application delivery is not confirmed by this receipt.";
-    this.pending = null; this.operationID = null;
+    this.pending = null; this.operationID = null; this.inputAdmission = null;
   }
   async rotate(orientation) {
     if(this.pending||!this.binding||!this.display||!["portrait","landscape"].includes(orientation))throw Error("Connect and resolve the current operation first");
@@ -196,10 +269,7 @@ export class AndroidUI {
   }
   async submitText() {
     const text = this.text.value;
-    const bytes = new TextEncoder().encode(text);
-    // A leading U+FEFF is literal input. Preserve it when checking for unpaired surrogates.
-    if (!bytes.length || bytes.length > 4096 || text.includes("\0") ||
-        text !== new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes)) {
+    if (!validText(text)) {
       throw Error("Use 1–4096 UTF-8 bytes without NUL or malformed Unicode");
     }
     if (this.pending || !this.binding || !this.display?.ready) throw Error("Connect and resolve the current operation first");

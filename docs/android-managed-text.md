@@ -49,6 +49,16 @@ output. A lost reply, deadline, changed identity or unsuccessful commit
 leaves the outcome unconfirmed. The acceptance driver cannot credit an
 unknown outcome as a refusal.
 
+The Android panel matches an input admission to the selected machine,
+project and current start operation. It compares the operation ID and
+command digest again on the final read, including the nested result.
+A verified text refusal lets the user focus a field and submit new text.
+A verified stale rotation invalidates the display. Use **Connect** to
+refresh it before rotating or typing. Neither path retries the action
+or reports delivery. A conflicting admission, a missing runtime pin
+or an uncertain result keeps the operation pending. **Check same
+operation** reads that admitted ID again.
+
 Each operation creates a private marker, syncs the file and containing directories,
 and then attempts input. A repeated operation ID cannot inject again across IME
 restart. The marker set is capped at 4096 operations per retained helper data
