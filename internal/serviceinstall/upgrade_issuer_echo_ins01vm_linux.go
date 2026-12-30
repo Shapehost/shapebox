@@ -26,6 +26,7 @@ type INS01VMReceipt struct {
 	OwnerReview      context.Context // Optional test lifetime, independent of the observation.
 	ReserveIntent    bool            // Separate one-use test permission to occupy the owner slot.
 	BindSource       bool            // Also compare the installed fleet holder before release.
+	CompareJournal   bool            // Also compare a second decision against the occupied slot. No write.
 	owner            *ins01OwnerFixture
 }
 
@@ -49,7 +50,7 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 		q.GenerationSHA256 != enrolled.Generation || q.ValiditySeconds != 600 {
 		return "echo-input"
 	}
-	if e.ReserveIntent && e.OwnerReview == nil || e.BindSource && !e.ReserveIntent {
+	if e.ReserveIntent && e.OwnerReview == nil || e.BindSource && !e.ReserveIntent || e.CompareJournal && !e.BindSource {
 		return "owner-mode"
 	}
 	if e.OwnerReview != nil {
