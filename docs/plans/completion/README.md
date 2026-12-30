@@ -96,6 +96,12 @@ confirmed the old agent and rejected the current one. The [26 December Amsterdam
 matched the replacement initrd in a current Linux smoke receipt. The
 node was revoked and cleanup passed. The [new disk build](../../reports/android-builder-2026-12-26.md#viewer-measurement-scope) passed offline readback. Its driver predates the per-swipe viewer measurements. All 100 installed Android cycles remain outstanding.
 
+The [29 December installed pilot](../../reports/android-qualification-amd-2026-12-29.md#managed-pilot)
+passed independent Linux smoke review and registered the isolated template.
+Cold readiness stopped at storage. The driver deleted its one machine and
+released its reservation. No managed cycle completed. M6-01 and M0-10
+remain open.
+
 The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026-12-16.md)
 matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate

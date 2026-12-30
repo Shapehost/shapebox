@@ -44,38 +44,26 @@ func verifyUpgradeRelease(ctx context.Context, manifest, signature, archive stri
 			return zero, ErrInvalid
 		}
 	}
-	if pins.PreviousRelease != "" {
-		if order, err := release.CompareVersions(pins.PreviousRelease, pins.CPRelease); err != nil || order >= 0 {
-			return zero, ErrInvalid
-		}
-	} else if _, err := release.CompareVersions(pins.CPRelease, pins.CPRelease); err != nil {
+	if !release.ValidUpgradeWindow(pins.CPRelease, pins.PreviousRelease) {
 		return zero, ErrInvalid
 	}
-	m, compat, err := release.VerifyWithCompat(ctx, manifest, signature, archive, pins.Publisher, release.Expectation{
+	m, compat, digests, err := release.VerifyWithDigests(ctx, manifest, signature, archive, pins.Publisher, release.Expectation{
 		Version: pins.Version, OS: "linux", Arch: "amd64", MinSecurityEpoch: *pins.SecurityFloor,
 	})
 	if err != nil {
 		return zero, err
 	}
-	// VerifyWithCompat requires canonical manifest bytes, including the final
-	// newline. Its standalone path also accepts releases without compat.json.
-	raw, err := release.Canonical(m)
-	if err != nil || upgradeHistoryHash(raw) != pins.ManifestSHA256 || compat == nil ||
-		compat.Record.PreflightDigestVersion != 2 || compat.Record.CPMinSchemaVersion > pins.CPSchemaVersion {
+	entry, ok := release.UpgradeNodeAgent(m, compat, pins.CPSchemaVersion)
+	if digests.ManifestSHA256 != pins.ManifestSHA256 || !ok {
 		return zero, ErrConflict
 	}
-	for _, entry := range m.Files {
-		if entry.Path == "bin/node-agent" && entry.Mode == 0755 && entry.Size > 0 {
-			// Validation continues after the final context-aware archive read.
-			// A busy timer may also deliver cancellation after the deadline.
-			if err := ctx.Err(); err != nil {
-				return zero, err
-			}
-			if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
-				return zero, context.DeadlineExceeded
-			}
-			return upgradeReleaseTarget{Version: m.Version, ManifestSHA256: pins.ManifestSHA256, HelperSHA256: entry.SHA256, HelperSize: entry.Size}, nil
-		}
+	// Validation continues after the final context-aware archive read.
+	// A busy timer may also deliver cancellation after the deadline.
+	if err := ctx.Err(); err != nil {
+		return zero, err
 	}
-	return zero, ErrConflict
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return zero, context.DeadlineExceeded
+	}
+	return upgradeReleaseTarget{Version: m.Version, ManifestSHA256: pins.ManifestSHA256, HelperSHA256: entry.SHA256, HelperSize: entry.Size}, nil
 }

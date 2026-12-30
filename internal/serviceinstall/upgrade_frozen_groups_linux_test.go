@@ -16,7 +16,7 @@ func TestFrozenUpgradeGroups(t *testing.T) {
 		t.Skip("requires root-owned fixture directories")
 	}
 	for _, name := range []string{
-		"empty node", "absent node", "inode mismatch", "unpinned", "invalid digest",
+		"empty node", "absent node", "service group", "node service gid", "slice service gid", "smoke freeze gid", "foreign child gid", "inode mismatch", "unpinned", "invalid digest",
 		"request missing", "helper thawed", "supervisor thawed", "persistent thawed", "smoke thawed",
 		"child request", "slice freezing", "node frozen", "threaded", "foreign supervisor", "foreign worker",
 		"unexpected child", "canceled", "missing inventory", "inventory error",
@@ -90,6 +90,18 @@ func TestFrozenUpgradeGroups(t *testing.T) {
 				return nil
 			}
 			switch name {
+			case "service group", "smoke freeze gid", "foreign child gid":
+				setDelegatedHelperFixture(t, helper)
+				if name == "smoke freeze gid" {
+					journalOK(t, os.Chown(helper+"/smoke/cgroup.freeze", 0, 0))
+				}
+				if name == "foreign child gid" {
+					journalOK(t, os.Chown(helper+"/persistent", 0, 1))
+				}
+			case "node service gid":
+				journalOK(t, os.Chown(dir+nodeMemoryCgroup, 0, int(GID)))
+			case "slice service gid":
+				journalOK(t, os.Chown(dir+"/system.slice", 0, int(GID)))
 			case "inode mismatch":
 				st.Ino++
 			case "unpinned":
@@ -125,7 +137,7 @@ func TestFrozenUpgradeGroups(t *testing.T) {
 			}
 			err = reviewFrozenUpgradeGroups(ctx, root, groups, uint64(st.Dev), st.Ino, proc, control, inventory)
 			want, count := error(ErrRecoveryRequired), 0
-			if name == "empty node" || name == "absent node" {
+			if name == "empty node" || name == "absent node" || name == "service group" {
 				want, count = nil, 1
 			} else if strings.HasPrefix(name, "late ") || name == "inventory error" {
 				count = 1
