@@ -883,19 +883,44 @@ func (d *Driver) exposure(ctx context.Context, m machines.Machine, id string) bo
 	return d.check(id, "ADB exposure", "ADB only on guest 127.0.0.1, firewall drops present, no guest NIC, no host ADB listener", len(bad) == 0, strings.Join(bad, "; "))
 }
 
+// Bind the transient result to this exact typed source, including the epoch.
+// This is a consistency check within the authenticated observer channel.
+func (s startupCounts) binding(m MachineRef, b androidops.Binding) string {
+	raw := strings.Join([]string{"android-startup-v1", m.ID, m.OperationID, m.CurrentOperationID,
+		b.GuestBootID, b.AgentEpoch, b.ProfileSHA256, b.ContainerID, b.ContainerEpoch,
+		fmt.Sprint(s.BeforeBytes), fmt.Sprint(s.AfterBytes)}, "\n")
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
 // privilege checks the G6.4 boundary: the privileged Android container is
 // visible only through the guest, and the node runs it only as a jailed,
 // seccomp-filtered, capability-free VMM under its per-VM identity.
 func (d *Driver) privilege(ctx context.Context, m machines.Machine, id string) bool {
-	x, e := d.Observer.Privilege(ctx, refOf(m))
+	const sizes = "M6-05.startup_inspection_bytes"
+	ref := refOf(m)
+	x, e := d.Observer.Privilege(ctx, ref)
 	if e != nil {
+		d.check(sizes, "startup inspection", "verified private count pair", false, "unconfirmed")
 		return d.fail(id, "privilege boundary", e)
 	}
 	bad := PrivilegeVerdict(x)
+	if x.MachineID != ref.ID || x.OwnerOperation != ref.OperationID || x.CurrentOperation != ref.CurrentOperationID {
+		bad = append(bad, "privilege observation names a different runtime")
+	}
 	if x.GuestContainerID != d.binding.ContainerID {
 		bad = append(bad, "privilege observation names a different Android container")
 	}
-	return d.check(id, "privilege boundary", "VMM jailed as per-VM UID/GID with seccomp 2 and no capabilities, alone in its helper cgroup, no NIC; no host container runtime or host process for the Android container; guest reports the privileged container", len(bad) == 0, strings.Join(bad, "; "))
+	s := x.Startup
+	matched := len(bad) == 0 && ctx.Err() == nil && d.cycle == 0 && ref.ID == d.r.Identity["machine_id"] &&
+		ref.OperationID == d.r.Identity["source_create_operation_id"] && ref.CurrentOperationID == ref.OperationID &&
+		d.binding.Valid() && s.valid() && s.BindingSHA256 == s.binding(ref, d.binding)
+	observed := "unconfirmed"
+	if matched {
+		observed = fmt.Sprintf("before_bytes=%d after_bytes=%d", s.BeforeBytes, s.AfterBytes)
+	}
+	d.check(sizes, "startup inspection", "verified private count pair", matched, observed)
+	return d.check(id, "privilege boundary", "VMM jailed as per-VM UID/GID with seccomp 2 and no capabilities, alone in its helper cgroup, no NIC; no host container runtime or host process for the Android container; guest reports the privileged container", len(bad) == 0, strings.Join(bad, "; ")) && matched
 }
 
 func (d *Driver) stepNegatives(ctx context.Context) error {

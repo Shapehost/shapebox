@@ -487,7 +487,36 @@ def helper_members(path):
     return listed
 
 
-def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER_CGROUP):
+def same_startup_owner(rt, proof, operation):
+    if (proof.get('operation_id') != operation or proof.get('launched_process_verified') is not True
+            or proof.get('prepared_resources_verified') is not True or rt.alive() != proof):
+        raise RuntimeError('Startup runtime ownership changed')
+
+
+def startup_observation(rt, proof, machine, owner, operation):
+    """Use only the existing owned guest command transport. Never log the receipt."""
+    from android_persistent_acceptance import decode_startup_observation
+    try:
+        same_startup_owner(rt, proof, operation)
+        first = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
+        same_startup_owner(rt, proof, operation)
+        result = rt.command('/usr/local/bin/guest-agent', '--android-startup-observation')
+        same_startup_owner(rt, proof, operation)
+        last = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
+        same_startup_owner(rt, proof, operation)
+        binding, value = decode_startup_observation(result, first, last)
+        container = binding['container_id']
+        before, after = value['before_bytes'], value['after_bytes']
+        parts = ('android-startup-v1', machine, owner, operation, binding['guest_boot_id'], binding['agent_epoch'],
+                 binding['profile_sha256'], container, value['container_epoch'], str(before), str(after))
+        digest = hashlib.sha256('\n'.join(parts).encode('ascii')).hexdigest()
+        return container, value['privileged'], {'binding_sha256': digest, 'before_bytes': before, 'after_bytes': after}
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError, AttributeError):
+        # The bounded transport can include command diagnostics in exceptions.
+        raise RuntimeError('Android startup observation unconfirmed') from None
+
+
+def privilege(rt, proof, owner, operation, *, machine, proc=Path('/proc'), cgroups=HELPER_CGROUP):
     """Raw evidence that the Android container's privilege stays inside the
     jailed microVM: the VMM's per-thread identity, seccomp and capabilities,
     the helper cgroup's members, host container-runtime processes, host
@@ -509,8 +538,7 @@ def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER
         listed = []
     for member in listed:
         members.append({'pid': int(member), 'exe': executable(proc / member)})
-    container = container_id(rt)
-    privileged = inspect_json(rt, '{{json .HostConfig.Privileged}}') if container else None
+    container, privileged, startup = startup_observation(rt, proof, machine, owner, operation)
     needles = [n for n in (container, CONTAINER, IMAGE_HEX) if n]
     exclude = lineage(proc, os.getpid())
     runtimes, android = [], []
@@ -526,7 +554,7 @@ def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER
             runtimes.append(entry.name)
         if any(n in a for n in needles for a in argv) or (container and container in cgroup):
             android.append(entry.name)
-    return {
+    body = {
         'owner_operation': owner,
         'current_operation': operation,
         'runtime_uid': proof['prepared']['runtime_uid'],
@@ -542,7 +570,10 @@ def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER
         'host_android_processes': sorted(android)[:MAX_LISTED],
         'guest_container_id': container,
         'guest_container_privileged': privileged is True,
+        'startup': startup,
     }
+    same_startup_owner(rt, proof, operation)
+    return body
 
 
 def parse(argv):
@@ -579,7 +610,7 @@ def main(argv=None):
         rt, proof = runtime(a.workspace, a.owner_operation, a.current_operation)
         values = {'readiness': lambda: readiness(rt), 'exposure': lambda: exposure(rt, proof),
                   'clock': lambda: clock(rt), 'identity': lambda: identity(rt),
-                  'privilege': lambda: privilege(rt, proof, a.owner_operation, a.current_operation),
+                  'privilege': lambda: privilege(rt, proof, a.owner_operation, a.current_operation, machine=a.machine),
                   'cpu': lambda: cpu(a.current_operation)}[a.verb]()
         body = {'version': 1, 'verb': a.verb, 'machine_id': a.machine, **values}
         if a.verb in ('readiness', 'exposure', 'clock', 'identity'):

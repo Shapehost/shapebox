@@ -102,17 +102,17 @@ POLICY_ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 SPEC_FILES = ('artifact-policy.json', 'node-capacity.json', 'project-quota.json')
 
 # ---- Android pins: filled by the Android pin PR from B.3a ----------------------
-ANDROID_RECORD_SHA = '5a4468875c5c97ef511b2991895f3c0a981606b9cd1983c45be8cfe8704e4d25'
-ANDROID_CANDIDATE_NAME = 'candidate-1USfkXJO'
+ANDROID_RECORD_SHA = 'b7782de83443cf2d9b5d7556709b975d55500fd85589a062b1d4456a5af808a4'
+ANDROID_CANDIDATE_NAME = 'candidate-HhKzHJPb'
 ANDROID_CANDIDATE_PINS = {
-    'root.ext4': '1c955a2fd4e889035250a9bb95f1de2a690ddc5370d783d339a8cd3331e8943b',
-    'data.ext4': 'cce707ca0be84db4556559a1781ca30554d058c37334399fb01f771c4746c928',
-    'SHA256SUMS': '9d6601bd892520b4359da4e318da49b00b47753cd7e8d1d9100714d660e1ae22',
+    'root.ext4': 'd13bfffeb4477eb5f5762ab9f43915ab4354c183758ba2d132947a6d8cfeb1f6',
+    'data.ext4': 'decc1198555a20ea3bb085af89ed9d269bbb7b47a3f1ccfaaffa8f513e3e8cbc',
+    'SHA256SUMS': '8443b0d471623ceb1a522dfb26d028d4f6529ceee4d8bfdd4309db475ba668ca',
     'android-profile.json': 'd983ed1d34365037e5f8ee959eb6bf253f4e38956e62e85bbed7047fb70f59e3',
 }
 # The snapshot bootstrap initrd the node qualifies with: a SHA-256, or '' for none
 # (RuntimeArtifacts.initrd is omitted). The placeholder refuses.
-ANDROID_INITRD_SHA = '71b522414d1369a259860456606aee27ee91369fc67d0e4640d7d2ebe6a1ea36'
+ANDROID_INITRD_SHA = '2c4129ff4dda193eec315ff980878603454f724c78e2c5685ca2742c368130ed'
 ANDROID_PIN_NAMES = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.json')
 
 

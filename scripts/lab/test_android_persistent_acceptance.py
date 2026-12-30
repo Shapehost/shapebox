@@ -173,6 +173,63 @@ class AcceptanceContracts(unittest.TestCase):
             with self.assertRaises(TimeoutError): a.observe(runtime, ready, 10, evidence)
         self.assertEqual((runtime.observations, evidence), (0, []))
 
+    def test_startup_waits_for_a_fresh_portrait_after_rotation(self):
+        ready, binding = self.binding()
+        active = 'Result=success\nActiveState=active\n'
+        starting = 'ActiveState=activating\nResult=success\n'
+        portrait, landscape = (720, 1280), (1280, 720)
+
+        class Runtime:
+            def __init__(self, states, screens, ids=('c', 'c')):
+                self.states, self.screens, self.ids = map(iter, (states, screens, ids))
+                self.requests = []
+
+            def alive(self): pass
+
+            def command(self, *argv, **options):
+                if argv[0] == '/usr/bin/docker':
+                    return dict(exit_code=0, timed_out=False, stdout=next(self.ids)*64)
+                assert argv == ('/usr/bin/systemctl', 'show', 'agents-cloud-android.service',
+                                '--property=ActiveState', '--property=Result')
+                return dict(stdout=next(self.states))
+
+            def request(self, query):
+                self.requests.append(query)
+                width, height = next(self.screens)
+                return {'android': dict(version=1, binding=query['android'], image_id=a.IMAGE_ID,
+                                        stage='ready', ready=True, width=width, height=height)}
+
+        for screen in (landscape, portrait):
+            runtime = Runtime([starting, active, active], [screen, portrait])
+            evidence = []
+            with patch.object(a.time, 'monotonic', return_value=0), patch.object(a.time, 'sleep') as sleep:
+                self.assertEqual(a.observe(runtime, ready, 10, evidence), binding)
+                sleep.assert_called_once_with(2)
+            self.assertEqual([q['android'] for q in runtime.requests], [binding, binding])
+            self.assertNotEqual(runtime.requests[0]['id'], runtime.requests[1]['id'])
+            self.assertEqual([(v['width'], v['height']) for v in evidence], [portrait])
+
+        for failure, runtime in [
+                ('Container changed', Runtime([starting], [landscape], ('c', 'd'))),
+                ('display geometry', Runtime([active], [landscape])),
+                ('display geometry', Runtime([starting], [(800, 600)])),
+                ('startup changed', Runtime([active, starting], [portrait])),
+                ('not successful', Runtime(['ActiveState=failed\nResult=exit-code\n'], [])),
+                ('not successful', Runtime([starting.replace('success', 'timeout')], [])),
+                ('not successful', Runtime([active + 'Result=success\n'], []))]:
+            evidence = []
+            with self.subTest(failure=failure), patch.object(a.time, 'monotonic', return_value=0), \
+                    patch.object(a.time, 'sleep'), self.assertRaisesRegex(RuntimeError, failure):
+                a.observe(runtime, ready, 10, evidence)
+            self.assertEqual(evidence, [])
+
+        for runtime in (Runtime([starting], [landscape]), Runtime([active, active], [portrait])):
+            evidence = []
+            with patch.object(a.time, 'monotonic', side_effect=[0, 10]), \
+                    patch.object(a.time, 'sleep'), self.assertRaises(TimeoutError):
+                a.observe(runtime, ready, 10, evidence)
+            self.assertEqual(evidence, [])
+
     def test_shutdown_ack_is_not_vmm_exit(self):
         _, binding = self.binding()
         class Process:
