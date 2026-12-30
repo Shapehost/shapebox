@@ -165,7 +165,7 @@ enrollment pins and independent approval steps as above.
    Unix peer authentication and a new throwaway issuer. Use
    `/var/lib/shapebox` for DATA. Plan restricted Linux networking with
    automatic qualification, runtime and lifecycle reconciliation and no
-   resource envelope. The [measured fixture](../reports/upgrade-installed-authorization-2026-12-30.md)
+   resource envelope. The [original fixture](../reports/upgrade-installed-authorization-2026-12-30.md)
    disabled optional exec reconciliation **before** installation. Its
    periodic watermark updates can invalidate the directory observation.
    Never change a live configuration, ignore a directory change or suspend
@@ -212,6 +212,35 @@ enrollment pins and independent approval steps as above.
    upgrade journal, and unchanged services after installation replay.
    Stop the services, shut down the guest and remove its disposable
    storage. Preserve only redacted results and digests.
+
+## Repeat first authorization with exec reconciliation enabled
+
+Use a fresh disposable VM, a matching review for `v0.0.0-ci.3` and
+`v0.0.0-ci.4`, and the same four separate admissions. Do not edit an
+existing installation or reuse its ticket. Build the observer with
+`-tags 'integration ins01vm ins01cycle'`. Set `exec_reconciliation`
+in the original node input before reviewing the plan.
+
+Independently verify the source commit and both installed executables
+against the reviewed [source build](../../internal/serviceinstall/upgrade_cycle_ins01vm_linux.go).
+Supply `-ins01-cycle=inspect-v1,<source commit>,<node-agent SHA-256>`
+on each test invocation. Neither a version string nor an uncontended
+directory lock establishes that a running worker participates. The
+ordinary test binary has no such flag.
+
+Independently observe atomic replacements of `exec-retention.json`
+before standalone genesis, after that review and again after the
+authorization test. Watch only the directory events and file metadata.
+Allow for retry backoff. Check the original service invocations and
+restart counts each time. The standalone observer must refuse altered
+approval and preserve the original watermark stamp during five seconds
+under its exclusive lock. It must see no pending write, service loss or
+directory change during custody. The outer command includes time
+outside custody, when worker events are expected.
+
+Do not retry issuance on contention, a lost observation, or an ambiguous
+SQL outcome. Preserve the evidence and use a new VM and request for
+a new rehearsal. This observer is confined to the test fixture.
 
 ## Measure helper startup
 

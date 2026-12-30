@@ -1,13 +1,15 @@
 # INS-01 disposable first authorization on 30 December 2026
 
-**Two isolated Linux guests passed cancellation, first authorization
-and replay with the optional execution worker disabled.** The
-worker-enabled configuration still needs a safe observation window. This test stopped before publishing an upgrade intent.
-INS-01 remains open.
+**Cancellation, first authorization and exact replay passed with
+execution reconciliation both disabled and enabled.** The
+[worker-enabled test](#repeat-with-the-execution-worker-enabled)
+used two new test releases and observed the retention file before,
+during and after the guarded interval. All rehearsals stopped before
+publishing an upgrade intent. INS-01 remains open.
 
 ## What ran
 
-Each attempt used a fresh Ubuntu 24.04 KVM guest. The
+Each attempt used a fresh Ubuntu 24.04 KVM guest. For the initial runs the
 [test-signed R1 and R2 archives](upgrade-installed-pair-2026-12-30.md)
 and public publisher were unchanged. The installed helper and node ran
 R1 under systemd. The R1 verifier also checked the extracted R2 control
@@ -44,7 +46,7 @@ This trace establishes a conflict on the measured run. It cannot identify
 the cause of every earlier refusal.
 
 Keep the rejection floor, stamp checks and observation cancellation in
-force. Both passing guests specified `exec_reconciliation: false` in their
+force. The first two passing guests set `exec_reconciliation: false` in their
 original plans. Automatic qualification, lifecycle and runtime reconciliation
 remained enabled. No live service was stopped or reconfigured to create the
 window.
@@ -142,6 +144,70 @@ upgrade journal or candidate was created.
 | Cleanup | `ecf850fea130ec407ccbee47139f74052abcdef95ea13bb42c1f9da63cccc707` |
 
 See the [disposable procedure](../testing/upgrade-installed-helper.md#verify-first-authorization-in-a-disposable-guest).
-The worker-enabled path, an authenticated production owner, installed
-upgrade, service health, recovery and settlement still require separate
-evidence.
+
+## Repeat with the execution worker enabled
+
+The earlier installed run refused a directory change while an idle
+worker advanced its retention floor. The next run used two independently
+reproduced test packages. Both declared that helper startup writes state.
+The source participates in the [exec lock](../exec-request-retention.md).
+The target adds the opt-in authorization code. Neither is a public release.
+
+| Verified input | Installed source | Target and control plane |
+| --- | --- | --- |
+| Version | `v0.0.0-ci.3` | `v0.0.0-ci.4` |
+| Commit | `ccb432f35e7c42c5e101374680b88f927dd4a5a8` | `40f7d005940b4f5af11bda1d2874cc4837237303` |
+| Archive SHA-256 | `a387f96ffc923d0874a8a26acbcc9ea6ac42392418d47900012d413515a3f412` | `fdc6bda9ea7dde068213c1e3c661a2f4cd5681ffd38e4aee474b2a4c3523210e` |
+| Manifest SHA-256 | `27f20157f9cd6ebb8ff659f8b473c66df8a1c13c931127fc6c7a94446fd6eae8` | `2f2b4a293b977e2567cf0e88a5a9ff42bbb584f4f84fae2b99958e16859ebf26` |
+| Node agent SHA-256 | `47950c65dea7380492229640e07ff6e204caf0240c22bf70134e3290da4a1cc0` | `d7fc9616897ab15d486a918cf97613af65d29661fc5a65cfc688b80640ebfdad` |
+| Packaged compatibility SHA-256 | `cb940772215da54eb99ad31665d33be5456498f1793fba3be59cd10e7ea3a265` | `6584be730ec4ca73e0f27d897e079b16c611841e9e02ae367b4d383937890352` |
+
+The verifier used the compatibility record embedded by the packager,
+including the source commit. The input declaration alone has different
+bytes. Two clean builds per release agreed under a temporary signing
+identity. A restored test publisher signed both final manifests. The
+test VM received only public verification material. Both CLI checks
+matched all 16 fields and refused a higher epoch.
+
+A fresh Ubuntu 24.04 guest installed the source with exec reconciliation
+enabled from the outset. The tagged observer at
+`9b01361d3ecb4b1ff933f5a2348aaf4ad6534789` required
+separate approval of the source and agent. It compared both running
+executables, the process-visible bind, the original installed configuration
+and unit identities, the lifetime lock and the enrollment. It held a
+separate exclusive lock on the agent directory during each guarded
+observation. An independent watch still canceled the observation on
+process loss or directory changes.
+
+Two atomic retention-file replacements were observed during the
+five seconds before standalone genesis. In that command the test
+refused missing and altered approval, then checked an unchanged
+watermark stamp for **five seconds under lock**. The full command took
+7.859 seconds. The worker replaced the file again after release.
+
+All six guest tests passed with heartbeat samples 1, 2, 4 and 5,
+unchanged service invocations and zero restarts. The authorization
+command took 11.746 seconds. Its audit cancellation, single issuance,
+exact replay, receipt comparison and all eight database checks passed.
+The original worker replaced the retention file again after that command.
+The outer monitor observed one replacement during the standalone command
+and three during the authorization command. Those commands include
+work outside each protected interval. Neither observation relied on
+silencing the entire worker or ignoring directory events.
+
+The original installation replay passed. Both services stopped and
+the guest powered off after 202.31 seconds. The disposable storage
+was retired after receipt review. The test did not consume the grant,
+publish an installed intent, stage the target or settle an upgrade.
+
+| Worker-enabled test | SHA-256 |
+| --- | --- |
+| Signed pair review | `21171bf3e70cfc37c5172d4c2569653ae1c0719168e3dba157d644a05f1d8908` |
+| Test executable | `1cc00c25ead545a1a8cd711a26b5ec55f246c7c35572259a517839f7b5127869` |
+| Result | `a9792909f890f50901e5d0092ff030aa76c8da52c666ae828852e3cf73c52a7a` |
+| Review | `77770e9db99eecaf3534385ea51738326f7cc7b206e9a10b53ed6fe48c2cc9cb` |
+| Cleanup | `a7593cac17f696fba9e2d466007e39f4d4eab9bf1eb9456ec5b472231b50763a` |
+
+See the [worker-enabled procedure](../testing/upgrade-installed-helper.md#repeat-first-authorization-with-exec-reconciliation-enabled).
+Independent production custody, installed upgrade, service health,
+recovery and settlement still require separate evidence.
