@@ -44,7 +44,8 @@ func writerTestPaths(source bool) upgradeReleaseArchive {
 	if source {
 		prefix = "/tmp/shapebox-test-intent-current"
 	}
-	return upgradeReleaseArchive{Manifest: prefix + ".json", Signature: prefix + ".sig", Archive: prefix + ".tar.gz"}
+	// The verifier binds the original archive basename as well as its hash.
+	return upgradeReleaseArchive{Manifest: prefix + "/manifest.json", Signature: prefix + "/manifest.sig", Archive: prefix + "/release.tar.gz"}
 }
 
 func writerTestCopy(t *testing.T, path, dest string) {
@@ -177,6 +178,12 @@ func checkWriterComparison(t *testing.T, boot, mode string) {
 	for digest, x := range c.s.Releases {
 		pub.Publishers[digest] = x.Key
 		dest := writerTestPaths(digest == a.source.ManifestSHA256)
+		if filepath.Base(x.Archive) != filepath.Base(dest.Archive) {
+			t.Fatal("unexpected signed fixture archive name")
+		}
+		dir := filepath.Dir(dest.Archive)
+		journalOK(t, os.Mkdir(dir, 0700))
+		trackBridgePath(t, dir)
 		writerTestCopy(t, x.Manifest, dest.Manifest)
 		writerTestCopy(t, x.Signature, dest.Signature)
 		writerTestCopy(t, x.Archive, dest.Archive)
