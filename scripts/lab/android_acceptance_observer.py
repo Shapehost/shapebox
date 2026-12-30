@@ -88,7 +88,7 @@ def container_id(rt):
 
 def readiness(rt):
     """First incomplete typed stage; 'agent' while agent/container is unobservable."""
-    from android_persistent_acceptance import readiness_binding, validate_observation
+    from android_persistent_acceptance import readiness_binding, startup_observation
     try:
         ready = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
     except (OSError, RuntimeError, ValueError):
@@ -97,12 +97,8 @@ def readiness(rt):
     if not container:
         return {'stage': 'agent', 'guest_boot_id': ready.get('android_boot_id', ''), 'container_id': ''}
     binding = readiness_binding(ready, container)
-    reply = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe', 'android': binding})
-    if reply.get('error') == 'android_observation_unconfirmed':
-        return {'stage': 'agent', 'guest_boot_id': binding['guest_boot_id'], 'container_id': container}
-    value = reply.get('android')
-    validate_observation(value, binding)
-    return {'stage': value['stage'], 'guest_boot_id': binding['guest_boot_id'], 'container_id': container}
+    stage, _ = startup_observation(rt, binding)
+    return {'stage': stage, 'guest_boot_id': binding['guest_boot_id'], 'container_id': container}
 
 
 def inspect_json(rt, template):

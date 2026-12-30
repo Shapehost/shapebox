@@ -6,6 +6,9 @@ normal initramfs and verifies typed readiness, startup measurements and
 shutdown. Even on success the result has `qualified: false` and
 `managed_cycles: 0`. It grants no enrollment, template or promotion credit.
 
+See the [30 December first-boot record](../reports/android-first-boot-2026-12-30.md)
+for the reviewed input hashes, observed startup stages and teardown checks.
+
 ## Prepare a separate plan
 
 Start with an approved Linux amd64 coordinator and a clean, reviewed
@@ -41,6 +44,31 @@ new SMBIOS UUID, verifies the release, bundle, receipt and 14 manifest
 entries, and reconstructs the initramfs digest. Independently retain the
 plan bytes, digest and source inventory. Check the trusted interpreter and
 launcher digest **before** running either command in the guest.
+
+## Optional input checks on disposable clones
+
+To test the guest's actions on an empty Android home screen, add
+`--check-inputs` **when creating the plan**. Verify that both the plan and
+admission carry the scope `disposable Android normal first boot and input checks`.
+For this mode only, use
+`--confirm "android-cold-input:$SMBIOS_UUID:$BOOT_ID"` in the run command
+below. The default confirmation cannot enable this mode.
+
+On the same isolated VMM the launcher uses the typed Android guest protocol
+with a local disposable device ID. It confirms portrait geometry, requires
+the fixed text probe to be refused before delivery, and rotates to
+landscape. It attempts a rotation using the stale portrait epoch, requires
+an explicit refusal and verifies the landscape epoch is unchanged. The
+final rotation must restore portrait with a third distinct epoch. Every
+successful action must match the boot, agent, profile, container, startup
+epoch and operation. An uncertain reply fails the run without retry.
+
+Require `inputs_checked` in the private result, with
+`no_editor_refused` and `stale_epoch_refused` true, `distinct_display_epochs`
+equal to 3 and `final_orientation` equal to `portrait`. The two original
+startup readings must also match a fresh reading after the actions.
+These checks do not exercise control-plane authorization, APK installation,
+focused typing or a managed lifecycle. The run still records zero cycles.
 
 ## Verify the host and guest
 

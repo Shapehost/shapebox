@@ -122,6 +122,45 @@ class AcceptanceContracts(unittest.TestCase):
             self.assertEqual({n: v['inode'] for n, v in identities.items()}, before)
             self.assertTrue(all(not (source/n).exists() for n in a.GEOMETRY))
 
+    def test_action_and_observation_transport_deadlines(self):
+        reply = dict(version=1, id='request')
+        raw = a.canonical(reply)
+        for op, delay, outer, allowed in [('android_action', 27, None, True), ('android_observe', 27, None, False),
+                                          ('android_action', 32, None, False), ('android_action', 33, None, False),
+                                          ('android_action', 12, 12, False)]:
+            runtime = object.__new__(a.PersistentRuntime)
+            runtime.alive = lambda: None
+            runtime.proc = SimpleNamespace(pid=123)
+            if outer is not None:
+                runtime.deadline = outer
+            with self.subTest(op=op, delay=delay, outer=outer), patch.object(a, 'time') as clock, \
+                    patch.object(a.socket, 'socket') as sock:
+                clock.monotonic.return_value = 0
+                stream = sock.return_value.__enter__.return_value
+                pending = bytearray(b'OK 3\n'+struct.pack('!I', len(raw))+raw)
+
+                def receive(size):
+                    chunk = bytes(pending[:size])
+                    del pending[:size]
+                    # The last read can complete just as the caller loses its budget.
+                    if len(pending) == len(raw):
+                        clock.monotonic.return_value = delay - 1
+                    if not pending:
+                        clock.monotonic.return_value = delay
+                    return chunk
+
+                stream.recv.side_effect = receive
+                request = dict(reply, op=op)
+                if allowed:
+                    self.assertEqual(runtime.request(request), reply)
+                    self.assertFalse(pending)
+                    stream.settimeout.assert_called_with(6)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'transport deadline'):
+                        runtime.request(request)
+                sock.assert_called_once()
+                self.assertEqual(stream.sendall.call_count, 2)
+
     def test_transport_allows_only_typed_transient_observation_failure(self):
         class Stream:
             def __init__(self, reply):
@@ -195,7 +234,10 @@ class AcceptanceContracts(unittest.TestCase):
 
             def request(self, query):
                 self.requests.append(query)
-                width, height = next(self.screens)
+                screen = next(self.screens)
+                if screen is None:
+                    return {'error': 'android_observation_unconfirmed'}
+                width, height = screen
                 return {'android': dict(version=1, binding=query['android'], image_id=a.IMAGE_ID,
                                         stage='ready', ready=True, width=width, height=height)}
 
@@ -211,6 +253,7 @@ class AcceptanceContracts(unittest.TestCase):
 
         for failure, runtime in [
                 ('Container changed', Runtime([starting], [landscape], ('c', 'd'))),
+                ('Container changed', Runtime([starting], [None], ('c', 'd'))),
                 ('display geometry', Runtime([active], [landscape])),
                 ('display geometry', Runtime([starting], [(800, 600)])),
                 ('startup changed', Runtime([active, starting], [portrait])),
