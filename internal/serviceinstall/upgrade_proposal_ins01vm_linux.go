@@ -14,14 +14,14 @@ const ins01ProposalOrder = "ijji"
 // Build the two comparison values independently of the returning proposal.
 // This fixture has two units, no forwarding, no stack or resource change,
 // and one state-writing binary change. Never derive one digest from the other.
-func (first ins01VMFirst) proposalPins(initial upgradeInitialInstall, issued INS01VMReceipt, candidate ins01VerifiedRelease, created time.Time, next upgradeProposal) (string, upgradeProjectionApproval, bool) {
+func (first ins01VMFirst) proposalPins(initial upgradeInitialInstall, issued INS01VMReceipt, candidate ins01VerifiedRelease, created time.Time, next upgradeProposal) (string, string, upgradeProjectionApproval, bool) {
 	p, pair := first.plan, first.review
 	var zero upgradeProjectionApproval
 	var grant upgradeAuthorization
 	if !canonicalUpgradeRecord(issued.Reply, &grant) || created.IsZero() || created.Location() != time.UTC ||
 		p.Forwarding != nil || candidate.compat == nil || !candidate.compat.Record.HelperStartWritesState ||
 		grant.Payload.Class != "ii" || grant.Payload.StoppedMachines != 0 || !created.Before(grant.Payload.ExpiresAt) {
-		return "", zero, false
+		return "", "", zero, false
 	}
 	b := upgradePlanBinding{
 		FromPlanSHA256: p.Digest, FromReceiptSHA256: first.pin.InstallReceiptSHA256,
@@ -32,11 +32,11 @@ func (first ins01VMFirst) proposalPins(initial upgradeInitialInstall, issued INS
 	raw, err := json.Marshal(upgradeJournalPlan{Version: 1, Binding: b, Authorization: grant})
 	target, ok := upgradedPlan(p, candidate.manifest)
 	if err != nil || string(raw) != next.Plan || !ok || target.Agent.SHA256 != pair.R2.Agent || target.Forwarding != nil {
-		return "", zero, false
+		return "", "", zero, false
 	}
 	before, after, ok := upgradedPreflights(p, target, initial)
 	if !ok {
-		return "", zero, false
+		return "", "", zero, false
 	}
 	doc := upgradeReviewProjection{Version: 1, CreatedAt: created, Class: "ii", Target: target, Acknowledgements: []string{"no_automatic_rollback"}}
 	doc.From.PlanSHA256, doc.From.ReceiptSHA256 = p.Digest, first.pin.InstallReceiptSHA256
@@ -55,22 +55,22 @@ func (first ins01VMFirst) proposalPins(initial upgradeInitialInstall, issued INS
 	}
 	for _, change := range doc.Changes[1:] {
 		if change.FromSHA256 == change.ToSHA256 {
-			return "", zero, false
+			return "", "", zero, false
 		}
 		if _, err := readPinned(Pin{change.Path, change.FromSHA256}, maxJSON); err != nil {
-			return "", zero, false
+			return "", "", zero, false
 		}
 	}
 	empty, err := json.Marshal(doc)
 	if err != nil {
-		return "", zero, false
+		return "", "", zero, false
 	}
 	doc.Digest = hash(empty)
 	sealed, err := json.Marshal(doc)
 	if err != nil || string(sealed) != next.Review {
-		return "", zero, false
+		return "", "", zero, false
 	}
-	return hash(raw), upgradeProjectionApproval{
+	return hash(raw), hash(sealed), upgradeProjectionApproval{
 		Release:          upgradeReleasePin{pair.R2.Manifest, ins01R2, pair.Publisher},
 		Acknowledgements: upgradeAcknowledgements{NoAutomaticRollback: true},
 		DocumentSHA256:   doc.Digest,
@@ -139,7 +139,7 @@ func (first ins01VMFirst) compareProposal(ctx context.Context, data *os.File, s 
 	if err != nil || calls != 2 || next.Observation != string(raw) || next.history != nil {
 		return "proposal-project"
 	}
-	reviewed, approval, ok := first.proposalPins(s.Initial, issued, candidate, created, next)
+	reviewed, sealed, approval, ok := first.proposalPins(s.Initial, issued, candidate, created, next)
 	if !ok {
 		return "proposal-pins"
 	}
@@ -163,6 +163,20 @@ func (first ins01VMFirst) compareProposal(ctx context.Context, data *os.File, s 
 	}
 	if scope, err := installedLaunchScope(reviewed, next.Plan, next.Observation, time.Now().UTC().Add(time.Minute)); err != ErrRecoveryRequired || scope != (upgradeLaunchScope{}) {
 		return "proposal-launch"
+	}
+	if issued.owner != nil {
+		// Independently selected bytes and identities, before handing off
+		// the receipt lock. The owner never signs a caller-supplied hash.
+		in := first.in
+		in.catalog, in.witness, in.rows = s, w, []string{row}
+		in = in.cloneTrust()
+		a := writerIntentApproval{
+			intentOnly: true, source: upgradeReleasePin{r.R1.Manifest, ins01R1, r.Publisher},
+			sourceAgent: r.R1.Agent, targetAgent: r.R2.Agent, operator: approval, signature: r.R2.Signature,
+			journal: reviewed, sealed: sealed, observation: hash(raw), trust: in.trustDigest(p.NodeCA.SHA256),
+			prior: first.pin.Head, head: upgradeIssuerHead{1, hash([]byte(row))}, forward: created.Add(30 * time.Second),
+		}
+		return first.compareOwner(ctx, opt, s, w, row, issued, next, in, a, observe)
 	}
 	return ""
 }

@@ -23,6 +23,17 @@ type INS01VMReceipt struct {
 	Prior            machines.UpgradeIssuerHead
 	Reply            string
 	Read             func(context.Context) ([]string, error)
+	OwnerReview      context.Context // Optional test lifetime, independent of the observation.
+	owner            *ins01OwnerFixture
+}
+
+// The guest operator prepares a separate, empty directory before the
+// test. Hold its original pin from before the receipt and proposal reads.
+type ins01OwnerFixture struct {
+	root      *os.File
+	pin       upgradeOwnerPin
+	relock    func(func() string) string
+	challenge func(context.Context, byte, [32]byte) bool
 }
 
 // CheckINS01VMReceipt checks correspondence on the single-owner guest.
@@ -35,6 +46,22 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 		!upgradeID.MatchString(q.PolicyID) || q.InstallSHA256 != completion || q.NodeID != enrolled.Node ||
 		q.GenerationSHA256 != enrolled.Generation || q.ValiditySeconds != 600 {
 		return "echo-input"
+	}
+	if e.OwnerReview != nil {
+		const root = "/root/ins01vm/owner-review"
+		if enrolled.CycleApproval == "" || upgradeReviewExpired(e.OwnerReview) || rootPath(root, true) != nil {
+			return "owner-mode"
+		}
+		dir, err := os.Open(root)
+		if err != nil {
+			return "owner-root"
+		}
+		defer dir.Close()
+		pin, err := pinUpgradeOwner(dir)
+		if err != nil {
+			return "owner-pin"
+		}
+		e.owner = &ins01OwnerFixture{root: dir, pin: pin}
 	}
 	ctx, lose := context.WithTimeout(ctx, 25*time.Second)
 	defer lose()
@@ -61,7 +88,7 @@ func (first ins01VMFirst) echoLocked(ctx context.Context, lose context.CancelFun
 		return "echo-lock"
 	}
 	defer func() {
-		if data.Close() != nil {
+		if data != nil && data.Close() != nil {
 			why = "echo-close"
 		}
 	}()
@@ -106,10 +133,36 @@ func (first ins01VMFirst) echoLocked(ctx context.Context, lose context.CancelFun
 	if !stable() {
 		return "echo-observation"
 	}
+	// The owner must acquire its lock before DATA. End the receipt's
+	// DATA interval once, under continuous worker exclusion, PID watches
+	// and directory monitoring. Compare the original stamps on reentry.
+	handedOff := false
+	if e.owner != nil {
+		e.owner.relock = func(compare func() string) string {
+			if handedOff || compare == nil || !stable() {
+				return "owner-handoff"
+			}
+			handedOff = true
+			held := data
+			data = nil
+			if held.Close() != nil || upgradeReviewExpired(ctx) {
+				return "owner-close"
+			}
+			if step := compare(); step != "" {
+				return step
+			}
+			var err error
+			data, err = lockData(p.Snapshot.DataDir)
+			if err != nil {
+				return "owner-reacquire"
+			}
+			return ""
+		}
+	}
 	if step := first.compareEcho(ctx, lose, data, initial, archive, e); step != "" {
 		return step
 	}
-	if !stable() {
+	if handedOff != (e.owner != nil) || !stable() {
 		return "echo-changed"
 	}
 	return ""
@@ -173,7 +226,10 @@ func (first ins01VMFirst) compareEcho(ctx context.Context, lose context.CancelFu
 	// A mismatched expectation fails after both refreshes. A changed
 	// canonical row fails history verification before the issuer refresh.
 	const receiptOrder = "ijji" + "ijj" + "ijji"
-	const order = receiptOrder + ins01ProposalOrder
+	order := receiptOrder + ins01ProposalOrder
+	if e.owner != nil {
+		order += "oijjic"
+	}
 	seen := map[[32]byte]bool{}
 	check := func(step context.Context, role byte, node string, nonce [32]byte) bool {
 		if upgradeReviewExpired(step) || node != pin.NodeID || len(seen) >= len(order) ||
@@ -182,6 +238,11 @@ func (first ins01VMFirst) compareEcho(ctx context.Context, lose context.CancelFu
 		}
 		seen[nonce] = true
 		return true
+	}
+	if e.owner != nil {
+		e.owner.challenge = func(step context.Context, role byte, nonce [32]byte) bool {
+			return check(step, role, pin.NodeID, nonce)
+		}
 	}
 	s := upgradeCurrentSource{Initial: initial, NodeID: pin.NodeID, Witness: inventory,
 		Releases: map[string]upgradeReleaseArchive{initial.ManifestSHA256: archive},

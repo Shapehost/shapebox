@@ -42,6 +42,10 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	pair := os.Getenv("SHAPEBOX_INS01_PAIR_SHA256")
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
+	ownerMode := os.Getenv("SHAPEBOX_INS01_VM_OWNER_REVIEW")
+	if ownerMode != "" && (ownerMode != "inspect-v1" || enrollment.CycleApproval == "") {
+		t.Fatal("issue failed at owner-mode")
+	}
 	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
 		t.Fatal("issue failed at helper-prior")
 	}
@@ -166,6 +170,16 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 			return machines.ReadUpgradeIssuerSnapshot(readCtx, db, "root", schema, q.NodeID, complete, prior.PublicKey)
 		},
 	}
+	if ownerMode == "inspect-v1" {
+		// Simulate an independent owner lifetime beyond the 25s review.
+		var end context.CancelFunc
+		until := time.Now().Add(2 * time.Minute)
+		if deadline, ok := t.Deadline(); ok && deadline.Before(until) {
+			until = deadline
+		}
+		echo.OwnerReview, end = context.WithDeadline(t.Context(), until)
+		defer end()
+	}
 	if why := serviceinstall.CheckINS01VMReceipt(step, p, path, pair, complete, enrollment, echo); why != "" {
 		t.Fatalf("issue failed at %s", why)
 	}
@@ -174,6 +188,9 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	}
 	if enrollment.CycleApproval != "" {
 		t.Log("locked proposal checked, changed journal and document refused, no admission")
+	}
+	if echo.OwnerReview != nil {
+		t.Log("owner challenges checked, slot vacant, no admission")
 	}
 }
 
