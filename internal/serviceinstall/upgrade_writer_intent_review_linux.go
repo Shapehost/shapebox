@@ -124,7 +124,7 @@ func (r writerIntentInspection) compare(ctx, owner context.Context, path string,
 	if !live() {
 		return ErrRecoveryRequired
 	}
-	fd, openErr := openOwnerFile(r.root, upgradeOwnerLockName, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
+	fd, openErr := lockUpgradeServiceOwner(r.root, r.pin)
 	if openErr != nil {
 		return ErrRecoveryRequired
 	}
@@ -133,10 +133,8 @@ func (r writerIntentInspection) compare(ctx, owner context.Context, path string,
 			err = ErrRecoveryRequired
 		}
 	}()
-	file, ok := ownerFileStamp(fd, 0)
 	var fs unix.Statfs_t
-	if !ok || file != r.pin.file || unix.Fstatfs(fd, &fs) != nil || uint32(fs.Type) == unix.TMPFS_MAGIC ||
-		uint32(fs.Type) == unix.RAMFS_MAGIC || unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+	if !live() || unix.Fstatfs(fd, &fs) != nil || uint32(fs.Type) == unix.TMPFS_MAGIC || uint32(fs.Type) == unix.RAMFS_MAGIC {
 		return ErrRecoveryRequired
 	}
 	intact := func() bool {
