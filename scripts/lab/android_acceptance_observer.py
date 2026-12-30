@@ -79,7 +79,7 @@ def out(rt, *argv, allow_failure=False):
 
 
 def container_id(rt):
-    result = rt.command('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{{.Id}}', CONTAINER,
+    result = rt.command('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--type', 'container', '--format', '{{.Id}}', CONTAINER,
                         allow_failure=True, allow_timeout=True)
     if result['timed_out'] or result['exit_code'] != 0:
         return ''
