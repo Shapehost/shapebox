@@ -100,6 +100,23 @@ without a receipt, the reader accepts a matching pending marker and refuses
 a well-formed completion report for the same plan and authorization. Each
 case checks that ordinary replay stays closed and the evidence is unchanged.
 
+Active recovery checks the same [rollback decision](../../internal/serviceinstall/upgrade_interruption.go)
+before inspecting a stopped swap or sampling the running candidate's
+resources. A signed startup writer or a data floor above the installed
+release blocks both paths. The candidate's own rollback floor applies
+from `swapped` onward because startup can precede `helper_started`.
+The [journal writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+checks the authenticated predecessor again before recording rollback
+intent. Passing either check alone gives no authority to stop a service
+or replace a file.
+
+The [stopped swap tests](../../internal/serviceinstall/upgrade_restore_linux_test.go)
+and [running candidate tests](../../internal/serviceinstall/upgrade_candidate_restore_linux_test.go)
+use signed fixtures. They check that a refusal leaves the journal and
+service files unchanged, with no recovery callbacks. The stopped swap
+fixture also demonstrates that a higher candidate floor alone does not
+block restoration before the candidate can start.
+
 The journal review cannot detect evidence removed before observation.
 The optional [file comparison](#backup-comparison-under-the-installation-lock)
 requires a separate observer. Service health, workspace safety, installed
