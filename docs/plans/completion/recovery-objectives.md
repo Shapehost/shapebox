@@ -186,3 +186,14 @@ worker runs restored and checked 256 logical MiB three times. Those runs
 ended before guest startup. Measure a usable workload and the time
 spent on detection, operator decisions, retrieval and independent
 provisioning before comparing a result with an approved objective.
+
+## Installed metadata recovery on 30 December
+
+The [A, B, A drill](../../reports/recovery-installed-metadata-2026-12-30.md)
+used two encrypted snapshots and three fresh Ubuntu installations on
+one host. Each recovered the expected tickets, expired them, revoked
+one session and started a healthy packaged service. Target work after
+transfer took 11.662, 12.331 and 14.342 seconds through first readiness.
+The exercise did not measure a failure declaration or independent
+retrieval. It included no guest publication. Keep the owner objectives
+and the independent workload drill open.
