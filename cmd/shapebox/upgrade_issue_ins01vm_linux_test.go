@@ -42,8 +42,28 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	pair := os.Getenv("SHAPEBOX_INS01_PAIR_SHA256")
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
+	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
+		t.Fatal("issue failed at helper-prior")
+	}
+	// The separate approval covers the user, class, exact request key
+	// digest and target, but contains no cookie or raw request key.
+	var approved struct {
+		Actor, Class, KeySHA256, TargetPolicySHA256 string
+		Proposal                                    machines.UpgradeAuthorizationInput
+	}
+	raw := []byte(os.Getenv("SHAPEBOX_INS01_GRANT_REVIEW"))
+	if len(raw) == 0 || len(raw) > 2048 || ins01Digest(raw) != os.Getenv("SHAPEBOX_INS01_GRANT_REVIEW_SHA256") || json.Unmarshal(raw, &approved) != nil {
+		t.Fatal("issue failed at review")
+	}
+	canonical, err := json.Marshal(approved)
+	q := approved.Proposal
+	if err != nil || !bytes.Equal(raw, canonical) || approved.Class != "ii" || len(approved.TargetPolicySHA256) != 64 ||
+		q.NodeID != enrollment.Node || q.GenerationSHA256 != generation || q.InstallSHA256 != complete || q.ValiditySeconds != 600 {
+		t.Fatal("issue failed at proposal")
+	}
 	cfg, err := config.Load("/etc/shapebox-input/server.json")
 	if err != nil || cfg.DevLoopback || cfg.ExternalOrigin != ins01Origin || cfg.Listen != "127.0.0.1:17443" ||
+		cfg.AuthenticationPolicy != nil || len(cfg.ExecutionRetiredPublicKeys) != 0 || cfg.RecoveryReceiptFile != "" || cfg.RecoveryReceiptSHA256 != "" ||
 		cfg.DatabaseRuntimeRole != "root" || cfg.DatabaseURLFile != "/etc/shapebox-input/database.url" ||
 		cfg.ExecutionSigningKeyFile != "/etc/shapebox-input/execution-key.pem" || cfg.MigrationDatabaseURLFile != "/opt/ins01-owner/db.url" {
 		t.Fatal("issue failed at configuration")
@@ -96,35 +116,40 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	}
 	svc := auth.NewService(db)
 	principal, err := svc.Authenticate(ctx, control.Session)
-	if err != nil || !principal.User.PlatformAdmin || principal.User.ID != control.Actor || principal.User.Email != "ins01-operator@example.test" ||
+	if err != nil || !principal.User.PlatformAdmin || principal.User.ID != control.Actor || principal.User.ID != approved.Actor || principal.User.Email != "ins01-operator@example.test" ||
 		principal.SessionID == "" || !time.Now().Before(principal.ExpiresAt) {
 		t.Fatal("issue failed at principal")
 	}
 	cfg.AuthenticationPolicy = &config.AuthenticationPolicyConfig{MaxAuthAgeSeconds: 600}
-	h := &ins01VMIssuer{ctx: ctx, db: db, actor: control.Actor, session: control.Session, csrf: control.CSRF, data: p.Snapshot.DataDir}
+	h := &ins01VMIssuer{ctx: ctx, db: db, actor: approved.Actor, enrollment: enrollment, policy: q.PolicyID, target: approved.TargetPolicySHA256, session: control.Session, csrf: control.CSRF, data: p.Snapshot.DataDir}
 	h.handler, err = httpapi.NewWithUpgradeAuthorization(svc, cfg, store, h.actor, h.source)
 	if err != nil {
 		t.Fatal("issue failed at handler")
 	}
-	q := machines.UpgradeAuthorizationInput{NodeID: enrollment.Node, InstallSHA256: complete, GenerationSHA256: generation, ManifestSHA256: control.Manifest, PolicyID: control.Policy, ValiditySeconds: 600}
+	requested := machines.UpgradeAuthorizationInput{NodeID: enrollment.Node, InstallSHA256: complete, GenerationSHA256: generation, ManifestSHA256: control.Manifest, PolicyID: control.Policy, ValiditySeconds: 600}
 	h.path = "/v1/nodes/" + q.NodeID + "/upgrade-authorize"
-	h.body, err = json.Marshal(machines.UpgradeAuthorizationRequest{Key: control.RequestKey, Class: "ii", UpgradeAuthorizationInput: q})
-	if err != nil || !h.empty() {
+	h.body, err = json.Marshal(machines.UpgradeAuthorizationRequest{Key: control.RequestKey, Class: "ii", UpgradeAuthorizationInput: requested})
+	bad := enrollment
+	bad.Fingerprint[0] ^= 1
+	if err != nil || !h.empty() || !h.current(ctx, enrollment) || h.current(ctx, bad) {
 		t.Fatal("issue failed at prior")
 	}
-	test := serviceinstall.INS01VMGrant{Actor: h.actor, KeySHA256: ins01Digest([]byte(control.RequestKey)), Proposal: q, CancelAtAudit: true, Submit: h.submit}
+	if requested != q || ins01Digest([]byte(control.RequestKey)) != approved.KeySHA256 || !h.rejectChangedRequest(q, approved.KeySHA256) {
+		t.Fatal("issue failed at request-drift")
+	}
+	test := serviceinstall.INS01VMGrant{Actor: h.actor, KeySHA256: approved.KeySHA256, Proposal: q, CancelAtAudit: true, Submit: h.submit}
 	if why := serviceinstall.CheckINS01VMGrant(ctx, p, path, pair, complete, enrollment, test); why != "" {
 		t.Fatalf("audit wait failed at %s %s", why, h.failure)
 	}
-	if !h.empty() || !h.blocked || h.calls != 1 || len(h.raw) != 0 {
+	if !h.empty() || !h.blocked || h.calls != 2 || len(h.raw) != 0 {
 		t.Fatal("issue failed at cancellation")
 	}
 	test.CancelAtAudit = false
 	if why := serviceinstall.CheckINS01VMGrant(ctx, p, path, pair, complete, enrollment, test); why != "" {
 		t.Fatalf("issue failed at %s %s", why, h.failure)
 	}
-	if h.calls != 2 || len(h.raw) == 0 || h.prior.PublicKey != signer.PublicKey() || h.prior.InstallSHA256 != complete ||
-		!h.replay(q, test.KeySHA256, principal.SessionID) {
+	if h.calls != 3 || len(h.raw) == 0 || h.prior.PublicKey != signer.PublicKey() || h.prior.InstallSHA256 != complete ||
+		!h.replay(q, test.KeySHA256, principal.SessionID) || !h.current(ctx, enrollment) {
 		t.Fatalf("issue failed at replay %s", h.failure)
 	}
 	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
@@ -141,6 +166,8 @@ type ins01VMIssuer struct {
 	ctx                              context.Context
 	db                               *sql.DB
 	actor, session, csrf, path, data string
+	enrollment                       serviceinstall.INS01VMEnrollment
+	policy, target                   string
 	handler                          http.Handler
 	body, raw                        []byte
 	prior                            machines.UpgradeIssuerHead
@@ -148,6 +175,59 @@ type ins01VMIssuer struct {
 	calls                            int
 	blocked                          bool
 	failure                          string
+}
+
+// Match the consumed enrollment to the current certificate and effective
+// inventory. An old leaf with a valid signature can outlive a rotation.
+func (h *ins01VMIssuer) current(ctx context.Context, e serviceinstall.INS01VMEnrollment) bool {
+	var ok bool
+	err := h.db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT FROM machines)
+ AND NOT EXISTS(SELECT FROM machine_reservations)
+ AND EXISTS(SELECT FROM nodes n JOIN node_inventory i ON n.id=i.id
+ JOIN node_certificates c ON c.node_id=n.id AND c.fingerprint=n.cert_fingerprint
+ JOIN enrollment_tickets t ON t.node_id=n.id AND t.consumed_at IS NOT NULL AND t.certificate_pem=c.certificate_pem
+ JOIN node_capacities d ON d.node_id=n.id
+ JOIN node_artifact_policies p ON p.pool=n.pool
+ WHERE n.id=$1 AND n.reported_generation=$2 AND n.revoked_at IS NULL AND i.state='Ready'
+ AND c.status='active' AND c.fingerprint=$3 AND t.certificate_der=$4 AND sha256(t.certificate_der)=c.fingerprint
+ AND n.cert_serial=c.serial AND n.cert_not_after=c.not_after AND c.not_before<=clock_timestamp()
+ AND c.not_after>clock_timestamp()+interval '30 minutes'
+ AND d.maintenance AND NOT d.drain_only AND p.id=$5 AND p.manifest_sha256=$6
+ AND p.revoked_at IS NULL AND p.issuer_user_id=$7)`,
+		e.Node, e.Generation, e.Fingerprint[:], e.LeafDER, h.policy, h.target, h.actor).Scan(&ok)
+	return err == nil && ok
+}
+
+// Change just the key in the actual HTTP body. Consume a separate
+// review and require refusal before evidence acquisition or SQL writes.
+func (h *ins01VMIssuer) rejectChangedRequest(q machines.UpgradeAuthorizationInput, key string) bool {
+	var changed machines.UpgradeAuthorizationRequest
+	if json.Unmarshal(h.body, &changed) != nil {
+		return false
+	}
+	changed.Key = "1" + changed.Key[1:]
+	if ins01Digest([]byte(changed.Key)) == key {
+		changed.Key = "2" + changed.Key[1:]
+	}
+	body, err := json.Marshal(changed)
+	if err != nil || bytes.Equal(body, h.body) {
+		return false
+	}
+	if _, ok := machines.ParseUpgradeAuthorization(q.NodeID, body); !ok {
+		return false
+	}
+	observer, stop := context.WithTimeout(h.ctx, 10*time.Second)
+	defer stop()
+	opened := false
+	h.review = &machines.UpgradeAuthorizationReview{Actor: h.actor, KeySHA256: key, Proposal: q, Observer: observer, VerifyGenesis: func(context.Context) (upgradegrant.GenesisLease, error) {
+		opened = true
+		return nil, machines.ErrConflict
+	}}
+	original := h.body
+	h.body = body
+	w := h.post(observer)
+	h.body = original
+	return h.calls == 1 && h.review == nil && !opened && w.Code == http.StatusConflict && !strings.Contains(w.Body.String(), "signature") && h.empty()
 }
 
 func (h *ins01VMIssuer) empty() bool {
@@ -201,7 +281,7 @@ func (h *ins01VMIssuer) submit(r machines.UpgradeAuthorizationReview, lose conte
 	}
 	step, cancel := context.WithTimeout(h.ctx, 15*time.Second)
 	defer cancel()
-	if h.calls > 1 || h.review != nil || r.VerifyGenesis == nil || r.Actor != h.actor {
+	if h.calls < 1 || h.calls > 2 || !h.current(step, h.enrollment) || h.review != nil || r.VerifyGenesis == nil || r.Actor != h.actor {
 		return fail("scope")
 	}
 	verify := r.VerifyGenesis
@@ -217,7 +297,7 @@ func (h *ins01VMIssuer) submit(r machines.UpgradeAuthorizationReview, lose conte
 		return lease, nil
 	}
 	h.review = &r
-	if h.calls == 0 {
+	if h.calls == 1 {
 		tx, err := h.db.BeginTx(step, nil)
 		if err != nil {
 			return fail("holder")
@@ -253,6 +333,20 @@ func (h *ins01VMIssuer) submit(r machines.UpgradeAuthorizationReview, lose conte
 			select {
 			case <-done:
 				if opened == 0 {
+					if r.Observer.Err() != nil {
+						return fail("observer-lost")
+					}
+					if h.review != nil {
+						return fail("before-source")
+					}
+					switch w.Code {
+					case 400:
+						return fail("bad-request")
+					case 409:
+						return fail("source-conflict")
+					case 503:
+						return fail("source-unavailable")
+					}
 					return fail("before-genesis")
 				}
 				if lease == nil {
@@ -311,7 +405,7 @@ func (h *ins01VMIssuer) replay(q machines.UpgradeAuthorizationInput, key, sessio
 	defer stop()
 	h.review = &machines.UpgradeAuthorizationReview{Actor: h.actor, KeySHA256: key, Proposal: q, Head: head, Observer: observer}
 	w := h.post(observer)
-	if h.calls != 3 || w.Code != 200 || !bytes.Equal(h.raw, w.Body.Bytes()) {
+	if h.calls != 4 || w.Code != 200 || !bytes.Equal(h.raw, w.Body.Bytes()) {
 		h.failure = "response"
 		return false
 	}
@@ -322,6 +416,8 @@ func (h *ins01VMIssuer) replay(q machines.UpgradeAuthorizationInput, key, sessio
  AND (SELECT count(*) FROM node_service_upgrades)=1
  AND EXISTS(SELECT FROM node_service_upgrades WHERE node_id=$1 AND canonical_entry=$5 AND envelope=$6)
  AND (SELECT count(*) FROM node_upgrade_outcomes)=1
+ AND EXISTS(SELECT FROM node_upgrade_outcomes WHERE node_id=$1 AND install_receipt_sha256=decode($2,'hex') AND sequence=1
+ AND voided_at IS NULL AND expired_at IS NULL AND reported_at IS NULL AND receipt IS NULL AND report_sha256 IS NULL AND authorization_state IS NULL)
  AND (SELECT count(*) FROM audit_events WHERE action='node.upgrade.authorize')=1
  AND EXISTS(SELECT FROM audit_events WHERE action='node.upgrade.authorize' AND outcome='succeeded'
  AND actor_id=$7 AND auth_session_id=$8 AND target_id=$1 AND details->>'authorization_sha256'=$9)`,

@@ -33,7 +33,7 @@ type INS01VMGrant struct {
 // grant and a fully verified, forward-only proposal. Neither starts a writer.
 func CheckINS01VMGrant(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, test INS01VMGrant) string {
 	q := test.Proposal
-	if !upgradeID.MatchString(test.Actor) || !validHash(test.KeySHA256) || test.Submit == nil ||
+	if !upgradeID.MatchString(test.Actor) || !validHash(test.KeySHA256) || test.Submit == nil || !p.AutomaticQualification || p.Config.ResourceEnvelope ||
 		!upgradeID.MatchString(q.PolicyID) || q.NodeID != enrolled.Node || q.GenerationSHA256 != enrolled.Generation ||
 		q.InstallSHA256 != completion || q.ValiditySeconds != 600 {
 		return "issue-input"
@@ -69,7 +69,7 @@ func CheckINS01VMGrant(ctx context.Context, p Plan, path, pair, completion strin
 			return "issue-destination"
 		}
 		live, err := runningGenesis(observer, p)
-		if err != nil || !live.Helper.Valid() || live.Helper.SHA256 != enrolled.Generation ||
+		if err != nil || !live.Helper.Valid() || !live.Helper.RestrictedNetwork || live.Helper.Generation.ResourceEnvelope != nil || live.Helper.SHA256 != enrolled.Generation ||
 			live.RuntimeTrustSHA256 != hash([]byte(in.catalog.Initial.RuntimeTrust)) || in.protected(observer) != nil {
 			return "issue-observation"
 		}
@@ -109,63 +109,106 @@ func CheckINS01VMGrant(ctx context.Context, p Plan, path, pair, completion strin
 	})
 }
 
+// Bind the original process identities and directory before checking
+// the pinned ownership a second time. Stop joins the watcher and checks
+// readiness again so a queued event at the handoff cannot be missed.
+func ins01WatchGrant(agent string, pids [2]int, lose context.CancelFunc) (func() string, string) {
+	var fds [3]unix.PollFd
+	n := 0
+	cleanup := func() {
+		for _, f := range fds[:n] {
+			unix.Close(int(f.Fd))
+		}
+	}
+	add := func(fd int) { fds[n] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}; n++ }
+	for _, pid := range pids {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if err != nil {
+			cleanup()
+			return nil, "issue-pid"
+		}
+		add(fd)
+	}
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		cleanup()
+		return nil, "issue-tracker"
+	}
+	add(fd)
+	if _, err := unix.InotifyAddWatch(fd, agent, unix.IN_ATTRIB|unix.IN_CREATE|unix.IN_MODIFY|unix.IN_DELETE|unix.IN_MOVED_FROM|unix.IN_MOVED_TO|unix.IN_MOVE_SELF|unix.IN_DELETE_SELF|unix.IN_DONT_FOLLOW|unix.IN_ONLYDIR); err != nil {
+		cleanup()
+		return nil, "issue-watch"
+	}
+	poll := func(timeout int) string {
+		for {
+			n, err := unix.Poll(fds[:], timeout)
+			if err == unix.EINTR {
+				continue
+			}
+			if err != nil {
+				return "issue-poll"
+			}
+			if n == 0 {
+				return ""
+			}
+			if fds[0].Revents != 0 {
+				return "issue-node-exit"
+			}
+			if fds[1].Revents != 0 {
+				return "issue-helper-exit"
+			}
+			return "issue-agent-event"
+		}
+	}
+	stop := make(chan struct{})
+	done := make(chan string, 1)
+	go func() {
+		defer cleanup()
+		for {
+			reason := poll(10)
+			if reason == "" {
+				select {
+				case <-stop:
+					reason = poll(0)
+				default:
+					continue
+				}
+			}
+			if reason != "" {
+				lose()
+			}
+			done <- reason
+			return
+		}
+	}()
+	return func() string { close(stop); return <-done }, ""
+}
+
 // Watch the live processes and the agent directory during SQL. The VM has
 // no competing operator. Even a normal heartbeat invalidates this sample.
 // No agent key, certificate file or identity contents are opened here.
 func (first ins01VMFirst) monitorGrant(ctx context.Context, lose context.CancelFunc, r machines.UpgradeAuthorizationReview, test INS01VMGrant) ([]byte, string) {
 	state := first.in.state
-	var fds [3]unix.PollFd
-	for i, pid := range []int{first.live.node.MainPID, first.live.helper.MainPID} {
-		fd, err := unix.PidfdOpen(pid, 0)
-		if err != nil {
-			return nil, "issue-pid"
-		}
-		defer unix.Close(fd)
-		fds[i] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}
+	stop, why := ins01WatchGrant(state.agent.Name(), [2]int{first.live.node.MainPID, first.live.helper.MainPID}, lose)
+	if why != "" {
+		return nil, why
 	}
-	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
-	if err != nil {
-		return nil, "issue-tracker"
-	}
-	defer unix.Close(fd)
-	if _, err := unix.InotifyAddWatch(fd, state.agent.Name(), unix.IN_ATTRIB|unix.IN_CREATE|unix.IN_MODIFY|unix.IN_DELETE|unix.IN_MOVED_FROM|unix.IN_MOVED_TO|unix.IN_MOVE_SELF|unix.IN_DELETE_SELF|unix.IN_DONT_FOLLOW|unix.IN_ONLYDIR); err != nil {
-		return nil, "issue-watch"
-	}
-	fds[2] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}
 	before, err := upgradeIdentityStamp(state.agent)
 	if err != nil || first.in.protected(ctx) != nil {
+		stop()
 		return nil, "issue-prior"
 	}
-	stop := make(chan struct{})
-	done := make(chan bool, 1)
-	go func() {
-		for {
-			n, err := unix.Poll(fds[:], 10)
-			if err == unix.EINTR {
-				continue
-			}
-			if err != nil || n != 0 {
-				lose()
-				done <- false
-				return
-			}
-			select {
-			case <-stop:
-				done <- true
-				return
-			default:
-			}
-		}
-	}()
 	var raw []byte
 	var issueErr error
-	var stable bool
 	func() {
-		defer func() { close(stop); stable = <-done }()
+		defer func() { why = stop() }()
 		raw, issueErr = test.Submit(r, lose)
 	}()
+	if why != "" {
+		return nil, why
+	}
 	now, err := upgradeIdentityStamp(state.agent)
-	if !stable || err != nil || now != before {
+	if err != nil || now != before {
 		return nil, "issue-changed"
 	}
 	lock := int(state.data.Fd())
