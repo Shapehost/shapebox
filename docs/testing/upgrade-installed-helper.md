@@ -130,3 +130,51 @@ only the reviewed digests and outcomes.
 
 See the [30 December evidence](../reports/upgrade-installed-pair-2026-12-30.md)
 for the signed inputs, refusal checks and remaining work.
+
+## Measure helper startup
+
+Use separate disposable VMs for this part. Never use a machine with
+installed services. The [test observer](../../internal/serviceinstall/helper_start_ins01vm_linux_test.go)
+renders fixture files and checks individual observations. The VM owner
+controls service starts, sampling order, stop, cleanup and evidence
+retention. Exclude all other writers during the test.
+
+1. Prepare the same verified release pair and a protected R1 service
+   plan **without applying it**. Use an empty, root-owned mode 0700 XFS
+   workspace and the same verified artifacts and restricted networking.
+   Stop the private control plane. Leave the node uninstalled.
+2. Build the observer with
+   `CGO_ENABLED=0 go test -buildvcs=false -c -tags 'integration ins01vm' -o helper-start.test ./internal/serviceinstall`.
+   Verify its digest before execution in the VM. Set
+   `SHAPEBOX_INS01_DRAINED_VM=disposable-helper-v1`,
+   `SHAPEBOX_INS01_R1_PLAN`, `SHAPEBOX_INS01_R1_PLAN_SHA256` and
+   `SHAPEBOX_INS01_PAIR_SHA256` for both tests.
+3. Run `helper-start.test -test.v -test.count=1 -test.run '^TestINS01VMDrainedForms$'`
+   once. Check the five private files in `/root/ins01vm/forms` against
+   both releases. Only the executable digest may change between the two
+   unit files and their two preflights. The helper configuration must
+   stay the same. Use the reviewed helper unit, preflight, helper
+   configuration, pinned profile and runtime trust, and the release's
+   signed node agent under its digest with installed mode 0555.
+4. In one VM start R2 twice. In a separate VM start R1 once followed by
+   R2 twice. Stop cleanly between starts. Keep the workspace unchanged
+   between them. Check the service invocation, the executable, the
+   listener peer credentials and a successful node-UID process-metrics
+   request on both sides of each serving observation. Retain the unit's
+   exit result until its main PID, normal exit, status zero and zero
+   restarts have been confirmed. Check that the sockets and cgroup are
+   gone after each stop.
+5. For each boundary, independently hash the logical tree in the
+   [workspace reader's order](../../internal/serviceinstall/helper_workspace_linux_test.go).
+   Run `helper-start.test -test.v -test.count=1 -test.run '^TestINS01VMDrainedSample$'`
+   with `SHAPEBOX_INS01_HELPER_RELEASE` set to the exact version and
+   `SHAPEBOX_INS01_SAMPLE` set to `BEFORE`, `SERVING` or `AFTER`. Set
+   `SHAPEBOX_INS01_BEFORE`, `SHAPEBOX_INS01_SERVING` and
+   `SHAPEBOX_INS01_AFTER` as the measurements become available. Pass
+   `SHAPEBOX_INS01_HELPER_PID` from systemd for the serving sample.
+   The final check uses all three hashes and the signed declaration.
+   Reject any skipped or missing boundary and any change between one
+   stopped hash and the next before hash.
+6. Retain the checks and digests, then discard the disposable VM. The
+   [December measurements](../reports/upgrade-helper-start-2026-12-30.md)
+   cover these fixtures only.
