@@ -209,7 +209,7 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {
-	for _, name := range []string{"initial", "writer", "writer missing approval", "writer stripped review", "writer stale digest", "writer stale document", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "late installed agent drift", "omitted consumption", "missing issuance"} {
+	for _, name := range []string{"initial", "writer", "writer missing approval", "writer stripped review", "writer stale digest", "writer stale document", "writer expired", "writer changed declaration", "spurious acknowledgement", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "late installed agent drift", "omitted consumption", "missing issuance"} {
 		t.Run(name, func(t *testing.T) {
 			writer := strings.HasPrefix(name, "writer")
 			var fixture lockedCatalogFixture
@@ -285,6 +285,13 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 				approval.Release.PublisherID = hash(nil)
 			case "changed acknowledgement":
 				approval.Acknowledgements.Stopped = true
+			case "writer expired":
+				next.Clock = func() time.Time { return f.a.ExpiresAt }
+			case "writer changed declaration":
+				f.e.Compat.Record.HelperStartWritesState = false
+				next.Observation = string(upgradeJSON(t, f.e))
+			case "spurious acknowledgement":
+				approval.Acknowledgements.NoAutomaticRollback = true
 			case "writer missing approval":
 				approval.Acknowledgements.NoAutomaticRollback = false
 			case "writer stale digest":
@@ -327,7 +334,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 					if _, err := os.Lstat(target); err != nil {
 						t.Fatal("removed unrecorded destination", err)
 					}
-				case "missing releases", "linked releases", "unsafe releases", "detached opt", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "writer missing approval", "writer stale digest", "writer stale document", "writer stripped review":
+				case "missing releases", "linked releases", "unsafe releases", "detached opt", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "writer missing approval", "writer stale digest", "writer stale document", "writer stripped review", "writer expired", "writer changed declaration", "spurious acknowledgement":
 					wantReads, wantProbes = 0, 0
 				case "late installed agent drift":
 					got, err := os.ReadFile(agent)

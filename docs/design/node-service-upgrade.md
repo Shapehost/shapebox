@@ -432,9 +432,9 @@ happen before the upgrade, because snapshot creation is generation-bound too (§
 | Failure | State left | Fail-closed property |
 |---|---|---|
 | Release, chain, drain, authorization or KVM check fails | nothing changed (before intent) | refusal names the check |
-| Crash before `swap_intent` | new release staged, old units installed, helper maybe stopped | `upgrade-apply --recover` restarts the old helper and node from the journal; staged release kept |
-| Crash between `swap_intent` and `admission_reopen_intent` | units in old or new form, helper stopped or new | `--recover` restores the old form byte for byte and verifies; a byte matching neither form refuses and retains (handoff rule) |
-| New helper fails stage 1 | automatic rollback as above | the node agent never ran on the new release |
+| Crash before `swap_intent` | new release staged, old units installed, helper possibly stopped | Keep the staged release. Require a reviewed recovery path before restarting services. |
+| Crash between `swap_intent` and `admission_reopen_intent` | units in old or new form, helper stopped or new | Only an eligible rollback can restore and verify the old forms. A state writer, unsafe floor or unrecognized file requires retention and operator review. |
+| New helper fails stage 1 | rollback if eligible, otherwise keep admission closed | The new node agent has never run. Preserve both releases and the journal if the helper may have written incompatible state. |
 | Rollback's old helper fails stage 1 | both releases on disk, helper down, node closed | stop at `rollback_failed`; no further unit action; operator review. The CP sees a stale heartbeat. Machines: none (drained) |
 | New node agent fails stage 2 | new release running, node unit maybe restarting | no automatic action (route 2 rule). Receipt `node_unverified`. Operator chooses fix-forward or a downgrade plan |
 | Node qualifies but stays `Validating` | node up, not Ready | no pool policy equals the new artifacts. The authorization should have caught it; register the policy |
@@ -2067,7 +2067,11 @@ older journals preserves their exact bytes and permits historical diagnosis.
 
 The [locked review tests](../../internal/serviceinstall/upgrade_catalog_review_linux_test.go)
 check both independently retained digests. Removing the operator document
-cannot convert a state writer into a journal-only review. The installed
+cannot convert a state writer into a journal-only review. The issuer and
+journal readers check the pinned node, trust, canonical records, grant,
+reported consumption and release declaration before contacting witnesses.
+The signed history and final time checks must still pass. Historical
+diagnosis uses the recorded intent time (§3.6). The installed
 release must still meet the current data floor and the candidate's rollback
 floor. The target must still meet the data and security floors. This review
 does not authorize an installed launch, a rollback, or a retry. The
