@@ -495,7 +495,7 @@ def same_startup_owner(rt, proof, operation):
 
 def startup_observation(rt, proof, machine, owner, operation):
     """Use only the existing owned guest command transport. Never log the receipt."""
-    from android_persistent_acceptance import readiness_binding, unique_object
+    from android_persistent_acceptance import decode_startup_observation
     try:
         same_startup_owner(rt, proof, operation)
         first = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
@@ -504,24 +504,8 @@ def startup_observation(rt, proof, machine, owner, operation):
         same_startup_owner(rt, proof, operation)
         last = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
         same_startup_owner(rt, proof, operation)
-        raw = result['stdout']
-        if (type(result['exit_code']) is not int or result['exit_code'] != 0
-                or result['timed_out'] is not False or result['stderr'] != ''
-                or not raw.isascii() or not 1 <= len(raw) <= 512):
-            raise ValueError
-        value = json.loads(raw, object_pairs_hook=unique_object)
-        if (type(value) is not dict or set(value) != {'version', 'guest_boot_id', 'container_id', 'container_epoch',
-                                                    'privileged', 'before_bytes', 'after_bytes'}
-                or raw != json.dumps(value, separators=(',', ':')) + '\n'
-                or type(value['version']) is not int or value['version'] != 1
-                or type(value['privileged']) is not bool
-                or not re.fullmatch('[0-9a-f]{64}', value['container_epoch'])
-                or any(type(value[k]) is not int or not 1 <= value[k] <= 65536 for k in ('before_bytes', 'after_bytes'))):
-            raise ValueError
-        container = value['container_id']
-        binding = readiness_binding(first, container)
-        if binding != readiness_binding(last, container) or binding['guest_boot_id'] != value['guest_boot_id']:
-            raise ValueError
+        binding, value = decode_startup_observation(result, first, last)
+        container = binding['container_id']
         before, after = value['before_bytes'], value['after_bytes']
         parts = ('android-startup-v1', machine, owner, operation, binding['guest_boot_id'], binding['agent_epoch'],
                  binding['profile_sha256'], container, value['container_epoch'], str(before), str(after))
