@@ -23,6 +23,9 @@ func runClient(ctx context.Context, args []string, raw []byte) (string, error) {
 	out := &smallOutput{}
 	cmd.Stdout = out
 	err := cmd.Run()
+	if out.overflow {
+		return "", ErrUnconfirmed
+	}
 	return out.String(), err
 }
 func send(ctx context.Context, run Runner, client func(context.Context, []string, []byte) (string, error), container, operation, text string, check func() error) error {
@@ -30,25 +33,29 @@ func send(ctx context.Context, run Runner, client func(context.Context, []string
 	if err != nil {
 		return err
 	}
-	if err = check(); err != nil {
+	if err = check(); err != nil || ctx.Err() != nil {
 		return ErrUnconfirmed
 	}
 	uid, err := Verify(ctx, run, container)
 	if err != nil {
 		return err
 	}
-	if err = check(); err != nil {
+	if err = check(); err != nil || ctx.Err() != nil {
 		return ErrUnconfirmed
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
+	// Bound the single app_process invocation separately. The checks
+	// after a timely reply still share the original action deadline.
+	clientCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	args := []string{"exec", "--user", "0", "-i", "-e", "CLASSPATH=" + ContainerAPK, container, "/system/bin/app_process", "/system/bin", "com.agentscloud.textime.Client", uid}
-	out, err := client(ctx, args, raw)
+	out, err := client(clientCtx, args, raw)
+	until, _ := clientCtx.Deadline()
+	timely := clientCtx.Err() == nil && time.Now().Before(until)
+	cancel()
 	refused := out == "AC_TEXT_NO_EDITOR\n"
-	if err != nil || (!refused && out != "AC_TEXT_COMMITTED\n") || ctx.Err() != nil {
+	if err != nil || !timely || (!refused && out != "AC_TEXT_COMMITTED\n") || ctx.Err() != nil {
 		return ErrUnconfirmed
 	}
-	if err = check(); err != nil {
+	if err = check(); err != nil || ctx.Err() != nil {
 		return ErrUnconfirmed
 	}
 	after, err := Verify(ctx, run, container)
@@ -61,11 +68,24 @@ func send(ctx context.Context, run Runner, client func(context.Context, []string
 	return nil
 }
 
-type smallOutput struct{ bytes.Buffer }
+// Keep the buffer private so io.Copy cannot bypass Write via ReadFrom.
+// Once the limit is exceeded, even a complete-looking prefix is unusable.
+type smallOutput struct {
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func (b *smallOutput) String() string {
+	if b.overflow {
+		return ""
+	}
+	return b.buf.String()
+}
 
 func (b *smallOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 64 {
+	if b.overflow || len(p) > 64-b.buf.Len() {
+		b.overflow = true
 		return 0, ErrUnconfirmed
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
