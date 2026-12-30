@@ -1,8 +1,8 @@
 # INS-01 disposable first authorization on 30 December 2026
 
-**An isolated Linux guest passed the cancellation, first authorization
-and replay checks with the optional execution worker disabled.** The worker-enabled configuration still needs a safe
-observation window. This test stopped before publishing an upgrade intent.
+**Two isolated Linux guests passed cancellation, first authorization
+and replay with the optional execution worker disabled.** The
+worker-enabled configuration still needs a safe observation window. This test stopped before publishing an upgrade intent.
 INS-01 remains open.
 
 ## What ran
@@ -17,7 +17,7 @@ A separate runtime role served the local control plane. The test
 database started at security epoch zero.
 
 The [opt-in test](../../cmd/shapebox/upgrade_issue_ins01vm_linux_test.go)
-at `7b77ff492055adf6a7b74b5c036c3ba3aa158e9e` used the same database,
+used the same database,
 fresh platform-admin session and disposable execution signer. The HTTP
 handler ran in process. There was no listening authorization endpoint.
 The fixture supplied two in-memory witnesses, a separately pinned
@@ -44,13 +44,25 @@ This trace establishes a conflict on the measured run. It cannot identify
 the cause of every earlier refusal.
 
 Keep the rejection floor, stamp checks and observation cancellation in
-force. The passing guest specified `exec_reconciliation: false` in its
-original plan. Automatic qualification, lifecycle and runtime reconciliation
+force. Both passing guests specified `exec_reconciliation: false` in their
+original plans. Automatic qualification, lifecycle and runtime reconciliation
 remained enabled. No live service was stopped or reconfigured to create the
-window. The trace stayed quiet across the separate 1,936 ms first-grant
-check and the 6,869 ms authorization test.
+window.
 
 ## Verification
+
+The first pass at `7b77ff492055adf6a7b74b5c036c3ba3aa158e9e`
+used the pre-rename data root. A repeat at
+`3279daffc2e07a8aea9762b62b8e6d6c2d1e56d8` used the documented
+`/var/lib/shapebox` root. One attempt at the new path timed out at
+the plan review before installation. A fresh guest passed all checks.
+The trace was quiet during both the first-grant check and the authorization
+test in each passing guest.
+
+| Fixture | First-grant check | Authorization test |
+| --- | ---: | ---: |
+| Original | 1,936 ms | 6,869 ms |
+| Documented data root | 1,512 ms | 6,624 ms |
 
 - Checked both signed releases, restricted networking, the running helper
   and node, Linux readiness, current enrollment certificate, original
@@ -80,14 +92,18 @@ check and the 6,869 ms authorization test.
 
 | Evidence | SHA-256 |
 | --- | --- |
-| Test executable | `042ea71b2a89009b8d812009b6b2ffac0648e367d4ec8023b71c8fabcf28b2ac` |
+| Original test executable | `042ea71b2a89009b8d812009b6b2ffac0648e367d4ec8023b71c8fabcf28b2ac` |
 | Reviewed R2 control plane | `7c830bfe124566307936b9e2567ff8d22dd97013ef3185ae22dac223b2d4fc95` |
 | R2 manifest | `b584882e3bc208b1e9ffb8085793665986b23414130ea91e009f48ce07931b5f` |
 | Worker-enabled trace review | `ced3c8ea51f6e4208687dd9ffd97619839f1c8058c83d214d010a33ffeb9928d` |
 | Worker-enabled cleanup | `8da12941b8e4bf7a78a7887e9cf7c37deff542b0ac97f630d1e298bb28e9f84f` |
-| Passing result | `0a90c893a780afb2ff77baf07a38f6fd34a441bdb198a036b8dae8886a6b1c43` |
-| Passing review | `f27f0de88466dfd0d02d2d7cea5fe9e6330238453ce0b7d0fd97a9322e1ae758` |
-| Passing cleanup | `b15e18f9053382dbcb1451d8c5d6d000652c26f74b63e84335b0c075e196c04d` |
+| Original result | `0a90c893a780afb2ff77baf07a38f6fd34a441bdb198a036b8dae8886a6b1c43` |
+| Original review | `f27f0de88466dfd0d02d2d7cea5fe9e6330238453ce0b7d0fd97a9322e1ae758` |
+| Original cleanup | `b15e18f9053382dbcb1451d8c5d6d000652c26f74b63e84335b0c075e196c04d` |
+| Documented root test executable | `d49dac8a473d03131fecf1ab25db9ce7b2fcc05b743dab3e151dd5cb22e8db00` |
+| Documented root result | `9c80d18be449acfc7f312c38b76843834817a578cbd5f37d4ef8ae194cb9c4c6` |
+| Documented root review | `089db0a6bb16d627d4f1840860bb006d6043ce7095f158a423de2e3462ac0e2f` |
+| Documented root cleanup | `1b21d09ecc85a9ecf0ef088ecfb76f941cea28b65b8c1e1db7143f2a87d5c8b1` |
 
 See the [disposable procedure](../testing/upgrade-installed-helper.md#verify-first-authorization-in-a-disposable-guest).
 The worker-enabled path, an authenticated production owner, installed
