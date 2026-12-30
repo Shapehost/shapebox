@@ -278,9 +278,9 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 				observe = nil
 			}
 			err = w.checkLockedNext(t.Context(), root, opt, s, head, []string{raw}, next, reviewed, observe)
-			if name == "missing installed agent" || name == "wrong installed bytes" || name == "wrong installed size" {
+			if name == "missing installed agent" || name == "wrong installed bytes" || name == "wrong installed size" || name == "missing runtime" {
 				if calls != 0 || probes != 0 {
-					t.Fatal("invalid installed agent reached authority", calls, probes)
+					t.Fatal("invalid installation reached the issuer or live probe", calls, probes)
 				}
 			} else if name == "first refresh" {
 				// The pinned receipt changed before replay. Do not query
@@ -291,7 +291,7 @@ func TestUpgradeIssuerLockedNext(t *testing.T) {
 			} else if name != "unreviewed" && name != "wrong DATA" && name != "missing probe" && name != "competing owner" && probes != 1 {
 				t.Fatal("missing probe", probes)
 			}
-			if (name == "policy only memory drift" || name == "missing runtime") && calls != 1 {
+			if name == "policy only memory drift" && calls != 1 {
 				t.Fatal("invalid host evidence must stop review before the issuer refresh", calls)
 			}
 			if name == "stable" || name == "stable policy only" || name == "installed and retained" {
