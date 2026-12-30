@@ -81,7 +81,7 @@ Two facts from #1040 matter here:
 The runtime workspace is below the `DATA` directory and on its XFS mount
 (`internal/installer/preflight.go:494`, `:507`). The service-install files and the mount
 target live on the root filesystem (`/etc/shapebox-services`,
-`internal/serviceinstall/plan.go:26`; `/var/lib/shapebox-node`,
+`internal/serviceinstall/plan.go:27`; `/var/lib/shapebox-node`,
 `internal/serviceinstall/apply.go:243`). The root filesystem can be any type.
 
 ## 2. Inventory: saved device numbers compared across a restart or a reboot
@@ -182,7 +182,7 @@ old-boot resume, they become cross-boot sites.
 | B1–B4 | **Yes:** every old-boot root refuses `ErrInvalid` at the gate. No recovery or retirement is possible. | No | Records and objects are on the same workspace filesystem. A replaced filesystem carries no old records, so there is nothing to accept. |
 | B5 | Yes: historical recovery refuses `ErrRecoveryRequired` | Only in the A4 mount-root case | The profile binding file is read after the identity check. |
 | B6 | Yes: a collection resumed after another reboot refuses (`collection_original_changed`, or at the root components) | No | The `/proc` absence check is a membership test and passes vacuously after a renumbering. Removal is safe today only because every removal step re-checks `collectionStatMatches` with the recorded device. |
-| C1 | Yes, from the first renewal after the reboot: every capture scan fails while an old-boot capture remains, so transitions, current-helper resume retirement and source-window checks refuse at once. Every prune fails and is reported. The record cap (256) is the backstop, so renewal stops when the cap is reached: at most about 2.6 days later, sooner by the number of captures already kept (`internal/hostruntime/qualification_provenance_retention.go:23-24`, `internal/hostruntime/qualification_lane.go:227-235`, `internal/hostruntime/qualification_provenance_files.go:13`). | No | A capture is a historical root identity. |
+| C1 | Yes, from the first renewal after the reboot: every capture scan fails while an old-boot capture remains, so transitions, current-helper resume retirement and source-window checks refuse at once. Every prune fails and is reported. The record cap (256) is the backstop, so renewal stops when the cap is reached: at most about 2.6 days later, sooner by the number of captures already kept (`internal/hostruntime/qualification_provenance_retention.go:23-24`, `internal/hostruntime/qualification_lane.go:236-248`, `internal/hostruntime/qualification_provenance_files.go:13`). | No | A capture is a historical root identity. |
 | D1–D4 | Not today (refused earlier, see §2 D). Later: D1 would label intact checkpoint objects `substituted`, and the others would refuse. | No | — |
 
 For a renumbering of the bound filesystem, every site fails closed. The cost is availability: a
