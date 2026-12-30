@@ -322,7 +322,7 @@ func short(s string) string {
 // android runs one typed action and returns its validated result, or nil and
 // the recorded failure detail. It never resubmits an action.
 func (d *Driver) android(ctx context.Context, machine string, q AndroidRequest) (*androidops.Result, AndroidOutcome, error) {
-	o, e := d.API.Android(ctx, machine, q)
+	o, e := d.requestAndroid(ctx, machine, q)
 	if e != nil {
 		return nil, o, e
 	}
@@ -834,7 +834,7 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	}()))
 	// The probe has no editable field: typed text must be definitely refused.
 	// A transport, read or deadline failure proves nothing and fails the check.
-	o, e := d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: d.display})
+	o, e := d.requestAndroid(ctx, d.source.ID, AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: d.display})
 	d.check("M6-02.text_no_focus_refused", "typed text", "text with no focused editable field is definitely refused (not delivered, not unknown)", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	initial := d.display
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "landscape", DisplayEpoch: initial})
@@ -845,7 +845,7 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	if v, _, ok := d.openViewer(ctx, d.source.ID, "landscape", 1280, 720, "M6-02.orientation_landscape_frame", "signed orientation"); ok {
 		v.Close()
 	}
-	o, e = d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
+	o, e = d.requestAndroid(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
 	d.check("M6-02.orientation_stale_epoch_refused", "signed orientation", "rotation with a stale display epoch is definitely refused", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: landscape})
 	// Returning to the original geometry must not revive its stale display epoch.
@@ -1575,4 +1575,21 @@ func (d *Driver) uninstallForkProbe(ctx context.Context, machine string) {
 	}
 	res, _, err = d.android(ctx, machine, AndroidRequest{Action: "list", Binding: &b})
 	d.check("M6-02.apk_removed", "fork probe removal", "third-party package list lacks "+ProbePackage, err == nil && res.Action == "list" && res.Binding == b && !slices.Contains(res.Packages, ProbePackage), errText(err, machine))
+}
+
+// requestAndroid pins each action to the verified running operation. A restart
+// or resume replaces the source start ID. A restored fork has its own ID.
+func (d *Driver) requestAndroid(ctx context.Context, machine string, q AndroidRequest) (AndroidOutcome, error) {
+	if machine == "" {
+		return AndroidOutcome{}, errors.New("Android action target is empty")
+	}
+	switch machine {
+	case d.source.ID:
+		q.ExpectedStartOperationID = d.source.CurrentOperationID
+	case d.forkAdmission.ID:
+		q.ExpectedStartOperationID = d.forkAdmission.CurrentOperationID
+	default:
+		return AndroidOutcome{}, errors.New("Android action target is outside this run")
+	}
+	return d.API.Android(ctx, machine, q)
 }

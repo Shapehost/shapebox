@@ -50,6 +50,10 @@ func TestClientAndroidActionDeadline(t *testing.T) {
 		{name: "foreign admission", request: text},
 		{name: "empty admission digest", request: rotate},
 		{name: "different start", request: rotate, wantReads: 1},
+		{name: "wrong start refusal", request: text},
+		{name: "wrong start success", request: list},
+		{name: "missing start pin", request: rotate},
+		{name: "malformed start pin", request: list},
 		{name: "different pending", request: text, wantReads: 1},
 		{name: "different success", request: list, wantReads: 1},
 		{name: "different command", request: rotate, wantReads: 1},
@@ -69,6 +73,7 @@ func TestClientAndroidActionDeadline(t *testing.T) {
 			code := 0
 			final.Result = &guestexec.Result{Version: 1, ExecID: op, CommandSHA256: command, Status: final.Status, ExitCode: &code, Stdout: stdout}
 			q := tc.request
+			q.ExpectedStartOperationID = hexN(12, 32)
 			if q.Action == "text" || q.Action == "orientation" {
 				code = 1
 				final.Result.Stdout = nil
@@ -78,6 +83,16 @@ func TestClientAndroidActionDeadline(t *testing.T) {
 				pending.ProjectID = hexN(13, 32)
 			case "empty admission digest":
 				pending.CommandSHA256 = ""
+			case "missing start pin":
+				q.ExpectedStartOperationID = ""
+			case "malformed start pin":
+				q.ExpectedStartOperationID = "unverified"
+				pending.StartOperationID = q.ExpectedStartOperationID
+				final.StartOperationID = pending.StartOperationID
+			case "wrong start refusal", "wrong start success":
+				// Both responses name the same stale start.
+				pending.StartOperationID = hexN(13, 32)
+				final.StartOperationID = pending.StartOperationID
 			case "different start":
 				final.StartOperationID = hexN(13, 32)
 			case "different command", "different success":
@@ -95,7 +110,9 @@ func TestClientAndroidActionDeadline(t *testing.T) {
 				case "POST " + base:
 					posts.Add(1)
 					var in userclient.AndroidActionInput
-					if json.NewDecoder(r.Body).Decode(&in) != nil || in.Key == "" || in.Action != q.Action || in.Binding == nil || *in.Binding != binding ||
+					decoder := json.NewDecoder(r.Body)
+					decoder.DisallowUnknownFields()
+					if decoder.Decode(&in) != nil || in.Key == "" || in.Action != q.Action || in.Binding == nil || *in.Binding != binding ||
 						in.Text != q.Text || in.Orientation != q.Orientation || in.DisplayEpoch != q.DisplayEpoch {
 						t.Error("unexpected action admission")
 					}
@@ -167,6 +184,12 @@ func TestClientAndroidActionDeadline(t *testing.T) {
 				api.Poll = 700 * time.Millisecond
 			}
 			got, err := api.Android(ctx, machine, q)
+			if tc.name == "missing start pin" || tc.name == "malformed start pin" {
+				if err == nil || posts.Load() != 0 || reads.Load() != 0 || got != (AndroidOutcome{}) {
+					t.Fatal("sent or credited an action without a start pin")
+				}
+				return
+			}
 			if tc.rejectStatus != 0 {
 				if posts.Load() != 1 || reads.Load() != 0 || err != nil || got.Status != "rejected_at_admission" ||
 					got.OperationID != "" || got.Result != nil || got.Refused || refusedOutcome(got, err) {
@@ -175,7 +198,7 @@ func TestClientAndroidActionDeadline(t *testing.T) {
 				return
 			}
 			if posts.Load() != 1 || reads.Load() != tc.wantReads || got.OperationID != op {
-				t.Fatalf("admissions=%d reads=%d operation=%q", posts.Load(), reads.Load(), got.OperationID)
+				t.Fatalf("admissions=%d reads=%d operation=%q refusal=%t success=%t", posts.Load(), reads.Load(), got.OperationID, refusedOutcome(got, err), got.Result != nil)
 			}
 			if !errors.Is(err, tc.wantError) {
 				t.Fatalf("error %v, want %v", err, tc.wantError)
@@ -190,7 +213,7 @@ func TestClientAndroidActionDeadline(t *testing.T) {
 					t.Fatal("lost timely refusal")
 				}
 			case "foreign machine", "different command", "foreign admission", "empty admission digest",
-				"different start", "different pending", "different success":
+				"wrong start refusal", "wrong start success", "different start", "different pending", "different success":
 				if got.Status != "invalid_result" || got.Refused || got.Result != nil {
 					t.Fatal("credited a mismatched operation")
 				}
@@ -200,5 +223,31 @@ func TestClientAndroidActionDeadline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Compare against the simulated machine independently of the driver's copy.
+type startCheckingAPI struct{ fakeAPI }
+
+func (a startCheckingAPI) Android(ctx context.Context, machine string, q AndroidRequest) (AndroidOutcome, error) {
+	current := a.w.machines[machine]
+	if current == nil || q.ExpectedStartOperationID != current.m.CurrentOperationID {
+		return AndroidOutcome{}, errors.New("Android action pinned to a different runtime")
+	}
+	return a.fakeAPI.Android(ctx, machine, q)
+}
+
+func TestDriverUsesCurrentAndroidStart(t *testing.T) {
+	// No API is configured. A foreign or empty target must fail locally.
+	for _, target := range []string{"", hexN(91, 32)} {
+		if _, err := (&Driver{}).requestAndroid(t.Context(), target, AndroidRequest{Action: "describe"}); err == nil {
+			t.Fatal("accepted an untracked Android target")
+		}
+	}
+	w := newWorld()
+	d := driver(w, 2)
+	d.API = startCheckingAPI{fakeAPI{w}}
+	if r := d.Run(t.Context()); !r.Passed {
+		t.Fatalf("source, fork, restart or resume start mismatch: %v", r.Failures)
 	}
 }

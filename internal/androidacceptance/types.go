@@ -44,6 +44,10 @@ type AndroidRequest struct {
 	Text         string
 	Orientation  string
 	DisplayEpoch string
+
+	// ExpectedStartOperationID comes from the verified machine inventory.
+	// Keep it local, separate from the Android action sent to the server.
+	ExpectedStartOperationID string `json:"-"`
 }
 
 // AndroidOutcome is the terminal state of one typed Android operation. Result
