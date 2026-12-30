@@ -1176,6 +1176,9 @@ func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, err
 	if o.w.hit("identity_no_ssh_keys") {
 		id.SSHHostKeys = ""
 	}
+	if o.w.hit("identity_bad_ssh_keys") {
+		id.SSHHostKeys = "invalid"
+	}
 	if o.w.hit("identity_no_adb_keys") {
 		id.ADBKeys = ""
 	}
@@ -1496,7 +1499,9 @@ var failureCases = []struct {
 	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_kept": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_foreign": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_ssh_keys_kept": -1}},
-	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 1}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_bad_ssh_keys": 1}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_bad_ssh_keys": 2}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 2}},
 	{"M6-03.android_identifiers_copied", map[string]int{"fork_android_id_reset": -1}},
 	{"M6-03.android_identifiers_copied", map[string]int{"fork_adb_keys_changed": -1}},
@@ -1629,13 +1634,13 @@ func TestEveryAssertionHasAFailureCase(t *testing.T) {
 	}
 }
 
-func TestAndroidForkOptionalKeysAbsentOnBothSides(t *testing.T) {
-	r := run(t, map[string]int{"identity_no_ssh_keys": -1, "identity_no_adb_keys": -1}, 2)
+func TestAndroidForkGeneratesHostKeyForFreshSource(t *testing.T) {
+	r := run(t, map[string]int{"identity_no_ssh_keys": 1, "identity_no_adb_keys": -1}, 2)
 	if !r.Passed {
 		t.Fatal(r.Failures)
 	}
 	for id, observation := range map[string]string{
-		"M6-03.platform_identity_reset":    "ssh_keys_present=false",
+		"M6-03.platform_identity_reset":    "ssh_keys_present=true",
 		"M6-03.android_identifiers_copied": "adb_keys_present=false",
 	} {
 		if !slices.ContainsFunc(r.Assertions, func(a Assertion) bool {

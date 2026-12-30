@@ -412,6 +412,47 @@ func observerScript(t *testing.T, body string) ExternalObserver {
 	return ExternalObserver{Path: p}
 }
 
+func TestExternalObserverIdentitySSHHostKeys(t *testing.T) {
+	ref := MachineRef{ID: "m1", OperationID: "o", CurrentOperationID: "c"}
+	const field = `,"ssh_host_keys_sha256":`
+	digest := strings.Repeat("a", 64)
+	// Same keys and order as the independently pinned Python observer.
+	prefix := `{"version":1,"verb":"identity","machine_id":"m1","android_data_inode":1234,"os_machine_id_sha256":"` + digest + `","hostname_sha256":"` + digest + `"`
+	suffix := `,"android_id_sha256":"` + digest + `","adb_keys_sha256":"","container_id":"` + digest + `","owner_operation":"o","current_operation":"c"}`
+	for _, tc := range []struct {
+		name, fields, want string
+		valid              bool
+	}{
+		{"confirmed absent", field + `""`, "", true},
+		{"present", field + `"` + digest + `"`, digest, true},
+		{"missing", "", "", false},
+		{"null", field + "null", "", false},
+		{"non-string", field + "false", "", false},
+		{"short", field + `"abc"`, "", false},
+		{"non-hex", field + `"` + strings.Repeat("g", 64) + `"`, "", false},
+		{"uppercase", field + `"` + strings.ToUpper(digest) + `"`, "", false},
+		{"alias", strings.ToUpper(field) + `""`, "", false},
+		{"duplicate", field + `"` + digest + `"` + field + `""`, "", false},
+		{"mixed alias", field + `""` + strings.ToUpper(field) + `""`, "", false},
+		{"unknown", field + `"","extra":false`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := observerScript(t, "printf '%s' '"+prefix+tc.fields+suffix+"'")
+			got, err := o.Identity(t.Context(), ref)
+			if (err == nil) != tc.valid || got.SSHHostKeys != tc.want {
+				t.Fatalf("unexpected SSH host key evidence, err=%v", err)
+			}
+		})
+	}
+	for _, field := range []string{"android_id_sha256", "os_machine_id_sha256", "hostname_sha256", "adb_keys_sha256", "container_id"} {
+		raw := prefix + `,"ssh_host_keys_sha256":""` + suffix
+		bad := strings.Replace(raw, `"`+field+`":"`, `"`+field+`":"z`, 1)
+		if _, err := observerScript(t, "printf '%s' '"+bad+"'").Identity(t.Context(), ref); err == nil {
+			t.Errorf("accepted malformed %s", field)
+		}
+	}
+}
+
 func TestExternalObserverStrictEnvelope(t *testing.T) {
 	ref := MachineRef{ID: "m1", OperationID: "o", CurrentOperationID: "c"}
 	ok := observerScript(t, `test "$1 $2 $3 $5 $7" = "readiness --machine m1 o c" || exit 9; echo '{"version":1,"verb":"readiness","machine_id":"m1","owner_operation":"o","current_operation":"c","stage":"binder","guest_boot_id":"","container_id":""}'`)

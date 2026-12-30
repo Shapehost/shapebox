@@ -979,8 +979,10 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	sourceIdentity, e := d.Observer.Identity(ctx, refOf(d.source))
 	if e != nil {
 		d.fail("M6-03.source_identity", "fork identifiers", e)
+		sourceIdentity = Identity{}
 	} else if sourceIdentity.ContainerID != d.binding.ContainerID || sourceIdentity.MachineID != d.source.ID || !sourceIdentity.matches(refOf(d.source)) {
 		d.fail("M6-03.source_identity", "fork identifiers", errors.New("source observation names another runtime or container"))
+		sourceIdentity = Identity{}
 	} else {
 		d.check("M6-03.source_mounts", "snapshot disks", "source disk and writable bind checks returned an Android directory inode", sourceIdentity.AndroidDataInode > 2, fmt.Sprintf("inode=%d", sourceIdentity.AndroidDataInode))
 	}
@@ -1188,8 +1190,10 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 			// guestbootstrap.ResetIdentity writes the admitted machine's hostname before init.
 			expectedHost := sha256.Sum256([]byte("ac-" + fm.ID))
 			hostReset := sourceIdentity.Hostname != "" && fi.Hostname == hex.EncodeToString(expectedHost[:]) && fi.Hostname != sourceIdentity.Hostname
-			ssh := (fi.SSHHostKeys == "" && sourceIdentity.SSHHostKeys == "") ||
-				(fi.SSHHostKeys != "" && sourceIdentity.SSHHostKeys != "" && fi.SSHHostKeys != sourceIdentity.SSHHostKeys)
+			// A fresh source may have no host keys. ResetIdentity always
+			// publishes a new Ed25519 public key before the fork boots.
+			ssh := (sourceIdentity.SSHHostKeys == "" || evidenceDigest.MatchString(sourceIdentity.SSHHostKeys)) &&
+				evidenceDigest.MatchString(fi.SSHHostKeys) && fi.SSHHostKeys != sourceIdentity.SSHHostKeys
 			d.check("M6-03.platform_identity_reset", "fork identifiers", "fork hostname matches the admitted machine and platform identifiers differ from the source", machineReset && hostReset && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", machineReset, hostReset, fi.SSHHostKeys != ""))
 			// ADB keys may be absent on both sides; the observation says so
 			// rather than reporting absent keys as copied.
