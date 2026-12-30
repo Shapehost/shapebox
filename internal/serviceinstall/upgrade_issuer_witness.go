@@ -62,7 +62,11 @@ func (w upgradeIssuerWitness) verify(ctx context.Context, s upgradeCurrentSource
 // verifyNext requires a separately reviewed digest of the exact proposal.
 // This offline projection neither consumes a grant nor writes an intent.
 func (w upgradeIssuerWitness) verifyNext(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string) (upgradeIssuerHead, error) {
-	if upgradeReviewExpired(ctx) || next.Clock == nil || !next.matchesReview(reviewed) {
+	// A state writer requires a separate, authenticated operator review.
+	// Stripping the document must not turn it into a journal-only proposal.
+	var e upgradePlanEvidence
+	if upgradeReviewExpired(ctx) || next.Clock == nil || !next.matchesReview(reviewed) ||
+		decode([]byte(next.Observation), &e) != nil || e.Compat == nil || e.Compat.Record.HelperStartWritesState {
 		return upgradeIssuerHead{}, ErrRecoveryRequired
 	}
 	return w.review(ctx, s, scan, prior, rows, &next, time.Time{})

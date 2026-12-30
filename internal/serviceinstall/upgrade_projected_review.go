@@ -40,5 +40,8 @@ func (w upgradeIssuerWitness) verifyProjectedNext(ctx context.Context, s upgrade
 		return t
 	}
 	next.Review = "" // Only the journal remains to be verified.
-	return w.verifyNext(ctx, s, scan, prior, rows, next, reviewedJournal)
+	if upgradeReviewExpired(ctx) || !next.matchesReview(reviewedJournal) {
+		return zero, ErrRecoveryRequired
+	}
+	return w.review(ctx, s, scan, prior, rows, &next, time.Time{})
 }
