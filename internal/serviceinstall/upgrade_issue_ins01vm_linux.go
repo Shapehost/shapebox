@@ -211,8 +211,7 @@ func (first ins01VMFirst) monitorGrant(ctx context.Context, lose context.CancelF
 	if err != nil || now != before {
 		return nil, "issue-changed"
 	}
-	lock := int(state.data.Fd())
-	if unix.Flock(lock, unix.LOCK_EX|unix.LOCK_NB) != nil || unix.Flock(lock, unix.LOCK_UN) != nil {
+	if probeINS01VMData(first.in) != nil {
 		return nil, "issue-locked"
 	}
 	if issueErr != nil {

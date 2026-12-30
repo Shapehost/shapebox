@@ -14,9 +14,9 @@ import (
 )
 
 func TestExecRetentionReceiptGateAndMonotonicFloor(t *testing.T) {
-	dir := t.TempDir()
-	os.Chmod(dir, 0700)
-	c := &Client{cfg: Config{StateDirectory: dir}}
+	open, dir := commandClientFixture(t, http.NotFoundHandler())
+	c := open()
+	defer c.Close()
 	now := time.Now()
 	issued := now.Add(-time.Hour)
 	for i := 0; i < 1024; i++ {
@@ -99,9 +99,9 @@ func TestExecPendingFloorCannotAuthorizeOrExecuteAfterClockRollback(t *testing.T
 }
 
 func TestExecRetentionInterruptedWatermarkIsBoundedAndRejectsSymlink(t *testing.T) {
-	dir := t.TempDir()
-	os.Chmod(dir, 0700)
-	c := &Client{cfg: Config{StateDirectory: dir}}
+	open, dir := commandClientFixture(t, http.NotFoundHandler())
+	c := open()
+	defer c.Close()
 	pending := filepath.Join(dir, "exec-retention.json.pending")
 	if e := os.WriteFile(pending, []byte(`{"partial":`), 0600); e != nil {
 		t.Fatal(e)

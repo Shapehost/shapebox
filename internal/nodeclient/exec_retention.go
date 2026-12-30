@@ -18,7 +18,7 @@ func (c *Client) compactExecInbox(now time.Time) (int64, error) { return c.advan
 // advanceExecFloor reads, raises and publishes the watermark below the state
 // directory, pinned once (SEC-90 slice 3).
 func (c *Client) advanceExecFloor(now time.Time, minimum int64) (int64, error) {
-	root, e := pinStateRoot(c.cfg.StateDirectory)
+	root, e := c.pinExecRoot()
 	if e != nil {
 		return 0, e
 	}
@@ -50,7 +50,7 @@ func (c *Client) advanceExecFloor(now time.Time, minimum int64) (int64, error) {
 const execRetentionFile = "exec-retention.json"
 
 func (c *Client) execRejectionFloor() (int64, error) {
-	root, e := pinStateRoot(c.cfg.StateDirectory)
+	root, e := c.pinExecRoot()
 	if e != nil {
 		return 0, e
 	}

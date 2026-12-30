@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "scope": "Offline pinned managed IME candidate; no Android execution or installation",
+  "package": "com.agentscloud.textime",
+  "debuggable": false,
+  "permissions": [],
+  "transport": "root-peer Unix socket; fixed app_process client; stdin UTF8",
+  "apk_sha256": "c2b9ade73ba122ad427d5f6d8daa78a1b0f71f3af9707590de651e9b2fd00cd1",
+  "apk_bytes": 16849,
+  "source_sha256": {
+    "AndroidManifest.xml": "528523fc407a4d0cdf7db82631b0369401c039840e1377c749b30dccaf7f4ba7",
+    "res/xml/method.xml": "460a7a50bcd0128e0753881ed341783921c10a2a4cfaebc6e304b64f0d7dcc62",
+    "src/com/agentscloud/textime/Client.java": "534d765bf3c602f476887355ae95f7a070b89f46a48cfc6307d5d1d6ff1e836d",
+    "src/com/agentscloud/textime/Dispatch.java": "362ed63ce30c5f12344f974eb58b2e409382167a9fc6b7f102714b578bd0b9d6",
+    "src/com/agentscloud/textime/Peer.java": "4a4e217584d2b31f13890cc7f487c3145d20d51a17db0d2714963df6ff948297",
+    "src/com/agentscloud/textime/Protocol.java": "8c37f873383e9f76cb7f8774da9f7832c92e8f0904ebf064261507e082709c25",
+    "src/com/agentscloud/textime/TextIME.java": "57c658feaf8dc85786b2c79d4828ce3fd94397e1d25004bcb25f86f1b7113056",
+    "tests/ProtocolTest.java": "4e0a6167f07d470f83cdf8a67095a77a0265851d3ad2a9b700472ee8c483a749"
+  },
+  "builder_sha256": "edea579f3a82eab56fe26ad81f3517e31cefba847727f6cda5790b399706d676",
+  "runtime_inputs_sha256": {
+    "/Users/<user>/Library/Android/sdk/platforms/android-34/android.jar": "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/lib/d8.jar": "d43c8a94c9b1f1da1a7cc49c32b81e8cee1708b37ee8b530a81a0688222b42c0",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/lib/apksigner.jar": "eefdd6aed9db9fb849e4c98a50d8741e19d1b674ba6547220bcb9c3ed152123a",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/lib/modules": "bf4cd2bc7f1b80595f62ab9b33cfb58242d43cd111a49a16a568ab0d29a7772a",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/release": "d68c3995604bcac4e0386781fdfb8ee268ab7369cd167dca84edad3f88dd8c04"
+  },
+  "platform_sha256": "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
+  "tool_sha256": {
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/aapt2": "22d092d529b050c71016f3f4402f53fadcd358a65fe16df408c400f0fe9ffe62",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/d8": "b773a721be3d4988dea9660815a9e441b76100e5b0f5c72b5893cfadadc76c6f",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/zipalign": "4e0bf80ede4ddb7f48d83a7f0d09b343acebf44b8ff3224a6130f9f470957706",
+    "/Users/<user>/Library/Android/sdk/build-tools/34.0.0/apksigner": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/java": "de7045580bdfc8281d64f5db2b32b8c2eb07c1327803cea08abed826f2661216",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/javac": "9bf49c1393c540a4d8ae868aec5f7a2f4d438b89e78c4403db39af0130fb2c21",
+    "/Users/<user>/.local/share/mise/installs/java/temurin-17.0.19+10/bin/keytool": "95db9d329b3672dc751d91f21d606ba66f34a8fcb6ccce284c62de067ba1936b"
+  },
+  "test_output": "ProtocolTest PASS literal UTF8, bounds, peer, single dispatch, no editor, acknowledgements and truncation\n",
+  "certificate_verification": "Verifies\nVerified using v1 scheme (JAR signing): false\nVerified using v2 scheme (APK Signature Scheme v2): true\nVerified using v3 scheme (APK Signature Scheme v3): true\nVerified using v3.1 scheme (APK Signature Scheme v3.1): false\nVerified using v4 scheme (APK Signature Scheme v4): false\nVerified for SourceStamp: false\nNumber of signers: 1\nSigner #1 certificate DN: CN=Agents Cloud Test Fixture\nSigner #1 certificate SHA-256 digest: 755c982e3260f6c0fc4fe481c8c3866c86238c32673783c2551aefdb64300c40\nSigner #1 certificate SHA-1 digest: 16ef692d9acc3ff46912be5dd8914ef50ac2469c\nSigner #1 certificate MD5 digest: e0865101859a444f8f2f8106cbd7d0a8\nSigner #1 key algorithm: RSA\nSigner #1 key size (bits): 2048\nSigner #1 public key SHA-256 digest: 6c83848c5a390945dc4cfddd052e03ee5e177a771dc05128e751f76463cfcdc8\nSigner #1 public key SHA-1 digest: 3dbc9e50d085edc943be6beb70235a866fe00bfa\nSigner #1 public key MD5 digest: 216f1e1bf79e40950bcc813d3bab064b\n"
+}
