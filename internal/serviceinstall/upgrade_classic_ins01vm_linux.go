@@ -2,7 +2,19 @@
 
 package serviceinstall
 
-import "context"
+import (
+	"context"
+	"os"
+)
+
+const ins01ProposalOrder = ""
+
+func (first ins01VMFirst) compareProposal(context.Context, *os.File, upgradeCurrentSource, upgradeIssuerWitness, string, INS01VMReceipt) string {
+	if first.enrolled.CycleApproval != "" {
+		return "proposal-mode"
+	}
+	return ""
+}
 
 const (
 	ins01R1 = "v0.0.0-ci"

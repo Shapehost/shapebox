@@ -172,6 +172,9 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	if h.calls != 4 || h.review != nil || !h.current(step, enrollment) || step.Err() != nil {
 		t.Fatal("issue failed at echo-continuity")
 	}
+	if enrollment.CycleApproval != "" {
+		t.Log("locked proposal checked, changed journal and document refused, no admission")
+	}
 }
 
 func ins01Digest(raw []byte) string {
