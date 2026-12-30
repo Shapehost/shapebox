@@ -276,6 +276,40 @@ func TestStartupStagesDoNotLeakCommandFailures(t *testing.T) {
 	}
 }
 
+// A caller-controlled wrapper must not be able to supply a trusted label.
+type untrustedStartupWrapper struct{ cause error }
+
+func (w untrustedStartupWrapper) Error() string { panic("must not format foreign errors") }
+func (w untrustedStartupWrapper) Unwrap() error { return w.cause }
+
+func TestStartupFailureMessage(t *testing.T) {
+	for _, stage := range []startupStage{
+		"startup_identity", "startup_lock", "storage", "docker_info",
+		"firewall_input", "firewall_forward",
+		"image_list", "image_archive", "image_load", "image_inspect",
+		"container_list", "container_create", "container_inspect_before",
+		"container_image_profile", "container_start", "container_inspect_after",
+		"adb_connect", "text_helper",
+	} {
+		err := startupStageError{stage}
+		want := "Android startup unconfirmed (stage=" + string(stage) + ")"
+		if StartupFailureMessage(err) != want || err.Error() != want || !errors.Is(err, ErrUnconfirmed) {
+			t.Fatalf("unexpected startup diagnostic for %s", stage)
+		}
+	}
+
+	known := startupStageError{"image_load"}
+	for _, err := range []error{
+		nil, ErrUnconfirmed, errors.New(known.Error()), untrustedStartupWrapper{known},
+		errors.Join(known, errors.New("private output")), startupStageError{},
+		startupStageError{"image_load\nprivate output"}, startupStageError{"future_stage"},
+	} {
+		if StartupFailureMessage(err) != "Android startup unconfirmed" {
+			t.Fatal("unexpected diagnostic for untrusted error")
+		}
+	}
+}
+
 func TestTextSetupRunnerFencesCurrentIncarnation(t *testing.T) {
 	for _, change := range []string{"pid", "start", "profile", "stopped"} {
 		t.Run(change, func(t *testing.T) {

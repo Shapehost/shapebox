@@ -177,10 +177,13 @@ class AcceptanceContracts(unittest.TestCase):
         runtime.proc = Process()
         request = {'version': 1, 'id': 'test', 'op': 'android_observe'}
         for error, allowed in [('android_observation_unconfirmed', True), ('stale_incarnation', False), ('invalid_android_observe', False)]:
+            runtime._cold_probe = {'counts': {'stale_identity': 65535}}
             with patch.object(a.socket, 'socket', return_value=Stream({'version': 1, 'id': 'test', 'error': error})):
                 if allowed: self.assertEqual(runtime.request(request)['error'], error)
                 else:
                     with self.assertRaises(RuntimeError): runtime.request(request)
+            self.assertEqual(runtime._cold_probe.get('latest'), 'stale_identity' if error == 'stale_incarnation' else None)
+            self.assertEqual(runtime._cold_probe['counts'], {'stale_identity': 65535})
 
         with patch.object(a.socket, 'socket', return_value=Stream({'version': 1, 'id': 'test'})), patch.object(a.time, 'monotonic', side_effect=[0, 21]):
             with self.assertRaisesRegex(RuntimeError, 'transport deadline'):
@@ -194,6 +197,8 @@ class AcceptanceContracts(unittest.TestCase):
             def alive(self): pass
             def command(self, *argv, **options):
                 if argv[0] == '/usr/bin/docker':
+                    assert argv == ('/usr/bin/docker', 'inspect', '--type', 'container', '--format',
+                                    '{{.Id}}', 'agents-cloud-android')
                     self.attempts += 1
                     assert options == {'allow_failure': True, 'allow_timeout': True}
                     # Even apparently valid partial output must not become authority.

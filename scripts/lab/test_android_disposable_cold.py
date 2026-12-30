@@ -183,6 +183,86 @@ class Boot(unittest.TestCase):
         self.assertEqual(result, {'jail': {}, 'phase': 'readiness', 'stages': ['storage']})
         rt.command.assert_not_called()
 
+    def test_only_exact_guest_failure_stage_is_retained(self):
+        message = 'Android startup unconfirmed (stage=container_start)\n'
+        ok = dict(exit_code=0, timed_out=False, stdout=message, stderr='')
+        for reply in [ok, dict(ok, stdout=message*2), dict(ok, stdout='private\n'+message),
+                      dict(ok, stdout=message.replace('container_start', 'private')),
+                      dict(ok, stdout=message.rstrip()), dict(ok, timed_out=True),
+                      dict(ok, exit_code=1), dict(ok, stderr='private'), {}, RuntimeError('private')]:
+            rt = Mock()
+            rt.command.side_effect = [reply]
+            with self.subTest(reply=reply):
+                self.assertEqual(d.failed_startup_stage(rt), 'container_start' if reply is ok else 'unknown')
+                rt.alive.assert_called_once_with()
+                rt.command.assert_called_once_with(
+                    '/usr/bin/journalctl', '--boot=0', '--no-pager', '--quiet', '--lines=2', '--output=cat',
+                    '_SYSTEMD_UNIT=agents-cloud-android.service', '_EXE=/usr/local/bin/guest-agent',
+                    allow_failure=True)
+        rt = Mock()
+        rt.alive.side_effect = RuntimeError('private')
+        self.assertEqual(d.failed_startup_stage(rt), 'unknown')
+        rt.command.assert_not_called()
+
+    def test_cold_probe_bounds_counters_and_first_id_time(self):
+        probe = {'counts': {'identity': 65535}, 'started': 0}
+        runtime = SimpleNamespace(_cold_probe=probe)
+        with patch.object(cold.time, 'monotonic', side_effect=[2.5, 3.5]):
+            cold._probe(runtime, 'identity')
+            cold._probe(runtime, 'identity')
+        self.assertEqual((probe['counts']['identity'], probe['first_id_ms']), (65535, 2500))
+
+    def test_readiness_probe_keeps_only_bounded_failure_categories(self):
+        boot = uid(9)
+        ready = dict(capabilities=['android-readiness-v1', 'shutdown-v1'], android_boot_id=boot,
+                     shutdown_boot_id=boot, pty_agent_epoch='d'*32,
+                     android_profile_sha256=d.sha(cold.canonical(cold.PROFILE)))
+        found = dict(exit_code=0, stdout='c'*64)
+        starting = dict(stdout='ActiveState=activating\nResult=success\n')
+        landscape = dict(version=1, binding=cold.readiness_binding(ready, found['stdout']),
+                         image_id=cold.IMAGE_ID, stage='ready', ready=True, width=1280, height=720)
+        for tail, phase, latest in [
+                ([found, dict(stdout='ActiveState=failed\nResult=exit-code\n')], 'service', 'service_exit_code'),
+                ([found, dict(stdout='Result=timeout\nActiveState=failed\n')], 'service', 'service_timeout'),
+                ([found, dict(stdout='private')], 'service', 'invalid_command_reply'),
+                ([dict(found, stdout='private')], 'inspect', 'invalid_command_reply'),
+                ([dict(found, stdout='f'*64)], 'identity', 'stale_identity'),
+                ([RuntimeError('private')], 'inspect', 'unconfirmed')]:
+            with self.subTest(latest=latest, phase=phase):
+                rt, result = Mock(), {}
+                rt.launch.return_value = ready
+                rt.command.side_effect = [
+                    dict(found, timed_out=True),
+                    dict(exit_code=1, stderr='Error: No such object: agents-cloud-android\n'),
+                    dict(exit_code=1, stderr='private'),
+                    found, starting, found, starting, *tail]
+                if latest == 'service_exit_code':
+                    rt.command.side_effect = [*rt.command.side_effect, dict(
+                        exit_code=0, timed_out=False, stderr='',
+                        stdout='Android startup unconfirmed (stage=container_start)\n')]
+                rt.request.side_effect = [dict(error='android_observation_unconfirmed'), dict(android=landscape)]
+                with patch.object(d, 'jail_proof', return_value={}), patch.object(cold.time, 'sleep'), \
+                        self.assertRaises(RuntimeError):
+                    d.exercise(rt, cold, result)
+                self.assertEqual(result['stages'], [])
+                probe = result['readiness_probe']
+                self.assertEqual((probe['phase'], probe['latest']), (phase, latest))
+                self.assertEqual(probe['counts']['inspect'], 6)
+                for status in ('inspect_timeout', 'container_missing', 'inspect_error',
+                               'agent_unconfirmed', 'display_activating'):
+                    self.assertEqual(probe['counts'][status], 1)
+                self.assertEqual(rt.request.call_count, 2)
+                self.assertLessEqual(probe['first_id_ms'], probe['poll_ms'])
+                self.assertGreaterEqual(probe['launch_and_jail_ms'], 0)
+                self.assertEqual(rt.command.call_count, 7 + len(tail) + int(latest == 'service_exit_code'))
+                if latest == 'service_exit_code':
+                    self.assertEqual(probe['startup_stage'], 'container_start')
+                else:
+                    self.assertNotIn('startup_stage', probe)
+                for token in ('private', boot, 'c'*64, 'd'*32, 'f'*64):
+                    self.assertNotIn(token, json.dumps(result))
+                self.assertFalse(hasattr(rt, '_cold_probe'))
+
     def test_normal_boot_only(self):
         cfg = d.config()
         self.assertEqual(set(cfg), {'boot-source', 'machine-config', 'drives', 'vsock'})
@@ -209,6 +289,7 @@ class Boot(unittest.TestCase):
                     d.exercise(rt, cold, result)
                     cold.shutdown.assert_called_once()
                     self.assertEqual(result['stages'], ['ready'])
+                    self.assertNotIn('readiness_probe', result)
                     self.assertNotIn('private', json.dumps(result))
                     self.assertNotIn('phase', result)
                 else:
@@ -257,6 +338,118 @@ class Boot(unittest.TestCase):
 
 
 class InputChecks(unittest.TestCase):
+    def test_input_failure_retains_only_a_bound_category_without_retry(self):
+        import struct
+        binding = dict(version=1, guest_boot_id=uid(4), agent_epoch='b'*32,
+                       container_id='c'*64, profile_sha256='d'*64)
+        ready = dict(capabilities=['android-actions-v2'])
+        current = dict(binding, version=2, container_epoch='e'*64)
+        for changes, status in [
+                ({}, 'unconfirmed'), (dict(error='stale_incarnation'), 'stale_identity'),
+                (dict(error='invalid_android_action'), 'invalid_action'),
+                (dict(error='unsupported_android_action'), 'unsupported'),
+                (dict(error='private'), 'invalid_reply'), (dict(id='private'), 'invalid_reply'),
+                (dict(extra='private'), 'invalid_reply'), (dict(version=True), 'invalid_reply'),
+                (dict(error={'private': True}), 'invalid_reply')]:
+            rt = object.__new__(cold.PersistentRuntime)
+            rt.alive = lambda: None
+            rt.proc = SimpleNamespace(pid=123)
+            operations = []
+            replies = bytearray()
+
+            def send(data):
+                if data == b'CONNECT 1024\n':
+                    return
+                self.assertEqual(struct.unpack('!I', data[:4])[0], len(data)-4)
+                request = json.loads(data[4:])
+                body = request['android_action']
+                operations.append(body['action'])
+                reply = dict(version=1, id=request['id'])
+                if len(operations) == 1:
+                    display = dict(epoch='f'*32, orientation='portrait', width=720, height=1280, ready=True)
+                    value = dict(version=1, operation_id=request['id'], device_id=body['device_id'],
+                                 action='describe', binding=current, display=display)
+                    reply['exec'] = dict(exit_code=0, timed_out=False, canceled=False, truncated=False,
+                                         stdout=base64.b64encode(d.encode(value)).decode())
+                else:
+                    reply.update(error='android_action_unconfirmed')
+                    reply.update(changes)
+                raw = d.encode(reply)
+                replies.extend(struct.pack('!I', len(raw))+raw)
+
+            def receive(size):
+                part = bytes(replies[:size])
+                del replies[:size]
+                return part
+
+            result = {}
+            with self.subTest(status=status, changes=changes), patch.object(cold.socket, 'socket') as sock, \
+                    patch.object(d, 'failed_text_listener', return_value='no_match') as listener:
+                stream = sock.return_value.__enter__.return_value
+                stream.connect.side_effect = lambda _: replies.extend(b'OK 3\n')
+                stream.sendall.side_effect = send
+                stream.recv.side_effect = receive
+                with self.assertRaises(RuntimeError):
+                    d.check_inputs(rt, cold, ready, binding, 'e'*64, result)
+            self.assertEqual(operations, ['describe', 'text'])
+            self.assertFalse(hasattr(rt, '_cold_input'))
+            self.assertGreaterEqual(result['input_probe'].pop('elapsed_ms'), 0)
+            expected = {'status': status}
+            if status == 'unconfirmed':
+                listener.assert_called_once_with(rt, cold, binding, 'e'*64)
+                expected['listener'] = 'no_match'
+            else:
+                listener.assert_not_called()
+            self.assertEqual(result, {'phase': 'text without editor', 'input_probe': expected})
+
+    def test_text_listener_filters_in_guest_and_rechecks_incarnation(self):
+        import re
+        binding = dict(container_id='d'*64)
+        sample = dict(container_epoch='e'*64, observation_sha256='a'*64)
+        changed = dict(sample, container_epoch='f'*64)
+        pattern = d.IME_LISTENER.replace('[[:space:]]', ' ')
+        row = '00000000: 00000002 00000000 00010000 0001 01  402 @agents-cloud-managed-text-v1'
+        self.assertRegex(row, pattern)
+        for invalid in [row+'-other', row.replace('00010000', '00000000'),
+                        row.replace('0001 01', '0002 01'), row.replace('0001 01', '0001 03')]:
+            self.assertIsNone(re.fullmatch(pattern, invalid))
+        good = dict(exit_code=0, timed_out=False, stdout='1\n', stderr='')
+        for first, last, reply, status in (
+                (sample, sample, good, 'single_match'),
+                (sample, sample, dict(good, exit_code=1, stdout='0\n'), 'no_match'),
+                (sample, sample, dict(good, timed_out=True), 'unknown'),
+                (sample, sample, dict(good, exit_code=True, stdout='0\n'), 'unknown'),
+                (sample, sample, dict(good, exit_code=2), 'unknown'),
+                (sample, sample, dict(good, stderr='private'), 'unknown'),
+                (sample, sample, dict(good, stdout='2\n'), 'unknown'),
+                (sample, sample, dict(good, stdout='1\nprivate'), 'unknown'),
+                (changed, sample, good, 'unknown'), (sample, changed, good, 'unknown'),
+                (sample, dict(sample, observation_sha256='b'*64), good, 'unknown'),
+                (sample, RuntimeError('private'), good, 'unknown')):
+            rt = SimpleNamespace(deadline=100, command=Mock(return_value=reply))
+            with patch.object(d.time, 'monotonic', return_value=2), \
+                    patch.object(d, 'startup', side_effect=[first, last]) as startup:
+                self.assertEqual(d.failed_text_listener(rt, cold, binding, 'e'*64), status)
+            self.assertEqual(rt.deadline, 100)
+            if first == changed:
+                rt.command.assert_not_called()
+            else:
+                self.assertEqual(startup.call_count, 2)
+                rt.command.assert_called_once_with('/usr/bin/docker', 'exec', '--user', '0', 'd'*64,
+                                                   '/system/bin/toybox', 'grep', '-E', '-c', d.IME_LISTENER,
+                                                   '/proc/net/unix', allow_failure=True)
+        for deadline, budget in [(100, 14), (3, 3)]:
+            rt = SimpleNamespace(deadline=deadline, command=Mock(return_value=good))
+            with patch.object(d.time, 'monotonic', side_effect=[2, 2, budget]), \
+                    patch.object(d, 'startup', return_value=sample):
+                self.assertEqual(d.failed_text_listener(rt, cold, binding, 'e'*64), 'unknown')
+            self.assertEqual(rt.deadline, deadline)
+        with patch.object(d, 'startup') as startup:
+            for deadline, cid in [(0, 'd'*64), (float('inf'), 'private')]:
+                rt = SimpleNamespace(deadline=deadline)
+                self.assertEqual(d.failed_text_listener(rt, cold, dict(container_id=cid), 'e'*64), 'unknown')
+            startup.assert_not_called()
+
     def test_explicit_scope_and_confirmation(self):
         plan = d.schema(dict(example(), scope=d.INPUT_SCOPE))
         pin, boot = 'e'*64, uid(4)
@@ -344,6 +537,7 @@ class InputChecks(unittest.TestCase):
         ready = dict(capabilities=[] if fault == 'no capability' else ['android-actions-v2'])
         answers = d.check_inputs(SimpleNamespace(request=request), cold, ready, binding, 'e'*64, result)
         self.assertEqual(len(operations), 7)
+        self.assertNotIn('input_probe', result)
         self.assertEqual(answers, dict(no_editor_refused=True, stale_epoch_refused=True,
                                        distinct_display_epochs=3, final_orientation='portrait'))
 

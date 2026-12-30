@@ -4,9 +4,12 @@
 installed control plane (CP) and one enrolled Android-capable node, through the
 same browser-facing API a user has. `scripts/lab/android_acceptance_observer.py`
 is its read-only node-side observer. The [29 December managed pilot](../reports/android-qualification-amd-2026-12-29.md)
-timed out during cold readiness and completed zero cycles. A subsequent
-isolated boot cannot qualify the managed sequence. M6-01–05 and M0-10 remain
-open pending the applicable reviewed runs below.
+timed out during cold readiness and completed zero cycles. The
+[first isolated boot](../reports/android-first-boot-2026-12-30.md#observations)
+passed. A [second build](../reports/android-first-boot-2026-12-30.md#second-build-and-input-checks)
+failed during readiness. A [fresh boot](../reports/android-first-boot-2026-12-30.md#fresh-input-recheck)
+failed at the text check. Keep both builds out of managed use pending fresh review.
+M6-01–05 and M0-10 remain open pending the applicable reviewed runs below.
 
 Use the following order. Each run needs authorization.
 

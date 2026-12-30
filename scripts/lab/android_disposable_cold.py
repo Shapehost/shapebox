@@ -392,6 +392,39 @@ def display_probe(rt, cold, operation, body, binding, orientation=None):
     return epoch
 
 
+# Match one listening stream socket. Filter in the container so other
+# socket names never enter the observer. This is not peer authentication.
+IME_LISTENER = (r'^[0-9a-fA-F]+:[[:space:]]+[0-9a-fA-F]{8}[[:space:]]+00000000'
+                r'[[:space:]]+00010000[[:space:]]+0001[[:space:]]+01[[:space:]]+'
+                r'[1-9][0-9]*[[:space:]]+@agents-cloud-managed-text-v1$')
+
+
+def failed_text_listener(rt, cold, binding, epoch):
+    """Sample only after a bound unconfirmed reply. Never connect or retry."""
+    original = getattr(rt, 'deadline', 0)
+    if time.monotonic() >= original or not is_pin(binding.get('container_id')):
+        return 'unknown'
+    try:
+        rt.deadline = min(original, time.monotonic() + 12)
+        before = startup(rt, cold, binding, include_epoch=True)
+        if before['container_epoch'] != epoch:
+            return 'unknown'
+        reply = rt.command('/usr/bin/docker', 'exec', '--user', '0', binding['container_id'],
+                           '/system/bin/toybox', 'grep', '-E', '-c', IME_LISTENER,
+                           '/proc/net/unix', allow_failure=True)
+        after = startup(rt, cold, binding, include_epoch=True)
+        if (time.monotonic() < rt.deadline and before == after and type(reply['exit_code']) is int
+                and reply['timed_out'] is False and reply['stderr'] == ''):
+            return {(0, '1\n'): 'single_match', (1, '0\n'): 'no_match'}.get(
+                (reply['exit_code'], reply['stdout']), 'unknown')
+    except Exception:
+        # Keep the original action failure and never include raw diagnostics.
+        pass
+    finally:
+        rt.deadline = original
+    return 'unknown'
+
+
 def check_inputs(rt, cold, ready, binding, container_epoch, result):
     # This ID is local to the offline probe. No control plane or managed machine is involved.
     need('android-actions-v2' in ready['capabilities'] and is_pin(container_epoch), 'missing action identity')
@@ -403,7 +436,20 @@ def check_inputs(rt, cold, ready, binding, container_epoch, result):
         body = dict(version=1, device_id=device, action=action, **fields)
         if action != 'describe':
             body['binding'] = current
-        return display_probe(rt, cold, uuid.uuid4().hex, body, current, expected)
+        probe = rt._cold_input = {'status': 'liveness'}
+        start = time.monotonic()
+        try:
+            return display_probe(rt, cold, uuid.uuid4().hex, body, current, expected)
+        except Exception as error:
+            if isinstance(error, TimeoutError):
+                probe['status'] = 'timeout'
+            probe['elapsed_ms'] = min(1320000, max(0, int((time.monotonic() - start)*1000)))
+            if action == 'text' and probe['status'] == 'unconfirmed':
+                probe['listener'] = failed_text_listener(rt, cold, binding, container_epoch)
+            result['input_probe'] = probe
+            raise
+        finally:
+            del rt._cold_input
 
     initial = send('describe portrait', 'describe', 'portrait')
     send('text without editor', 'text', text='acceptance', display_epoch=initial)
@@ -418,17 +464,56 @@ def check_inputs(rt, cold, ready, binding, container_epoch, result):
                 distinct_display_epochs=3, final_orientation='portrait')
 
 
+STARTUP_STAGES = frozenset("""
+    startup_identity startup_lock storage docker_info firewall_input firewall_forward
+    image_list image_archive image_load image_inspect container_list container_create
+    container_inspect_before container_image_profile container_start container_inspect_after
+    adb_connect text_helper
+""".split())
+
+
+def failed_startup_stage(rt):
+    """Best effort, only after an explicit service failure. Never retain the journal."""
+    try:
+        # Keep the existing transport deadline. Ask for two records to reject ambiguous exits.
+        rt.alive()
+        reply = rt.command('/usr/bin/journalctl', '--boot=0', '--no-pager', '--quiet',
+                           '--lines=2', '--output=cat', '_SYSTEMD_UNIT=agents-cloud-android.service',
+                           '_EXE=/usr/local/bin/guest-agent', allow_failure=True)
+        if reply['exit_code'] == 0 and not reply['timed_out'] and not reply['stderr']:
+            match = re.fullmatch(r'Android startup unconfirmed \(stage=([a-z_]+)\)\n', reply['stdout'])
+            if match and match[1] in STARTUP_STAGES:
+                return match[1]
+    except Exception:
+        # An absent journal or a transport failure cannot change the original failure.
+        pass
+    return 'unknown'
+
+
 def exercise(rt, cold, result):
     result['phase'] = 'launch'
+    launching = time.monotonic()
     ready = rt.launch()
     result['phase'] = 'jail'
     result['jail'] = jail_proof(rt, cold)
     result['phase'] = 'readiness'
     stages = []
+    started = time.monotonic()
+    probe = rt._cold_probe = {'counts': {}, 'started': started}
     try:
-        binding = cold.observe(rt, ready, time.monotonic() + 1000, stages)
+        binding = cold.observe(rt, ready, started + 1000, stages)
         need(stages and cold.validate_observation(stages[-1], binding), 'no ready evidence')
+    except Exception:
+        if probe['counts']:
+            del probe['started']
+            probe['launch_and_jail_ms'] = min(1320000, max(0, int((started - launching) * 1000)))
+            probe['poll_ms'] = min(1320000, max(0, int((time.monotonic() - started) * 1000)))
+            if probe['latest'] == 'service_exit_code':
+                probe['startup_stage'] = failed_startup_stage(rt)
+            result['readiness_probe'] = probe
+        raise
     finally:
+        del rt._cold_probe
         # Keep the stage transition sequence, never a guest-defined object.
         result['stages'] = [s['stage'] for s in stages if isinstance(s, dict) and
                             s.get('stage') in ('container', 'storage', 'android', 'binder', 'adb', 'display', 'ready')]
