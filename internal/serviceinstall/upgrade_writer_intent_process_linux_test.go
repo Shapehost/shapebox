@@ -48,7 +48,6 @@ func writerTestPaths(source bool) upgradeReleaseArchive {
 }
 
 func writerTestCopy(t *testing.T, path, dest string) {
-	t.Helper()
 	const bound = 1 << 20
 	file, err := readRegular(path, bound)
 	journalOK(t, err)
@@ -62,7 +61,6 @@ func writerTestCopy(t *testing.T, path, dest string) {
 }
 
 func writerTestInput(t *testing.T, ctx, owner context.Context, lost <-chan struct{}, boot string, child bool) writerIntentTransport {
-	t.Helper()
 	p := readBridgePublic(t)
 	journalOK(t, rootPath(writerFixtureFile, false))
 	f, err := readRegular(writerFixtureFile, 256<<10)
@@ -151,7 +149,6 @@ func writerTestInput(t *testing.T, ctx, owner context.Context, lost <-chan struc
 }
 
 func runWriterComparisonChild(t *testing.T, boot string) {
-	t.Helper()
 	p := readBridgePublic(t)
 	owner, stop := context.WithDeadline(t.Context(), p.Forward.Add(upgradeCleanupGrace))
 	defer stop()
@@ -166,7 +163,6 @@ func runWriterComparisonChild(t *testing.T, boot string) {
 // locked DATA and installed fixture files. Process observations and service
 // custody are modeled. No child has a stage client or a signing key.
 func checkWriterComparison(t *testing.T, boot, mode string) {
-	t.Helper()
 	c, next, a, in := writerCatalogBoot(t, true, boot)
 	dataPath := c.j.data.Name()
 	before, err := scanUpgradeJournal(c.j.data, nil)
@@ -215,8 +211,13 @@ func checkWriterComparison(t *testing.T, boot, mode string) {
 		return o, ctx.Err()
 	}
 	q := writerIntentRequest{dataPath, v.review.input.roots.opt, c.w, c.s, c.prior, c.rows, next, a.forward, probe}
+	if err := in.protected(step); err != nil {
+		t.Fatal("fixture changed before reservation")
+	}
 	res, err := r.reserve(step, owner, q, p.signature[:])
-	journalOK(t, err)
+	if err != nil {
+		t.Fatal("signed reservation failed", err)
+	}
 	defer func() { journalOK(t, res.Close()) }()
 	clear(signer)
 	if res.life.scope != v.scope || !res.holds(res.life.forward, v) {
