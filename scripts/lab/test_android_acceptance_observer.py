@@ -52,6 +52,14 @@ class FakeRuntime:
 INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{{.Id}}', 'agents-cloud-android')
 
 
+STARTUP = ('/usr/local/bin/guest-agent', '--android-startup-observation')
+
+
+def startup_reply(privileged=True):
+    return canonical({'version': 1, 'guest_boot_id': BOOT, 'container_id': CONTAINER, 'container_epoch': 'b' * 64,
+                      'privileged': privileged, 'before_bytes': 65536, 'after_bytes': 8192}).decode() + '\n'
+
+
 MOUNTS = ('/usr/bin/docker', 'inspect', '--format', '{{json .Mounts}}', CONTAINER)
 DISKS = ('/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android',
          '/data/runtime', '/data/runtime/docker', '/data/runtime/containerd', '/data/import')
@@ -438,13 +446,74 @@ class ObserverTests(unittest.TestCase):
             process(*args)
         return proc, cg
 
-    def privilege_body(self, proc, cg, outputs=None):
-        outputs = {INSPECT: CONTAINER + '\n',
-                   ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): 'true\n'} if outputs is None else outputs
-        proof = {'launched': {'process': {'pid': 70}}, 'prepared': {'runtime_uid': 71000, 'runtime_gid': 72000, 'network_mode': 'isolated_no_nic'},
+    def test_startup_observation_keeps_only_counts_and_binding(self):
+        proof = {'operation_id': OP, 'launched': {'process': {'pid': 70, 'start_ticks': 9}},
                  'launched_process_verified': True, 'prepared_resources_verified': True}
+        rt = FakeRuntime({STARTUP: startup_reply()})
+        rt.alive = lambda: proof
+        with patch.object(rt, 'command', wraps=rt.command) as command:
+            container, privileged, counts = observer.startup_observation(rt, proof, 'm1', OP, OP)
+        command.assert_called_once_with(*STARTUP)
+        self.assertEqual([r['op'] for r in rt.requests], ['ready', 'ready'])
+        self.assertEqual((container, privileged), (CONTAINER, True))
+        self.assertEqual(set(counts), {'binding_sha256', 'before_bytes', 'after_bytes'})
+        self.assertEqual((counts['before_bytes'], counts['after_bytes']), (65536, 8192))
+        self.assertRegex(counts['binding_sha256'], r'^[0-9a-f]{64}$')
+
+    def test_startup_observation_rejects_bad_identity_or_output(self):
+        proof = {'operation_id': OP, 'launched': {'process': {'pid': 70, 'start_ticks': 9}},
+                 'launched_process_verified': True, 'prepared_resources_verified': True}
+        for fault in ('owner', 'epoch', 'agent', 'profile', 'boot', 'moved', 'stderr', 'timed_out', 'extra',
+                      'duplicate', 'bool', 'oversize', 'zero', 'private', 'diagnostic'):
+            with self.subTest(fault=fault):
+                rt = FakeRuntime({STARTUP: startup_reply()})
+                raw = startup_reply()
+                value = json.loads(raw)
+                if fault == 'epoch':
+                    value['container_epoch'] = 'bad'
+                elif fault == 'boot':
+                    value['guest_boot_id'] = '0' * 36
+                elif fault == 'bool':
+                    value['before_bytes'] = True
+                elif fault == 'oversize':
+                    value['after_bytes'] = 65537
+                elif fault == 'zero':
+                    value['before_bytes'] = 0
+                elif fault == 'extra':
+                    value['unknown'] = 'private'
+                raw = canonical(value).decode() + '\n'
+                if fault == 'duplicate':
+                    raw = '{"version":1,' + raw[1:]
+                if fault == 'private':
+                    raw = 'private payload'
+                first = rt.request({'op': 'ready'})
+                last = first.copy()
+                if fault == 'agent':
+                    last['pty_agent_epoch'] = 'b' * 32
+                if fault == 'profile':
+                    last['android_profile_sha256'] = 'b' * 64
+                if fault == 'moved':
+                    last['android_boot_id'] = last['shutdown_boot_id'] = '12345678-9abc-def0-1234-56789abcdef0'
+                reply = {'exit_code': 0, 'timed_out': fault == 'timed_out', 'stdout': raw,
+                         'stderr': 'private' if fault == 'stderr' else ''}
+                changed = dict(proof, launched={'process': {'pid': 70, 'start_ticks': 10}})
+                owners = [proof, proof, changed if fault == 'owner' else proof, proof]
+                with patch.object(rt, 'request', side_effect=[first, last]), \
+                        patch.object(rt, 'command', return_value=reply) as command, \
+                        patch.object(rt, 'alive', create=True, side_effect=owners):
+                    if fault == 'diagnostic':
+                        command.side_effect = RuntimeError('private guest error')
+                    with self.assertRaisesRegex(RuntimeError, '^Android startup observation unconfirmed$'):
+                        observer.startup_observation(rt, proof, 'm1', OP, OP)
+
+    def privilege_body(self, proc, cg, outputs=None):
+        rt = FakeRuntime({STARTUP: startup_reply()} if outputs is None else outputs)
+        proof = {'operation_id': OP, 'launched': {'process': {'pid': 70}},
+                 'prepared': {'runtime_uid': 71000, 'runtime_gid': 72000, 'network_mode': 'isolated_no_nic'},
+                 'launched_process_verified': True, 'prepared_resources_verified': True}
+        rt.alive = lambda: proof
         with patch.object(observer.os, 'getpid', return_value=53):
-            return observer.privilege(FakeRuntime(outputs), proof, OP, OP, proc=proc, cgroups=cg)
+            return observer.privilege(rt, proof, OP, OP, machine='m1', proc=proc, cgroups=cg)
 
     def test_privilege_reports_jailed_vmm_and_guest_only_container(self):
         with tempfile.TemporaryDirectory() as root:
@@ -529,16 +598,16 @@ class ObserverTests(unittest.TestCase):
     def test_privilege_reports_unprivileged_container_and_unverified_ownership(self):
         with tempfile.TemporaryDirectory() as root:
             proc, cg = self.privilege_world(Path(root))
-            outputs = {INSPECT: CONTAINER + '\n',
-                       ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): 'false\n'}
+            outputs = {STARTUP: startup_reply(False)}
             body = self.privilege_body(proc, cg, outputs)
             self.assertIs(body['guest_container_privileged'], False)
             proof = {'launched': {'process': {'pid': 70}}, 'prepared': {'runtime_uid': 71000, 'runtime_gid': 72000},
                      'launched_process_verified': True, 'prepared_resources_verified': False}
-            with patch.object(observer.os, 'getpid', return_value=53):
-                body = observer.privilege(FakeRuntime({}), proof, OP, OP, proc=proc, cgroups=cg)
-        self.assertIs(body['ownership_verified'], False)
-        self.assertEqual(body['runtime_network_mode'], '')
+            proof['operation_id'] = OP
+            rt = FakeRuntime({STARTUP: startup_reply()})
+            rt.alive = lambda: proof
+            with patch.object(observer.os, 'getpid', return_value=53), self.assertRaisesRegex(RuntimeError, 'unconfirmed'):
+                observer.privilege(rt, proof, OP, OP, machine='m1', proc=proc, cgroups=cg)
 
     def test_privilege_edge_cases_from_review(self):
         # Any containerd shim counts as a host runtime, not only the listed
@@ -547,10 +616,10 @@ class ObserverTests(unittest.TestCase):
         extra = [(97, 1, ['/usr/local/bin/containerd-shim-kata-v2', '-id', 'x'], 'containerd-shim-kata-v2')]
         with tempfile.TemporaryDirectory() as root:
             proc, cg = self.privilege_world(Path(root), extra=extra)
-            outputs = {INSPECT: CONTAINER + '\n',
-                       ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): '"true"\n'}
             with patch.object(observer, 'MAX_THREADS', 2):
-                body = self.privilege_body(proc, cg, outputs)
+                with self.assertRaisesRegex(RuntimeError, 'unconfirmed'):
+                    self.privilege_body(proc, cg, {STARTUP: startup_reply("true")})
+                body = self.privilege_body(proc, cg, {STARTUP: startup_reply(False)})
         self.assertEqual(body['host_container_runtimes'], ['97'])
         self.assertIs(body['guest_container_privileged'], False)
         self.assertEqual(len(body['vmm_threads']), 2)
@@ -582,12 +651,11 @@ class ObserverTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'VMM thread set changed'):
                     self.privilege_body(proc, cg)
 
-    def test_privilege_without_guest_container_reports_absence(self):
+    def test_privilege_without_guest_observation_refuses(self):
         with tempfile.TemporaryDirectory() as root:
             proc, cg = self.privilege_world(Path(root))
-            body = self.privilege_body(proc, cg, outputs={})
-        self.assertEqual(body['guest_container_id'], '')
-        self.assertIs(body['guest_container_privileged'], False)
+            with self.assertRaisesRegex(RuntimeError, 'unconfirmed'):
+                self.privilege_body(proc, cg, outputs={})
 
     def test_privilege_verb_parses_and_reads_only(self):
         ok = observer.parse(['--workspace', '/w', 'privilege', '--machine', 'm1', '--owner-operation', OP, '--current-operation', OP])
@@ -607,7 +675,8 @@ class ObserverTests(unittest.TestCase):
             seen['runtime'] = (workspace, o, c)
             return 'rt', 'proof'
 
-        def fake_privilege(rt, proof, o, c):
+        def fake_privilege(rt, proof, o, c, *, machine):
+            self.assertEqual(machine, "m1")
             seen['privilege'] = (rt, proof, o, c)
             return {'owner_operation': o, 'current_operation': c}
         with tempfile.TemporaryDirectory() as ws, patch.object(observer.os, 'geteuid', return_value=0), \

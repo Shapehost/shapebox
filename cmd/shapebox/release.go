@@ -20,8 +20,11 @@ import (
 var decimalEpoch = regexp.MustCompile(`^(0|[1-9][0-9]{0,4})$`)
 
 func releaseCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "verify-upgrade-candidate" {
+		return verifyUpgradeCandidate(args[1:], out)
+	}
 	if len(args) == 0 || (args[0] != "verify" && args[0] != "extract" && args[0] != "verify-metadata") {
-		return errors.New("usage: shapebox release verify|extract|verify-metadata --manifest FILE --signature FILE (--archive FILE or --metadata-dir DIRECTORY for verify-metadata) --trusted-key FILE --version VERSION --os linux --arch amd64 [--expected-source-commit COMMIT --expected-archive-sha256 SHA256] [--min-security-epoch N] [--destination NEW_DIRECTORY]")
+		return errors.New("usage: shapebox release verify|extract|verify-metadata --manifest FILE --signature FILE (--archive FILE or --metadata-dir DIRECTORY for verify-metadata) --trusted-key FILE --version VERSION --os linux --arch amd64 [--expected-source-commit COMMIT --expected-archive-sha256 SHA256] [--min-security-epoch N] [--destination NEW_DIRECTORY]\n   or: " + upgradeCandidateUsage)
 	}
 	flags := flag.NewFlagSet("release "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

@@ -610,6 +610,10 @@ reviewed manifest, candidate name, release agent and kernel pin. It
 cannot establish who produced the receipt or verify disk contents.
 Older manifest-only checks omit the receipt digest.
 
+After both comparisons, a separate [disposable first boot](android-disposable-first-boot.md)
+can exercise startup and shutdown before scheduling managed qualification.
+It uses new writable clones and earns zero managed cycles.
+
 For the second check, keep the image unmounted and free of writers on
 the disposable build guest. Use a trusted Linux build guest with
 a complete view of loop devices and the distribution's e2fsprogs.
@@ -706,10 +710,12 @@ the [capacity plan](../design/android-host-capacity-plan.md#template-promotion-d
 
 ### Prepare format 4 Android registration offline
 
-**Hold registration.** These offline commands prepare private files for review.
-They perform no enrollment, policy change, quota change or template registration.
-The Android pin PR must supply the qualifying node's actual initrd digest for
-this managed restore path. An empty initrd pin refuses.
+**Require a current qualification before registration.** These offline
+commands only prepare private files for review. Check the installed initrd
+against the reviewed pin and the current node receipt on the same boot.
+The managed restore path refuses an empty initrd pin. The
+[two-cycle pilot](../reports/android-qualification-amd-2026-12-29.md)
+confers no authority to reuse a reservation, receipt or template.
 
 Use the complete [format 4 review](release-n-format4.md) with Android service
 inputs, a verified service plan and the required cycle count (2 or 100).
@@ -779,25 +785,27 @@ separately. No output establishes runtime qualification.
 
 ### Pins of the release-N Android files (M6-S5)
 
-The [B.3a build](../reports/android-builder-2026-12-16.md#replacement-disk-verification)
-provided candidate `candidate-1USfkXJO` and its four file digests.
-The [installed smoke receipt](../reports/android-qualification-2026-12-26.md)
-confirmed the rendered initrd. The offline commands require the exact
-format 4 build record for `099cfea86`, even when another build shares
-the guest agent. Historical `specs` and `template` still refuse while
-G-N1 pins remain unfilled. Keep registration on hold.
-The current verifier refuses the historical build record. See the
-[composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
-before replacing any pins. Any new installation
-needs its own current qualification and an independent plan review.
-The [29 December pilot](../reports/android-qualification-2026-12-29.md)
-verified the new plan and disk readback but stopped before enrollment.
-Keep the registration pins unchanged until a fresh receipt matches the
-reviewed candidate.
+The [29 December B.3a build](../reports/android-builder-2026-12-29.md)
+provided candidate `candidate-HhKzHJPb` and its four file digests.
+The [first attempt](../reports/android-qualification-2026-12-29.md)
+ended before enrollment. The [replacement node](../reports/android-qualification-amd-2026-12-29.md#qualification)
+confirmed the installed initrd and passed the independent smoke comparison.
+The [managed pilot](../reports/android-qualification-amd-2026-12-29.md#managed-pilot)
+stopped at storage with zero cycles completed. The pins below identify
+the reviewed pilot inputs. Keep this candidate on hold. A corrected guest
+requires a new release, disk verification and independent pin review.
+The format 4 commands require the exact build record for `4328c71c1`,
+even when another build shares the guest agent. Historical `specs` and
+`template` still refuse while G-N1 pins remain unfilled.
+
+Use the [composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+before replacing any pins. Each installation needs a new service plan,
+an independent replay, and a current qualification bound to that node,
+generation and boot. Template promotion remains on hold.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `ba10f34b54d8b4530b2e62ef9f0a8601eae1e0a4d54c46405696e7384bd56e1a` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `b9d1c3476a845fb59895c1fbaded77b087a68a38e7eae709370154222449a65d` |
 | `scripts/lab/test_release_n_android.py` (M6-S5) | `79025c9ab7beb6193d520bb3e422b0f26eef66db14eeda93ece7a30519630194` |
 
 ## Tests

@@ -4,10 +4,12 @@ package androidruntime
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -65,6 +67,30 @@ type container struct {
 		Type, Source, Destination, Propagation string
 		RW                                     bool
 	}
+
+	// Only inspect sets these local values. Docker JSON cannot supply them.
+	inspectBytes int
+	epoch        string
+}
+
+func lowerHex(value string, length int) bool {
+	if len(value) != length || strings.ToLower(value) != value {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+// ContainerEpoch identifies the same running incarnation for startup and
+// typed Android actions. Preserve the exact timestamp bytes in the digest.
+func ContainerEpoch(id string, running bool, pid int, startedAt string) (string, error) {
+	started, e := time.Parse(time.RFC3339Nano, startedAt)
+	if e != nil || started.IsZero() || !running || pid <= 1 || !lowerHex(id, 64) {
+		return "", ErrUnconfirmed
+	}
+	raw := id + "\n" + strconv.Itoa(pid) + "\n" + startedAt
+	h := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(h[:]), nil
 }
 
 func validContainer(c container) bool {
@@ -78,10 +104,7 @@ func validContainer(c container) bool {
 	if _, ok := c.NetworkSettings.Networks["bridge"]; !ok {
 		return false
 	}
-	if _, e := hex.DecodeString(c.ID); e != nil || strings.ToLower(c.ID) != c.ID {
-		return false
-	}
-	if len(c.ID) != 64 || c.Image != ImageID || c.Config.Image != ImageID || !reflect.DeepEqual(c.Config.Cmd, bootArgs) || !c.HostConfig.Privileged || c.HostConfig.NetworkMode != "bridge" || c.HostConfig.ReadonlyRootfs || c.HostConfig.RestartPolicy.Name != "no" || len(c.Mounts) != 1 {
+	if !lowerHex(c.ID, 64) || c.Image != ImageID || c.Config.Image != ImageID || !reflect.DeepEqual(c.Config.Cmd, bootArgs) || !c.HostConfig.Privileged || c.HostConfig.NetworkMode != "bridge" || c.HostConfig.ReadonlyRootfs || c.HostConfig.RestartPolicy.Name != "no" || len(c.Mounts) != 1 {
 		return false
 	}
 	// Configured and live publication must both be the single loopback ADB port.
@@ -100,12 +123,43 @@ func inspect(ctx context.Context, r Runner) (container, error) {
 	if e != nil || !InspectPublicationDisabled(b) || json.Unmarshal(b, &list) != nil || len(list) != 1 || !validContainer(list[0]) {
 		return container{}, ErrUnconfirmed
 	}
-	return list[0], nil
+	c := list[0]
+	// Never infer a stopped container from an omitted or ambiguous flag.
+	// Typed decoding alone also merges duplicate or case-variant identities.
+	var objects []json.RawMessage
+	if json.Unmarshal(b, &objects) != nil || len(objects) != 1 || inspectField(objects[0], "Id") == nil {
+		return container{}, ErrUnconfirmed
+	}
+	state := inspectField(objects[0], "State")
+	if string(inspectField(state, "Running")) != strconv.FormatBool(c.State.Running) {
+		return container{}, ErrUnconfirmed
+	}
+	if c.State.Running {
+		if inspectField(state, "Pid") == nil || inspectField(state, "StartedAt") == nil {
+			return container{}, ErrUnconfirmed
+		}
+		c.epoch, e = ContainerEpoch(c.ID, true, c.State.Pid, c.State.StartedAt)
+		if e != nil {
+			return container{}, ErrUnconfirmed
+		}
+	}
+	c.inspectBytes = len(b)
+	return c, nil
+}
+
+type startupInspection struct {
+	epoch         string
+	before, after int
 }
 
 // Start is restart-safe only for the exact fixed profile. Failed or ambiguous
 // commands leave their effects for exact inspection on the next service start.
-func Start(ctx context.Context, r Runner) (err error) {
+func Start(ctx context.Context, r Runner) error {
+	return startWithInspection(ctx, r, &startupInspection{})
+}
+
+func startWithInspection(ctx context.Context, r Runner, sample *startupInspection) (err error) {
+	*sample = startupInspection{}
 	stage := startupStage("storage")
 	defer func() {
 		if err != nil {
@@ -204,19 +258,20 @@ func Start(ctx context.Context, r Runner) (err error) {
 	}
 	stage = "container_inspect_after"
 	after, e := inspect(ctx, r)
-	if e != nil || after.ID != c.ID || !matchesImage(after) || !after.State.Running || after.State.Pid <= 1 {
+	if e != nil || after.ID != c.ID || !matchesImage(after) || after.epoch == "" || (c.State.Running && after.epoch != c.epoch) {
 		return ErrUnconfirmed
+	}
+	sample.epoch = after.epoch
+	if !c.State.Running {
+		sample.before, sample.after = c.inspectBytes, after.inspectBytes
 	}
 	return nil
 }
 
 // Fence helper setup commands to one running container incarnation/profile.
-func textStartupRunner(ctx context.Context, r Runner) (string, func(context.Context, string, ...string) ([]byte, error), error) {
+func textStartupRunner(ctx context.Context, r Runner, expectedEpoch string) (string, func(context.Context, string, ...string) ([]byte, error), error) {
 	before, err := inspect(ctx, r)
-	if err != nil || !before.State.Running || before.State.Pid <= 1 {
-		return "", nil, ErrUnconfirmed
-	}
-	if at, e := time.Parse(time.RFC3339Nano, before.State.StartedAt); e != nil || at.IsZero() {
+	if err != nil || expectedEpoch == "" || before.epoch != expectedEpoch {
 		return "", nil, ErrUnconfirmed
 	}
 	check := func() error {
