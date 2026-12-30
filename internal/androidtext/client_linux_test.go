@@ -101,3 +101,51 @@ func TestManagedSetupRefusesForeignPathsBeforeInstall(t *testing.T) {
 		})
 	}
 }
+
+func TestNoEditorRequiresVerifiedClientReply(t *testing.T) {
+	for _, name := range []string{"refused", "no newline", "extra", "nonzero", "lost reply", "late", "replacement", "changed container"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls, checks := 0, 0
+			run := func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+				mode := ""
+				if calls > 0 && name == "replacement" {
+					mode = "newuid"
+				}
+				return helperRunner(mode)(ctx, bin, args...)
+			}
+			client := func(context.Context, []string, []byte) (string, error) {
+				calls++
+				switch name {
+				case "no newline":
+					return "AC_TEXT_NO_EDITOR", nil
+				case "extra":
+					return "AC_TEXT_NO_EDITOR\nAC_TEXT_COMMITTED\n", nil
+				case "nonzero":
+					return "AC_TEXT_NO_EDITOR\n", ErrUnconfirmed
+				case "lost reply":
+					return "", nil
+				case "late":
+					cancel()
+				}
+				return "AC_TEXT_NO_EDITOR\n", nil
+			}
+			check := func() error {
+				checks++
+				if name == "changed container" && checks == 3 {
+					return ErrUnconfirmed
+				}
+				return nil
+			}
+			err := send(ctx, run, client, strings.Repeat("c", 64), strings.Repeat("a", 32), "literal", check)
+			want := ErrUnconfirmed
+			if name == "refused" {
+				want = ErrNoEditor
+			}
+			if err != want || calls != 1 {
+				t.Fatal("unconfirmed editor state", err, calls)
+			}
+		})
+	}
+}

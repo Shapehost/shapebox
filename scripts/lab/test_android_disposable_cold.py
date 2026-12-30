@@ -1,4 +1,5 @@
 """Synthetic disposable cold-boot contracts. No KVM, network, guest or privileged operation."""
+import base64
 import json
 from pathlib import Path
 import tempfile
@@ -252,6 +253,138 @@ class Boot(unittest.TestCase):
                 d.release(rt, Path('/synthetic'), True)
             remove.assert_not_called()
             rt._remove_namespace.assert_not_called()
+
+
+
+class InputChecks(unittest.TestCase):
+    def test_explicit_scope_and_confirmation(self):
+        plan = d.schema(dict(example(), scope=d.INPUT_SCOPE))
+        pin, boot = 'e'*64, uid(4)
+        admission = d.encode(d.admission(plan, pin, boot, [minimum(), minimum()]))
+        confirm = 'android-cold-input:' + uid(1) + ':' + boot
+        d.link(admission, d.sha(admission), plan, pin, boot, confirm)
+        for other, token in [(plan, confirm.replace('-input:', ':')), (example(), confirm)]:
+            with self.assertRaises(ValueError):
+                d.link(admission, d.sha(admission), other, pin, boot, token)
+        with self.assertRaises(ValueError):
+            d.schema(dict(plan, scope='managed acceptance'))
+
+    def exercise(self, fault=None):
+        binding = dict(version=1, guest_boot_id=uid(4), agent_epoch='b'*32,
+                       container_id='c'*64, profile_sha256='d'*64)
+        current = dict(binding, version=2, container_epoch='e'*64)
+        initial, landscape, final = '1'*32, '2'*32, '3'*32
+        actions = [
+            ('describe', {}, initial),
+            ('text', dict(text='acceptance', display_epoch=initial), None),
+            ('orientation', dict(orientation='landscape', display_epoch=initial), landscape),
+            ('orientation', dict(orientation='portrait', display_epoch=initial), None),
+            ('describe', {}, landscape),
+            ('orientation', dict(orientation='portrait', display_epoch=landscape), final),
+            ('describe', {}, final),
+        ]
+        operations = set()
+        device = None
+
+        def request(frame):
+            nonlocal device
+            action, extra, epoch = actions[len(operations)]
+            body = frame['android_action']
+            device = device or body['device_id']
+            expected = dict(version=1, action=action, device_id=device, **extra)
+            if action != 'describe':
+                expected['binding'] = current
+            self.assertEqual(frame, dict(version=1, id=frame['id'], op='android_action', android_action=expected))
+            self.assertRegex(frame['id'], r'^[0-9a-f]{32}$')
+            self.assertNotIn(frame['id'], operations)
+            operations.add(frame['id'])
+            n = len(operations)
+            execution = dict(exit_code=int(epoch is None), canceled=False, timed_out=False, truncated=False)
+            reply = dict(version=1, id=frame['id'], exec=execution)
+            if epoch is None:
+                if fault == 'foreign reply':
+                    reply['id'] = '9'*32
+                if fault == 'success':
+                    execution['exit_code'] = 0
+                if fault == 'boolean':
+                    execution['exit_code'] = True
+                if fault == 'refusal output':
+                    execution['stderr'] = 'private'
+                if fault in ('canceled', 'timed_out', 'truncated'):
+                    execution[fault] = True
+                if fault == 'unconfirmed' and n == 4:
+                    return dict(version=1, id=frame['id'], error='android_action_unconfirmed')
+                return reply
+            wide = epoch == landscape
+            if fault == 'reused epoch' and n == 6:
+                epoch = initial
+            if fault == 'changed on refusal' and n == 5:
+                epoch = 'f'*32
+            display = dict(epoch=epoch, orientation='landscape' if wide else 'portrait',
+                           width=1280 if wide else 720, height=720 if wide else 1280, ready=True)
+            data = dict(version=1, operation_id=frame['id'], device_id=device, action=action,
+                        binding=current, display=display)
+            if fault == 'other incarnation' and n == 3:
+                data['binding'] = dict(current, container_epoch='f'*64)
+            if fault == 'other operation':
+                data['operation_id'] = '0'*32
+            if fault == 'foreign field':
+                data['log'] = 'private'
+            if fault == 'not ready':
+                display['ready'] = False
+            if fault == 'bad geometry':
+                display['height'] = 0
+            raw = d.encode(data)
+            if fault == 'duplicate':
+                raw = b'{"version":1,' + raw[1:]
+            execution['stdout'] = base64.b64encode(raw).decode()
+            return reply
+
+        result = {}
+        ready = dict(capabilities=[] if fault == 'no capability' else ['android-actions-v2'])
+        answers = d.check_inputs(SimpleNamespace(request=request), cold, ready, binding, 'e'*64, result)
+        self.assertEqual(len(operations), 7)
+        self.assertEqual(answers, dict(no_editor_refused=True, stale_epoch_refused=True,
+                                       distinct_display_epochs=3, final_orientation='portrait'))
+
+    def test_only_reviewed_mode_checks_inputs_and_rechecks_startup(self):
+        for fault in ('refusal', 'changed startup', 'none'):
+            with self.subTest(fault=fault):
+                rt, runtime = Mock(), Mock()
+                rt.proc.returncode = 0
+                ready = rt.launch.return_value
+                runtime.observe.side_effect = lambda *a: a[-1].append(dict(stage='ready'))
+                runtime.validate_observation.return_value = True
+                runtime.shutdown.return_value = dict(accepted=True, drained=True, synced=True)
+                readings = [dict(container_epoch='e'*64, observation_sha256='f'*64) for _ in range(2)]
+                readings.append(dict(observation_sha256=('0' if fault == 'changed startup' else 'f')*64))
+                result = dict(scope=d.INPUT_SCOPE, config_sha256='d'*64)
+                with patch.object(d, 'jail_proof', return_value={}), patch.object(d, 'ready_check') as check, \
+                        patch.object(d, 'startup', side_effect=readings), patch.object(d, 'check_inputs') as inputs:
+                    inputs.return_value = dict(no_editor_refused=True)
+                    if fault == 'refusal':
+                        inputs.side_effect = ValueError('unconfirmed')
+                    if fault == 'none':
+                        d.exercise(rt, runtime, result)
+                        self.assertEqual(result['inputs_checked'], inputs.return_value)
+                        self.assertNotIn('container_epoch', result['startup'])
+                        self.assertEqual(check.call_count, 2)
+                        runtime.shutdown.assert_called_once()
+                    else:
+                        with self.assertRaises(ValueError):
+                            d.exercise(rt, runtime, result)
+                        runtime.shutdown.assert_not_called()
+                    inputs.assert_called_once_with(rt, runtime, ready, None, 'e'*64, result)
+
+    def test_exact_input_actions(self):
+        self.exercise()
+
+    def test_uncertain_actions_and_inconsistent_displays_fail(self):
+        for fault in ('foreign reply', 'success', 'boolean', 'refusal output', 'canceled', 'timed_out',
+                      'truncated', 'unconfirmed', 'reused epoch', 'changed on refusal', 'other incarnation',
+                      'other operation', 'foreign field', 'not ready', 'bad geometry', 'duplicate', 'no capability'):
+            with self.subTest(fault=fault), self.assertRaises((ValueError, RuntimeError)):
+                self.exercise(fault)
 
 
 if __name__ == '__main__':

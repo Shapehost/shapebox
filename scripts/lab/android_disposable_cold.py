@@ -5,6 +5,7 @@ No provisioning, M0 admission, installed services, policy, promotion or restore.
 Run with python3 -ISB and an independently verified launcher. See the disposable cold boot runbook.
 """
 import argparse
+import base64
 import contextlib
 import fcntl
 import hashlib
@@ -35,6 +36,7 @@ SOURCES = {'android_disposable_cold.py', 'android_persistent_acceptance.py', 'an
            'boot_smoke.py', 'checkpoint_smoke.py', 'lab_identity.py', 'network.py',
            'android_managed_contract.py'}
 SCOPE = 'disposable Android normal first boot only'
+INPUT_SCOPE = 'disposable Android normal first boot and input checks'
 ARGS = 'console=ttyS0 reboot=k panic=1 pci=off psi=1 root=/dev/vda rw init=/init ac.boot=normal'
 GIB = 1 << 30
 PINS = {'record', 'bundle', 'manifest', 'receipt', 'agent', 'builder', 'kernel', 'bootstrap', 'initrd'}
@@ -68,7 +70,7 @@ def valid_uuid(value):
 def schema(plan):
     need(set(plan) == {'scope', 'qualified', 'host', 'smbios_uuid', 'builder_uuid', 'data_uuid',
                        'rev', 'day', 'candidate', 'pins', 'sources'}, 'plan fields')
-    need(plan['scope'] == SCOPE and plan['qualified'] is False and plan['host'] == HOST, 'scope')
+    need(plan['scope'] in (SCOPE, INPUT_SCOPE) and plan['qualified'] is False and plan['host'] == HOST, 'scope')
     ids = [plan[k] for k in ('smbios_uuid', 'builder_uuid', 'data_uuid')]
     need(all(map(valid_uuid, ids)) and len(set(ids)) == 3, 'fresh identities required')
     need(re.fullmatch('[0-9a-f]{40}', plan['rev']) and plan['rev'] != '0'*40
@@ -113,7 +115,8 @@ def coordinator(a):
     pins = dict(record=a.record_sha256, bundle=a.bundle_sha256, agent=agent, manifest=sha(manifest),
                 receipt=receipt, builder=builder, kernel=r.KERNEL_SHA, bootstrap=sha(binary),
                 initrd=a.initrd_sha256)
-    plan = schema(dict(scope=SCOPE, qualified=False, host=HOST, smbios_uuid=str(uuid.uuid4()),
+    plan = schema(dict(scope=INPUT_SCOPE if a.check_inputs else SCOPE, qualified=False,
+                       host=HOST, smbios_uuid=str(uuid.uuid4()),
                        builder_uuid=bundle['smbios_uuid'], data_uuid=a.data_uuid, day=a.day,
                        rev=a.rev, candidate=a.candidate, pins=pins, sources=sources))
     need(plan['smbios_uuid'] not in b.lab_identity.LABS.values(), 'protected VM')
@@ -272,7 +275,7 @@ def artifacts(plan, cold):
 
 def admission(plan, pin, boot, samples):
     need(len(samples) == 2, 'two capacity samples required')
-    return dict(scope=SCOPE, qualified=False, managed_cycles=0, plan_sha256=pin,
+    return dict(scope=plan['scope'], qualified=False, managed_cycles=0, plan_sha256=pin,
                 smbios_uuid=plan['smbios_uuid'], boot_id=boot, data_uuid=plan['data_uuid'],
                 capacity=[capacity(x) for x in samples])
 
@@ -280,7 +283,8 @@ def admission(plan, pin, boot, samples):
 def link(first, expected, plan, pin, boot, confirm):
     need(sha(first) == expected, 'first admission digest')
     need(first == encode(admission(plan, pin, boot, json.loads(first)['capacity'])), 'admission changed')
-    need(confirm == 'android-cold:' + plan['smbios_uuid'] + ':' + boot, 'explicit confirmation required')
+    prefix = 'android-cold-input:' if plan['scope'] == INPUT_SCOPE else 'android-cold:'
+    need(confirm == prefix + plan['smbios_uuid'] + ':' + boot, 'explicit confirmation required')
 
 
 def config():
@@ -338,7 +342,7 @@ def jail_proof(rt, cold):
     return {'vmm_threads': len(tasks), 'limits': LIMITS, 'network': 'isolated_no_nic'}
 
 
-def startup(rt, cold, binding):
+def startup(rt, cold, binding, include_epoch=False):
     # Use the same signed-release guest command and decoder as the installed
     # observer. Only the installed observer can attest managed ownership.
     first = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
@@ -346,8 +350,11 @@ def startup(rt, cold, binding):
     last = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'ready'})
     observed, value = cold.decode_startup_observation(result, first, last)
     need(observed == binding and value['privileged'] is True, 'unexpected startup identity')
-    return dict(observation_sha256=sha(encode(dict(binding=binding, observation=value))),
-                before_bytes=value['before_bytes'], after_bytes=value['after_bytes'])
+    sample = dict(observation_sha256=sha(encode(dict(binding=binding, observation=value))),
+                  before_bytes=value['before_bytes'], after_bytes=value['after_bytes'])
+    if include_epoch:
+        sample['container_epoch'] = value['container_epoch']
+    return sample
 
 
 def ready_check(rt, cold, binding):
@@ -356,6 +363,59 @@ def ready_check(rt, cold, binding):
     response = rt.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe',
                            'android': binding})
     need(cold.validate_observation(response.get('android'), binding), 'readiness lost')
+
+
+def display_probe(rt, cold, operation, body, binding, orientation=None):
+    """One typed operation on fresh, unregistered disks. No retry on an uncertain reply."""
+    reply = rt.request(dict(version=1, id=operation, op='android_action', android_action=body))
+    need(set(reply) == {'version', 'id', 'exec'} and type(reply['version']) is int
+         and reply['version'] == 1 and reply['id'] == operation, 'unexpected action envelope')
+    execution = reply['exec']
+    expected = dict(exit_code=1 if orientation is None else 0, timed_out=False, canceled=False, truncated=False)
+    if orientation is None:
+        need(encode(execution) == encode(expected), 'unconfirmed refusal')
+        return
+    need(type(execution) is dict and type(execution.get('stdout')) is str and len(execution['stdout']) <= 4096,
+         'missing display result')
+    encoded = execution['stdout']
+    need(encode(execution) == encode(dict(expected, stdout=encoded)), 'unconfirmed display action')
+    raw = base64.b64decode(encoded, validate=True)
+    need(base64.b64encode(raw).decode() == encoded, 'noncanonical display result')
+    result = json.loads(raw.decode('ascii'), object_pairs_hook=cold.unique_object)
+    epoch = result['display']['epoch']
+    need(type(epoch) is str and re.fullmatch('[a-f0-9]{32}', epoch), 'invalid display epoch')
+    width, height = (720, 1280) if orientation == 'portrait' else (1280, 720)
+    display = dict(epoch=epoch, orientation=orientation, width=width, height=height, ready=True)
+    need(encode(result) == encode(dict(version=1, operation_id=operation, device_id=body['device_id'],
+                                      action=body['action'], binding=binding, display=display)),
+         'display action identity or geometry differs')
+    return epoch
+
+
+def check_inputs(rt, cold, ready, binding, container_epoch, result):
+    # This ID is local to the offline probe. No control plane or managed machine is involved.
+    need('android-actions-v2' in ready['capabilities'] and is_pin(container_epoch), 'missing action identity')
+    device = uuid.uuid4().hex
+    current = dict(binding, version=2, container_epoch=container_epoch)
+
+    def send(phase, action, expected=None, **fields):
+        result['phase'] = phase
+        body = dict(version=1, device_id=device, action=action, **fields)
+        if action != 'describe':
+            body['binding'] = current
+        return display_probe(rt, cold, uuid.uuid4().hex, body, current, expected)
+
+    initial = send('describe portrait', 'describe', 'portrait')
+    send('text without editor', 'text', text='acceptance', display_epoch=initial)
+    landscape = send('rotate landscape', 'orientation', 'landscape', orientation='landscape', display_epoch=initial)
+    need(landscape != initial, 'unchanged display epoch')
+    send('stale rotation', 'orientation', orientation='portrait', display_epoch=initial)
+    need(send('check landscape', 'describe', 'landscape') == landscape, 'stale rotation changed display')
+    final = send('return to portrait', 'orientation', 'portrait', orientation='portrait', display_epoch=landscape)
+    need(final not in (initial, landscape), 'reused display epoch')
+    need(send('check portrait', 'describe', 'portrait') == final, 'changed final display')
+    return dict(no_editor_refused=True, stale_epoch_refused=True,
+                distinct_display_epochs=3, final_orientation='portrait')
 
 
 def exercise(rt, cold, result):
@@ -373,11 +433,17 @@ def exercise(rt, cold, result):
         result['stages'] = [s['stage'] for s in stages if isinstance(s, dict) and
                             s.get('stage') in ('container', 'storage', 'android', 'binder', 'adb', 'display', 'ready')]
     result['phase'] = 'startup'
-    before = startup(rt, cold, binding)
+    inputs = result.get('scope') == INPUT_SCOPE
+    before = startup(rt, cold, binding, inputs)
     result['phase'] = 'readiness recheck'
     ready_check(rt, cold, binding)
     result['phase'] = 'startup recheck'
-    need(startup(rt, cold, binding) == before, 'startup changed')
+    need(startup(rt, cold, binding, inputs) == before, 'startup changed')
+    if inputs:
+        result['inputs_checked'] = check_inputs(rt, cold, ready, binding, before.pop('container_epoch'), result)
+        result['phase'] = 'input recheck'
+        ready_check(rt, cold, binding)
+        need(startup(rt, cold, binding) == before, 'startup changed after input')
     result['startup'] = before
     result['phase'] = 'jail recheck'
     result['jail_before_shutdown'] = jail_proof(rt, cold)
@@ -433,7 +499,7 @@ def smoke(plan, pin, receipt, first_pin, rows, cold):
     report, work = BASE / 'reports' / ident, BASE / 'runs' / ident
     report.mkdir(mode=0o700)
     sync_directory(report.parent)
-    result = dict(scope=SCOPE, qualified=False, managed_cycles=0, id=ident, passed=False,
+    result = dict(scope=plan['scope'], qualified=False, managed_cycles=0, id=ident, passed=False,
                   cleanup_verified=False, stages=[], first_admission_sha256=first_pin,
                   second_admission=receipt, inputs=plan['pins'], runtime=cold.PINS)
     save(report/'intent.json', encode(result))
@@ -486,7 +552,7 @@ def smoke(plan, pin, receipt, first_pin, rows, cold):
         finally:
             for sig, old in prior.items():
                 signal.signal(sig, old)
-    return dict(scope=SCOPE, id=ident, passed=result['passed'], qualified=False, managed_cycles=0,
+    return dict(scope=plan['scope'], id=ident, passed=result['passed'], qualified=False, managed_cycles=0,
                 result_sha256=sha(encode(result)), stages=result['stages'],
                 cleanup_verified=result['cleanup_verified'], work_retained=result['work_retained'])
 
@@ -543,6 +609,8 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     actions = cli.add_subparsers(dest='action', required=True)
     prepare = actions.add_parser('plan', allow_abbrev=False)
+    prepare.add_argument('--check-inputs', action='store_true',
+                         help='also test text refusal and rotation on the disposable clones')
     for name in ('rev', 'day', 'tools', 'record-sha256', 'linux-go', 'bundle', 'bundle-sha256',
                  'manifest', 'manifest-sha256', 'candidate', 'receipt', 'receipt-sha256',
                  'initrd-sha256', 'data-uuid'):

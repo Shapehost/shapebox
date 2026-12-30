@@ -44,15 +44,19 @@ func send(ctx context.Context, run Runner, client func(context.Context, []string
 	defer cancel()
 	args := []string{"exec", "--user", "0", "-i", "-e", "CLASSPATH=" + ContainerAPK, container, "/system/bin/app_process", "/system/bin", "com.agentscloud.textime.Client", uid}
 	out, err := client(ctx, args, raw)
-	if err != nil || out != "AC_TEXT_COMMITTED\n" || ctx.Err() != nil {
+	refused := out == "AC_TEXT_NO_EDITOR\n"
+	if err != nil || (!refused && out != "AC_TEXT_COMMITTED\n") || ctx.Err() != nil {
 		return ErrUnconfirmed
 	}
 	if err = check(); err != nil {
 		return ErrUnconfirmed
 	}
 	after, err := Verify(ctx, run, container)
-	if err != nil || after != uid {
+	if err != nil || after != uid || ctx.Err() != nil {
 		return ErrUnconfirmed
+	}
+	if refused {
+		return ErrNoEditor
 	}
 	return nil
 }
