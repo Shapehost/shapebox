@@ -55,8 +55,9 @@ includes the [new test IME](evidence/android-text-ime-build-2026-12-30.json).
 The coordinator compared all 19 transferred files, extracted the guest
 agent and bootstrap from the release, and checked a fresh initramfs.
 A new disposable builder verified the root before handing off the
-candidate. A separate readback on the host checked all 15 files including
-both disk payloads against the 14 manifest entries and the manifest pin.
+candidate `candidate-nJkyAV0A`. A separate readback on the host
+checked all 15 files, including both disk payloads, against the 14
+manifest entries and the manifest pin.
 The coordinator checked the receipt against this build's plan.
 This transfer also carries `qualified: false`.
 
@@ -100,3 +101,33 @@ and 30 December with the first transfer's digest.
 | --- | --- |
 | `packages.tsv` | `5b13b94ae5453af9a22f34b5a8a31f67d4f59758b07c37d5e8f221b23fd51b5a` |
 | SPDX JSON, 79,312 bytes including the trailing newline | `4971e9a9c773f302a6b85a999f4c1097893d47e8ebf4e54a1b8e314fe3b1cb6d` |
+
+### Offline runtime archive review
+
+The coordinator rechecked B.1 using `checked_release` with Python 3.12.3.
+It built a separate six-file runtime archive in temporary memory. The two
+disk payloads streamed directly from the authenticated 15-file transfer.
+The other four files were the pinned Firecracker and jailer binaries, the
+Android kernel and the initramfs derived from the release bootstrap.
+
+A second process checked the compressed digest, all six payloads and the
+loose controls using [the format 4 installer's](../../scripts/lab/release_n_lab02_install_v4.py)
+`check_artifacts` and `check_android_candidate`. It re-derived the initramfs,
+checked the IME and BusyBox entries and matched the release's guest agent.
+Seven negative checks refused a substituted transfer digest, manifest,
+canonical profile, root disk, data disk, guest agent or runtime binary.
+
+| Input | SHA-256 |
+| --- | --- |
+| Runtime archive, 1,030,328,113 bytes | `a81cbf23e80c6c73df945f31906a31b432d6b998689681922571c10c1c9854bc` |
+| Canonical Android profile, without the file's line ending | `1e93d09886ebf031f91b873678c937f5ee547319b6801e57d4d2e64c94cfcb93` |
+
+For this archive, Python wrote a PAX tar stream with regular files in
+order `firecracker`, `jailer`, `kernel`, `initrd`, `data_disk`, `rootfs`.
+Each file had mode `0600`, UID, GID and mtime zero and empty owner and group
+names. Gzip used level 6 with an empty filename and mtime zero. Retain the
+actual compressed digest for every new transfer and review any difference.
+
+This check used no target, service plan or enrollment. A managed run
+requires a fresh installation review, a loose disk replay and a
+qualification on the same node, generation and boot.
