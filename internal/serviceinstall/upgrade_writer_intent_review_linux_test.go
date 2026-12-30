@@ -18,6 +18,10 @@ import (
 // DATA tree and a distinct empty owner slot. Running service observations
 // and the witness transports are simulated. No write handler is supplied.
 func writerCatalog(t *testing.T, writes bool) (lockedCatalogFixture, upgradeProposal, writerIntentApproval, installedObservationInput) {
+	return writerCatalogBoot(t, writes, "")
+}
+
+func writerCatalogBoot(t *testing.T, writes bool, boot string) (lockedCatalogFixture, upgradeProposal, writerIntentApproval, installedObservationInput) {
 	t.Helper()
 	c := buildDeclaredLockedCatalog(t, "initial", func(f *upgradeFixture) {
 		f.now = time.Now().UTC().Truncate(time.Second)
@@ -26,6 +30,9 @@ func writerCatalog(t *testing.T, writes bool) (lockedCatalogFixture, upgradeProp
 		f.e.Installed.NodeCA.SHA256 = hash([]byte(admissionFixtureCA))
 		f.e.Installed.Config.ResourceEnvelope = false
 		f.e.Generation.ResourceEnvelope = nil
+		if boot != "" {
+			f.e.Installed.Snapshot.BootID, f.e.Generation.BootID = boot, boot
+		}
 		f.b.GenerationSHA256 = f.e.Generation.SHA256()
 		f.a.GenerationSHA256 = f.b.GenerationSHA256
 		f.e.Compat.Record.HelperStartWritesState = true
