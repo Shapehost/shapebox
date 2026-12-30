@@ -228,14 +228,22 @@ func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest
 		var rejected *userclient.APIError
 		if errors.As(e, &rejected) {
 			o.Status, o.Detail = "rejected_at_admission", fmt.Sprintf("%d %s", rejected.Status, rejected.Code)
-			// Authentication, authorization, absence and throttling say
-			// nothing about the request itself and are not refusals.
-			o.Refused = rejected.Status >= 400 && rejected.Status < 500 && rejected.Status != 401 && rejected.Status != 403 && rejected.Status != 404 && rejected.Status != 429
+			// An admission error supplies no evidence from the guest.
 			return o, nil
 		}
 		return o, e
 	}
-	o.OperationID = admitted.Operation.ID
+	op := admitted.Operation
+	if !operationID.MatchString(op.ID) {
+		o.Status, o.Detail = "invalid_result", "Android admission lacks an operation ID"
+		return o, nil
+	}
+	o.OperationID = op.ID
+	if op.ProjectID != a.Project || op.MachineID != machine || !operationID.MatchString(op.StartOperationID) ||
+		!evidenceDigest.MatchString(op.CommandSHA256) {
+		o.Status, o.Detail = "invalid_result", "Android admission lacks the requested command binding"
+		return o, nil
+	}
 	timeout, poll := a.ActionTimeout, a.Poll
 	if timeout == 0 {
 		timeout = 3 * time.Minute
@@ -270,6 +278,12 @@ func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest
 			}
 			return o, fmt.Errorf("Android operation %s read failed: %w", o.OperationID, e)
 		}
+		// Even an intermediate poll must identify the same admitted command.
+		if r.ID != op.ID || r.ProjectID != op.ProjectID || r.MachineID != op.MachineID ||
+			r.StartOperationID != op.StartOperationID || r.CommandSHA256 != op.CommandSHA256 {
+			o.Status, o.Detail = "invalid_result", "Android operation differs from admission"
+			return o, nil
+		}
 		if r.Status != "pending" {
 			// A late or canceled reply proves neither success nor refusal.
 			terminal := o
@@ -296,6 +310,7 @@ func (a ClientAPI) outcome(o AndroidOutcome, r machines.ExecRecord, machine stri
 		o.Status, o.Detail = "invalid_result", "Android operation or command binding differs"
 		return o
 	}
+	request := androidops.Request{Version: 1, DeviceID: machine, Action: q.Action, Binding: q.Binding, Upload: q.Upload, Package: q.Package, Text: q.Text, Orientation: q.Orientation, DisplayEpoch: q.DisplayEpoch}
 	if r.Status != "completed" || x == nil || x.ExitCode == nil || *x.ExitCode != 0 || x.TimedOut || x.Canceled || x.Truncated {
 		if x != nil {
 			code := -1
@@ -303,11 +318,14 @@ func (a ClientAPI) outcome(o AndroidOutcome, r machines.ExecRecord, machine stri
 				code = *x.ExitCode
 			}
 			o.Detail = fmt.Sprintf("exit=%d timed_out=%t canceled=%t truncated=%t stderr=%q", code, x.TimedOut, x.Canceled, x.Truncated, string(bytes.TrimSpace(x.Stderr)))
-			o.Refused = r.Status == "completed" && code > 0 && code <= 255 && !x.TimedOut && !x.Canceled && !x.Truncated
+			// The guest reserves a bare exit 1 for no editor and a stale display epoch.
+			o.Refused = (q.Action == "text" || q.Action == "orientation") && request.Valid() && q.TransferID == "" &&
+				operationID.MatchString(r.ID) && evidenceDigest.MatchString(r.CommandSHA256) && r.AndroidRefusal == nil &&
+				r.Status == "completed" && x.Version == 1 && code == 1 && x.ErrorCode == "" &&
+				!x.TimedOut && !x.Canceled && !x.Truncated && len(x.Stdout) == 0 && len(x.Stderr) == 0
 		}
 		return o
 	}
-	request := androidops.Request{Version: 1, DeviceID: machine, Action: q.Action, Binding: q.Binding, Upload: q.Upload, Package: q.Package, Text: q.Text, Orientation: q.Orientation, DisplayEpoch: q.DisplayEpoch}
 	result, e := androidops.DecodeResult(x.Stdout, request, o.OperationID)
 	if e != nil {
 		o.Status, o.Detail = "invalid_result", "typed result failed validation against the exact request"

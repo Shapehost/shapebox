@@ -32,20 +32,28 @@ PROFILE = {'version': 1, 'image_id': IMAGE_ID, 'container': 'agents-cloud-androi
 class PersistentRuntime(AndroidRuntime):
     def request(self, request):
         self.alive()
-        deadline = time.monotonic()+20
+        # A typed action may run for 30 seconds. Allow the same two seconds
+        # of transport overhead as the managed host, without resending it.
+        deadline = time.monotonic() + (32 if request.get('op') == 'android_action' else 20)
+        deadline = min(deadline, getattr(self, 'deadline', deadline))
+
+        def remaining():
+            budget = deadline - time.monotonic()
+            require(budget > 0, 'Guest transport deadline exceeded')
+            return budget
+
         def receive(stream, size):
             value = b''
             while len(value) < size:
-                remaining = deadline-time.monotonic()
-                require(remaining > 0, 'Guest transport deadline exceeded')
-                stream.settimeout(remaining)
+                stream.settimeout(remaining())
                 part = stream.recv(size-len(value))
                 require(bool(part), 'Incomplete guest frame')
                 value += part
             return value
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
-            stream.settimeout(20)
+            stream.settimeout(remaining())
             stream.connect(f'/proc/{self.proc.pid}/root/vsock.sock')
+            stream.settimeout(remaining())
             stream.sendall(b'CONNECT 1024\n')
             handshake = b''
             while not handshake.endswith(b'\n') and len(handshake) < 64:
@@ -53,10 +61,12 @@ class PersistentRuntime(AndroidRuntime):
             require(handshake.startswith(b'OK ') and handshake.endswith(b'\n'), 'Vsock handshake rejected')
             raw = canonical(request)
             require(len(raw) <= 65536, 'Request frame too large')
+            stream.settimeout(remaining())
             stream.sendall(struct.pack('!I', len(raw))+raw)
             size = struct.unpack('!I', receive(stream, 4))[0]
             require(0 < size <= 65536, 'Response frame too large')
             reply = json.loads(receive(stream, size), object_pairs_hook=unique_object)
+            remaining()
         require(reply.get('version') == 1 and reply.get('id') == request['id'], 'Foreign response envelope')
         error = reply.get('error')
         require(not error or (request['op'] == 'android_observe' and error == 'android_observation_unconfirmed'),

@@ -335,7 +335,7 @@ func (d *Driver) android(ctx context.Context, machine string, q AndroidRequest) 
 // refusedOutcome reports a definite refusal: the action was read to a terminal
 // refusal and produced no result. Errors and unknown outcomes are not refusals.
 func refusedOutcome(o AndroidOutcome, e error) bool {
-	return e == nil && o.Refused && o.Result == nil
+	return e == nil && o.Status == "completed" && operationID.MatchString(o.OperationID) && o.Refused && o.Result == nil
 }
 
 func readyDisplay(res *androidops.Result, orientation string) bool {
