@@ -317,3 +317,34 @@ upgrade intent, service transition, recovery and settlement remain open.
 | Result | `0d5f56612cdaf8a4c2b2cec828292daa7c5aa6deab049f030a7c01065d1df1e4` |
 | Review | `0327d359f530518d8b1a1e3319ebfe15649b42c8548b49d54ae293f7dad28345` |
 | Cleanup | `f2cf3523ec7f38c7a43c98f499417a1a0dc6135229082b6f927f4a80d7470f66` |
+
+## Bind the reservation to the live source
+
+A fresh Ubuntu 24.04 guest used observer `4fcc75b912bb2e20a0232afc37d8dca47a194dc2`,
+the worker-enabled test pair and a [separate decision for the live comparison](../testing/upgrade-installed-helper.md#compare-the-reserved-source-with-the-running-services).
+The five preliminary checks and installation replay passed. The worker
+resumed after each observation. The sequence advanced from 1 to 2, 4
+and 5, with no service restart. Issuance and review took 19.281 seconds.
+All eight database checks passed.
+
+With the original reservation occupied, the observer reacquired DATA,
+verified the signed release inputs and compared the live helper, service
+units and fleet lock with the original source. It checked the admission
+ticket and sampled the running source again. A modified copy of the
+helper start time failed, as did a modified ticket. No service was
+restarted to simulate drift.
+
+The observer compared protected file stamps before and after the check.
+The owner refused replay and the occupied slot survived lease release.
+No child launched, no journal appeared and the target stayed absent.
+The guest powered off after 220.67 seconds. Retiring its disposable
+storage returned 2,487,193,600 bytes. Production key custody, permission
+to write the journal, a service transition and settlement remain open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `62d82bc3f8c50d2124d44154740158c33e8eb92c5f152c6a9dd3109d9a0189b1` |
+| Occupied slot | `507fbb0b4954234d7fd4917d7a19de9a6ec45b6987f2b149a7565f98b358a6dd` |
+| Result | `a8acaac182c362802de313c90677461b97f89a02cd23d01f776419439d91c356` |
+| Review | `ed98dca2ff144d7b2db3e6805cecadf6ebf23d5baec1ffbdcdce30acdd056e8e` |
+| Cleanup | `6767e7bffea0dd98644f941469a6b204ccad614858936eb040e70031de937b36` |
