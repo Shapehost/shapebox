@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 )
 
 // Readiness stages in order. "agent" means the guest agent or the Android
@@ -56,6 +57,31 @@ type Readiness struct {
 	Stage       string `json:"stage"`
 	GuestBootID string `json:"guest_boot_id"`
 	ContainerID string `json:"container_id"`
+}
+
+// Each poll starts a new observer. Keep the first known identities within
+// this boot even if the agent or Docker temporarily becomes unobservable.
+type readinessIncarnation struct {
+	boot, container string
+}
+
+func (i *readinessIncarnation) observe(r Readiness) bool {
+	if stageIndex(r.Stage) < 0 || (r.Stage != "agent" && (r.GuestBootID == "" || r.ContainerID == "")) {
+		return false
+	}
+	if r.GuestBootID != "" && (!fsidentity.ValidUUID(r.GuestBootID) || i.boot != "" && r.GuestBootID != i.boot) {
+		return false
+	}
+	if r.ContainerID != "" && (r.GuestBootID == "" || !containerID.MatchString(r.ContainerID) || i.container != "" && r.ContainerID != i.container) {
+		return false
+	}
+	if r.GuestBootID != "" {
+		i.boot = r.GuestBootID
+	}
+	if r.ContainerID != "" {
+		i.container = r.ContainerID
+	}
+	return true
 }
 
 // Exposure is raw, bounded node/guest evidence for the ADB exposure verdict.

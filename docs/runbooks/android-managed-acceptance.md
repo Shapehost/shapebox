@@ -255,6 +255,14 @@ Known limits of the M6-04 evidence:
    against the same revision as the driver. It runs as root (it reads the 0600 helper ownership records and the
    jailer vsock). `--workspace` is the installed helper's runtime-profile
    `workspace`: the directory that holds `fleet/<operation>/persistent-ownership`.
+   For cold start, fork and restart, keep the same guest boot and container
+   IDs from their first observations through readiness. An unavailable
+   agent may leave IDs empty for a poll. A later change fails the phase.
+   While `agents-cloud-android.service` is activating, a live 1280×720 or
+   720×1280 frame counts only as `display`. The observer must see a fresh
+   720×1280 frame between two reads of `ActiveState=active` and
+   `Result=success`. A failed unit, a different geometry or landscape
+   after startup fails the check. The original boot deadline still applies.
    Record `sha256sum` of the staged observer script. Its `cpu` verb (used only
    by the M6-04 graphics profile) reads `cpu.stat` of the runtime's helper
    cgroup after binding to the owned runtime. The node observer, ownership

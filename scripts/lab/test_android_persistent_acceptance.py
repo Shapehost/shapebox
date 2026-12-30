@@ -195,7 +195,10 @@ class AcceptanceContracts(unittest.TestCase):
 
             def request(self, query):
                 self.requests.append(query)
-                width, height = next(self.screens)
+                screen = next(self.screens)
+                if screen is None:
+                    return {'error': 'android_observation_unconfirmed'}
+                width, height = screen
                 return {'android': dict(version=1, binding=query['android'], image_id=a.IMAGE_ID,
                                         stage='ready', ready=True, width=width, height=height)}
 
@@ -211,6 +214,7 @@ class AcceptanceContracts(unittest.TestCase):
 
         for failure, runtime in [
                 ('Container changed', Runtime([starting], [landscape], ('c', 'd'))),
+                ('Container changed', Runtime([starting], [None], ('c', 'd'))),
                 ('display geometry', Runtime([active], [landscape])),
                 ('display geometry', Runtime([starting], [(800, 600)])),
                 ('startup changed', Runtime([active, starting], [portrait])),

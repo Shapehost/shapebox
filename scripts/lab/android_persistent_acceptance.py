@@ -236,6 +236,25 @@ def startup_active(runtime):
     return 'ActiveState=active' in state
 
 
+def startup_observation(runtime, binding):
+    """Return one polling stage and the guest sample safe to retain, if any."""
+    # The display can be live while the oneshot installs the IME and rotates
+    # the screen. Require a fresh portrait between two successful active reads.
+    active = startup_active(runtime)
+    reply = runtime.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe',
+                             'android': binding})
+    if reply.get('error') == 'android_observation_unconfirmed':
+        return 'agent', None
+    value = reply.get('android')
+    if not active and observation_stage(value, binding) == 'ready':
+        require((value.get('width'), value.get('height')) in ((720, 1280), (1280, 720)),
+                'Unexpected display geometry')
+        return 'display', None
+    if validate_observation(value, binding):
+        require(startup_active(runtime), 'Product Android startup changed')
+    return value['stage'], value
+
+
 def observe(runtime, ready, deadline, evidence):
     last_stage = None
     pending = None
@@ -248,33 +267,17 @@ def observe(runtime, ready, deadline, evidence):
         if not container.get('timed_out') and container['exit_code'] == 0:
             binding = readiness_binding(ready, container['stdout'].strip())
             require(pending is None or binding == pending, 'Container changed during startup')
-            # ADB can already see a live landscape display while the oneshot
-            # is installing the IME and setting portrait mode. Only a fresh
-            # observation bracketed by successful startup can count as ready.
-            active = startup_active(runtime)
-            reply = runtime.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe',
-                                     'android': binding})
-            if reply.get('error') == 'android_observation_unconfirmed':
-                time.sleep(2)
-                continue
-            value = reply.get('android')
-            if not active and observation_stage(value, binding) == 'ready':
-                require((value.get('width'), value.get('height')) in ((720, 1280), (1280, 720)),
-                        'Unexpected display geometry')
-                pending = binding
-                time.sleep(2)
-                continue
-            passed = validate_observation(value, binding)
-            if passed:
-                require(startup_active(runtime), 'Product Android startup changed')
-                if time.monotonic() >= deadline:
+            pending = binding
+            stage, value = startup_observation(runtime, binding)
+            if value is not None:
+                if stage == 'ready' and time.monotonic() >= deadline:
                     break
-            if value['stage'] != last_stage:
-                require(len(evidence) < 64, 'Readiness stage transition bound exceeded')
-                evidence.append(value)
-                last_stage = value['stage']
-            if passed:
-                return binding
+                if stage != last_stage:
+                    require(len(evidence) < 64, 'Readiness stage transition bound exceeded')
+                    evidence.append(value)
+                    last_stage = stage
+                if stage == 'ready':
+                    return binding
         time.sleep(2)
     raise TimeoutError('Product Android readiness deadline exceeded')
 
