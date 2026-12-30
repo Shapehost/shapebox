@@ -322,7 +322,7 @@ func short(s string) string {
 // android runs one typed action and returns its validated result, or nil and
 // the recorded failure detail. It never resubmits an action.
 func (d *Driver) android(ctx context.Context, machine string, q AndroidRequest) (*androidops.Result, AndroidOutcome, error) {
-	o, e := d.API.Android(ctx, machine, q)
+	o, e := d.requestAndroid(ctx, machine, q)
 	if e != nil {
 		return nil, o, e
 	}
@@ -335,7 +335,7 @@ func (d *Driver) android(ctx context.Context, machine string, q AndroidRequest) 
 // refusedOutcome reports a definite refusal: the action was read to a terminal
 // refusal and produced no result. Errors and unknown outcomes are not refusals.
 func refusedOutcome(o AndroidOutcome, e error) bool {
-	return e == nil && o.Refused && o.Result == nil
+	return e == nil && o.Status == "completed" && operationID.MatchString(o.OperationID) && o.Refused && o.Result == nil
 }
 
 func readyDisplay(res *androidops.Result, orientation string) bool {
@@ -834,7 +834,7 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	}()))
 	// The probe has no editable field: typed text must be definitely refused.
 	// A transport, read or deadline failure proves nothing and fails the check.
-	o, e := d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: d.display})
+	o, e := d.requestAndroid(ctx, d.source.ID, AndroidRequest{Action: "text", Binding: &b, Text: "acceptance", DisplayEpoch: d.display})
 	d.check("M6-02.text_no_focus_refused", "typed text", "text with no focused editable field is definitely refused (not delivered, not unknown)", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	initial := d.display
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "landscape", DisplayEpoch: initial})
@@ -845,7 +845,7 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	if v, _, ok := d.openViewer(ctx, d.source.ID, "landscape", 1280, 720, "M6-02.orientation_landscape_frame", "signed orientation"); ok {
 		v.Close()
 	}
-	o, e = d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
+	o, e = d.requestAndroid(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
 	d.check("M6-02.orientation_stale_epoch_refused", "signed orientation", "rotation with a stale display epoch is definitely refused", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: landscape})
 	// Returning to the original geometry must not revive its stale display epoch.
@@ -979,21 +979,35 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	sourceIdentity, e := d.Observer.Identity(ctx, refOf(d.source))
 	if e != nil {
 		d.fail("M6-03.source_identity", "fork identifiers", e)
+		sourceIdentity = Identity{}
 	} else if sourceIdentity.ContainerID != d.binding.ContainerID || sourceIdentity.MachineID != d.source.ID || !sourceIdentity.matches(refOf(d.source)) {
 		d.fail("M6-03.source_identity", "fork identifiers", errors.New("source observation names another runtime or container"))
+		sourceIdentity = Identity{}
 	} else {
 		d.check("M6-03.source_mounts", "snapshot disks", "source disk and writable bind checks returned an Android directory inode", sourceIdentity.AndroidDataInode > 2, fmt.Sprintf("inode=%d", sourceIdentity.AndroidDataInode))
 	}
-	if e = d.API.Lifecycle(ctx, d.name("stop-1"), "stop", d.source.ID); e != nil {
+	stop, e := d.API.StopMachine(ctx, d.name("stop-1"), d.source.ID)
+	if e == nil && (stop.MachineID != d.source.ID || stop.NodeID != d.source.NodeID ||
+		stop.CreateOperationID != d.source.CurrentOperationID || !operationID.MatchString(stop.OperationID) ||
+		stop.OperationID == stop.CreateOperationID || !evidenceDigest.MatchString(stop.CommandSHA256)) {
+		e = errors.New("stop admission does not match the initial source runtime")
+	}
+	if e != nil {
 		d.fail("M6-01.stop", "clean stop", e)
 		return errStop
 	}
 	m, e := d.waitMachine(ctx, d.source.ID, "stopped", d.Config.LifecycleTimeout, false)
-	if !d.check("M6-01.stop", "clean stop", "machine observed stopped", e == nil, errText(e, m.ObservedState)) {
+	// A snapshot can faithfully echo a different assignment. Bind the
+	// stopped row to the admitted runtime before using it as evidence.
+	if e == nil && (!sameRuntimeAdmission(d.sourceAdmission, m) || !sameRuntimeAdmission(d.source, m) ||
+		m.DesiredState != "stopped" || !m.RuntimeCurrent || m.CheckpointHeld || m.LifecycleOperationID != stop.OperationID) {
+		e = errors.New("stopped inventory does not match the admitted source and stop operation")
+	}
+	if !d.check("M6-01.stop", "clean stop", "initial runtime stopped by its admitted operation", e == nil, errText(e, m.ObservedState)) {
 		return errStop
 	}
 	d.source = m
-	d.fork(ctx, sourceIdentity)
+	d.fork(ctx, sourceIdentity, stop.CommandSHA256)
 	if d.placementDrift {
 		d.fail("M6-03.placement", "fork inventory", errPlacement)
 		return errStop
@@ -1082,7 +1096,7 @@ func (d *Driver) snapshotMatches(s machines.Snapshot) bool {
 		s.TemplateID == d.source.TemplateID && s.TemplateID == d.Config.TemplateID && c.SHA256() == d.snapshotCommandSHA256
 }
 
-func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
+func (d *Driver) fork(ctx context.Context, sourceIdentity Identity, sourceCommandSHA256 string) {
 	snap, e := d.API.CreateSnapshot(ctx, d.name("snapshot"), d.source.ID)
 	if e != nil {
 		d.snapshotUnverified = true
@@ -1094,7 +1108,8 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 	m := d.source
 	if !d.snapshotMatches(snap) || c.SourceNodeID != m.NodeID || c.SourceNodeGenerationSHA256 != m.NodeGenerationSHA256 ||
 		c.SourceGeneration != m.Generation || c.SourceAssignmentID != m.AssignmentID || c.SourceAssignmentEpoch != m.AssignmentEpoch ||
-		c.SourceStartOperationID != m.CurrentOperationID || c.StopOperationID != m.LifecycleOperationID ||
+		c.SourceStartOperationID != m.CurrentOperationID || c.SourceStartCommandSHA256 != sourceCommandSHA256 ||
+		c.StopOperationID != m.LifecycleOperationID ||
 		c.DiskOwnerOperationID != m.OperationID || m.OperationID != m.CurrentOperationID {
 		d.snapshotID = ""
 		d.snapshotUnverified = true
@@ -1188,8 +1203,10 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 			// guestbootstrap.ResetIdentity writes the admitted machine's hostname before init.
 			expectedHost := sha256.Sum256([]byte("ac-" + fm.ID))
 			hostReset := sourceIdentity.Hostname != "" && fi.Hostname == hex.EncodeToString(expectedHost[:]) && fi.Hostname != sourceIdentity.Hostname
-			ssh := (fi.SSHHostKeys == "" && sourceIdentity.SSHHostKeys == "") ||
-				(fi.SSHHostKeys != "" && sourceIdentity.SSHHostKeys != "" && fi.SSHHostKeys != sourceIdentity.SSHHostKeys)
+			// A fresh source may have no host keys. ResetIdentity always
+			// publishes a new Ed25519 public key before the fork boots.
+			ssh := (sourceIdentity.SSHHostKeys == "" || evidenceDigest.MatchString(sourceIdentity.SSHHostKeys)) &&
+				evidenceDigest.MatchString(fi.SSHHostKeys) && fi.SSHHostKeys != sourceIdentity.SSHHostKeys
 			d.check("M6-03.platform_identity_reset", "fork identifiers", "fork hostname matches the admitted machine and platform identifiers differ from the source", machineReset && hostReset && ssh, fmt.Sprintf("machine_id_reset=%t hostname_reset=%t ssh_keys_present=%t", machineReset, hostReset, fi.SSHHostKeys != ""))
 			// ADB keys may be absent on both sides; the observation says so
 			// rather than reporting absent keys as copied.
@@ -1248,7 +1265,7 @@ func (d *Driver) deleteFork(ctx context.Context, label, check string) {
 		d.forkAdmission = machines.Machine{}
 		return
 	}
-	if e := d.API.Lifecycle(ctx, d.name(label), "delete", id); e != nil {
+	if e := d.API.DeleteMachine(ctx, d.name(label), id); e != nil {
 		d.fail(check, "fork cleanup", e)
 		return
 	}
@@ -1495,7 +1512,7 @@ func (d *Driver) teardown(ctx context.Context) {
 		}
 	} else if e == nil {
 		if m.ObservedState == "running" || m.DesiredState == "running" {
-			if e = d.API.Lifecycle(ctx, d.name("teardown-stop"), "stop", m.ID); e == nil {
+			if _, e = d.API.StopMachine(ctx, d.name("teardown-stop"), m.ID); e == nil {
 				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout, true)
 				if e == nil {
 					e = d.checkSource(m)
@@ -1519,7 +1536,7 @@ func (d *Driver) teardown(ctx context.Context) {
 			}
 			d.check("teardown.checkpoint_delete", "teardown", requestedCheckpointCleanup, e == nil, errText(e, "retired"))
 		} else if e == nil {
-			e = d.API.Lifecycle(ctx, d.name("teardown-delete"), "delete", m.ID)
+			e = d.API.DeleteMachine(ctx, d.name("teardown-delete"), m.ID)
 			d.check("teardown.delete_admitted", "teardown", "delete admitted", e == nil, errText(e, "admitted"))
 		}
 		if e == nil {
@@ -1558,4 +1575,21 @@ func (d *Driver) uninstallForkProbe(ctx context.Context, machine string) {
 	}
 	res, _, err = d.android(ctx, machine, AndroidRequest{Action: "list", Binding: &b})
 	d.check("M6-02.apk_removed", "fork probe removal", "third-party package list lacks "+ProbePackage, err == nil && res.Action == "list" && res.Binding == b && !slices.Contains(res.Packages, ProbePackage), errText(err, machine))
+}
+
+// requestAndroid pins each action to the verified running operation. A restart
+// or resume replaces the source start ID. A restored fork has its own ID.
+func (d *Driver) requestAndroid(ctx context.Context, machine string, q AndroidRequest) (AndroidOutcome, error) {
+	if machine == "" {
+		return AndroidOutcome{}, errors.New("Android action target is empty")
+	}
+	switch machine {
+	case d.source.ID:
+		q.ExpectedStartOperationID = d.source.CurrentOperationID
+	case d.forkAdmission.ID:
+		q.ExpectedStartOperationID = d.forkAdmission.CurrentOperationID
+	default:
+		return AndroidOutcome{}, errors.New("Android action target is outside this run")
+	}
+	return d.API.Android(ctx, machine, q)
 }

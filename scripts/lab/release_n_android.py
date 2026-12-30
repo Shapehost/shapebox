@@ -76,11 +76,11 @@ DAY_RE = re.compile(r'^20[0-9]{6}$')
 # ---- fixed reviewed inputs (not release-specific) ------------------------------
 # The builder, pinned at this file's merge: a changed builder is a new review.
 BUILDER = 'scripts/lab/build-android-rootfs.sh'
-BUILDER_SHA = '9373ab7baf5342fd1505f5617e29cc10973bf756f524b598b35bdc9e60beb32e'
+BUILDER_SHA = 'a10648440d1dffcb20aa1d0ab686007095700aa416c98aa66321e55989c7c00c'
 # Its --persistent-android inputs (docs/architecture/android-persistent-startup.md and
 # android-managed-checkpoints.md); the builder itself refuses any other archive.
 ARCHIVE_SHA = 'caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8'
-TEXT_IME_SHA = '4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de'
+TEXT_IME_SHA = 'c2b9ade73ba122ad427d5f6d8daa78a1b0f71f3af9707590de651e9b2fd00cd1'
 BUSYBOX_SHA = 'dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14'
 KERNEL_PATH = '/var/lib/agents-cloud/artifacts/vmlinux-6.1.167-android-nft-candidate'
 KERNEL_SHA = '19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f'  # hostruntime.AndroidKernelSHA256

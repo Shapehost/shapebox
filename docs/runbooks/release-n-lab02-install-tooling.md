@@ -665,7 +665,7 @@ digits for `DAY` in the request ID `rn-android-DAY-template`.
 | Step | Where | Subcommand | Writes | Refuses |
 | --- | --- | --- | --- | --- |
 | B.3a plan | Mac | [`plan-v4` with the reviewed B.1 inputs](../reports/m6-android-plan-2026-12-14.md#reproduce-the-plan) | nothing | an unverified release, an unlisted build host or a noncanonical input path. The historical `plan` accepts older records only. |
-| B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `9373ab7b…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `4fea37d5…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
+| B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `a1064844…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `c2b9ade7…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
 | B.3a verify | build VM, root | `candidate-verify --image-dir "$ANDROID_IMAGE_DIR" --guest-agent-sha256 AGENT` | nothing | everything `android_persistent_acceptance.validate_candidate` refuses; a candidate outside the image base or one built before release N (`candidate-328cMHLe`); no BusyBox row (managed Android requires all 14 manifest rows, including BusyBox); a guest agent other than release N's |
 | Android pin PR | no lab | fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) from the verify output and `ANDROID_INITRD_SHA` from the qualifying node (required SHA-256 for managed format 4 restore), then the rows below | — | — |
 | Historical E.3a specs | Mac | `specs --out DIR --cycles 2\|100 --day DAY --android-node N --android-project P --nodes F` (`F`: the complete `shapebox user nodes` output of the same CP, after the Android node enrolls), then either `--linux-node L --linux-project Q` (the CP also serves install A's Linux node) or `--standalone-install` (a separate release-N install for Android only) | a new 0700 `DIR` with `artifact-policy.json`, `node-capacity.json`, `project-quota.json` (0600), and the three `shapebox user …` commands | any release-N or Android pin unfilled; neither or both of the two forms; the Android node equal to the Linux node, or the Android project equal to the LW project; a node listing that is paged, or where the Android node is not in `lab-android`, or (shared CP) the Linux node is absent or in `lab-android`, or (`--standalone-install`) any node is outside `lab-android`; cycles other than 2 or 100; an existing or relative `DIR` |
@@ -805,7 +805,7 @@ generation and boot. Template promotion remains on hold.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `b9d1c3476a845fb59895c1fbaded77b087a68a38e7eae709370154222449a65d` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `3a27c23201f65af7f9025fb2d1b7a8dd52dc11b607e2954604e1ab409a38748e` |
 | `scripts/lab/test_release_n_android.py` (M6-S5) | `79025c9ab7beb6193d520bb3e422b0f26eef66db14eeda93ece7a30519630194` |
 
 ## Tests
