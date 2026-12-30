@@ -51,7 +51,7 @@ class FakeRuntime:
         return {'exit_code': 0, 'timed_out': False, 'stdout': value, 'stderr': ''}
 
 
-INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{{.Id}}', 'agents-cloud-android')
+INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--type', 'container', '--format', '{{.Id}}', 'agents-cloud-android')
 
 
 STARTUP = ('/usr/local/bin/guest-agent', '--android-startup-observation')

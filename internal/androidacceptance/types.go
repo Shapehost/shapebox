@@ -44,15 +44,17 @@ type AndroidRequest struct {
 	Text         string
 	Orientation  string
 	DisplayEpoch string
+
+	// ExpectedStartOperationID comes from the verified machine inventory.
+	// Keep it local, separate from the Android action sent to the server.
+	ExpectedStartOperationID string `json:"-"`
 }
 
 // AndroidOutcome is the terminal state of one typed Android operation. Result
 // is set only for a completed operation whose typed result validated against
-// the exact request and operation identity. Refused is set only for a definite
-// refusal: a typed admission rejection of the request itself, or a guest-side
-// command that ran to completion within bounds and exited non-zero. Transport
-// and read failures, timeouts, unknown or expired operations and results that
-// fail validation are never refusals.
+// the exact request and operation identity. Refused requires the guest's
+// explicit no-editor or stale-epoch outcome on the admitted command.
+// Admission errors and unconfirmed operations never count as refusals.
 type AndroidOutcome struct {
 	OperationID string
 	Status      string
@@ -90,7 +92,8 @@ type API interface {
 	CreateMachine(ctx context.Context, name, templateID string) (machines.Machine, error)
 	Machine(ctx context.Context, id string) (machines.Machine, error)
 	StartMachine(ctx context.Context, name, machine string) (machines.Machine, error)
-	Lifecycle(ctx context.Context, name, action, machine string) error
+	StopMachine(ctx context.Context, name, machine string) (machines.StopRequest, error)
+	DeleteMachine(ctx context.Context, name, machine string) error
 	// CheckpointAction admits suspend, resume or checkpoint-delete.
 	CheckpointAction(ctx context.Context, name, action, machine string) (machines.CheckpointOperation, error)
 	Checkpoint(ctx context.Context, id string) (machines.CheckpointOperation, error)
