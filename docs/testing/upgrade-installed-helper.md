@@ -66,3 +66,67 @@ Linux test container.
 These are point-in-time checks. The probe holds no owner or DATA lease.
 It cannot issue a grant, launch an installer, prove rollback, acknowledge
 a report or establish uninterrupted control of an installation.
+
+## Check a signed test pair
+
+Use a fresh guest and the same three checks above. This optional fourth
+test uses two **test releases** and their own isolated publisher. Keep
+signing and recovery material outside the guest. The R1 node continues
+running. The test extracts the candidate to a new guest-local directory,
+`/root/ins01vm/verified-r2`, and never executes it. Reserve space for the
+expanded release. Do not reuse the destination or run this against a
+production installation.
+
+Prepare exactly eight regular, single-link, root-owned mode 0600 files
+in `/root/ins01vm/pair` (root-owned mode 0700).
+
+* Place the reviewed public key in `publisher.pem` and the review in
+  `review.json`.
+* For each version, name the three signed inputs
+  `shapebox-VERSION-linux-amd64.manifest.json`,
+  `shapebox-VERSION-linux-amd64.manifest.sig` and
+  `shapebox-VERSION-linux-amd64.tar.gz`.
+* Supply the review digest independently. Use the
+  [review fields and order](../../internal/serviceinstall/upgrade_pair_ins01vm_linux.go)
+  as compact JSON followed by one newline. The outer fields in order are
+  `cp_release` (`v0.0.0-ci.2`), `cp_schema_version` (118),
+  `min_security_epoch` (0), `previous_release` (`v0.0.0-ci`), `publisher`
+  (key ID), `r1` and `r2`. Each release object contains `agent_sha256`,
+  `archive_sha256`, `compat_sha256`, `manifest_sha256`, `signature_sha256`
+  and `source_commit` in that order. Use the digests of the exact signed
+  bytes and a full Git object ID for each distinct commit.
+
+The [R1](../../scripts/ci/testdata/compat.json) and
+[R2](../../scripts/ci/testdata/compat-r2.json) compatibility records both
+declare helper startup writes. The fixture checks the production
+rollback decision with both signed floors set to R1. Automatic rollback
+must stay blocked. Never edit a signed declaration to pass this check.
+
+Read the public leaf certificate and SHA-256 fingerprint from the
+disposable control plane's active enrollment. Match the node, consumed
+ticket, current certificate and validity window. Confirm the node is
+Ready using the authenticated API. The enrollment table stores
+`Validating` for a live, unrevoked node. Readiness is evaluated separately.
+Compare the same enrollment again after the probe. Do not copy any
+identity files, keys or tickets.
+
+Run the command above with `|SignedPair` added to the test selection
+immediately after `InstalledHelper`. Supply four additional environment
+variables to that test process.
+
+| Variable | Value |
+| --- | --- |
+| `SHAPEBOX_INS01_PAIR_SHA256` | Independent review digest |
+| `SHAPEBOX_INS01_ENROLLED_NODE` | Enrolled node ID |
+| `SHAPEBOX_INS01_CERTIFICATE_SHA256` | Current public leaf fingerprint in hex |
+| `SHAPEBOX_INS01_CERTIFICATE_DER` | Hex encoding of the public leaf DER |
+
+Require four passes without skips and verify both services still have
+their original invocations. The sample checks the current host, the
+held fleet lock, the running agent and the absence of the candidate
+under the installed release root. It does not establish a genesis
+lease or authorize staging. Discard the isolated VM after retaining
+only the reviewed digests and outcomes.
+
+See the [30 December evidence](../reports/upgrade-installed-pair-2026-12-30.md)
+for the signed inputs, refusal checks and remaining work.
