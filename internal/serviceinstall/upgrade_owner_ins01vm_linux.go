@@ -92,7 +92,7 @@ func (first ins01VMFirst) compareOwner(ctx context.Context, opt *os.File, s upgr
 	return fixture.relock(func() string {
 		if issued.ReserveIntent {
 			q := writerIntentRequest{path, opt, w, s, first.pin.Head, []string{row}, next, a.forward, probe}
-			if step := reserveINS01Slot(ctx, owner, r, q, signing); step != "" {
+			if step := first.reserveINS01Slot(ctx, owner, r, q, signing, issued.BindSource); step != "" {
 				return step
 			}
 			if calls != 2 || probes != 1 || current(ctx) != nil || !rollbackRootMatches(opt, "/opt") {
@@ -128,7 +128,7 @@ func (first ins01VMFirst) compareOwner(ctx context.Context, opt *os.File, s upgr
 // Test only. The extra operator opt-in is checked in the command fixture
 // before issuing a grant. Sign exactly the separately reviewed commitment
 // and the original empty owner slot in this disposable installation.
-func reserveINS01Slot(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, key ed25519.PrivateKey) string {
+func (first ins01VMFirst) reserveINS01Slot(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, key ed25519.PrivateKey, bind bool) string {
 	if len(key) != ed25519.PrivateKeySize || !bytes.Equal(key.Public().(ed25519.PublicKey), r.witness.key) {
 		return "reservation-key"
 	}
@@ -159,8 +159,15 @@ func reserveINS01Slot(ctx, owner context.Context, r writerIntentInspection, q wr
 	confirmed := err == nil && want == l.scope && original != "" && pin.occupied.Load() && ok &&
 		stamp.Dev == pin.empty.Dev && stamp.Ino == pin.empty.Ino && stamp.Size == int64(len(original)) &&
 		l.lease.intact() && !l.started && !l.running
+	var why string
+	if confirmed && bind {
+		why = first.checkReservedSource(ctx, owner, r, q, res)
+	}
 	if res.Close() != nil || !confirmed || upgradeReviewExpired(ctx) {
 		return "reservation-close"
+	}
+	if why != "" {
+		return why
 	}
 	// A second supervisor must refuse the occupied file even with fresh
 	// in-memory state. The original owner cannot use the permission twice.

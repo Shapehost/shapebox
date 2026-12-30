@@ -43,7 +43,8 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
 	ownerMode := os.Getenv("SHAPEBOX_INS01_VM_OWNER_REVIEW")
-	reserve := ownerMode == "reserve-intent-v1"
+	bindSource := ownerMode == "reserve-source-v1"
+	reserve := ownerMode == "reserve-intent-v1" || bindSource
 	if ownerMode != "" && (ownerMode != "inspect-v1" && !reserve || enrollment.CycleApproval == "") {
 		t.Fatal("issue failed at owner-mode")
 	}
@@ -63,8 +64,7 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	// A separate opt-in pins the reviewed request to this installation.
 	// Never infer consent from the presence of the test owner alone.
 	permit := os.Getenv("SHAPEBOX_INS01_VM_RESERVE_SHA256")
-	want := ins01Digest([]byte("shapebox/ins01-reserve-intent-test/v1\x00" + pair + complete + generation + ins01Digest(raw)))
-	if reserve && permit != want || !reserve && permit != "" {
+	if !ins01ReservationApproved(ownerMode, permit, pair, complete, generation, ins01Digest(raw)) {
 		t.Fatal("issue failed at reservation-mode")
 	}
 	canonical, err := json.Marshal(approved)
@@ -180,6 +180,7 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	}
 	if ownerMode != "" {
 		echo.ReserveIntent = reserve
+		echo.BindSource = bindSource
 		// Simulate an independent owner lifetime beyond the 25s review.
 		var end context.CancelFunc
 		until := time.Now().Add(2 * time.Minute)
@@ -198,10 +199,57 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	if enrollment.CycleApproval != "" {
 		t.Log("locked proposal checked, changed journal and document refused, no admission")
 	}
-	if reserve {
+	if bindSource {
+		t.Log("owner reservation and live fleet binding verified, drift and replay refused, no journal")
+	} else if reserve {
 		t.Log("owner reservation verified, replay refused, no journal")
 	} else if echo.OwnerReview != nil {
 		t.Log("owner challenges checked, slot vacant, no admission")
+	}
+}
+
+// Pin the choice of rehearsal before the first database write. A test
+// reservation on its own does not opt in to observing the fleet holder.
+func ins01ReservationApproved(mode, permit, pair, complete, generation, review string) bool {
+	var domain string
+	switch mode {
+	case "", "inspect-v1":
+		return permit == ""
+	case "reserve-intent-v1":
+		domain = "shapebox/ins01-reserve-intent-test/v1"
+	case "reserve-source-v1":
+		domain = "shapebox/ins01-reserve-source-test/v1"
+	default:
+		return false
+	}
+	for _, pin := range []string{pair, complete, generation, review} {
+		b, err := hex.DecodeString(pin)
+		if err != nil || len(b) != sha256.Size || hex.EncodeToString(b) != pin || pin == strings.Repeat("0", 64) {
+			return false
+		}
+	}
+	return permit == ins01Digest([]byte(domain+"\x00"+pair+complete+generation+review))
+}
+
+func TestINS01VMSourcePermission(t *testing.T) {
+	a, b, c, d := ins01Digest([]byte("pair")), ins01Digest([]byte("install")), ins01Digest([]byte("generation")), ins01Digest([]byte("review"))
+	prior := ins01Digest([]byte("shapebox/ins01-reserve-intent-test/v1\x00" + a + b + c + d))
+	source := ins01Digest([]byte("shapebox/ins01-reserve-source-test/v1\x00" + a + b + c + d))
+	if !ins01ReservationApproved("reserve-intent-v1", prior, a, b, c, d) || !ins01ReservationApproved("reserve-source-v1", source, a, b, c, d) ||
+		!ins01ReservationApproved("inspect-v1", "", a, b, c, d) || !ins01ReservationApproved("", "", a, b, c, d) {
+		t.Fatal("declined a matching rehearsal")
+	}
+	for _, test := range []struct{ mode, permit string }{
+		{"reserve-intent-v1", source}, {"reserve-source-v1", prior}, {"inspect-v1", source}, {"", source}, {"reserve-source-v1", ""}, {"other", source},
+	} {
+		if ins01ReservationApproved(test.mode, test.permit, a, b, c, d) {
+			t.Fatal("accepted a different rehearsal")
+		}
+	}
+	for _, altered := range [][4]string{{d, b, c, d}, {a, d, c, d}, {a, b, d, d}, {a, b, c, a}, {a[:63], a[63:] + b, c, d}} {
+		if ins01ReservationApproved("reserve-source-v1", source, altered[0], altered[1], altered[2], altered[3]) {
+			t.Fatal("accepted an altered reservation pin")
+		}
 	}
 }
 
