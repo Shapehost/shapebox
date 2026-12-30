@@ -796,6 +796,20 @@ and no group or other write permission. This applies to the system
 slice and both services. A current value of zero alone cannot exclude
 another writer. The earlier run below predates these checks.
 
+On Ubuntu 24.04, systemd delegated the helper directory to root with
+group 61002. The helper's `supervisor`, `smoke` and `persistent`
+directories and their own freeze and event files inherited this group.
+The [running observer](../../internal/serviceinstall/upgrade_running_linux.go)
+accepts group 0 or the configured service group on that helper directory.
+The three children must match their parent. A child freeze or event file
+read during observation must match its directory and remain a single-link
+regular file owned by root, with no group or other write access. The
+helper's own request and event files still require group 0. The freezer
+pins the directory group and rechecks it before using the controls.
+The hierarchy root, system slice, node and forwarding groups retain
+group 0. After both services stopped in the VM, their groups were absent.
+The empty retained helper case has separate fixture coverage.
+
 Ten selected Linux ARM64 tests passed three shuffled runs without
 skips. Each run included 37 unit cases, 37 group cases and 46 locked
 backup cases. The latter covered a restart, a boot change, a displaced

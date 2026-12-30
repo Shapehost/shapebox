@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -121,9 +122,10 @@ func pinPrivate(path string) (Pin, error) {
 
 // Validate the artifacts once. Recheck the protected profile after the disk
 // reads so the plan cannot pin different bytes from the policy checks.
-func planSmokeProfile(ctx context.Context, path string, automatic bool,
+func planSmokeProfile(ctx context.Context, c Config, automatic bool, cpus int64,
 	load func(context.Context, string) (hostruntime.Profile, string, error),
 	pin func(string) (Pin, error)) (*Pin, error) {
+	path := c.SmokeProfileFile
 	if path == "" {
 		if automatic {
 			return nil, errors.New("automatic qualification requires restricted smoke profile")
@@ -139,6 +141,13 @@ func planSmokeProfile(ctx context.Context, path string, automatic bool,
 	}
 	if automatic && !profile.RestrictedNetwork {
 		return nil, errors.New("automatic qualification requires restricted network")
+	}
+	// Check new plans against the same profile bytes the helper will use.
+	// Historical plan inspection must remain independent of live source files.
+	if r := c.Runtime; automatic && r != nil && r.QualificationReserve != nil {
+		if err := profile.ValidateQualificationReserve(r.Capacity, *r.QualificationReserve, cpus); err != nil {
+			return nil, err
+		}
 	}
 	current, err := pin(path)
 	if err != nil {
@@ -181,7 +190,7 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 		return p, e
 	}
 	p.AutomaticQualification = nc.AutoQualification
-	p.SmokeProfile, e = planSmokeProfile(ctx, c.SmokeProfileFile, nc.AutoQualification, hostruntime.LoadProfileWithDigest, pinPrivate)
+	p.SmokeProfile, e = planSmokeProfile(ctx, c, nc.AutoQualification, int64(runtime.NumCPU()), hostruntime.LoadProfileWithDigest, pinPrivate)
 	if e != nil {
 		return p, e
 	}
