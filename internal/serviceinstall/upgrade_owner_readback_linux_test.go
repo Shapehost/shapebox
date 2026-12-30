@@ -11,6 +11,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestIntentOwnerReadbackBoundaries(t *testing.T) {
+	ordinary := upgradeLaunchScope{}
+	limited := ordinary
+	limited.intent.slot = hash([]byte("reserved"))
+	for _, d := range []upgradeDisposition{upgradeRetainUnknown, upgradeInspectStaging, upgradeInspectAdmission, upgradeInspectBackups, upgradeRetainStateRisk, upgradeRetainReopened, 255} {
+		for _, present := range []bool{false, true} {
+			want := d == upgradeInspectStaging && !present
+			known := d != upgradeRetainUnknown && d != 255
+			if limited.allowsReadback(d, present) != want || ordinary.allowsReadback(d, present) != known {
+				t.Fatalf("unexpected owner readback for disposition %d, target present %v", d, present)
+			}
+		}
+	}
+}
+
 func fixtureOwnerPin(t *testing.T, pin upgradeOwnerPin) string {
 	t.Helper()
 	return hash(upgradeJSON(t, [3]upgradeJournalStamp{pin.dir, pin.file, pin.empty}))
