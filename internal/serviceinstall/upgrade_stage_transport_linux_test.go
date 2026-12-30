@@ -36,6 +36,10 @@ func TestInstalledStageTransport(t *testing.T) {
 	}
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	journalOK(t, err)
+	if name == writerIntentChildCommand {
+		runWriterComparisonChild(t, boot)
+		return
+	}
 	if strings.HasPrefix(name, "signed_") {
 		runStageBridgeChild(t, boot, name)
 		fmt.Println(checked + name)
@@ -162,6 +166,9 @@ func TestInstalledStageTransport(t *testing.T) {
 	t.Run("signed_supervisor_exit", func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, "signed_supervisor_exit") })
 	// The separate owner drill requires a private disk-backed /root.
 	if os.Getenv("SHAPEBOX_TEST_STAGE_OWNER") == "1" {
+		for _, mode := range []string{"writer_process_ok", "writer_process_drift", "writer_process_loss"} {
+			t.Run(mode, func(t *testing.T) { checkWriterComparison(t, boot, mode) })
+		}
 		for _, mode := range []string{"signed_owner_exit", "signed_owner_rollback"} {
 			t.Run(mode, func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, mode) })
 		}
