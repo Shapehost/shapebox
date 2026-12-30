@@ -44,6 +44,19 @@ func (c WitnessPinClient) Current(ctx context.Context) (string, error) {
 	return OperatorPinClient(c).exchange(ctx, witnessPin, false, "")
 }
 
+// IntentPinClient binds the supervisor's reservation to a dedicated
+// custodian. Provision a separate read-only identity for recovery.
+type IntentPinClient OperatorPinClient
+
+func (c IntentPinClient) Publish(ctx context.Context, digest string) error {
+	_, err := OperatorPinClient(c).exchange(ctx, intentPin, true, digest)
+	return err
+}
+
+func (c IntentPinClient) Current(ctx context.Context) (string, error) {
+	return OperatorPinClient(c).exchange(ctx, intentPin, false, "")
+}
+
 func (role pinRole) operation(publish bool) string {
 	if publish {
 		return string(role) + "publish"
@@ -119,6 +132,12 @@ func ServeOperatorPin(ctx context.Context, stream *upgradegrant.CustodyStream, d
 // authenticated observer connection. The supervisor selects the record role.
 func ServeWitnessPin(ctx context.Context, stream *upgradegrant.CustodyStream, dir *os.File, node, plan string, allowPublish bool) error {
 	return serveScopedPin(ctx, stream, dir, node, plan, allowPublish, witnessPin)
+}
+
+// ServeIntentPin handles one reservation commitment on a stream with an
+// independently authenticated supervisor or read-only recovery peer.
+func ServeIntentPin(ctx context.Context, stream *upgradegrant.CustodyStream, dir *os.File, node, plan string, allowPublish bool) error {
+	return serveScopedPin(ctx, stream, dir, node, plan, allowPublish, intentPin)
 }
 
 func serveScopedPin(ctx context.Context, stream *upgradegrant.CustodyStream, dir *os.File, node, plan string, allowPublish bool, role pinRole) error {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/release"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
 
@@ -15,7 +16,7 @@ const bridgeCandidateFile = "/tmp/shapebox-stage-candidate"
 
 func stagesBridgeRelease(name string) bool {
 	switch name {
-	case "signed_staged", "signed_stage_sync_failure", "signed_stage_parent_loss":
+	case "signed_staged", "signed_stage_sync_failure", "signed_stage_parent_loss", "signed_reservation_reply_loss":
 		return true
 	}
 	return false
@@ -162,8 +163,8 @@ func stageBridgeRelease(t *testing.T, ctx context.Context, name string, in upgra
 }
 
 // Reacquire DATA after the child exits. Use the original signed witnesses
-// and the parent's intent observation, never a proof made by the child.
-func reviewBridgeRelease(t *testing.T, ctx context.Context, c lockedCatalogFixture, peer *stageObserver, actual *upgradeJournalSnapshot, name string) {
+// and independent reservation readback, never a proof made by the child.
+func reviewBridgeRelease(t *testing.T, ctx context.Context, c lockedCatalogFixture, peer *stageObserver, actual *upgradeJournalSnapshot, name string, reader upgradeIntentArchive, observation, admission string) {
 	t.Helper()
 	data, err := lockData(c.f.e.Host.DataDir)
 	journalOK(t, err)
@@ -204,10 +205,41 @@ func reviewBridgeRelease(t *testing.T, ctx context.Context, c lockedCatalogFixtu
 	if name == "signed_stage_sync_failure" {
 		want = upgradeInspectStaging
 	}
+	review := func(observed, ticket string) (upgradeDisposition, bool, error) {
+		return c.w.reviewReservedReleasesLocked(ctx, data, peer.roots.opt, c.s, c.prior, c.rows, peer.reviewed, observed, ticket, reader)
+	}
 	reads := *c.reads
-	got, present, err := c.w.reviewInterruptedReleasesLocked(ctx, data, peer.roots.opt, c.s, c.prior, c.rows, peer.reviewed, peer.historical)
+	// The held descriptor and its contents survive a rename. A review
+	// still requires the originally provisioned directory at its name.
+	original, moved := reader.dir.Name(), filepath.Join(t.TempDir(), "moved")
+	journalOK(t, os.Rename(original, moved))
+	journalOK(t, os.Mkdir(original, 0700))
+	if got, present, err := review(observation, admission); got != upgradeRetainUnknown || present || err != ErrRecoveryRequired || *c.reads != reads {
+		t.Fatal("review followed a displaced reservation directory")
+	}
+	journalOK(t, os.Remove(original))
+	journalOK(t, os.Rename(moved, original))
+	for _, wrong := range [][2]string{{observation + " ", admission}, {observation, hash(nil)}} {
+		got, present, err := review(wrong[0], wrong[1])
+		if err != ErrRecoveryRequired || present || got != upgradeRetainUnknown || *c.reads != reads {
+			t.Fatal("unbound reservation reached the signed histories")
+		}
+	}
+	got, present, err := review(observation, admission)
 	if err != nil || !present || got != want || *c.reads != reads+4 {
 		t.Fatal("wrong interrupted release diagnosis", got, present, err, *c.reads-reads)
+	}
+	// Invalidate independent custody after the issuer and inventory
+	// challenges. The final confirmation must withhold every result.
+	open := reader.pin.Open
+	reader.pin.Open = func(step context.Context) (*upgradegrant.CustodyStream, error) {
+		if *c.reads > reads+4 {
+			return nil, ErrRecoveryRequired
+		}
+		return open(step)
+	}
+	if got, present, err := review(observation, admission); got != upgradeRetainUnknown || present || err != ErrRecoveryRequired || *c.reads != reads+8 {
+		t.Fatal("late custody loss exposed a partial diagnosis")
 	}
 	after, err := scanUpgradeRecords(data)
 	if err != nil || !reflect.DeepEqual(after, actual) {

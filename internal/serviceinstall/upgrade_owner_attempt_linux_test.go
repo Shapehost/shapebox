@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
 
@@ -289,8 +290,21 @@ func testParentReservation(t *testing.T, name, boot string, input installedObser
 		return ctx.Err()
 	}
 	refuse := func(context.Context) error { t.Fatal("unexpected service operation"); return ErrRecoveryRequired }
+	archive, err := os.Open(rootFixture(t))
+	journalOK(t, err)
+	defer archive.Close()
+	intent := upgradeIntentArchive{dir: archive, pin: IntentPinClient{Node: scope.node, Plan: reviewed,
+		Open: func(context.Context) (*upgradegrant.CustodyStream, error) {
+			t.Fatal("unexpected custody operation before exec")
+			return nil, ErrRecoveryRequired
+		}}}
+	alias := intent
+	alias.dir = root
+	if alias.provisioned(scope, root) || !intent.provisioned(scope, root) {
+		t.Fatal("invalid intent archive separation")
+	}
 	terminal, err := launchInstalledUpgrade(owner, nil, root, pin, make(chan struct{}), check, reviewed, plan, observation, forward, input,
-		func(ctx context.Context, _ bool) error { return refuse(ctx) }, listener, refuse)
+		func(ctx context.Context, _ bool) error { return refuse(ctx) }, listener, refuse, intent)
 	want := name != "before_reserve"
 	if !checked || claimed != want || err != ErrRecoveryRequired || terminal.Valid() || leaseBusyAfterWait(t, filepath.Join(root.Name(), upgradeOwnerLockName)) {
 		t.Fatal("unexpected reservation boundary", checked, claimed, err)
