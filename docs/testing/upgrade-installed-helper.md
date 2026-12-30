@@ -200,7 +200,14 @@ enrollment pins and independent approval steps as above.
    stdin pipe. Its fields are `Session`, `CSRF`, `Actor`, `Policy`,
    `Manifest` and `RequestKey`. Never log the input, use shell interpolation
    for secrets or place them in arguments or environment variables.
-6. Require one passing test, no skips, stable identities and sequence,
+6. Verify the committed entry with the same test. The snapshot reader
+   must see exactly one canonical SQL row matching the independently
+   reconstructed grant history. With a fresh DATA lock and fresh test
+   witnesses, require refusal of both an altered request key and an
+   altered history entry before accepting the original. Neither negative
+   case writes to the database. A changed observation invalidates the run.
+   Never resubmit the grant to repair a failed comparison.
+7. Require one passing test, no skips, stable identities and sequence,
    the expected database and audit counts, no installed candidate or
    upgrade journal, and unchanged services after installation replay.
    Stop the services, shut down the guest and remove its disposable

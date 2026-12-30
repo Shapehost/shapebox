@@ -105,6 +105,42 @@ test in each passing guest.
 | Documented root review | `089db0a6bb16d627d4f1840860bb006d6043ce7095f158a423de2e3462ac0e2f` |
 | Documented root cleanup | `1b21d09ecc85a9ecf0ef088ecfb76f941cea28b65b8c1e1db7143f2a87d5c8b1` |
 
+## Compare the committed receipt to an independently reconstructed entry
+
+A fresh guest used the same two releases, the documented DATA path and
+the worker-disabled plan. The tagged test at `4e746117ed368c95376bffd7c0d11ce5f9bb12b3`
+read the single authorization with `machines.ReadUpgradeIssuerSnapshot`
+under the runtime role. The expected row came from the approved actor,
+request key digest, original installation and verified reply. The
+database did not choose the expected head.
+
+The verifier locked DATA again, watched the agent directory, held both
+process identities and checked the installation before and after the
+comparison. Fresh guest-local inventory and issuer witnesses answered
+11 distinct challenges. A changed request key failed after four
+challenges. A changed history entry paired with that key failed after
+three. The original entry and slot matched after four further challenges.
+Both negative cases used in-memory inputs and left SQL untouched.
+
+The grant test, including cancellation, issuance, replay and receipt
+checks, took 8.700 seconds. All eight final SQL counts were one. The
+heartbeat sequence advanced from 1 to 2, then 4 and 5 across the
+observations. The helper and node kept their original service invocations.
+Installation replay succeeded, both services stopped and the disposable
+storage was removed. The guest ran for 205.31 seconds.
+
+This confirms correspondence in one isolated guest. It cannot establish
+independent operator custody, continuity between observations, absence
+of later revocation, or permission to consume the grant. No installed
+upgrade journal or candidate was created.
+
+| Receipt comparison | SHA-256 |
+| --- | --- |
+| Test executable | `006874fd78d6b3a339e0e40f5091107daa8a9cf8d39588628e0b6cc04c9477a6` |
+| Result | `de0baf5d7313dfe3fdfb3466b49460222b417d214f9ff09d42fb7c80f6efea37` |
+| Review | `c0889c0aa3e7c0071996b0059b99995ec1538689b214b5ce828af76094ee62aa` |
+| Cleanup | `ecf850fea130ec407ccbee47139f74052abcdef95ea13bb42c1f9da63cccc707` |
+
 See the [disposable procedure](../testing/upgrade-installed-helper.md#verify-first-authorization-in-a-disposable-guest).
 The worker-enabled path, an authenticated production owner, installed
 upgrade, service health, recovery and settlement still require separate
