@@ -16,10 +16,10 @@ import (
 )
 
 func TestRecoverStartedCandidate(t *testing.T) {
-	for _, fault := range []string{"success", "missing_resources", "resources_before_append", "resources_after_append", "resources_before_stop", "intent", "lost_reply", "late_journal", "verify", "reload", "reload_authority", "reload_marker", "reload_files"} {
+	for _, fault := range []string{"success", "state_writer", "data_floor", "candidate_floor", "missing_resources", "resources_before_append", "resources_after_append", "resources_before_stop", "intent", "lost_reply", "late_journal", "verify", "reload", "reload_authority", "reload_marker", "reload_files"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx := t.Context()
-			c := newLockedCatalogFixture(t, "initial")
+			c := restoreRiskFixture(t, fault)
 			data := c.j.data
 			prior, tail := interruptedUpgradeFixture(t, c.f, 8)
 			if tail.Proof.Generation.ResourceEnvelope == nil {
@@ -242,6 +242,13 @@ func TestRecoverStartedCandidate(t *testing.T) {
 			wantReload := fault == "success" || fault == "reload" || fault == "reload_authority" || fault == "reload_marker" || fault == "reload_files"
 			wantStops := 1
 			switch fault {
+			case "state_writer", "data_floor", "candidate_floor":
+				wantStops = 0
+				current, e := scanUpgradeRecords(data)
+				journalOK(t, e)
+				if runningReads != 0 || len(snapshots) != 0 || !reflect.DeepEqual(current, held) {
+					t.Fatal("entered recovery with unsafe state", runningReads, len(snapshots))
+				}
 			case "intent":
 				wantStops = 0
 			case "missing_resources", "resources_before_append", "resources_after_append", "resources_before_stop":

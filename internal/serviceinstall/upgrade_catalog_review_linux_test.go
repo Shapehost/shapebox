@@ -216,24 +216,34 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {
-	for _, name := range []string{"initial", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "late installed agent drift", "omitted consumption", "missing issuance"} {
+	for _, name := range []string{"initial", "writer", "writer missing approval", "writer stripped review", "writer stale digest", "writer stale document", "writer expired", "writer changed declaration", "spurious acknowledgement", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "late installed agent drift", "omitted consumption", "missing issuance"} {
 		t.Run(name, func(t *testing.T) {
-			fixture := newLockedCatalogFixture(t, name)
+			writer := strings.HasPrefix(name, "writer")
+			var fixture lockedCatalogFixture
+			if writer {
+				fixture = newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+					f.e.Compat.Record.HelperStartWritesState = true
+				})
+			} else {
+				fixture = newLockedCatalogFixture(t, name)
+			}
 			j, f, s, pin, prior, rows, w, raw := fixture.j, fixture.f, fixture.s, fixture.pin, fixture.prior, fixture.rows, fixture.w, fixture.raw
 			root, node := j.data.Name(), f.a.NodeID
 			probes := 0
 			before, err := scanUpgradeJournal(j.data, nil)
 			journalOK(t, err)
 			journalOK(t, j.data.Close())
-			next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), upgradeAcknowledgements{}, func() time.Time { return f.now })
+			ack := upgradeAcknowledgements{NoAutomaticRollback: writer}
+			next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), ack, func() time.Time { return f.now })
 			journalOK(t, err)
+			f.b.AcknowledgeNoAutomaticRollback = writer
 			reviewed := hash([]byte(nextUpgradeFixture(t, f).Plan))
 			// Simulate a separate review before any substitution. Recompute
 			// the approved digest independently of the embedded value.
 			var doc upgradeReviewProjection
 			journalOK(t, json.Unmarshal([]byte(next.Review), &doc))
 			doc.Digest = ""
-			approval := upgradeProjectionApproval{Release: pin, DocumentSHA256: hash(upgradeJSON(t, doc))}
+			approval := upgradeProjectionApproval{Release: pin, Acknowledgements: ack, DocumentSHA256: hash(upgradeJSON(t, doc))}
 			opt := upgradeFixtureOpt(t)
 			releases := filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases")
 			target := filepath.Join(releases, f.b.TargetAgentSHA256)
@@ -282,7 +292,22 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 				approval.Release.PublisherID = hash(nil)
 			case "changed acknowledgement":
 				approval.Acknowledgements.Stopped = true
-			case "missing document":
+			case "writer expired":
+				next.Clock = func() time.Time { return f.a.ExpiresAt }
+			case "writer changed declaration":
+				f.e.Compat.Record.HelperStartWritesState = false
+				next.Observation = string(upgradeJSON(t, f.e))
+			case "spurious acknowledgement":
+				approval.Acknowledgements.NoAutomaticRollback = true
+			case "writer missing approval":
+				approval.Acknowledgements.NoAutomaticRollback = false
+			case "writer stale digest":
+				f.b.AcknowledgeNoAutomaticRollback = false
+				reviewed = hash([]byte(nextUpgradeFixture(t, f).Plan))
+			case "writer stale document":
+				doc.Acknowledgements = []string{}
+				approval.DocumentSHA256 = hash(upgradeJSON(t, doc))
+			case "missing document", "writer stripped review":
 				next.Review = ""
 			}
 			observe := func(context.Context) (upgradeGenesisObservation, error) {
@@ -297,14 +322,14 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 				}
 				return upgradeGenesisObservation{NodeID: node, RuntimeTrustSHA256: hash(f.e.RuntimeTrust), CertificateExpires: f.e.CertificateExpires, Host: f.e.Host, Helper: hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: f.e.Generation, SHA256: f.e.Generation.SHA256()}}, nil
 			}
-			if name == "journal only" {
+			if name == "journal only" || name == "writer stripped review" {
 				err = w.checkLockedNext(t.Context(), root, opt, s, prior, rows, next, reviewed, observe)
 			} else {
 				err = w.checkLockedProjectedNext(t.Context(), root, opt, s, prior, rows, next, reviewed, approval, observe)
 			}
 			wantReads, wantProbes := 4, 1
 			switch name {
-			case "initial", "after rollback", "installed and retained":
+			case "initial", "writer", "after rollback", "installed and retained":
 				journalOK(t, err)
 			default:
 				if err != ErrRecoveryRequired {
@@ -316,7 +341,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 					if _, err := os.Lstat(target); err != nil {
 						t.Fatal("removed unrecorded destination", err)
 					}
-				case "missing releases", "linked releases", "unsafe releases", "detached opt", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only":
+				case "missing releases", "linked releases", "unsafe releases", "detached opt", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "writer missing approval", "writer stale digest", "writer stale document", "writer stripped review", "writer expired", "writer changed declaration", "spurious acknowledgement":
 					wantReads, wantProbes = 0, 0
 				case "late installed agent drift":
 					got, err := os.ReadFile(agent)
