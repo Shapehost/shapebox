@@ -107,11 +107,14 @@ release blocks both paths. The candidate's own rollback floor applies
 from `swapped` onward because startup can precede `helper_started`.
 The [journal writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
 checks the authenticated predecessor again before recording rollback
-intent. Passing either check alone gives no authority to stop a service
-or replace a file.
+intent. Independently, the [stage observer](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+requires both an allowed stage (`swap_intent` or `helper_started`) and
+the same rollback decision before it consults a service guard. Passing
+these checks alone gives no authority to stop a service or replace a file.
 
-The [stopped swap tests](../../internal/serviceinstall/upgrade_restore_linux_test.go)
-and [running candidate tests](../../internal/serviceinstall/upgrade_candidate_restore_linux_test.go)
+The [stopped swap tests](../../internal/serviceinstall/upgrade_restore_linux_test.go),
+[running candidate tests](../../internal/serviceinstall/upgrade_candidate_restore_linux_test.go)
+and [observer tests](../../internal/serviceinstall/upgrade_stage_observer_linux_test.go)
 use signed fixtures. They check that a refusal leaves the journal and
 service files unchanged, with no recovery callbacks. The stopped swap
 fixture also demonstrates that a higher candidate floor alone does not
