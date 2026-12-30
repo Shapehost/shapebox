@@ -5,6 +5,7 @@ package serviceinstall
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"io"
 	"os"
 	"path/filepath"
@@ -126,6 +127,27 @@ type ins01VerifiedRelease struct {
 	agent    release.Entry
 }
 
+func (review ins01PairReview) verify(ctx context.Context, pub ed25519.PublicKey, version string, want ins01ReleasePins) (ins01VerifiedRelease, bool) {
+	if len(want.Source) != 40 || !validHash(want.Archive) {
+		return ins01VerifiedRelease{}, false
+	}
+	base := ins01PairDir + "/" + ins01PairBase(version)
+	m, compat, digests, err := release.VerifyWithDigests(ctx, base+".manifest.json", base+".manifest.sig", base+".tar.gz", pub, release.Expectation{
+		Version: version, OS: "linux", Arch: "amd64", MinSecurityEpoch: review.MinSecurityEpoch,
+		ExpectedSourceCommit: want.Source, ExpectedArchiveSHA256: want.Archive,
+	})
+	agent, ok := release.UpgradeNodeAgent(m, compat, review.CPSchemaVersion)
+	if err != nil || !ok || compat == nil || compat.Record.Version != 2 || compat.Epoch() != review.MinSecurityEpoch ||
+		compat.Record.CPMinSchemaVersion != review.CPSchemaVersion || !compat.Record.HelperStartWritesState {
+		return ins01VerifiedRelease{}, false
+	}
+	got := ins01ReleasePins{
+		Agent: agent.SHA256, Archive: m.Archive.SHA256, Compat: compat.SHA256,
+		Manifest: digests.ManifestSHA256, Signature: digests.SignatureSHA256, Source: m.SourceCommit,
+	}
+	return ins01VerifiedRelease{m, compat, agent}, got == want
+}
+
 // CheckINS01VMSignedPair compares test releases against a running installation.
 // Extraction is exclusive to a fresh directory on the disposable VM. No files
 // under the installation are written. No authority or writer lease is acquired.
@@ -153,31 +175,11 @@ func CheckINS01VMSignedPair(ctx context.Context, p Plan, planPath, pin string, e
 	if err != nil || release.KeyID(pub) != review.Publisher {
 		return "publisher", ErrRecoveryRequired
 	}
-	verify := func(version string, want ins01ReleasePins) (ins01VerifiedRelease, bool) {
-		if len(want.Source) != 40 || !validHash(want.Archive) {
-			return ins01VerifiedRelease{}, false
-		}
-		base := ins01PairDir + "/" + ins01PairBase(version)
-		m, compat, digests, err := release.VerifyWithDigests(ctx, base+".manifest.json", base+".manifest.sig", base+".tar.gz", pub, release.Expectation{
-			Version: version, OS: "linux", Arch: "amd64", MinSecurityEpoch: review.MinSecurityEpoch,
-			ExpectedSourceCommit: want.Source, ExpectedArchiveSHA256: want.Archive,
-		})
-		agent, ok := release.UpgradeNodeAgent(m, compat, review.CPSchemaVersion)
-		if err != nil || !ok || compat == nil || compat.Record.Version != 2 || compat.Epoch() != review.MinSecurityEpoch ||
-			compat.Record.CPMinSchemaVersion != review.CPSchemaVersion || !compat.Record.HelperStartWritesState {
-			return ins01VerifiedRelease{}, false
-		}
-		got := ins01ReleasePins{
-			Agent: agent.SHA256, Archive: m.Archive.SHA256, Compat: compat.SHA256,
-			Manifest: digests.ManifestSHA256, Signature: digests.SignatureSHA256, Source: m.SourceCommit,
-		}
-		return ins01VerifiedRelease{m, compat, agent}, got == want
-	}
-	r1, ok := verify(review.PreviousRelease, review.R1)
+	r1, ok := review.verify(ctx, pub, review.PreviousRelease, review.R1)
 	if !ok || r1.agent.Size != installedUpgradeAgentSize(p) {
 		return "current", ErrRecoveryRequired
 	}
-	r2, ok := verify(review.CPRelease, review.R2)
+	r2, ok := review.verify(ctx, pub, review.CPRelease, review.R2)
 	if !ok {
 		return "candidate", ErrRecoveryRequired
 	}
@@ -185,7 +187,7 @@ func CheckINS01VMSignedPair(ctx context.Context, p Plan, planPath, pin string, e
 	wrongSource, wrongArchive := review.R2, review.R2
 	wrongSource.Source, wrongArchive.Archive = review.R1.Source, review.R1.Archive
 	for _, wrong := range []ins01ReleasePins{wrongSource, wrongArchive} {
-		if _, accepted := verify(review.CPRelease, wrong); accepted || upgradeReviewExpired(ctx) {
+		if _, accepted := review.verify(ctx, pub, review.CPRelease, wrong); accepted || upgradeReviewExpired(ctx) {
 			return "mismatch", ErrRecoveryRequired
 		}
 	}

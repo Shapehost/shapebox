@@ -1,0 +1,243 @@
+//go:build linux && integration && ins01vm
+
+package serviceinstall
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
+)
+
+// These controls are only for a disposable VM with a single test operator.
+// The control-plane side owns the session and its throwaway execution signer.
+// The installation side receives neither. It never writes an upgrade record.
+type INS01VMGrant struct {
+	Actor, KeySHA256 string
+	Proposal         machines.UpgradeAuthorizationInput
+	CancelAtAudit    bool
+	Submit           func(machines.UpgradeAuthorizationReview, context.CancelFunc) ([]byte, error)
+}
+
+// CheckINS01VMGrant lends a new installed verifier for one local transaction.
+// The only successful return values are a confirmed cancellation with no
+// grant and a fully verified, forward-only proposal. Neither starts a writer.
+func CheckINS01VMGrant(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, test INS01VMGrant) string {
+	q := test.Proposal
+	if !upgradeID.MatchString(test.Actor) || !validHash(test.KeySHA256) || test.Submit == nil ||
+		!upgradeID.MatchString(q.PolicyID) || q.NodeID != enrolled.Node || q.GenerationSHA256 != enrolled.Generation ||
+		q.InstallSHA256 != completion || q.ValiditySeconds != 600 {
+		return "issue-input"
+	}
+	return withINS01VMGenesis(ctx, p, path, pair, completion, enrolled, func(observer context.Context, lose context.CancelFunc, first ins01VMFirst, verify func(context.Context) (upgradegrant.GenesisLease, error)) string {
+		r, in, pin := first.review, first.in, first.pin
+		if r.CPRelease != ins01R2 || r.CPSchemaVersion != 118 || r.MinSecurityEpoch != 0 ||
+			q.ManifestSHA256 != r.R2.Manifest || r.R1.Agent == r.R2.Agent || r.R1.Source == r.R2.Source {
+			return "issue-pair"
+		}
+		source := in.catalog.Releases[r.R1.Manifest]
+		old, ok := r.verify(observer, source.Key, ins01R1, r.R1)
+		if !ok || old.agent.Size != installedUpgradeAgentSize(p) || old.compat.Record.NodeRollbackFloor != ins01R1 {
+			return "issue-original"
+		}
+		candidate, ok := r.verify(observer, source.Key, ins01R2, r.R2)
+		if !ok || candidate.compat.Record.NodeRollbackFloor != ins01R1 {
+			return "issue-target"
+		}
+		key, err := base64.RawURLEncoding.DecodeString(pin.ExecutionPublicKey)
+		if err != nil || len(key) != ed25519.PublicKeySize {
+			return "issue-key"
+		}
+		base := ins01PairDir + "/" + ins01PairBase(ins01R2)
+		a := upgradeReleaseArchive{Manifest: base + ".manifest.json", Signature: base + ".manifest.sig", Archive: base + ".tar.gz", Key: source.Key}
+		dir, err := os.Open("/opt")
+		if err != nil {
+			return "issue-path"
+		}
+		defer dir.Close()
+		before, err := upgradeDestination(observer, dir, p, r.R2.Agent, true)
+		if err != nil || !rollbackRootMatches(dir, "/opt") {
+			return "issue-destination"
+		}
+		live, err := runningGenesis(observer, p)
+		if err != nil || !live.Helper.Valid() || live.Helper.SHA256 != enrolled.Generation ||
+			live.RuntimeTrustSHA256 != hash([]byte(in.catalog.Initial.RuntimeTrust)) || in.protected(observer) != nil {
+			return "issue-observation"
+		}
+		review := machines.UpgradeAuthorizationReview{
+			Actor: test.Actor, KeySHA256: test.KeySHA256, Proposal: q, Observer: observer, Source: live.Helper.Generation, VerifyGenesis: verify,
+			Head: machines.UpgradeIssuerHead{InstallSHA256: completion, HeadSHA256: pin.Head.SHA256, PublicKey: pin.ExecutionPublicKey, KeyID: executiongrant.KeyIDFor(pin.ExecutionPublicKey)},
+			Pins: machines.UpgradeAuthorizationPins{
+				Version: ins01R2, ManifestSHA256: r.R2.Manifest, Publisher: bytes.Clone(a.Key), OtherKeys: []ed25519.PublicKey{key, bytes.Clone(in.witness.Key), bytes.Clone(in.catalog.Witness)},
+				SecurityFloor: &r.MinSecurityEpoch, CPRelease: ins01R2, PreviousRelease: ins01R1, CPSchemaVersion: r.CPSchemaVersion,
+			},
+			Manifest: a.Manifest, Signature: a.Signature, Archive: a.Archive,
+		}
+		raw, reason := first.monitorGrant(observer, lose, review, test)
+		if reason != "" {
+			return reason
+		}
+		after, err := upgradeDestination(ctx, dir, p, r.R2.Agent, true)
+		if err != nil || before != after || !rollbackRootMatches(dir, "/opt") {
+			return "issue-destination-changed"
+		}
+		if test.CancelAtAudit {
+			if len(raw) != 0 || observer.Err() != context.Canceled {
+				return "issue-not-canceled"
+			}
+			return ""
+		}
+		if upgradeReviewExpired(observer) || len(raw) == 0 || len(raw) > maxJSON {
+			return "issue-empty"
+		}
+		e := upgradePlanEvidence{
+			Manifest: candidate.manifest, Compat: candidate.compat, Installed: p, Host: live.Host, Generation: live.Helper.Generation,
+			NodeID: pin.NodeID, RuntimeTrust: []byte(in.catalog.Initial.RuntimeTrust), CertificateExpires: first.expiry,
+			HeadReceiptSHA256: completion, InstalledRelease: ins01R1, DataFloor: old.compat.Record.NodeRollbackFloor,
+			SecurityFloor: &r.MinSecurityEpoch, Consumed: upgradeConsumption{},
+		}
+		return first.checkGrant(observer, q, e, candidate, a, raw)
+	})
+}
+
+// Watch the live processes and the agent directory during SQL. The VM has
+// no competing operator. Even a normal heartbeat invalidates this sample.
+// No agent key, certificate file or identity contents are opened here.
+func (first ins01VMFirst) monitorGrant(ctx context.Context, lose context.CancelFunc, r machines.UpgradeAuthorizationReview, test INS01VMGrant) ([]byte, string) {
+	state := first.in.state
+	var fds [3]unix.PollFd
+	for i, pid := range []int{first.live.node.MainPID, first.live.helper.MainPID} {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if err != nil {
+			return nil, "issue-pid"
+		}
+		defer unix.Close(fd)
+		fds[i] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}
+	}
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		return nil, "issue-tracker"
+	}
+	defer unix.Close(fd)
+	if _, err := unix.InotifyAddWatch(fd, state.agent.Name(), unix.IN_ATTRIB|unix.IN_CREATE|unix.IN_MODIFY|unix.IN_DELETE|unix.IN_MOVED_FROM|unix.IN_MOVED_TO|unix.IN_MOVE_SELF|unix.IN_DELETE_SELF|unix.IN_DONT_FOLLOW|unix.IN_ONLYDIR); err != nil {
+		return nil, "issue-watch"
+	}
+	fds[2] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}
+	before, err := upgradeIdentityStamp(state.agent)
+	if err != nil || first.in.protected(ctx) != nil {
+		return nil, "issue-prior"
+	}
+	stop := make(chan struct{})
+	done := make(chan bool, 1)
+	go func() {
+		for {
+			n, err := unix.Poll(fds[:], 10)
+			if err == unix.EINTR {
+				continue
+			}
+			if err != nil || n != 0 {
+				lose()
+				done <- false
+				return
+			}
+			select {
+			case <-stop:
+				done <- true
+				return
+			default:
+			}
+		}
+	}()
+	var raw []byte
+	var issueErr error
+	var stable bool
+	func() {
+		defer func() { close(stop); stable = <-done }()
+		raw, issueErr = test.Submit(r, lose)
+	}()
+	now, err := upgradeIdentityStamp(state.agent)
+	if !stable || err != nil || now != before {
+		return nil, "issue-changed"
+	}
+	lock := int(state.data.Fd())
+	if unix.Flock(lock, unix.LOCK_EX|unix.LOCK_NB) != nil || unix.Flock(lock, unix.LOCK_UN) != nil {
+		return nil, "issue-locked"
+	}
+	if issueErr != nil {
+		return nil, "issue-submit"
+	}
+	return raw, ""
+}
+
+func (first ins01VMFirst) checkGrant(ctx context.Context, q machines.UpgradeAuthorizationInput, e upgradePlanEvidence, candidate ins01VerifiedRelease, archive upgradeReleaseArchive, raw []byte) string {
+	granted, err := verifyUpgradeAuthorization(raw, e.RuntimeTrust, q.NodeID, time.Now())
+	if err != nil || granted.KeyID != executiongrant.KeyIDFor(first.pin.ExecutionPublicKey) || granted.PolicyID != q.PolicyID ||
+		granted.CPRelease != ins01R2 || granted.PreviousRelease != ins01R1 || granted.CPSchemaVersion != 118 ||
+		granted.ManifestSHA256 != q.ManifestSHA256 || granted.GenerationSHA256 != q.GenerationSHA256 ||
+		granted.StoppedMachines != 0 || granted.ExpiresAt.Sub(granted.IssuedAt) != time.Duration(q.ValiditySeconds)*time.Second {
+		return "issue-grant"
+	}
+	b := upgradePlanBinding{AuthorizationSHA256: hash(raw), ManifestSHA256: q.ManifestSHA256,
+		FromPlanSHA256: first.plan.Digest, FromReceiptSHA256: q.InstallSHA256,
+		GenerationSHA256: q.GenerationSHA256, TargetAgentSHA256: candidate.agent.SHA256,
+		TargetAgentSize: candidate.agent.Size, AcknowledgeNoAutomaticRollback: true}
+	if validateUpgradePlanAuthority(b, raw, e, time.Now()) != nil {
+		return "issue-authority"
+	}
+	var env upgradeAuthorization
+	if !canonicalUpgradeRecord(string(raw), &env) {
+		return "issue-envelope"
+	}
+	env.Payload.ID = strings.Repeat("0", 32)
+	if env.Payload.ID == granted.ID {
+		env.Payload.ID = strings.Repeat("1", 32)
+	}
+	bad, err := json.Marshal(env)
+	if err != nil {
+		return "issue-negative"
+	}
+	changed := b
+	changed.AuthorizationSHA256 = hash(bad)
+	if validateUpgradePlanAuthority(changed, bad, e, time.Now()) == nil {
+		return "issue-altered-grant"
+	}
+	changed = b
+	changed.ManifestSHA256 = first.review.R1.Manifest
+	if validateUpgradePlanAuthority(changed, raw, e, time.Now()) == nil {
+		return "issue-altered-manifest"
+	}
+	observation, err := json.Marshal(e)
+	if err != nil {
+		return "issue-marshal"
+	}
+	catalog := first.in.catalog
+	catalog.Releases[q.ManifestSHA256] = archive
+	pin := upgradeReleasePin{q.ManifestSHA256, ins01R2, first.review.Publisher}
+	project := func(ack bool) (upgradeProposal, error) {
+		return first.in.witness.projectNext(ctx, catalog, pin, string(raw), string(observation), upgradeAcknowledgements{NoAutomaticRollback: ack}, time.Now)
+	}
+	if got, err := project(false); err != ErrRecoveryRequired || got.Plan != "" || got.Review != "" {
+		return "issue-unacknowledged"
+	}
+	next, err := project(true)
+	var plan upgradeJournalPlan
+	var doc upgradeReviewProjection
+	if err != nil || !canonicalUpgradeRecord(next.Plan, &plan) || plan.Binding != b || decode([]byte(next.Review), &doc) != nil ||
+		len(doc.Acknowledgements) != 1 || doc.Acknowledgements[0] != "no_automatic_rollback" {
+		return "issue-projection"
+	}
+	outcome, err := rollbackDisposition(upgradeHistoricalProof{upgradePlanEvidence: e}, 7)
+	if err != nil || outcome != upgradeRetainStateRisk || upgradeReviewExpired(ctx) {
+		return "issue-rollback"
+	}
+	return ""
+}
