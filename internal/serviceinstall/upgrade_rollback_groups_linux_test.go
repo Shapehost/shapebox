@@ -52,7 +52,7 @@ func TestRollbackGroups(t *testing.T) {
 		"missing slice", "slice symlink", "delegated slice", "slice threaded", "slice freezing", "slice frozen", "slice malformed",
 		"node missing", "helper missing", "node unexpected", "helper unexpected", "node wrong path", "helper wrong path",
 		"node populated", "helper populated", "process", "thread", "threaded", "freezing", "frozen", "subgroup",
-		"delegated helper", "wrong helper uid", "wrong helper gid",
+		"helper service gid", "node service gid", "helper event service gid", "delegated helper", "wrong helper uid", "wrong helper gid",
 		"helper freeze owner", "node freeze group", "slice freeze writable", "slice events writable", "helper events link",
 		"node symlink", "events symlink", "events missing", "threads missing", "trailing bytes",
 	} {
@@ -129,6 +129,13 @@ func TestRollbackGroups(t *testing.T) {
 				write(helper+"/cgroup.events", "populated 0\nfrozen 1\n")
 			case "subgroup":
 				journalOK(t, os.Mkdir(dir+helper+"/supervisor", 0755))
+			case "helper service gid":
+				journalOK(t, os.Chown(dir+helper, 0, int(GID)))
+				valid = true
+			case "node service gid":
+				journalOK(t, os.Chown(dir+node, 0, int(GID)))
+			case "helper event service gid":
+				journalOK(t, os.Chown(dir+helper+"/cgroup.events", 0, int(GID)))
 			case "delegated helper":
 				journalOK(t, os.Chmod(dir+helper, 0775))
 			case "wrong helper uid", "wrong helper gid":
@@ -179,7 +186,7 @@ func TestRollbackForwardingGroups(t *testing.T) {
 	const group = "/system.slice/" + networkUnitName
 	for _, name := range []string{
 		"present empty", "absent", "unexpected", "missing", "frozen", "freezing",
-		"populated", "process", "thread", "child", "wrong path",
+		"populated", "process", "thread", "child", "wrong path", "service gid",
 		"unmanaged", "unmanaged control", "unmanaged transition",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -227,6 +234,8 @@ func TestRollbackForwardingGroups(t *testing.T) {
 				write("cgroup.threads", "1001\n")
 			case "child":
 				journalOK(t, os.Mkdir(dir+"/child", 0755))
+			case "service gid":
+				journalOK(t, os.Chown(dir, 0, int(GID)))
 			case "wrong path":
 				units.forwardingControl = helperMemoryCgroup
 			case "unmanaged control":
