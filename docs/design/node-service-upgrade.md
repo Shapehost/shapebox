@@ -2078,6 +2078,23 @@ does not authorize an installed launch, a rollback, or a retry. The
 [launch check](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
 continues to reject state writers.
 
+The [source history](../../internal/serviceinstall/upgrade_plan_source.go)
+retains the signed helper startup declaration from the initial release.
+Only a verified completion replaces it. A rollback or a rejected transition
+preserves the prior declaration. Missing compatibility metadata cannot
+establish that a helper starts without writing state.
+
+A separate [intent-only comparison](../../internal/serviceinstall/upgrade_writer_intent_approval_linux.go)
+checks two declared state writers and a drained class (ii) upgrade. The
+owner must identify the exact source, target, sealed document, signed
+manifest, journal, live observation, trust, prior and current issuer heads
+and deadline. The comparison rebuilds the sealed document and checks the
+grant against both the review time and the protected comparison time.
+It requires an owner lifetime through cleanup. A matching sample grants
+no service control and cannot publish an intent, add a rollback source
+or substitute for an independent owner. The [fixture](../../internal/serviceinstall/upgrade_writer_intent_approval_linux_test.go)
+uses signed archives and modeled custody.
+
 Only the installed preflight's agent self pin changes. Replay starts from the
 original completion's installed preflight digest and verifies the exact old
 bytes on every attempt. Completion advances that digest and rollback preserves
