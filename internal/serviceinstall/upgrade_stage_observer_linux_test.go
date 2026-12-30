@@ -229,6 +229,8 @@ func TestUpgradeStageObserver(t *testing.T) {
 		"boundary_late_guard", "boundary_late_identity", "release_late_guard", "release_late_identity",
 		"release_final_error", "release_final_expired", "release_final_regression", "release_final_canceled", "release_final_reentrant",
 		"swap", "helper", "retry_swap", "retry_helper", "wrong_review", "omitted_consumption",
+		"swap_state_writer", "swap_data_floor", "swap_candidate_floor",
+		"helper_state_writer", "helper_data_floor", "helper_candidate_floor",
 		"skipped", "duplicate", "early_rollback", "adjacent", "unlinked", "extra",
 		"plan_replaced", "stage_replaced", "install_replaced", "receipt_replaced", "late_replacement",
 		"identity_replaced", "marker", "guard", "canceled", "backwards", "reentrant", "after_rollback",
@@ -245,10 +247,17 @@ func TestUpgradeStageObserver(t *testing.T) {
 			case "adjacent":
 				n = 7
 			}
-			if name == "swap" || name == "retry_swap" {
+			if name == "swap" || name == "retry_swap" || strings.HasPrefix(name, "swap_") {
 				n = 6
 			}
-			c := newLockedCatalogFixture(t, fixture)
+			var c lockedCatalogFixture
+			rejectRollback := false
+			if boundary, risk, _ := strings.Cut(name, "_"); boundary == "swap" || boundary == "helper" {
+				c = restoreRiskFixture(t, risk)
+				rejectRollback = risk == "state_writer" || risk == "data_floor" || risk == "candidate_floor" && n >= 7
+			} else {
+				c = newLockedCatalogFixture(t, fixture)
+			}
 			forward := strings.HasPrefix(name, "forward_")
 			prefix := n
 			if forward {
@@ -377,6 +386,13 @@ func TestUpgradeStageObserver(t *testing.T) {
 					body = string(upgradeJSON(t, rec))
 				}
 				journalOK(t, exclusive(filepath.Join(dir, file), []byte(body), 0600))
+				if stage == "rollback_intent" && rejectRollback {
+					refuse(stage)
+					if checks != 0 || !slices.Equal(o.times, times) {
+						t.Fatal("unsafe rollback reached the service guard or changed the timeline", checks)
+					}
+					return
+				}
 				if stage == "helper_started" && (name == "candidate_missing" || name == "candidate_started_timeout") {
 					refuse(stage)
 					return
