@@ -17,6 +17,7 @@ const ins01ConfirmStart = "installed-node-started-v1"
 type ins01StartTurn struct {
 	arrived, measured            chan struct{}
 	requested, reading, finished atomic.Bool
+	captured                     atomic.Bool
 	refusal                      atomic.Pointer[string]
 	recorder                     ins01ForwardRecorder
 }

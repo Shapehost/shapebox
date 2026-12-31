@@ -84,6 +84,9 @@ func INS01ObserveLaunch(ctx context.Context, in INS01ObservationInput, submit fu
 		in.turn.reject("observer-capture")
 		return ErrRecoveryRequired
 	}
+	if in.turn != nil {
+		in.turn.captured.Store(true)
+	}
 	if !in.turn.wait(ctx, in.Protected) || !o.waitStage(ctx, "node_started") {
 		in.turn.reject("observer-start")
 		return ErrRecoveryRequired

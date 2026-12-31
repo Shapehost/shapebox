@@ -14,11 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// An issued intent is published once. Reservation, the stopped-node
-// measurement, and the final heartbeat each challenge that same pin
-// on both sides of their protected read.
-const ins01IntentRequests = 1 + 2*3
-
 func ins01IntentDirectory() (*os.File, error) {
 	if os.Geteuid() != 0 || os.Getenv("SB_INS01_ACTION") != ins01LaunchAction {
 		return nil, errINS01Peer
@@ -134,7 +129,7 @@ func (l *ins01Link) coordinateOperator(ctx context.Context) error {
 		if err != nil {
 			return errINS01Peer
 		}
-		return l.reviewOperator(step, message.Scope, bundle)
+		return l.reviewLaunch(step, message.Scope, bundle)
 	})
 	if err != nil || step.Err() != nil {
 		cancel()

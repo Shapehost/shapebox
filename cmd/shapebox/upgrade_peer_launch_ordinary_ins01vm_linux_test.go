@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"sync/atomic"
 	"time"
 
@@ -25,24 +24,6 @@ func (s *ins01Submitter) retainConfirmation(e machines.UpgradeHeartbeatEvidence,
 		return false
 	}
 	return s.qualification.CompareAndSwap(nil, &ins01QualificationPin{reg: *e.Forward, head: e.Head, review: e.ReviewUntil, deadline: until})
-}
-
-func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01LaunchInput, p ins01ParentApproval, g *ins01GuestGuard, db *sql.DB, schema string) (ins01ParentResult, string) {
-	var zero ins01ParentResult
-	w := &ins01QualificationWitness{peer: s, approval: p, guard: g, db: db, schema: schema}
-	in.ObserveQualification = w.observe
-	result, why := w.forwardLaunch(ctx, in)
-	if why != "" {
-		return zero, w.reason(why)
-	}
-	out := result.Terminal
-	held, done := s.scope.Load(), s.confirmed.Load()
-	if !w.accepted.Load() || !out.Valid() || held == nil || held.Plan != out.Plan || done == nil || !ins01ExpectedPin(done.Confirmed) || done.Confirmed == p.Review ||
-		!p.operatorActive(ctx, db) || g.proof(ctx) != nil {
-		return zero, "owner-confirmation"
-	}
-	result.Review = done.Confirmed
-	return result, ""
 }
 
 func (s ins01PeerScope) matches(r upgradegrant.CoordinationRegistration, now time.Time) bool {

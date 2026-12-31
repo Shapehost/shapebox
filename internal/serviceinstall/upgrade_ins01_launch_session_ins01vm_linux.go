@@ -108,9 +108,8 @@ func (s *ins01LaunchSession) serve(ctx context.Context, listener *os.File, reque
 	return nil
 }
 
-// retire runs once after both serve and the installer's Wait have returned.
-// A silent disconnect or an open, still-running pidfd is never a terminal.
-func (s *ins01LaunchSession) retire() error {
+// closeProcess runs once after both serve and the installer's Wait have returned.
+func (s *ins01LaunchSession) closeProcess() error {
 	if s == nil || s.process == nil {
 		return s.fail()
 	}
@@ -119,8 +118,15 @@ func (s *ins01LaunchSession) retire() error {
 	fds := []unix.PollFd{{Fd: int32(pid.Fd()), Events: unix.POLLIN}}
 	n, err := supervisorPoll(fds, unix.Poll)
 	events := fds[0].Revents
-	if pid.Close() != nil || err != nil || n != 1 || events != unix.POLLIN && events != unix.POLLIN|unix.POLLHUP ||
-		s.failed.Load() || !s.ended.Load() || !s.announced.Load() || !s.started.Load() ||
+	if pid.Close() != nil || err != nil || n != 1 || events != unix.POLLIN && events != unix.POLLIN|unix.POLLHUP {
+		return s.fail()
+	}
+	return nil
+}
+
+// A silent disconnect or an open, still-running pidfd is never a terminal.
+func (s *ins01LaunchSession) retire() error {
+	if s.closeProcess() != nil || s.failed.Load() || !s.ended.Load() || !s.announced.Load() || !s.started.Load() ||
 		s.timeline == nil || s.timeline.failed.Load() || !s.relay.intact() {
 		return s.fail()
 	}

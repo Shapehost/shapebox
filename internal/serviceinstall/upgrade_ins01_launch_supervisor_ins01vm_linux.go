@@ -21,12 +21,20 @@ type ins01ForwardRecorder interface {
 	target(context.Context, *ins01LaunchDraft, upgradegrant.Terminal) error
 }
 
+// Only the separately tagged interruption trial withholds an acknowledgement.
+// Its verdict is separate from the terminal that an ordinary launch needs.
+type ins01InterruptProbe interface {
+	guarded(context.Context, *ins01LaunchSession, bool) error
+	finish(context.Context, *ins01LaunchSession, <-chan struct{}, upgradegrant.Terminal, error, error, error) string
+}
+
 // INS01LaunchInput is for the sealed ci.4 to ci.5 rehearsal. Approval is
 // the exact immutable proposal approved outside the guest. The SQL reader,
 // owner watch and operator supervisor remain independent of the installer.
 type INS01LaunchInput struct {
 	waitRollback                     ins01RollbackWait
 	recorder                         ins01ForwardRecorder
+	interruption                     ins01InterruptProbe
 	Pair, Completion, Review, Permit string
 	Approval                         []byte
 	Enrolled                         INS01VMEnrollment
@@ -75,6 +83,9 @@ func (in INS01LaunchInput) request(ctx context.Context) (ins01LaunchRequest, err
 // INS01Launch uses only the ordinary installed owner path. A staged plan,
 // operator receipt or successfully reaped child alone is insufficient.
 func INS01Launch(ctx context.Context, in INS01LaunchInput) (out upgradegrant.Terminal, why string) {
+	if in.interruption != nil {
+		return out, "launch-request"
+	}
 	return ins01Launch(ctx, in, nil)
 }
 
@@ -84,7 +95,7 @@ type ins01RollbackHook func(context.Context, context.Context, context.CancelFunc
 	UpgradeListener, <-chan struct{}, string, func() error) string
 
 func ins01Launch(ctx context.Context, in INS01LaunchInput, rollback ins01RollbackHook) (out upgradegrant.Terminal, why string) {
-	if INS01RollbackPair != (rollback != nil) {
+	if INS01RollbackPair != (rollback != nil) || in.interruption != nil && (rollback != nil || in.recorder != nil) {
 		return out, "launch-request"
 	}
 	var zero upgradegrant.Terminal
@@ -205,6 +216,14 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 		s.barrier.qualification = &ins01QualificationTurn{observer: in.ObserveQualification, gate: newINS01StartTurn()}
 	}
 	t.guard = s.guard
+	if trial := in.interruption; trial != nil {
+		t.guard = func(step context.Context, stopped bool) error {
+			if err := s.guard(step, stopped); err != nil {
+				return err
+			}
+			return trial.guarded(step, s, stopped)
+		}
+	}
 	served, observed := make(chan error, 1), make(chan error, 1)
 	go func() {
 		err := s.serve(step, socket, r)
@@ -238,6 +257,9 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 		stop()
 	}
 	serverErr, observerErr := <-served, <-observed
+	if in.interruption != nil {
+		return zero, in.interruption.finish(ctx, s, in.Lost, terminal, err, serverErr, observerErr)
+	}
 	retired := s.retire()
 	if err != nil {
 		return zero, s.refusal()
