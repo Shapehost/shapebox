@@ -200,9 +200,10 @@ the display applied the change. The failed run still reports retained
 work. The outer VMs powered off and their temporary disks were
 released after the independent inspection.
 
-This build used the earlier rotation policy. Test the
-[fixed rotation mode](../android-signed-orientation.md#rotation-and-frame-fencing)
-on a fresh candidate. Preserve the failed operation without retrying it.
+The [next build](android-builder-2026-12-31.md#isolated-input-result)
+used [fixed rotation mode](../android-signed-orientation.md#rotation-and-frame-fencing).
+It passed all seven input requests on a fresh pair of disks. The earlier
+unconfirmed operation remains a failed result.
 
 ## Remaining checks
 
