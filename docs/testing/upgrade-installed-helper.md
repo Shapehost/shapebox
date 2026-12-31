@@ -326,6 +326,11 @@ renders fixture files and checks individual observations. The VM owner
 controls service starts, sampling order, stop, cleanup and evidence
 retention. Exclude all other writers during the test.
 
+For the initialized-workspace candidates, use the
+[ci.5 and ci.6 procedure](../reports/upgrade-rollback-candidates-2026-12-31.md#repeat-the-measurements).
+It specifies the required initial state and expected generation response
+for each signed pair.
+
 1. Prepare the same verified release pair and a protected R1 service
    plan **without applying it**. Use an empty, root-owned mode 0700 XFS
    workspace and the same verified artifacts and restricted networking.

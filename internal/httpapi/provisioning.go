@@ -27,6 +27,10 @@ func (h *Handler) provisioningRequest(w http.ResponseWriter, r *http.Request, to
 		return false
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/admin/"), "/")
+	if r.Method == http.MethodPost && len(parts) == 5 && parts[0] == "projects" && parts[2] == "members" && parts[4] == "receipt" {
+		h.membershipReceipt(w, r, token, parts[1], parts[3])
+		return true
+	}
 	kind, project, action := "", "", ""
 	if len(parts) == 1 && (parts[0] == "users" || parts[0] == "projects") {
 		kind = parts[0]
@@ -110,6 +114,36 @@ func (h *Handler) provisioningRequest(w http.ResponseWriter, r *http.Request, to
 		writeJSON(w, 200, result)
 	}
 	return true
+}
+
+// POST keeps request keys out of URLs and retains the administration gates.
+// Keep this route separate from Provision, including on an unresolved lookup.
+func (h *Handler) membershipReceipt(w http.ResponseWriter, r *http.Request, token, project, user string) {
+	var raw, spec json.RawMessage
+	if !decode(w, r, &raw) {
+		return
+	}
+	var key, action string
+	if !membershipObject(raw, map[string]any{"key": &key, "action": &action, "spec": &spec}) ||
+		(action != "member.remove" && action != "member.set") {
+		failure(w, 400, "invalid_request")
+		return
+	}
+	p := auth.ProvisionSpec{ProjectID: project, UserID: user}
+	fields := map[string]any{"expected_role": &p.ExpectedRole}
+	if action == "member.set" {
+		fields["role"] = &p.Role
+	}
+	if !membershipObject(spec, fields) {
+		failure(w, 400, "invalid_request")
+		return
+	}
+	receipt, err := h.service.MembershipReceipt(r.Context(), token, key, action, p)
+	if err != nil {
+		authError(w, err)
+		return
+	}
+	writeJSON(w, 200, receipt)
 }
 
 // membershipObject consumes one already validated JSON value. Each literal
