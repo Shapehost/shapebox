@@ -111,6 +111,6 @@ repeating the measurements.
 
 This comparison covers relative paths, modes, ownership and file bytes
 at the sampled boundaries. It cannot exclude a transient write between
-samples. No installed upgrade, automatic rollback, live tenant recovery
-or production signing claim follows from these results. Those require
-separate evidence.
+samples. The [installed forward trial](upgrade-installed-forward-2026-12-31.md)
+subsequently completed one upgrade. Automatic rollback, live tenant recovery
+and production signing require separate evidence.
