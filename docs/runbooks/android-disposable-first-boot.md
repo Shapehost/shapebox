@@ -91,6 +91,16 @@ Missing, malformed or ambiguous evidence remains `unknown`. Discard
 event IDs, command output, the UID and paths. Never connect to the
 listener, repeat an operation or change the failed result.
 
+After a matching unconfirmed orientation reply, the same time and
+identity limits apply. The observer may read the user rotation lock,
+the ignore-orientation flag and the fixed rotation mode once, then
+request one Android readiness observation. `wm_user_rotation`,
+`wm_ignore_orientation_request` and `wm_fixed_rotation` report only
+recognized values or `unknown`. `rotation_observation` reports a readiness
+stage, `portrait`, `landscape` or `unconfirmed`. A changed identity,
+invalid observation or expired budget discards the sample. The original
+request remains failed even if a later frame has the requested geometry.
+
 Require `inputs_checked` in the private result, with
 `no_editor_refused` and `stale_epoch_refused` true, `distinct_display_epochs`
 equal to 3 and `final_orientation` equal to `portrait`. The two original
