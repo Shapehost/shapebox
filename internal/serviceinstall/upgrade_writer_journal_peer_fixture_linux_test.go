@@ -3,7 +3,6 @@ package serviceinstall
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"io"
 	"os"
 	"reflect"
@@ -21,9 +20,10 @@ const writerWireFile = "/tmp/shapebox-test-journal-decision.json"
 // Nothing about the custodian connection, signing keys or grant source
 // can be selected by the child or supplied over either socket.
 type writerWirePublic struct {
-	Occupied, Archive upgradeJournalStamp
-	Client, Custodian [32]byte
-	Signature         [64]byte
+	Occupied, Archive     upgradeJournalStamp
+	Client, Custodian     [32]byte
+	Reader, ReadCustodian [32]byte
+	Signature             [64]byte
 }
 
 func writerWireStamp(path string) upgradeJournalStamp {
@@ -51,7 +51,7 @@ func writerWireDecision(t *testing.T, ctx context.Context, v *writerIntentTransp
 		writerWireStamp(writerWireFile) != stamp || !canonicalUpgradeRecord(string(raw), &record) {
 		t.Fatal("changed journal decision file")
 	}
-	p := writerJournalPermit{writerJournalPins{record.Occupied, record.Archive, record.Client, record.Custodian}, record.Signature}
+	p := writerJournalPermit{writerJournalPins{record.Occupied, record.Archive, record.Client, record.Custodian, record.Reader, record.ReadCustodian}, record.Signature}
 	if len(p.ticket(ctx, *v)) == 0 {
 		t.Fatal("unapproved journal scope")
 	}
@@ -132,7 +132,7 @@ func writerWireProtection(t *testing.T, ctx context.Context, v *writerIntentTran
 	}
 }
 
-func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
+func checkWriterWire(t *testing.T, boot, mode string) {
 	t.Helper()
 	binary, err := os.Open("/proc/self/exe")
 	journalOK(t, err)
@@ -191,12 +191,12 @@ func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 	if r.life.scope != v.scope || !r.holds(r.life.forward, v) {
 		t.Fatal("missing occupied journal slot")
 	}
-	prepared, dir, endpoint := prepareTestJournal(step, t, r, v)
+	prepared, dir, channels := prepareTestJournal(step, t, r, v)
 	if prepared == nil || dir == nil {
 		t.Fatal("missing journal custody context")
 	}
 	until, ok := prepared.Deadline()
-	if !ok || !until.Equal(a.forward) || upgradeReviewExpired(prepared) || endpoint.Prepare(map[[32]byte]bool{in.enrolled: true}) != nil {
+	if !ok || !until.Equal(a.forward) || upgradeReviewExpired(prepared) {
 		t.Fatal("invalid journal custody inputs")
 	}
 	record := string(v.scope.ownerRecord(a.trust, pin.dir, pin.file, pin.empty))
@@ -205,17 +205,21 @@ func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 	if !ok || !valid {
 		t.Fatal("unavailable owner pins")
 	}
-	pins := writerJournalPins{occupied, archive, sha256.Sum256(endpoint.Identity.Certificate[0]), endpoint.Peer}
+	channels, pins, ok := channels.prepare(in.enrolled, occupied, archive)
+	if !ok {
+		t.Fatal("invalid journal channels")
+	}
 	msg := pins.message(prepared, v)
 	if len(msg) == 0 {
 		t.Fatal("missing independent journal decision")
 	}
-	decision := writerWirePublic{occupied, archive, pins.client, pins.custodian, [64]byte(ed25519.Sign(signer, msg))}
+	decision := writerWirePublic{occupied, archive, pins.client, pins.custodian, pins.reader, pins.readCustodian, [64]byte(ed25519.Sign(signer, msg))}
 	clear(signer)
 	journalOK(t, exclusive(writerWireFile, upgradeJSON(t, decision), 0400))
 	trackBridgePath(t, writerWireFile)
 	permit := writerWireDecision(t, prepared, &v)
-	if permit.pins != pins || permit.signature != decision.Signature || permit.compare(r, v, dir, endpoint) != nil {
+	if permit.pins != pins || permit.signature != decision.Signature || permit.compare(r, v, dir, channels) != nil ||
+		r.life.started || r.life.running {
 		t.Fatal("refused independent journal comparison")
 	}
 	// Release the original DATA lock before starting the only writer.
@@ -225,15 +229,97 @@ func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 	if data.Close() != nil || err != nil || !reflect.DeepEqual(before, files.journal) {
 		t.Fatal("changed pre-launch journal")
 	}
+	// Each rejected claim has a fresh signed reservation. None can start
+	// the child, reach retention or leave a retry for the original inputs.
+	custody := prepared.Value(testJournalKey{}).(*testJournalCustody)
+	retireIdle := func(revoked bool) {
+		t.Helper()
+		if !testPinSend(custody.publisher.control, []byte{'q'}) || !testPinSend(custody.recovery.control, []byte{'q'}) ||
+			!custody.publisher.wait() || !custody.recovery.wait() {
+			t.Fatal("custody changed or a process survived refusal")
+		}
+		err := r.Close()
+		final, ok := readOwnerAttempt(root, record)
+		if revoked && err != ErrRecoveryRequired || !revoked && err != nil || r.life.lease.held != nil ||
+			!ok || final != occupied || !pin.occupied.Load() || upgradeReviewExpired(prepared) {
+			t.Fatal("unexpected retirement or changed owner slot after refusal")
+		}
+	}
+	switch mode {
+	case "claim_cancel", "claim_loss", "claim_peer", "claim_signature", "claim_probe":
+		peer, abort := context.WithCancel(prepared)
+		defer abort()
+		attempt, candidate, endpoints := v, permit, channels
+		if mode == "claim_peer" {
+			endpoints.recovery.Peer[0] ^= 1
+		}
+		if mode == "claim_signature" {
+			candidate.signature[0] ^= 1
+		}
+		if mode == "claim_probe" {
+			wrong := v
+			wrong.key[0] ^= 1
+			if r.exchange(nil, wrong) != ErrRecoveryRequired || !r.life.started || r.life.running {
+				t.Fatal("refused probe left a fresh attempt")
+			}
+		}
+		sampled := false
+		attempt.sample = func(step context.Context) (restoredFleetSource, error) {
+			if sampled || mode != "claim_cancel" && mode != "claim_loss" || upgradeReviewExpired(step) {
+				t.Fatal("unverified or repeated claim reached source observation")
+			}
+			sampled = true
+			// Reenter while the first claim is validating its live source.
+			// A refused contender cannot clear the running interval.
+			copyOf, other := r, v
+			other.sample = func(context.Context) (restoredFleetSource, error) {
+				t.Fatal("competing attempt reached source observation")
+				return restoredFleetSource{}, ErrRecoveryRequired
+			}
+			if got, err := permit.claim(prepared, copyOf, other, dir, channels); got != nil || err != ErrRecoveryRequired ||
+				copyOf.exchange(nil, other) != ErrRecoveryRequired || permit.compare(copyOf, other, dir, channels) != ErrRecoveryRequired ||
+				r.life.Close() != ErrRecoveryRequired || !r.life.started || !r.life.running || !r.life.lease.intact() {
+				t.Fatal("competing attempt acquired or ended the active claim")
+			}
+			if mode == "claim_loss" {
+				close(lost)
+			} else {
+				abort()
+			}
+			return v.source, nil
+		}
+		if got, err := candidate.claim(peer, r, attempt, dir, endpoints); got != nil || err != ErrRecoveryRequired ||
+			sampled != (mode == "claim_cancel" || mode == "claim_loss") || (peer.Err() == context.Canceled) != (mode == "claim_cancel") ||
+			!r.life.started || r.life.running || !r.life.waitedAt.IsZero() || custody.used.Load() {
+			t.Fatal("claim refusal left a live or unspent attempt")
+		}
+		if again, err := permit.claim(prepared, r, v, dir, channels); again != nil || err != ErrRecoveryRequired ||
+			r.exchange(nil, v) != ErrRecoveryRequired || !r.life.waitedAt.IsZero() ||
+			!custody.writer.provisioned(v.scope, root) || !custody.reader.provisioned(v.scope, root) {
+			t.Fatal("refusal permitted replay or changed custody")
+		}
+		data, err := lockData(path)
+		journalOK(t, err)
+		after, err := inspect.files(prepared, data, in.roots.opt, in.catalog, c.f.e)
+		stamp, stable := ownerDirectoryStamp(dir)
+		if data.Close() != nil || err != nil || !reflect.DeepEqual(files, after) || !stable || stamp != archive {
+			t.Fatal("claim refusal changed the protected files")
+		}
+		retireIdle(mode == "claim_loss")
+		return
+	case "write", "cancel":
+		// Continue with the one test-only launch below.
+	default:
+		t.Fatal("unknown journal fixture")
+	}
 	// Interrupt the supervisor after the child has synced the exact plan
 	// and backups, immediately before the parent retains the observation.
 	// Use a fresh fixture. The failed exchange cannot be tried again.
-	if cancelBeforeRetention {
-		custody := prepared.Value(testJournalKey{}).(*testJournalCustody)
+	if mode == "cancel" {
 		peer, abort := context.WithCancel(prepared)
 		defer abort()
 		custody.interrupt = abort
-		issued, err := launchWriterWire(peer, r, v, permit, dir, binary, image, arm)
+		issued, err := launchWriterWire(peer, r, v, permit, channels, dir, binary, image, arm)
 		if err != ErrRecoveryRequired || !issued.IsZero() || peer.Err() != context.Canceled ||
 			!custody.used.Load() || !r.life.started || r.life.running || r.life.waitedAt.IsZero() {
 			t.Fatal("canceled journal exchange did not stop at retention")
@@ -243,7 +329,7 @@ func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 		if err != ErrRecoveryRequired || !again.IsZero() || called {
 			t.Fatal("replayed the canceled request for an intent time")
 		}
-		if _, err := launchWriterWire(prepared, r, v, permit, dir, nil, image, nil); err != ErrRecoveryRequired {
+		if _, err := launchWriterWire(prepared, r, v, permit, channels, dir, nil, image, nil); err != ErrRecoveryRequired {
 			t.Fatal("replayed a canceled journal exchange")
 		}
 		data, err := lockData(path)
@@ -255,19 +341,15 @@ func checkWriterWire(t *testing.T, boot string, cancelBeforeRetention bool) {
 			!custody.unchanged(prepared, v, permit) {
 			t.Fatal("canceled exchange left more than the prepared plan and backups")
 		}
-		journalOK(t, r.Close())
-		final, ok := readOwnerAttempt(root, record)
-		if !ok || final != occupied || !pin.occupied.Load() || upgradeReviewExpired(prepared) {
-			t.Fatal("canceled exchange changed the occupied owner slot")
-		}
+		retireIdle(false)
 		return
 	}
-	issued, err := launchWriterWire(prepared, r, v, permit, dir, binary, image, arm)
+	issued, err := launchWriterWire(prepared, r, v, permit, channels, dir, binary, image, arm)
 	if err != nil || issued.IsZero() || !r.life.started || r.life.running || r.life.waitedAt.IsZero() ||
 		!r.holds(r.life.forward, v) || r.life.intact(r.life.forward) != nil {
 		t.Fatal("unverified writer exchange")
 	}
-	if _, err := launchWriterWire(prepared, r, v, permit, dir, nil, image, nil); err != ErrRecoveryRequired {
+	if _, err := launchWriterWire(prepared, r, v, permit, channels, dir, nil, image, nil); err != ErrRecoveryRequired {
 		t.Fatal("replayed journal exchange")
 	}
 	// inspectTestJournal retires the reaped lifetime before re-locking.

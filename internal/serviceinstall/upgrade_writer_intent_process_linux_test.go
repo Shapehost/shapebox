@@ -22,7 +22,8 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[0] == "/proc/self/fd/3" {
 		switch os.Args[1] {
-		case writerIntentChildCommand, writerWireCommand:
+		case writerIntentChildCommand, writerWireCommand, testPublishCommand, testReadCommand:
+			testPinExec = os.Args[1] == testPublishCommand || os.Args[1] == testReadCommand
 			writerWireExec = os.Args[1] == writerWireCommand
 			os.Args = []string{os.Args[0], "-test.run=^TestInstalledStageTransport$", "--", "stage-transport-child", os.Args[1]}
 		}

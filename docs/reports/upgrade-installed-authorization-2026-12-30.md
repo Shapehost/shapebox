@@ -378,3 +378,99 @@ durable intent on the installation, a service transition or settlement.
 | Result | `7db414266bdc04628146f8ab740497d8959155c3022b9ff6af10e072dd72e162` |
 | Review | `3a643ec11d62d03a057875e4529f063bceefcf1c2bf0e71e9be3454770dd3178` |
 | Cleanup | `c81ccf724d111897c7e776cbf7ebf877b88a531a943da12c0f106725985a4106` |
+
+## Separate publication and recovery identities
+
+A second run used observer `206c0da9116d4d237dbf30a12fcb55fbe21a1e0b`.
+The [installed comparison](../testing/upgrade-installed-helper.md#compare-journal-permission-on-an-occupied-installation)
+requires a separate approval for four certificate pins. The earlier
+single-pair approval cannot authorize this test. The installed observer
+rejected a swapped pair, a repeated pair and a change to either peer.
+The archive remained empty. The original owner slot stayed occupied.
+The heartbeat sequence advanced from 1 to 2, 4 and 5. All eight database
+checks passed. The protected issuance and review took 19.615 seconds.
+The guest powered off after 214.87 seconds. Removing its disposable disks
+and inputs recovered 2,493,341,696 bytes.
+
+In the [container exercise](../testing/upgrade-installed-helper.md#rehearse-a-journal-write-in-a-disposable-container),
+the recovery client authenticated with its own certificate and could
+not publish into an empty store. The publisher accepted one publish and
+two reads, then exited. A separate process served eleven reads on fresh
+mutually authenticated connections. Those reads included the negative
+check for the wrong owner. The single linked intent survived reopening
+and verification under the original occupied slot. Cancellation before
+retention left the plan and backups without an intent. Both exercises
+reaped the two custody processes.
+
+The container used modeled services and a common test volume. The
+installed comparison made no connection and wrote no intent. These tests
+leave independent custody on another host, installed journal publication
+and service transitions open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `9a1a2b733ba912c23e4ec820b93d9f004ed07cc5d935767f8ed23fcb6f7bdb8c` |
+| Occupied slot | `19ef8019949eb2f7c1234113f4d16c1b60792128d32ebd998b108e4b21fb41fe` |
+| Result | `a8e6dff6454b3b8df613dd807c39f92f66c8290b7780dbadc6b9408db3181616` |
+| Review | `30d2477f1576a379372f8e63994b6e54ffca27c94189d5942f71aaf04ff71c2e` |
+| Cleanup | `f32023b14f93fa949cc562560f8405fd6cc11b267d2e6cf96a9e373454c3e5a3` |
+
+## Spending the attempt on 31 December
+
+A fresh installation used observer `7100e84a4aee8923f37feec9bb18372570d224af`
+and the [one-use journal check](../testing/upgrade-installed-helper.md#spend-the-journal-claim-without-running-a-writer).
+The reservation required a separate digest over this mode and the four
+reviewed inputs. The original owner, DATA lock and fleet handoff remained
+in place during the live source comparison. The check consumed one
+attempt and canceled its context. Another claim, a new comparison and
+a probe against the same reservation all failed. The owner slot stayed
+occupied. The journal and target were absent, the local archive stayed
+empty and the worker resumed.
+
+The grant and review took 19.989 seconds under a 25-second observation.
+All eight database counts were one. The final heartbeat reached sequence
+5. The disposable guest stopped both services during teardown and powered
+off after 211.17 seconds. Releasing its private inputs and disks recovered
+2,487,099,392 bytes.
+
+In a separate Linux container, seven signed journal cases passed under
+the race detector. These covered one successful fixture write, a canceled
+write, and claim refusal after cancellation, owner loss, a changed recovery
+peer, a bad signature or a previous probe. The installed test did not
+start a writer, send a custody request or publish an intent. Installed
+journal publication and a controlled service transition still need proof.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `7226db1aae3b1a204281150149babdd3157958e2f5bb6d5e358d6f911d86e191` |
+| Occupied slot | `3c301002a6dce7a2a0cd7aa54d427f3356b554912e51b29c515e7344be8314f8` |
+| Result | `74bcac2ed913a6f91becc6e0e15966711a3d103a0937a6332362b40d516574f1` |
+| Review | `636e61928353834a67abde6c64e31fb674dc2bfc752a7068f2b7f643bf77e529` |
+| Cleanup | `b14ddf562150392bbe5a0f7bf1fd225ef876a833aed2e278a1e8b43f97449e26` |
+
+## Checking the installed writer inputs on 31 December
+
+A new Ubuntu guest ran observer `4b160a918dfb7086229ef209e269125ad5cc3dd7`
+against the same signed release pair. While the claim was active the
+observer read both release archives, checked the original service files
+and compared the running processes and helper generation with the pinned
+fleet owner. The first attempt required an empty journal and no staging
+or backup root. A second scan matched the original files and directories.
+
+The grant and review took 21.321 seconds. All eight database counts were
+one. The worker resumed and the heartbeat reached sequence five. The
+guest powered off after 214.37 seconds. Cleanup recovered 2,497,695,744
+bytes. No intent was published and no service changed during the check.
+
+Separate Linux race tests refused altered release pins, a changed
+generation or inode, a byte-identical replacement unit, a new backup
+root and a canceled observation. Writing and recovering an installed
+intent and testing the service transition remain open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `da17aea2662ccc04440eb061ef01a1172a65e503a3bcbc37cfa8e7b0bcab0eaf` |
+| Occupied slot | `6d75d8a55eda86d58ecb32679d96f013378667a4340f16f33d3a661a122ef154` |
+| Result | `9308a74319d0383106c356b1ca196c28eb39a482bb536c4d1ece97aa2268c485` |
+| Review | `f3f0c38f211933231054bcf82e25af1f671e99b3193ce4df119bf72462dbf95b` |
+| Cleanup | `79f8d1e9011298efbb46d9cc5f011d5b42e1f778704f98e4b7673fdfc3834f1a` |

@@ -21,28 +21,16 @@ import (
 // its directory, node, plan, role and permission to publish.
 func intentArchiveFixture(t *testing.T, node, plan string, loseReply bool) (upgradeIntentArchive, upgradeIntentArchive, *os.File) {
 	t.Helper()
-	writer, reader, custodian, _ := openIntentTestArchive(t, node, plan, loseReply, t.TempDir(), t.TempDir())
-	return writer, reader, custodian
-}
-
-func openIntentTestArchive(t *testing.T, node, plan string, loseReply bool, local, remote string) (upgradeIntentArchive, upgradeIntentArchive, *os.File, UpgradeEndpoint) {
-	t.Helper()
-	open := func(path string) *os.File {
-		t.Helper()
-		f, err := os.Open(path)
-		journalOK(t, err)
-		t.Cleanup(func() { f.Close() })
-		return f
-	}
+	local, remote := t.TempDir(), t.TempDir()
 	journalOK(t, os.Chmod(local, 0700))
 	journalOK(t, os.Chmod(remote, 0700))
-	writer, reader, custodian := open(local), open(local), open(remote)
-	clientTLS, serverTLS := custodyTLSFixture(t)
-	clientPin := sha256.Sum256(clientTLS.Certificates[0].Certificate[0])
-	serverPin := sha256.Sum256(serverTLS.Certificates[0].Certificate[0])
+	writer, reader, custodian := openIntentFixtureDir(t, local), openIntentFixtureDir(t, local), openIntentFixtureDir(t, remote)
 	var peers sync.WaitGroup
 	t.Cleanup(peers.Wait)
 	client := func(allow bool) IntentPinClient {
+		clientTLS, serverTLS := custodyTLSFixture(t)
+		clientPin := sha256.Sum256(clientTLS.Certificates[0].Certificate[0])
+		serverPin := sha256.Sum256(serverTLS.Certificates[0].Certificate[0])
 		return IntentPinClient{Node: node, Plan: plan, Open: func(step context.Context) (*upgradegrant.CustodyStream, error) {
 			conn, peer := net.Pipe()
 			peers.Add(1)
@@ -60,9 +48,15 @@ func openIntentTestArchive(t *testing.T, node, plan string, loseReply bool, loca
 			return upgradegrant.OpenCustodyStream(step, tls.Client(conn, clientTLS), serverPin)
 		}}
 	}
-	endpoint := UpgradeEndpoint{Address: "custodian.test:443", ServerName: clientTLS.ServerName, Roots: clientTLS.RootCAs,
-		Identity: clientTLS.Certificates[0], Peer: serverPin}
-	return upgradeIntentArchive{dir: writer, pin: client(true)}, upgradeIntentArchive{dir: reader, pin: client(false)}, custodian, endpoint
+	return upgradeIntentArchive{dir: writer, pin: client(true)}, upgradeIntentArchive{dir: reader, pin: client(false)}, custodian
+}
+
+func openIntentFixtureDir(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Open(path)
+	journalOK(t, err)
+	t.Cleanup(func() { f.Close() })
+	return f
 }
 
 func TestUpgradeIntentArchive(t *testing.T) {

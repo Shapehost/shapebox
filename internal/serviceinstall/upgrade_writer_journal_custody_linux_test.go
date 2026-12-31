@@ -4,7 +4,6 @@ package serviceinstall
 
 import (
 	"context"
-	"crypto/sha256"
 	"os"
 	"reflect"
 	"sync/atomic"
@@ -17,26 +16,30 @@ import (
 // a path, supply historical bytes, select an operation or propose a time.
 type testJournalKey struct{}
 type testJournalCustody struct {
-	writer, reader upgradeIntentArchive
-	permit         writerJournalPins
-	observer       *stageObserver
-	original       upgradeFormScan
-	binding        string
-	used           atomic.Bool
-	inspected      atomic.Bool
-	interrupt      context.CancelFunc // Optional fixture cancellation at the custody boundary.
+	writer, reader      upgradeIntentArchive
+	publisher, recovery *testPinProcess
+	permit              writerJournalPins
+	observer            *stageObserver
+	original            upgradeFormScan
+	binding             string
+	used                atomic.Bool
+	inspected           atomic.Bool
+	interrupt           context.CancelFunc // Optional fixture cancellation at the custody boundary.
 }
 
-func prepareTestJournal(ctx context.Context, t *testing.T, r writerIntentReservation, v writerIntentTransport) (context.Context, *os.File, UpgradeEndpoint) {
+func prepareTestJournal(ctx context.Context, t *testing.T, r writerIntentReservation, v writerIntentTransport) (context.Context, *os.File, writerJournalChannels) {
 	t.Helper()
 	l, s, in := r.life, v.scope, v.review.input
 	binding := v.binding(ctx)
 	if l == nil || !writerJournalSandbox(s) || !r.holds(l.forward, v) || l.intact(ctx) != nil || !v.intact(ctx, binding) {
 		t.Fatal("unverified journal supervisor")
 	}
-	writer, reader, _, endpoint := openIntentTestArchive(t, s.node, s.reviewed, false, rootFixture(t), rootFixture(t))
-	stamp, ok := ownerDirectoryStamp(writer.dir)
-	if !ok || !writer.provisioned(s, l.lease.root) || !reader.provisioned(s, l.lease.root) {
+	local, remote := rootFixture(t), rootFixture(t)
+	publisher, send := startTestPin(t, ctx, s.node, s.reviewed, remote, testPublishCommand)
+	recovery, read := startTestPin(t, ctx, s.node, s.reviewed, remote, testReadCommand)
+	dir := openIntentFixtureDir(t, local)
+	stamp, ok := ownerDirectoryStamp(dir)
+	if !ok {
 		t.Fatal("missing fresh custody directories")
 	}
 	claim := s.ownerRecord(s.intent.approval.trust, v.pin.dir, v.pin.file, v.pin.empty)
@@ -44,11 +47,16 @@ func prepareTestJournal(ctx context.Context, t *testing.T, r writerIntentReserva
 	if !ok || len(claim) == 0 {
 		t.Fatal("original claim changed")
 	}
-	pins := writerJournalPins{occupied, stamp, sha256.Sum256(endpoint.Identity.Certificate[0]), endpoint.Peer}
-	if !pins.matchesPendingFiles(r, v, writer.dir, endpoint) {
-		t.Fatal("custody endpoint does not match the lease")
+	channels, pins, ok := (writerJournalChannels{send, read}).prepare(in.enrolled, occupied, stamp)
+	if !ok || !pins.matchesPendingFiles(r, v, dir, channels) {
+		t.Fatal("custody endpoints do not match the lease")
 	}
-	j := &testJournalCustody{writer: writer, reader: reader, permit: pins, binding: binding}
+	writer := upgradeIntentArchive{dir: dir, pin: IntentPinClient{Node: s.node, Plan: s.reviewed, Open: channels.publisher.OpenCustody}}
+	reader := upgradeIntentArchive{dir: openIntentFixtureDir(t, local), pin: IntentPinClient{Node: s.node, Plan: s.reviewed, Open: channels.recovery.OpenCustody}}
+	if !writer.provisioned(s, l.lease.root) || !reader.provisioned(s, l.lease.root) {
+		t.Fatal("invalid independent custody archives")
+	}
+	j := &testJournalCustody{writer: writer, reader: reader, publisher: publisher, recovery: recovery, permit: pins, binding: binding}
 	guard := func(step context.Context, stopped bool) error {
 		if stopped || !v.intact(step, binding) {
 			return ErrRecoveryRequired
@@ -64,7 +72,7 @@ func prepareTestJournal(ctx context.Context, t *testing.T, r writerIntentReserva
 	}
 	_, err = scanUpgradeOriginals(ctx, in.roots.units, in.roots.config, upgradeHistoricalProof{upgradePlanEvidence: e}, in.catalog.Initial, &j.original)
 	journalOK(t, err)
-	return context.WithValue(ctx, testJournalKey{}, j), writer.dir, endpoint
+	return context.WithValue(ctx, testJournalKey{}, j), dir, channels
 }
 
 func (j *testJournalCustody) unchanged(ctx context.Context, v writerIntentTransport, p writerJournalPermit) bool {
@@ -144,8 +152,12 @@ func reserveTestJournal(ctx context.Context, r writerIntentReservation, v writer
 			j.interrupt()
 		}
 		if !live() || at.Before(v.review.pins.lastObservationFloor) || !at.Before(s.forward) ||
+			!testPinSend(j.recovery.control, []byte{'s'}) ||
+			j.reader.pin.Publish(step, hash([]byte("forbidden recovery publish"))) != ErrRecoveryRequired ||
+			testPinSignal(j.recovery.control) != 'd' || !live() ||
+			!testPinSend(j.publisher.control, []byte{'s'}) ||
 			l.retainOwnedIntent(step, j.writer, hash(ticket), at, historical) != nil ||
-			!live() || !j.retained(step, v, at, historical) || !live() {
+			!j.publisher.wait() || !live() || !j.retained(step, v, at, historical) || !live() {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -187,7 +199,7 @@ func inspectTestJournal(ctx context.Context, r writerIntentReservation, v writer
 		return ErrRecoveryRequired
 	}
 	d, present, err := occupied.review(ctx, in.roots.opt, in.witness, in.catalog, in.prior, in.rows, v.review.proposal.Observation, j.reader)
-	if err != nil || d != upgradeInspectStaging || present || !j.retained(ctx, v, issued, o.historical) ||
+	if err != nil || d != upgradeInspectStaging || present || !j.retained(ctx, v, issued, o.historical) || !j.recovery.wait() ||
 		!j.unchanged(ctx, v, permit) || !o.observeFiles(ctx, "intent", o.journal) {
 		return ErrRecoveryRequired
 	}
