@@ -88,8 +88,8 @@ guests stopped and their temporary disks were removed.
 
 Other trials stopped after intent, during admission or during the
 restored smoke test. They remain failed attempts. Establish reliable
-repetition, exercise recovery from interrupted installations and
-repeat the [forward path](upgrade-installed-forward-2026-12-31.md)
-with independent inventory and process observations. The rehearsal
+repetition and exercise recovery from interrupted installations. A
+[second forward upgrade](upgrade-installed-forward-inventory-2026-12-31.md)
+passed its independent inventory and process checks. This rollback
 covers one L10 case. It does not qualify a production publisher or
 the supported operator commands.

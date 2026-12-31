@@ -69,6 +69,8 @@ teardown. That run produced no completed stage or receipt. The next
 revision added separate failure labels and passed in a fresh guest.
 The reason for the earlier refusal remains unresolved. A separate
 [installed rollback](upgrade-installed-rollback-2026-12-31.md) restored
-the source before admission reopened. Repeatability, recovery after
+the source before admission reopened. A
+[second forward upgrade](upgrade-installed-forward-inventory-2026-12-31.md)
+passed the fleet and process checks. Repeatability, recovery after
 interruption, forward control-plane settlement and supported operator
 tooling still need separate evidence. See the [open finding](../security/findings-register.md#ins-01).
