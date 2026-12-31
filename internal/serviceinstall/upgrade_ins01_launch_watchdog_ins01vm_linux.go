@@ -79,13 +79,22 @@ func (s *ins01LaunchSession) observe(ctx context.Context, request ins01LaunchReq
 		IssuerHeadSHA256: head.HeadSHA256, NodeConfig: []byte(in.catalog.Initial.NodeConfig), NodeCA: in.ca, HelperPreflight: []byte(in.catalog.Initial.HelperPreflight),
 		Enrollment: request.enrolled, Intent: s.timeline.intent, Issuer: d.authorities.head, Protected: s.observing,
 	}
+	return s.observeHeartbeat(ctx, sample, head, submit, INS01ObserveLaunch)
+}
+
+type ins01ForwardSubmit = func(context.Context, machines.UpgradeHeartbeatEvidence) error
+
+// Keep both handoffs together. The installer needs the helper before
+// registration, and the final observation requires both confirmations.
+func (s *ins01LaunchSession) observeHeartbeat(ctx context.Context, sample INS01ObservationInput, head machines.UpgradeIssuerHead,
+	submit ins01ForwardSubmit, observe func(context.Context, INS01ObservationInput, ins01ForwardSubmit) error) error {
 	confirm := func(step context.Context, e machines.UpgradeHeartbeatEvidence) error {
-		if s.observing(step) != nil || e.Head != head || e.Forward == nil || e.Rollback != nil || e.Forward.Pending.Plan != d.reviewed ||
+		if sample.Protected(step) != nil || e.Head != head || e.Forward == nil || e.Rollback != nil || e.Forward.Pending.Plan != sample.PlanSHA256 ||
 			!s.barrier.start.finish(step) {
 			s.barrier.start.reject("observer-ready")
 			return s.fail()
 		}
-		if submit(step, e) != nil || s.observing(step) != nil {
+		if submit(step, e) != nil || sample.Protected(step) != nil {
 			s.barrier.start.reject("observer-submit")
 			return s.fail()
 		}
@@ -94,9 +103,9 @@ func (s *ins01LaunchSession) observe(ctx context.Context, request ins01LaunchReq
 		case <-step.Done():
 			return s.fail()
 		}
-		return s.observing(step)
+		return sample.Protected(step)
 	}
-	if INS01ObserveLaunch(ctx, sample, confirm) != nil || !s.barrier.used.Load() || s.observing(ctx) != nil {
+	if observe(ctx, sample, confirm) != nil || !s.barrier.used.Load() || sample.Protected(ctx) != nil {
 		return s.fail()
 	}
 	close(s.barrier.measured)
