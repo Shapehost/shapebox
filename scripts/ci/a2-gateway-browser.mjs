@@ -5,6 +5,7 @@ import {createInterface} from 'node:readline';
 import {loadBrowser} from '../lab/snapshot_recovery_browser.mjs';
 import {BrowserAdapter, socketObserver} from '../lab/persistent_workflow_browser.mjs';
 import {observeMembershipRemoval} from '../lab/m3_fm_a2_browser.mjs';
+import {observeA2OnSocket} from '../lab/m3_fm_a2_channel.mjs';
 
 const lines = createInterface({input: process.stdin})[Symbol.asyncIterator]();
 const next = async () => JSON.parse((await lines.next()).value);
@@ -35,7 +36,7 @@ async function exercise() {
     return await exerciseDashboard(page, {
       origin, project_id: project, user_id: user, machine_id: machine, surface,
       generation: dashboard.generation, receipt_id: dashboard.receipt_id, clock_error_ms: dashboard.clock_error_ms
-    }, role);
+    }, role, dashboard.private_channel === true);
   }
   stage = 'admission';
   const state = await page.evaluateHandle(async ({origin, user, project, machine, surface, role}) => {
@@ -154,13 +155,19 @@ async function exercise() {
 
 // The Go coordinator owns the only two CLI writes. This browser can request
 // the preselected change once. It cannot supply any administrative arguments.
-async function exerciseDashboard(page, scope, role) {
+async function exerciseDashboard(page, scope, role, privateChannel) {
   stage = 'selection';
   const {origin, project_id, user_id, machine_id, generation, surface} = scope;
   const adapter = new BrowserAdapter();
   await adapter.select(page, scope);
   const name = surface === 'terminal' ? 'Terminal' : 'View desktop';
   await adapter.row(page, scope).getByRole('button', {name, exact: true}).click();
+  if (privateChannel) {
+    stage = 'private-channel';
+    await observeA2OnSocket(page, scope);
+    report('verified');
+    return;
+  }
   // Keep the original login inside this document through restoration.
   const login = await page.evaluateHandle(async ({origin, project_id, user_id, role}) => {
     async function read(path) {
