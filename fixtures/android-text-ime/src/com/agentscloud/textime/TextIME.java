@@ -5,9 +5,10 @@ import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -45,26 +46,31 @@ public final class TextIME extends InputMethodService {
                 java.io.FileDescriptor directory = android.system.Os.open(journal.getAbsolutePath(), android.system.OsConstants.O_RDONLY, 0);
                 try { android.system.Os.fsync(directory); } finally { android.system.Os.close(directory); }
                 final CountDownLatch done = new CountDownLatch(1);
-                final boolean[] accepted = new boolean[1];
+                final Protocol.Outcome[] outcome = {Protocol.Outcome.UNKNOWN};
                 final Dispatch dispatch = new Dispatch();
                 main.post(new Runnable() { public void run() {
-                    try { if (!closed) {
+                    try {
+                        if (closed) return;
+                        EditorInfo info = getCurrentInputEditorInfo();
+                        // A fallback connection or a key-event-only target cannot
+                        // accept this managed literal-text operation.
+                        boolean editor = getCurrentInputStarted() && info != null && info.inputType != InputType.TYPE_NULL;
                         final InputConnection connection = getCurrentInputConnection();
-                        accepted[0] = dispatch.commit(connection == null ? null : new Dispatch.Target() {
+                        outcome[0] = dispatch.commit(editor, connection == null ? null : new Dispatch.Target() {
                             public boolean commit(String text) { return connection.commitText(text, 1); }
                         }, request.text);
+                    } catch (Exception ignored) {
+                        outcome[0] = Protocol.Outcome.UNKNOWN;
+                    } finally {
+                        done.countDown();
                     }
-                    } catch (Exception ignored) { accepted[0] = false; }
-                    done.countDown();
                 }});
                 if (!done.await(3000, TimeUnit.MILLISECONDS)) {
                     dispatch.cancel();
                     continue;
                 }
-                if (!accepted[0] || closed) continue;
-                DataOutputStream reply = new DataOutputStream(socket.getOutputStream());
-                reply.writeInt(Protocol.MAGIC); reply.writeByte(1);
-                reply.write(request.operation.getBytes(StandardCharsets.US_ASCII)); reply.flush();
+                if (closed || outcome[0] == Protocol.Outcome.UNKNOWN) continue;
+                Protocol.writeReply(socket.getOutputStream(), request.operation, outcome[0]);
             } catch (Exception ignored) { /* No request data or exception logging. */ }
             finally { client = null; }
         }
