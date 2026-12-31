@@ -32,6 +32,37 @@ remaining time under the original signed 30-second command deadline.
 Output over 64 bytes, cancellation or any failed check leaves the
 operation unconfirmed. The guest never resends text.
 
+### Java runtime for the pinned image
+
+The reviewed Android 14 image declares no Docker environment entries.
+Android init exports the runtime directories and loads generated class
+paths during boot. A separate `docker exec` process does not inherit
+those exports. [AndroidRuntime](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/core/jni/AndroidRuntime.cpp#1215)
+checks the ART, internationalization and time zone roots before it starts
+the VM. The package and settings probes in this image use the native
+`cmd` utility, so their success cannot establish that Java can start.
+
+The [guest launcher](../internal/androidtext/runtime_linux.go) supplies
+fixed runtime paths and the verified APK to one `app_process` invocation.
+It never sources a file under writable `/data` or imports another process's
+environment. The profile and inspected image must both match the
+[reviewed image](../internal/androidruntime/startup.go).
+
+When reviewing a new image, verify its archive and image ID, inspect
+`init.environ.rc` and derive the two boot paths from the image's
+`etc/classpaths/bootclasspath.pb` fragments. Follow Android's
+[derive_classpath order and SDK filters](https://android.googlesource.com/platform/packages/modules/SdkExtensions/+/refs/tags/android-14.0.0_r1/derive_classpath/derive_classpath.cpp#58).
+Read ART first, then the system fragment and the other APEX fragments
+in pathname order. Include each fragment once. Keep the order of its
+eligible entries for each class path. Check that each jar exists in the
+image, then hash the colon-separated paths without a trailing newline.
+
+For SDK 34 the 21 fragments supply 35 boot jars. The first 12 also form
+the dex compiler boot path. Compare the independent digests with
+`TestPinnedAndroidRuntimePaths` and recheck the [disposable text
+probe](runbooks/android-disposable-first-boot.md#optional-input-checks-on-disposable-clones)
+before the managed pilot.
+
 The IME exposes no text broadcast or receiver. Its service requires Android's
 `BIND_INPUT_METHOD` permission. A single bounded Unix-socket worker accepts only
 UID 0 peers; the client verifies the socket peer matches the freshly verified

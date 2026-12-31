@@ -1630,6 +1630,28 @@ of ownership or custody prevents a match. It leaves service health and
 control-plane acceptance unproven. A matching local result leaves the
 marker and reservation intact.
 
+### Diagnosing an unverified node under an occupied slot
+
+A node can fail verification after admission may have reopened. Preserve
+the pending marker, reservation, failure receipt, backup files and both
+releases. Keep recovery under the original owner's control. Treat service
+health and admission as unknown.
+
+The [failure reader](../../internal/serviceinstall/upgrade_owner_unverified_linux.go)
+requires independent digests of the source manifest and the exact
+`node_unverified` receipt. It takes the owner lock before DATA and then
+locks the unit and configuration roots. It checks the reservation, signed
+histories, journal and installed forms before confirming intent custody
+again. The last observed stage must precede the original forward deadline.
+Changing the receipt, losing the owner or replacing the receipt with the
+same bytes fails the review. An ordinary interrupted prefix, a rollback
+failure and a successful completion have separate readers.
+
+The [disposable fixture](../../internal/serviceinstall/upgrade_owner_unverified_linux_test.go)
+uses a real occupied slot after supervisor loss and models the later
+service stages. A match identifies the retained failure only. It grants
+no authority to restart, roll back, retry, acknowledge or free the slot.
+
 ### Delivery to independent readers
 
 The installed supervisor observes backups and original files with the
