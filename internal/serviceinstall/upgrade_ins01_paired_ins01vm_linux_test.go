@@ -11,6 +11,28 @@ import (
 	"time"
 )
 
+func TestINS01StageLoss(t *testing.T) {
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	for _, tc := range []struct {
+		ctx             context.Context
+		loss, why, want string
+	}{
+		{expired, "", "writer-recovery", "cycle-deadline writer-recovery"},
+		{expired, "", "stage-readback", "cycle-deadline stage-readback"},
+		{expired, "issue-node-exit", "writer-recovery", "cycle-loss issue-node-exit"},
+		{expired, "", "arbitrary text", "cycle-deadline"},
+		{t.Context(), "", "", "cycle-loss"},
+		{t.Context(), "unknown", "writer-recovery", "cycle-loss"},
+		{t.Context(), "", "echo-changed", "cycle-loss echo-changed"},
+		{t.Context(), "", "writer-recovery\nnot-trusted", "cycle-loss"},
+	} {
+		if got := ins01StageLoss(tc.ctx, tc.loss, tc.why); got != tc.want {
+			t.Errorf("loss = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestINS01StagePairedUnits(t *testing.T) {
 	const boot = "12345678-1234-1234-1234-123456789abc"
 	const properties = "Result=success\nNRestarts=0\nInvocationID=0123456789abcdef0123456789abcdef\nExecMainStartTimestampMonotonic=90\n"

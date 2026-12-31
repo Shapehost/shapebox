@@ -121,6 +121,31 @@ func (r *interruptedReleases) scanRecords(ctx context.Context, old, reviewed str
 		out.parents[i+1] = interruptedStamp(st)
 		parent = fd
 	}
+	// A durable staged record requires both releases. Observe both digests
+	// with separate opens, then compare their names again after the join.
+	// Keep the pre-stage absence decision after the installed read below.
+	if _, staged := records["staged.json"]; staged && verify {
+		read := func(digest string) func(context.Context) ([2]upgradeJournalStamp, error) {
+			return func(step context.Context) ([2]upgradeJournalStamp, error) {
+				return interruptedAgent(step, parent, digest, true)
+			}
+		}
+		pair, err := pairedUpgradeReads(ctx, read(old), read(target))
+		if err != nil || pair[1][1].Size != plan.Binding.TargetAgentSize {
+			return out, ErrRecoveryRequired
+		}
+		for i, digest := range []string{old, target} {
+			named, err := interruptedAgent(ctx, parent, digest, false)
+			if err != nil || named != pair[i] {
+				return out, ErrRecoveryRequired
+			}
+		}
+		if unix.Fstat(parent, &st) != nil || interruptedStamp(st) != out.parents[2] || upgradeReviewExpired(ctx) {
+			return out, ErrRecoveryRequired
+		}
+		out.installed, out.target, out.targetPresent = pair[0], pair[1], true
+		return out, nil
+	}
 	var err error
 	out.installed, err = interruptedAgent(ctx, parent, old, verify)
 	if err != nil {

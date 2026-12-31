@@ -196,19 +196,14 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		return "cycle-watch"
 	}
 	defer func() {
-		if stop() != "" || upgradeReviewExpired(ctx) {
-			// Failure always takes precedence. Preserve only a fixed
-			// stage label when the deadline interrupts a reviewed VM.
+		loss := stop()
+		if loss != "" || upgradeReviewExpired(ctx) {
 			trial := reviewedINS01Retention(ctx)
-			if trial != nil && trial.staged() {
-				switch why {
-				case "stage-copy", "stage-release", "stage-journal", "stage-observation", "stage-readback",
-					"writer-recovery", "reservation-occupied", "reservation-final", "echo-changed", "cycle-changed":
-					why = "cycle-loss " + why
-					return
-				}
+			if trial == nil || !trial.staged() {
+				why = "cycle-loss"
+				return
 			}
-			why = "cycle-loss"
+			why = ins01StageLoss(ctx, loss, why)
 		}
 	}()
 
@@ -255,6 +250,31 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		return "cycle-changed"
 	}
 	return ""
+}
+
+// Loss always refuses the operation. In a stage-only VM retain a
+// bounded diagnostic even when an outer watch masks the original error.
+// Never include arbitrary error text, service output or caller data.
+func ins01StageLoss(ctx context.Context, loss, why string) string {
+	switch loss {
+	case "issue-agent-event", "issue-helper-exit", "issue-node-exit", "issue-poll":
+		return "cycle-loss " + loss
+	case "":
+	default:
+		return "cycle-loss"
+	}
+	prefix := "cycle-loss"
+	if ctx.Err() == context.DeadlineExceeded {
+		prefix = "cycle-deadline"
+	}
+	switch why {
+	case "stage-copy", "stage-release", "stage-journal", "stage-observation", "stage-readback",
+		"writer-recovery", "writer-close", "reservation-close", "reservation-occupied", "reservation-final",
+		"reservation-continuity", "echo-final", "echo-changed", "echo-loss", "cycle-changed",
+		"genesis-continuity", "genesis-final":
+		return prefix + " " + why
+	}
+	return prefix
 }
 
 // The staged VM keeps each systemctl command and its own output bound.

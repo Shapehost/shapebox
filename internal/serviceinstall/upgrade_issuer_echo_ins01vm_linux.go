@@ -120,8 +120,13 @@ func (first ins01VMFirst) echoLocked(ctx context.Context, lose context.CancelFun
 		return "echo-watch"
 	}
 	defer func() {
-		if stop() != "" || upgradeReviewExpired(ctx) {
-			why = "echo-loss"
+		loss := stop()
+		if loss != "" || upgradeReviewExpired(ctx) {
+			// A staged receipt always has an outer cycle watch. Leave
+			// its failure detail intact for the bounded outcome there.
+			if trial := reviewedINS01Retention(ctx); loss != "" || trial == nil || !trial.staged() || why == "" {
+				why = "echo-loss"
+			}
 		}
 	}()
 	root, err := lockedUpgradeDataStamp(data)
