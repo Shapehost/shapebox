@@ -201,7 +201,15 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	}
 	var why string
 	if closeAdmission {
-		why = serviceinstall.CheckINS01VMStopReceipt(step, p, path, pair, complete, enrollment, echo, ins01Digest(raw), permit)
+		receipt, report := serviceinstall.WithINS01VMStopMetrics(step, os.Getenv("SHAPEBOX_INS01_VM_STOP_METRICS"))
+		if report != nil {
+			t.Cleanup(func() {
+				if line := report(); line != "" {
+					t.Log(line)
+				}
+			})
+		}
+		why = serviceinstall.CheckINS01VMStopReceipt(receipt, p, path, pair, complete, enrollment, echo, ins01Digest(raw), permit)
 	} else {
 		why = serviceinstall.CheckINS01VMReceipt(step, p, path, pair, complete, enrollment, echo)
 	}
@@ -279,6 +287,20 @@ func ins01ReservationApproved(mode, permit, pair, complete, generation, review s
 		}
 	}
 	return permit == ins01Digest([]byte(domain+"\x00"+pair+complete+generation+review))
+}
+
+func TestINS01VMStopMetricsOptIn(t *testing.T) {
+	ctx := t.Context()
+	for _, mode := range []string{"", "1", "stop-admission-v1", "elapsed-v1"} {
+		step, report := serviceinstall.WithINS01VMStopMetrics(ctx, mode)
+		if mode != "elapsed-v1" || !serviceinstall.INS01StopEnabled {
+			if step != ctx || report != nil {
+				t.Fatal("enabled timing outside the isolated stop opt-in")
+			}
+		} else if report == nil || report() != "" || step.Done() != ctx.Done() {
+			t.Fatal("timing changed cancellation or reported an unstarted receipt")
+		}
+	}
 }
 
 func TestINS01VMStopPermission(t *testing.T) {

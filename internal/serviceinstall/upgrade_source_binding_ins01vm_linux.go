@@ -15,6 +15,7 @@ import (
 // the transport commits to the (longer) forward deadline. No child
 // executable, packet endpoint or journal writer is available here.
 func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, res writerIntentReservation, spend bool, decision func(writerIntentTransport, writerJournalSource) string) (why string) {
+	ins01StopPoint(ctx, "source")
 	l := res.life
 	e, err := r.evidence(q.path, q.next, q.forward)
 	if err != nil || l == nil || l.lease == nil || l.intact(ctx) != nil || l.started || l.running || spend && decision == nil ||

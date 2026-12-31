@@ -54,6 +54,7 @@ func (x *ins01StopBinding) prepare(ctx context.Context, w *ins01StopWatch, t *in
 		j.receipt.Done() != b.claim.transport.lost || reviewedINS01Retention(j.receipt) != x.writer {
 		return false
 	}
+	x.metrics.enter("controls")
 	x.publication = j.receipt
 	p, g, live := x.first.plan, t.proof.Generation, w.live
 	cfg := p.Config
@@ -89,6 +90,7 @@ func (x *ins01StopBinding) handoff(ctx context.Context, b ins01StageBoundary) bo
 		!x.writer.monitor.worker() || !x.processes(false) || !x.watch.check(ins01StopWatching) {
 		return false
 	}
+	x.metrics.enter("handoff")
 	echo, cycle := x.echoEnd, x.cycleEnd
 	x.echoEnd, x.cycleEnd = nil, nil
 	a, c := echo(), cycle()
@@ -195,6 +197,7 @@ func (x *ins01StopBinding) verify(ctx context.Context, agent *stoppedAgent) erro
 // Only the final receipt comparison uses this stopped equivalent of
 // runningGenesis. The helper is unchanged and has no resource envelope.
 func (x *ins01StopBinding) snapshot(ctx context.Context) (upgradeGenesisObservation, error) {
+	x.metrics.enter("snapshot")
 	var zero upgradeGenesisObservation
 	p := x.first.plan
 	if x.protected(ctx) != nil || p.RuntimeTrust == nil {
@@ -231,6 +234,7 @@ func (x *ins01StopBinding) heldAfterStop(ctx context.Context, c *writerJournalCl
 		x.watch.fail()
 		return false
 	}
+	x.metrics.enter("post_publish")
 	if !x.watch.heldAfterStop(ctx, c) {
 		if c.cancel != nil {
 			c.cancel()

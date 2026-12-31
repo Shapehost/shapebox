@@ -18,8 +18,13 @@ func (x *ins01StopBinding) finishStage(ctx context.Context, t *ins01StagedTarget
 		x.prepared || x.handed || x.finished || ctx == nil || reviewedINS01Stop(ctx) != x {
 		return false
 	}
+	x.metrics.enter("admission")
 	closed, err := t.stopAdmission(ctx, b, key, clock)
-	return err == nil && t.rememberClosed(ctx, b, key, closed)
+	if err != nil {
+		return false
+	}
+	x.metrics.enter("owner_pin")
+	return t.rememberClosed(ctx, b, key, closed)
 }
 
 // Called on both sides of claim retirement. Test the original receipt,
@@ -254,6 +259,7 @@ func (t *ins01StagedTarget) stopAdmission(ctx context.Context, b ins01StageBound
 		}
 		return b.timer.check(step, b.plan.Authorization.Payload.ExpiresAt, t.proof.CertificateExpires)
 	}
+	ins01StopPoint(ctx, "closed_clock")
 	at, err := sampleStageTime(ctx, clock, "admission_closed", t.at, stable)
 	o := writer.observer
 	if err != nil || !at.Before(v.scope.forward) || o == nil || o.failed.Load() || o.retired.Load() ||

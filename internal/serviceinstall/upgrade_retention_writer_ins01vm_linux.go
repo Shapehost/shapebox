@@ -54,6 +54,7 @@ func (w *ins01InstalledWriter) input(ctx context.Context, first ins01VMFirst, a 
 		return ErrRecoveryRequired
 	}
 	if w.staged() {
+		ins01StopPoint(ctx, "target_input")
 		return w.target.input(ctx, first, a)
 	}
 	return nil
@@ -169,6 +170,7 @@ func (w *ins01InstalledWriter) final(data *os.File) error {
 // The shorter receipt window governs all peer reads. Only the exact claim
 // context can re-enter the transport. Keep the two lifetimes distinct.
 func (w *ins01InstalledWriter) publish(window context.Context, c *writerJournalClaim, source writerJournalSource, key ed25519.PrivateKey) string {
+	ins01StopPoint(window, "intent")
 	message := ins01WriterMessage(c)
 	if len(message) == 0 || len(key) != ed25519.PrivateKeySize || !w.archive(w.original) || w.observer != nil || reviewedINS01Retention(window) != w {
 		return "writer-permission"
@@ -234,6 +236,7 @@ func (w *ins01InstalledWriter) publish(window context.Context, c *writerJournalC
 	owner := ins01WriterPeer{check: check, reserve: reserve, monitor: w.monitor}
 	if w.staged() {
 		owner.stage = func(step context.Context, b ins01StageBoundary) error {
+			ins01StopPoint(step, "stage")
 			why := w.target.copy(step, b, key, func(inner context.Context, name string) (time.Time, error) {
 				if inner != step || check(inner) != nil {
 					return time.Time{}, ErrRecoveryRequired
@@ -325,6 +328,7 @@ func (w *ins01InstalledWriter) reserve(ctx context.Context, c *writerJournalClai
 // original observation window, keeping the worker, PID and service pins.
 // Each explicit mode has a distinct terminal journal and target check.
 func (w *ins01InstalledWriter) inspect(ctx context.Context, r writerIntentInspection, q writerIntentRequest, s upgradeLaunchScope) error {
+	ins01StopPoint(ctx, "inspect")
 	o := w.observer
 	if o == nil || o.journal == nil || w.confirmed || w.record.At.IsZero() || w.slot == "" || w.result.Load() == nil || r.input.protected == nil || r.check == nil || w.roots.opt != q.opt || r.approved != s.intent.approval {
 		return ErrRecoveryRequired
@@ -358,6 +362,7 @@ func (w *ins01InstalledWriter) inspect(ctx context.Context, r writerIntentInspec
 			return ErrRecoveryRequired
 		}
 	}
+	ins01StopPoint(ctx, "recheck")
 	a := w.reader
 	a.owner = w.slot
 	got, err := a.load(ctx)

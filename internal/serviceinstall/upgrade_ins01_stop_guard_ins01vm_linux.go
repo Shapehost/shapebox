@@ -77,6 +77,7 @@ func (w *ins01StopWatch) dispatch(owner [ed25519.PublicKeySize]byte, msg, sig []
 		return false
 	}
 	w.dispatchDigest = hash(msg)
+	ins01StopPoint(w.window, "dispatch")
 	return true
 }
 
@@ -140,7 +141,11 @@ func (w *ins01StopWatch) admit(ctx context.Context, t *ins01StagedTarget, b ins0
 			!w.dispatch(v.key, msg, sig) || upgradeReviewExpired(step) {
 			return ErrRecoveryRequired
 		}
-		if stop(step) != nil || !w.check(ins01StopExited) || !intact(step) {
+		if stop(step) != nil || !w.check(ins01StopExited) {
+			return ErrRecoveryRequired
+		}
+		x.metrics.enter("post_exit")
+		if !intact(step) {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -161,5 +166,6 @@ func (w *ins01StopWatch) admit(ctx context.Context, t *ins01StagedTarget, b ins0
 		return refuse()
 	}
 	x.confirmed = got
+	x.metrics.enter("adopt")
 	return got, nil
 }

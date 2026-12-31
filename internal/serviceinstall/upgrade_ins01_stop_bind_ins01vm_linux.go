@@ -19,6 +19,7 @@ import (
 // parallel. The switch is never inferred from an exit or a journal record.
 type ins01StopBinding struct {
 	self        *ins01StopBinding
+	metrics     *ins01StopTimer
 	request     context.Context
 	publication context.Context
 	receipt     INS01VMReceipt
@@ -53,6 +54,10 @@ const INS01StopEnabled = true
 // CheckINS01VMStopReceipt checks the separately approved decision before
 // creating the owner or writer. Pin all four subjects again at this boundary.
 func CheckINS01VMStopReceipt(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, e INS01VMReceipt, review, permit string) string {
+	metrics := beginINS01StopMetrics(ctx)
+	if metrics != nil {
+		defer metrics.finish()
+	}
 	for _, pin := range []string{pair, completion, enrolled.Generation, review} {
 		if !validHash(pin) || pin == strings.Repeat("0", 64) {
 			return "stop-approval"
@@ -64,6 +69,9 @@ func CheckINS01VMStopReceipt(ctx context.Context, p Plan, path, pair, completion
 	bound, err := withINS01StopBinding(ctx, e)
 	if err != nil {
 		return "stop-mode"
+	}
+	if x, _ := reviewedINS01Stop(bound).(*ins01StopBinding); x != nil {
+		x.metrics = metrics
 	}
 	if why := CheckINS01VMReceipt(bound, p, path, pair, completion, enrolled, e); why != "" {
 		return why
@@ -135,6 +143,7 @@ func (x *ins01StopBinding) processes(exited bool) bool {
 }
 
 func (x *ins01StopBinding) installation(ctx context.Context, first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive, check ins01VMCheck, final func() bool) (why string) {
+	x.metrics.enter("install")
 	w, _ := reviewedINS01Retention(ctx).(*ins01InstalledWriter)
 	live := first.live
 	if x.self != x || !x.matched || x.writer != nil || reviewedINS01Stop(ctx) != x || w == nil || !w.staged() || check == nil || final == nil ||
@@ -162,6 +171,7 @@ func (x *ins01StopBinding) installation(ctx context.Context, first ins01VMFirst,
 		if why := check(step, current, in, a); why != "" {
 			return why
 		}
+		x.metrics.enter("final_recheck")
 		if !x.echoOK || x.protected(step) != nil || !first.in.state.intactInstallation(first.plan, first.plan.Snapshot, false) ||
 			checkINS01Ending(step, first.in.state.data) != nil {
 			return "genesis-continuity"
@@ -188,6 +198,7 @@ func (x *ins01StopBinding) cycle(ctx context.Context, first ins01VMFirst, bind u
 		end()
 		return nil, nil
 	}
+	x.metrics.enter("cycle")
 	x.cycleEnd, x.bind = end, bind
 	ok := false
 	defer func() {
@@ -237,6 +248,7 @@ func (x *ins01StopBinding) echo(ctx context.Context, first ins01VMFirst, end fun
 		end()
 		return nil
 	}
+	x.metrics.enter("echo")
 	x.echoEnd = end
 	return func() string {
 		if x.echoEnd != nil {

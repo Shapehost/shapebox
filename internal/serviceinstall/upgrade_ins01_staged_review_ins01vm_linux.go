@@ -330,6 +330,7 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 	}
 	// Same four recovery connections and historical challenge, now
 	// under both service locks and the two owner comparisons as well.
+	ins01StopPoint(ctx, "locked_review")
 	if reader.reviewLocked(ctx, data, s, in, q.next, a, intact) != nil || opens != 4 || !intact() ||
 		!g.observedFiles(ctx, data, m, s, q.next.Plan, releases, prefix) || !d.verifies(s, proof, signature) || !intact() {
 		return ErrRecoveryRequired
