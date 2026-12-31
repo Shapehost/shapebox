@@ -92,6 +92,9 @@ still need owner decisions. The [earlier disk recovery checks](recovery-linux-20
 remain separate from this metadata exercise.
 On 31 December a [separate boot drill](recovery-linux-boot-2026-12-31.md)
 started one recovered Linux workload twice under Firecracker.
+An [installed timer drill](recovery-installed-timer-2026-12-31.md)
+on the same date verified two automatic triggers and a metadata restore
+to a second PostgreSQL cluster in one guest.
 
 ## Comparison digests
 

@@ -197,3 +197,12 @@ transfer took 11.662, 12.331 and 14.342 seconds through first readiness.
 The exercise did not measure a failure declaration or independent
 retrieval. It included no guest publication. Keep the owner objectives
 and the independent workload drill open.
+
+## Installed timer on 31 December
+
+Two [calendar activations](../../reports/recovery-installed-timer-2026-12-31.md)
+produced separate encrypted points on the same UTC date. Recovery of
+the second point took 10.965 seconds from unsealing to first readiness.
+Both clusters shared a guest. The measurement excludes independent
+retrieval, infrastructure replacement and workload recovery. Keep the
+daily retention and end-to-end recovery objectives open.
