@@ -119,9 +119,9 @@ func ins01JournalEndpoint() (UpgradeEndpoint, error) {
 	return UpgradeEndpoint{Address: "custodian.test:443", ServerName: "custodian.test", Roots: pool, Identity: client, Peer: sha256.Sum256(server.Leaf.Raw)}, nil
 }
 
-// Keep the original reservation alive and unspent. The second test
-// signature cannot substitute for the original admission, or vice versa.
-func (j *ins01JournalReview) compare(ctx context.Context, r writerIntentReservation, v writerIntentTransport, occupied upgradeJournalStamp, key ed25519.PrivateKey) string {
+// Comparison always leaves the original reservation alive and unspent.
+// Only a separate test approval can request the final one-use claim.
+func (j *ins01JournalReview) review(ctx context.Context, r writerIntentReservation, v writerIntentTransport, occupied upgradeJournalStamp, key ed25519.PrivateKey, spend bool) string {
 	l := r.life
 	if l == nil || upgradeReviewExpired(ctx) || l.intact(l.forward) != nil {
 		return "decision-life"
@@ -157,6 +157,9 @@ func (j *ins01JournalReview) compare(ctx context.Context, r writerIntentReservat
 	}
 	if upgradeReviewExpired(ctx) || permit.compare(r, v, j.dir, channels) != nil || l.started || l.running || !r.holds(l.forward, v) || upgradeReviewExpired(ctx) {
 		return "decision-compare"
+	}
+	if spend {
+		return j.spend(ctx, r, v, permit, channels)
 	}
 	return ""
 }

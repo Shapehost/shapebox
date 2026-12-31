@@ -1607,6 +1607,13 @@ four distinct TLS certificate pins. The original slot and its admission
 stay unchanged. Neither the reservation nor the comparison ticket can
 replace the second signature.
 
+Comparing the decision leaves the reservation unspent. The supervisor
+then [claims the attempt](../../internal/serviceinstall/upgrade_writer_journal_claim_linux.go)
+under the same lifetime lock as the comparison probe. It checks the
+occupied slot, archive and both endpoint identities around the live
+source check. A refused claim spends the attempt. A competing claim
+cannot end the first one. This check grants no installed launch authority.
+
 The [two custody processes](../../internal/serviceinstall/upgrade_writer_journal_process_linux_test.go)
 use different client and server identities. They generate their own
 test keys and exchange only public certificates over private sockets.

@@ -175,8 +175,11 @@ func TestInstalledStageTransport(t *testing.T) {
 	// The separate owner drill requires a private disk-backed /root.
 	if os.Getenv("SHAPEBOX_TEST_STAGE_OWNER") == "1" {
 		if os.Getenv("SHAPEBOX_TEST_WRITER_JOURNAL") == "1" {
-			t.Run("signed_writer_journal", func(t *testing.T) { checkWriterWire(t, boot, false) })
-			t.Run("signed_writer_journal_cancel", func(t *testing.T) { checkWriterWire(t, boot, true) })
+			t.Run("signed_writer_journal", func(t *testing.T) { checkWriterWire(t, boot, "write") })
+			t.Run("signed_writer_journal_cancel", func(t *testing.T) { checkWriterWire(t, boot, "cancel") })
+			for _, mode := range []string{"claim_cancel", "claim_loss", "claim_peer", "claim_signature", "claim_probe"} {
+				t.Run("signed_writer_journal_"+mode, func(t *testing.T) { checkWriterWire(t, boot, mode) })
+			}
 		}
 		for _, mode := range []string{"writer_process_ok", "writer_process_drift", "writer_process_loss"} {
 			t.Run(mode, func(t *testing.T) { checkWriterComparison(t, boot, mode) })

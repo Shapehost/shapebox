@@ -108,30 +108,39 @@ func (p writerJournalPermit) matches(ctx context.Context, v writerIntentTranspor
 	return len(ticket) > 0 && len(ticket) <= 128 && bytes.Equal(ticket, p.ticket(ctx, v))
 }
 
-// Parent-side file checks only. These cannot authenticate the permission.
-// Compare the pre-publication directory, endpoints and occupied inode with
-// the unspent lease. Prepare copies local configuration without dialing.
-func (p writerJournalPins) matchesPendingFiles(r writerIntentReservation, v writerIntentTransport, dir *os.File, channels writerJournalChannels) bool {
+// Check the pre-publication files and local endpoint identities without
+// dialing. The caller must separately authenticate the decision and check
+// the returned commitment against the lease under the lifetime lock.
+func (p writerJournalPins) checkedSlot(r writerIntentReservation, v writerIntentTransport, dir *os.File, channels writerJournalChannels) string {
 	l := r.life
 	if l == nil || l.lease == nil || l.lease.owner == nil || v.owner == nil ||
 		v.owner.Done() != l.lease.owner.Done() ||
 		v.lost != l.lost || !r.holds(l.forward, v) {
-		return false
+		return ""
 	}
 	prepared, actual, ok := channels.prepare(v.review.input.enrolled, p.occupied, p.archive)
 	if !ok || actual != p {
-		return false
+		return ""
 	}
 	slot := p.slot(v)
 	a := upgradeIntentArchive{dir: dir, pin: IntentPinClient{Node: l.scope.node, Plan: l.scope.reviewed, Open: prepared.publisher.OpenCustody}}
 	stamp, ok := ownerDirectoryStamp(dir)
 	if slot == "" || !ok || stamp != p.archive || !a.provisioned(l.scope, l.lease.root) {
-		return false
+		return ""
 	}
 	again, ok := ownerDirectoryStamp(dir)
 	if !ok || again != stamp {
+		return ""
+	}
+	return slot
+}
+
+func (p writerJournalPins) matchesPendingFiles(r writerIntentReservation, v writerIntentTransport, dir *os.File, channels writerJournalChannels) bool {
+	slot := p.checkedSlot(r, v, dir, channels)
+	if slot == "" {
 		return false
 	}
+	l := r.life
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	lease := l.lease
@@ -141,8 +150,8 @@ func (p writerJournalPins) matchesPendingFiles(r writerIntentReservation, v writ
 		lease.intactLocked() && !upgradeReviewExpired(l.forward)
 }
 
-// This comparison consumes nothing and returns no continuation. A future
-// one-shot launcher must also claim the lifetime before touching any files.
+// This comparison consumes nothing and returns no continuation. A separate
+// claim must revalidate the decision and consume the lifetime itself.
 func (p writerJournalPermit) compare(r writerIntentReservation, v writerIntentTransport, dir *os.File, channels writerJournalChannels) error {
 	if r.life == nil {
 		return ErrRecoveryRequired

@@ -43,7 +43,8 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
 	ownerMode := os.Getenv("SHAPEBOX_INS01_VM_OWNER_REVIEW")
-	compareJournal := ownerMode == "compare-journal-v2"
+	spendJournal := ownerMode == "spend-journal-v1"
+	compareJournal := ownerMode == "compare-journal-v2" || spendJournal
 	bindSource := ownerMode == "reserve-source-v1" || compareJournal
 	reserve := ownerMode == "reserve-intent-v1" || bindSource
 	if ownerMode != "" && (ownerMode != "inspect-v1" && !reserve || enrollment.CycleApproval == "") {
@@ -183,6 +184,7 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 		echo.ReserveIntent = reserve
 		echo.BindSource = bindSource
 		echo.CompareJournal = compareJournal
+		echo.SpendJournal = spendJournal
 		// Simulate an independent owner lifetime beyond the 25s review.
 		var end context.CancelFunc
 		until := time.Now().Add(2 * time.Minute)
@@ -201,7 +203,9 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	if enrollment.CycleApproval != "" {
 		t.Log("locked proposal checked, changed journal and document refused, no admission")
 	}
-	if compareJournal {
+	if spendJournal {
+		t.Log("journal claim spent once, replay and probe refused, no custody request or journal write")
+	} else if compareJournal {
 		t.Log("occupied source and separate publish and recovery permissions compared, drift and replay refused, no custody request or journal write")
 	} else if bindSource {
 		t.Log("owner reservation and live fleet binding verified, drift and replay refused, no journal")
@@ -213,7 +217,7 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 }
 
 // Pin the choice of rehearsal before the first database write. A test
-// reservation on its own cannot opt in to either additional check.
+// reservation on its own cannot opt in to any additional check.
 func ins01ReservationApproved(mode, permit, pair, complete, generation, review string) bool {
 	var domain string
 	switch mode {
@@ -225,6 +229,8 @@ func ins01ReservationApproved(mode, permit, pair, complete, generation, review s
 		domain = "shapebox/ins01-reserve-source-test/v1"
 	case "compare-journal-v2":
 		domain = "shapebox/ins01-compare-journal-test/v2"
+	case "spend-journal-v1":
+		domain = "shapebox/ins01-spend-journal-test/v1"
 	default:
 		return false
 	}
@@ -243,8 +249,10 @@ func TestINS01VMSourcePermission(t *testing.T) {
 	source := ins01Digest([]byte("shapebox/ins01-reserve-source-test/v1\x00" + a + b + c + d))
 	single := ins01Digest([]byte("shapebox/ins01-compare-journal-test/v1\x00" + a + b + c + d))
 	journal := ins01Digest([]byte("shapebox/ins01-compare-journal-test/v2\x00" + a + b + c + d))
+	spent := ins01Digest([]byte("shapebox/ins01-spend-journal-test/v1\x00" + a + b + c + d))
 	if !ins01ReservationApproved("reserve-intent-v1", prior, a, b, c, d) || !ins01ReservationApproved("reserve-source-v1", source, a, b, c, d) ||
 		!ins01ReservationApproved("compare-journal-v2", journal, a, b, c, d) ||
+		!ins01ReservationApproved("spend-journal-v1", spent, a, b, c, d) ||
 		!ins01ReservationApproved("inspect-v1", "", a, b, c, d) || !ins01ReservationApproved("", "", a, b, c, d) {
 		t.Fatal("declined a matching rehearsal")
 	}
@@ -252,6 +260,8 @@ func TestINS01VMSourcePermission(t *testing.T) {
 		{"reserve-intent-v1", source}, {"reserve-source-v1", prior}, {"inspect-v1", source}, {"", source}, {"reserve-source-v1", ""}, {"other", source},
 		{"compare-journal-v1", single}, {"compare-journal-v1", journal}, {"compare-journal-v2", single},
 		{"reserve-intent-v1", journal}, {"reserve-source-v1", journal}, {"compare-journal-v2", source}, {"compare-journal-v2", prior}, {"inspect-v1", journal}, {"", journal}, {"compare-journal-v2", ""},
+		{"spend-journal-v1", ""}, {"spend-journal-v1", prior}, {"spend-journal-v1", source}, {"spend-journal-v1", single}, {"spend-journal-v1", journal},
+		{"compare-journal-v2", spent}, {"reserve-source-v1", spent}, {"reserve-intent-v1", spent}, {"inspect-v1", spent}, {"", spent},
 	} {
 		if ins01ReservationApproved(test.mode, test.permit, a, b, c, d) {
 			t.Fatal("accepted a different rehearsal")
@@ -259,7 +269,8 @@ func TestINS01VMSourcePermission(t *testing.T) {
 	}
 	for _, altered := range [][4]string{{d, b, c, d}, {a, d, c, d}, {a, b, d, d}, {a, b, c, a}, {a[:63], a[63:] + b, c, d}} {
 		if ins01ReservationApproved("reserve-source-v1", source, altered[0], altered[1], altered[2], altered[3]) ||
-			ins01ReservationApproved("compare-journal-v2", journal, altered[0], altered[1], altered[2], altered[3]) {
+			ins01ReservationApproved("compare-journal-v2", journal, altered[0], altered[1], altered[2], altered[3]) ||
+			ins01ReservationApproved("spend-journal-v1", spent, altered[0], altered[1], altered[2], altered[3]) {
 			t.Fatal("accepted an altered reservation pin")
 		}
 	}

@@ -3,9 +3,11 @@
 package serviceinstall
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"testing"
+	"time"
 )
 
 func TestINS01JournalComparisonInputs(t *testing.T) {
@@ -29,5 +31,46 @@ func TestINS01JournalComparisonInputs(t *testing.T) {
 	}
 	if len(pins) != 4 {
 		t.Fatal("reused a comparison identity")
+	}
+}
+
+func TestINS01JournalClaimWatch(t *testing.T) {
+	for _, loss := range []string{"claim", "receipt", "forward"} {
+		t.Run(loss, func(t *testing.T) {
+			forward, revoke := context.WithTimeout(t.Context(), time.Minute)
+			defer revoke()
+			receipt, finish := context.WithTimeout(t.Context(), 25*time.Second)
+			defer finish()
+			w := &ins01JournalWatch{receipt: receipt, forward: forward}
+			prepared := context.WithValue(forward, ins01JournalKey{}, w)
+			foreign, cancel := context.WithCancel(context.WithValue(forward, ins01JournalKey{}, new(ins01JournalWatch)))
+			defer cancel()
+			end, _ := forward.Deadline()
+			short, stop := context.WithDeadline(prepared, end.Add(-time.Millisecond))
+			defer stop()
+			if w.accepts(nil) || w.accepts(receipt) || w.accepts(forward) || w.accepts(prepared) ||
+				w.accepts(foreign) || w.accepts(short) || w.bound != nil {
+				t.Fatal("bound a foreign or unscoped context")
+			}
+			child, abort := context.WithCancel(prepared)
+			defer abort()
+			sibling, closeOther := context.WithCancel(prepared)
+			defer closeOther()
+			if !w.accepts(child) || w.bound != child || w.accepts(sibling) ||
+				w.accepts(context.WithValue(child, ins01JournalKey{}, w)) || !w.accepts(child) {
+				t.Fatal("claim context changed across callbacks")
+			}
+			switch loss {
+			case "claim":
+				abort()
+			case "receipt":
+				finish()
+			case "forward":
+				revoke()
+			}
+			if w.accepts(child) || w.accepts(sibling) {
+				t.Fatal("accepted a claim after cancellation")
+			}
+		})
 	}
 }

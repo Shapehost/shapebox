@@ -27,14 +27,16 @@ the following inside the container.
 SHAPEBOX_TEST_STAGE_TRANSPORT=1 SHAPEBOX_TEST_NODE_PROBE=1 \
 SHAPEBOX_TEST_STAGE_OWNER=1 SHAPEBOX_TEST_WRITER_JOURNAL=1 \
 /probe -test.v -test.count=1 -test.timeout=3m \
-  -test.run='^TestInstalledStageTransport$/^signed_writer_journal(_cancel)?$'
+  -test.run='^TestInstalledStageTransport$/^signed_writer_journal(_cancel|_claim_.*)?$'
 ```
 
-Require both `signed_writer_journal` and `signed_writer_journal_cancel`
-to pass without skips or a race report. Keep loopback available inside
-the isolated container. The test starts separate publisher and recovery
-processes, verifies the read-only client's refusal to publish while the
-store is empty, and requires publisher exit before recovery readback.
+Require the write, cancellation and five `signed_writer_journal_claim_*`
+cases to pass without skips or a race report. The five refusal cases
+cover cancellation, owner loss, a changed recovery peer, an invalid
+signature and a prior probe. None may launch a writer or change the journal.
+Keep loopback available inside the isolated container. Separate publisher
+and recovery processes check that the recovery client cannot publish
+while the store is empty. The publisher must exit before recovery readback.
 Cancellation must leave the store unchanged and both processes reaped.
 Check that the isolated volume is released with the container. Continue
 with the VM procedure below only for the separate read-only and
@@ -442,3 +444,22 @@ certificates for publication and recovery. The second test signature
 covers all four roles. The check rejects swapped roles, a repeated pair,
 a changed peer and the earlier single-pair approval. The comparison
 makes no connection and gives the operator no way to launch a child.
+
+## Spend the journal claim without running a writer
+
+Use a fresh worker-enabled disposable guest and all the checks from
+[the occupied comparison](#compare-journal-permission-on-an-occupied-installation).
+For the single authorization invocation set
+`SHAPEBOX_INS01_VM_OWNER_REVIEW=spend-journal-v1`. Recompute
+`SHAPEBOX_INS01_VM_RESERVE_SHA256` using the domain
+`shapebox/ins01-spend-journal-test/v1`, one NUL byte and the four
+[reviewed digests](#reserve-one-intent-slot-without-launching-a-child).
+An approval for comparison alone cannot spend the attempt.
+
+Require the exact message
+`journal claim spent once, replay and probe refused, no custody request or journal write`.
+The original 25-second observation must cover the claim and its release.
+Check the unchanged empty archive, occupied owner slot, original service
+invocations, absent target and absent journal. Verify that the worker
+resumes. A refusal requires a fresh guest and approval. The test makes no
+custody connection and gives no permission to change services or roll back.

@@ -17,42 +17,24 @@ import (
 // input. The read-only permit comparison ran during fixture provisioning.
 // Every launch attempt spends the same lifetime as the original probe.
 func launchWriterWire(prepared context.Context, r writerIntentReservation, v writerIntentTransport, permit writerJournalPermit,
-	dir, binary *os.File, image upgradeJournalStamp, arm func() error) (issued time.Time, result error) {
+	channels writerJournalChannels, dir, binary *os.File, image upgradeJournalStamp, arm func() error) (issued time.Time, result error) {
 	var zero time.Time
 	l := r.life
 	if l == nil || l.lease == nil {
 		return zero, ErrRecoveryRequired
 	}
-	l.mu.Lock()
-	if l.started || l.running || !l.live() || l.scope.intent == (writerIntentPermit{}) {
-		l.mu.Unlock()
+	if arm == nil || !writerJournalSandbox(l.scope) {
+		// Still spend this launch attempt, without touching fixture files.
+		prepared = nil
+	}
+	claim, err := permit.claim(prepared, r, v, dir, channels)
+	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	l.started, l.running = true, true
-	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		l.running = false
-		l.mu.Unlock()
-	}()
-	if upgradeReviewExpired(prepared) || arm == nil || !writerJournalSandbox(l.scope) {
-		return zero, ErrRecoveryRequired
-	}
-	// Keep the custody values and exact deadline, but cancel this call on
-	// lifetime loss. Post-reap inspection uses the original prepared context.
-	ctx, cancel := context.WithCancel(prepared)
-	defer cancel()
-	stop := context.AfterFunc(l.forward, cancel)
-	defer stop()
-	ticket := permit.ticket(ctx, v)
-	binding := v.binding(ctx)
-	if len(ticket) == 0 || binding == "" || v.lost != l.lost || l.lease.owner == nil || v.owner.Done() != l.lease.owner.Done() {
-		return zero, ErrRecoveryRequired
-	}
-	slot := permit.pins.slot(v)
+	defer claim.finish()
+	ctx, ticket := claim.ctx, claim.ticket
 	ok := func() bool {
-		if !r.holds(l.forward, v) || l.intact(l.forward) != nil || !v.intact(ctx, binding) ||
-			l.intact(l.forward) != nil || !permit.matches(ctx, v, ticket) || !r.holds(l.forward, v) {
+		if !claim.intact() {
 			return false
 		}
 		stamp, err := upgradeLauncherStamp(binary)
@@ -62,10 +44,7 @@ func launchWriterWire(prepared context.Context, r writerIntentReservation, v wri
 			!held || !until.Equal(l.scope.until) {
 			return false
 		}
-		p := l.lease
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return slot != "" && p.active == l && p.attempt.commitment() == slot && p.intactLocked() && !upgradeReviewExpired(ctx)
+		return claim.held()
 	}
 	fresh := func() bool {
 		stamp, valid := ownerDirectoryStamp(dir)
@@ -105,7 +84,7 @@ func launchWriterWire(prepared context.Context, r writerIntentReservation, v wri
 	defer func() {
 		// Also reap on a refused packet or a fixture assertion in custody.
 		if !waited {
-			cancel()
+			claim.cancel()
 			socket.Close()
 			cmd.Wait()
 			l.waitedAt = time.Now().UTC()

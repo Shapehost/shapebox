@@ -15,10 +15,10 @@ import (
 // context and its process and directory watches remain live even though
 // the transport commits to the (longer) forward deadline. No child
 // executable, packet endpoint or journal writer is available here.
-func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, res writerIntentReservation, decision func(writerIntentTransport) string) (why string) {
+func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, res writerIntentReservation, spend bool, decision func(writerIntentTransport) string) (why string) {
 	l := res.life
 	e, err := r.evidence(q.path, q.next, q.forward)
-	if err != nil || l == nil || l.lease == nil || l.intact(ctx) != nil || l.started || l.running ||
+	if err != nil || l == nil || l.lease == nil || l.intact(ctx) != nil || l.started || l.running || spend && decision == nil ||
 		e.Installed.Config.Runtime == nil || e.SecurityFloor == nil || e.Generation.SHA256() != first.enrolled.Generation ||
 		len(q.rows) != 1 || !r.input.matchesInstaller(q.issuer, q.catalog, q.prior, q.rows) {
 		return "source-input"
@@ -123,7 +123,7 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 		}
 	}
 	after, err := r.files(ctx, data, q.opt, q.catalog, e)
-	if err != nil || !reflect.DeepEqual(before, after) || !res.holds(l.forward, v) || l.started || l.running ||
+	if err != nil || !reflect.DeepEqual(before, after) || !res.holds(l.forward, v) || l.started != spend || l.running || !l.waitedAt.IsZero() ||
 		requireNoUpgradeJournal(data) != nil || !in.roots.intact() || in.protected(l.forward) != nil ||
 		!v.matches(l.forward, binding, l.scope.admissionTicket(r.approved.trust)) {
 		return "source-continuity"

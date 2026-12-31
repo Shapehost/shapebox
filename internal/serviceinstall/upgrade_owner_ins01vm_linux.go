@@ -98,7 +98,7 @@ func (first ins01VMFirst) compareOwner(ctx context.Context, opt *os.File, s upgr
 	return fixture.relock(func() string {
 		if issued.ReserveIntent {
 			q := writerIntentRequest{path, opt, w, s, first.pin.Head, []string{row}, next, a.forward, probe}
-			if step := first.reserveINS01Slot(ctx, owner, r, q, signing, issued.BindSource, journal); step != "" {
+			if step := first.reserveINS01Slot(ctx, owner, r, q, signing, issued.BindSource, issued.SpendJournal, journal); step != "" {
 				return step
 			}
 			if calls != 2 || probes != 1 || current(ctx) != nil || !rollbackRootMatches(opt, "/opt") {
@@ -134,7 +134,10 @@ func (first ins01VMFirst) compareOwner(ctx context.Context, opt *os.File, s upgr
 // Test only. The extra operator opt-in is checked in the command fixture
 // before issuing a grant. Sign exactly the separately reviewed commitment
 // and the original empty owner slot in this disposable installation.
-func (first ins01VMFirst) reserveINS01Slot(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, key ed25519.PrivateKey, bind bool, journal *ins01JournalReview) string {
+func (first ins01VMFirst) reserveINS01Slot(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, key ed25519.PrivateKey, bind, spend bool, journal *ins01JournalReview) string {
+	if spend && (!bind || journal == nil) {
+		return "reservation-mode"
+	}
 	if len(key) != ed25519.PrivateKeySize || !bytes.Equal(key.Public().(ed25519.PublicKey), r.witness.key) {
 		return "reservation-key"
 	}
@@ -169,9 +172,9 @@ func (first ins01VMFirst) reserveINS01Slot(ctx, owner context.Context, r writerI
 	if confirmed && bind {
 		var decision func(writerIntentTransport) string
 		if journal != nil {
-			decision = func(v writerIntentTransport) string { return journal.compare(ctx, res, v, stamp, key) }
+			decision = func(v writerIntentTransport) string { return journal.review(ctx, res, v, stamp, key, spend) }
 		}
-		why = first.checkReservedSource(ctx, owner, r, q, res, decision)
+		why = first.checkReservedSource(ctx, owner, r, q, res, spend, decision)
 	}
 	if res.Close() != nil || !confirmed || upgradeReviewExpired(ctx) {
 		return "reservation-close"
