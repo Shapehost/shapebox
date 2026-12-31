@@ -22,6 +22,11 @@ func publishedTerminalFixture(t *testing.T) (*terminalStage, upgradeJournalPins,
 func publishedTerminalWithWitness(t *testing.T, witness *forwardWitness) (*terminalStage, upgradeJournalPins, upgradeInventory, upgradegrant.Terminal) {
 	t.Helper()
 	r, e := completionFixtureWithWitness(t, len(upgradegrant.CompletedStages()), witness)
+	return publishCompletionFixture(t, r, e)
+}
+
+func publishCompletionFixture(t *testing.T, r *nodeStartRecord, e upgradeCompletionEvidence) (*terminalStage, upgradeJournalPins, upgradeInventory, upgradegrant.Terminal) {
+	t.Helper()
 	dir, err := os.Open(filepath.Join(r.data.Name(), terminalStageName))
 	journalOK(t, err)
 	t.Cleanup(func() { journalOK(t, dir.Close()) })
