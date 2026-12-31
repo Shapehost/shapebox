@@ -75,7 +75,7 @@ which the review gives input but does not decide.
 
 | Surface | Where it starts | Tests that cover it |
 | --- | --- | --- |
-| Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:141` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:692`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:683`, PostgreSQL) |
+| Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:141` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:693`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:683`, PostgreSQL) |
 | Node mTLS routes | `internal/httpapi/nodes.go:49` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:339`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:462`) |
 | Node agent to root helper | `internal/localhelper/peer_linux.go:13` (peer UID); `internal/executiongrant/grant.go:205` (`Verify`) | SEC-15 restart-replay suites ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)) |
 | Guest (untrusted) to host | `internal/guestprotocol/README.md`; the host network policy `internal/hostruntime/network_policy.go` | `docs/testing/fuzzing.md` (SEC-14); `internal/hostruntime/network_policy_adversarial_test.go` |
