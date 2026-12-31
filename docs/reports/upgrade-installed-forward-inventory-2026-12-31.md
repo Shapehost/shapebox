@@ -8,13 +8,14 @@ qualified. The control plane had no final report at the sampled heartbeat.
 
 ## What changed in this rehearsal
 
-The `ins01fleet` test build at `8c93ee0bb` took two independent
-maintenance-plan responses around the launch. The first GET preceded
-the source read-only SQL transaction. The target GET followed a fresh
-transaction after the installer returned. The test bound each response
-to the corresponding snapshot, including the maintenance transition,
-heartbeat, installation, issuer and generation. It also checked the
-actual helper and node processes against the launcher's observations.
+The private parent made two authenticated maintenance-plan GETs. The
+first preceded the source read-only SQL transaction. The second followed
+a fresh transaction after the installer returned. Once the guest guard
+closed, the `ins01fleet` launcher at `8c93ee0bb` bound each response to
+its SQL snapshot using the maintenance transition, heartbeat and
+generation. The SQL snapshots also identified the installation and
+issuer. The test compared the helper and node processes with the
+launcher's observations.
 
 | Observation | Before | After |
 | --- | --- | --- |
