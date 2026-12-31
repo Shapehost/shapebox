@@ -90,6 +90,8 @@ service start also leaves the backup timer and retention period untested.
 The [recovery objectives](../plans/completion/recovery-objectives.md)
 still need owner decisions. The [earlier disk recovery checks](recovery-linux-2026-12-29.md)
 remain separate from this metadata exercise.
+On 31 December a [separate boot drill](recovery-linux-boot-2026-12-31.md)
+started one recovered Linux workload twice under Firecracker.
 
 ## Comparison digests
 
