@@ -53,6 +53,10 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 		q.GenerationSHA256 != enrolled.Generation || q.ValiditySeconds != 600 {
 		return "echo-input"
 	}
+	if INS01EligiblePair && e.OwnerReview != nil {
+		// The separate eligible pair has no authority for a writer slot.
+		return "owner-mode"
+	}
 	if e.ReserveIntent && e.OwnerReview == nil || e.BindSource && !e.ReserveIntent || e.CompareJournal && !e.BindSource || e.SpendJournal && !e.CompareJournal ||
 		e.RetainIntent && (!e.SpendJournal || !INS01WriterEnabled) ||
 		e.StageTarget && (!e.RetainIntent || !INS01StageEnabled) || reviewedINS01Retention(ctx) != nil {

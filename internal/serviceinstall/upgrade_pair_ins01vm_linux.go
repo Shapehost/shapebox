@@ -124,6 +124,25 @@ type ins01VerifiedRelease struct {
 	agent    release.Entry
 }
 
+// Match both signed roles against this build. A missing initialization
+// permission on the candidate never changes the source's actual floor.
+func ins01ExpectedRelease(version, floor string, writes bool) bool {
+	switch version {
+	case ins01R1:
+		return floor == ins01SourceFloor && writes
+	case ins01R2:
+		return floor == ins01R1 && writes == !INS01EligiblePair
+	}
+	return false
+}
+
+func ins01ExpectedDisposition() upgradeDisposition {
+	if INS01EligiblePair {
+		return upgradeInspectBackups
+	}
+	return upgradeRetainStateRisk
+}
+
 func (review ins01PairReview) verify(ctx context.Context, pub ed25519.PublicKey, version string, want ins01ReleasePins) (ins01VerifiedRelease, bool) {
 	if len(want.Source) != 40 || !validHash(want.Archive) {
 		return ins01VerifiedRelease{}, false
@@ -135,7 +154,8 @@ func (review ins01PairReview) verify(ctx context.Context, pub ed25519.PublicKey,
 	})
 	agent, ok := release.UpgradeNodeAgent(m, compat, review.CPSchemaVersion)
 	if err != nil || !ok || compat == nil || compat.Record.Version != 2 || compat.Epoch() != review.MinSecurityEpoch ||
-		compat.Record.CPMinSchemaVersion != review.CPSchemaVersion || !compat.Record.HelperStartWritesState {
+		compat.Record.CPMinSchemaVersion != review.CPSchemaVersion ||
+		!ins01ExpectedRelease(version, compat.Record.NodeRollbackFloor, compat.Record.HelperStartWritesState) {
 		return ins01VerifiedRelease{}, false
 	}
 	got := ins01ReleasePins{
@@ -240,13 +260,13 @@ func checkINS01VMPreIntent(ctx context.Context, p Plan, enrollment INS01VMEnroll
 	if !a.matches(ctx, evidence) {
 		return "archive"
 	}
-	// The production launch policy must reject a state-writing helper even
-	// when both signed rollback floors allow the installed release.
-	if evidence.DataFloor != ins01R1 || evidence.Compat.Record.NodeRollbackFloor != ins01R1 {
+	// Exercise the real interruption decision for the selected pair.
+	// Keep the signed floor even when the source has a newer version.
+	if evidence.DataFloor != ins01SourceFloor || evidence.Compat.Record.NodeRollbackFloor != ins01R1 {
 		return "floor"
 	}
 	disposition, err := rollbackDisposition(upgradeHistoricalProof{upgradePlanEvidence: evidence}, 7)
-	if err != nil || disposition != upgradeRetainStateRisk {
+	if err != nil || disposition != ins01ExpectedDisposition() {
 		return "rollback"
 	}
 	ca, err := readPinned(Pin{configRoot + "/node-ca.pem", p.NodeCA.SHA256}, nodepki.MaxPEMBytes)

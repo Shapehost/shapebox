@@ -43,6 +43,10 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
 	ownerMode := os.Getenv("SHAPEBOX_INS01_VM_OWNER_REVIEW")
+	eligible := ownerMode == "eligible-proposal-v1"
+	if !ins01PairMode(ownerMode) {
+		t.Fatal("issue failed at pair-mode")
+	}
 	probeThawed := ownerMode == "thawed-snapshot-v1"
 	closeAdmission := ownerMode == "stop-admission-v1" || probeThawed
 	stageTarget := ownerMode == "stage-target-v1" || closeAdmission
@@ -51,7 +55,7 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	compareJournal := ownerMode == "compare-journal-v2" || spendJournal
 	bindSource := ownerMode == "reserve-source-v1" || compareJournal
 	reserve := ownerMode == "reserve-intent-v1" || bindSource
-	if ownerMode != "" && (ownerMode != "inspect-v1" && !reserve || enrollment.CycleApproval == "") {
+	if ownerMode != "" && (ownerMode != "inspect-v1" && !eligible && !reserve || enrollment.CycleApproval == "") {
 		t.Fatal("issue failed at owner-mode")
 	}
 	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
@@ -184,7 +188,7 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 			return machines.ReadUpgradeIssuerSnapshot(readCtx, db, "root", schema, q.NodeID, complete, prior.PublicKey)
 		},
 	}
-	if ownerMode != "" {
+	if ownerMode != "" && !eligible {
 		echo.ReserveIntent = reserve
 		echo.BindSource = bindSource
 		echo.CompareJournal = compareJournal
@@ -224,6 +228,10 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	if h.calls != 4 || h.review != nil || !h.current(step, enrollment) || step.Err() != nil {
 		t.Fatal("issue failed at echo-continuity")
 	}
+	if eligible {
+		t.Log("verified ordinary launch scope and rollback eligibility, no reservation or service change")
+		return
+	}
 	if closeAdmission {
 		t.Log("verified admission closure and four owner records, original helper running and original node stopped")
 		if probeThawed {
@@ -255,6 +263,12 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	}
 }
 
+// Prevent an eligible fixture from entering any of the writer modes,
+// even if built with additional tags and given a separate writer permit.
+func ins01PairMode(mode string) bool {
+	return (mode == "eligible-proposal-v1") == serviceinstall.INS01EligiblePair
+}
+
 // Pin the choice of rehearsal before the first database write. A test
 // reservation on its own cannot opt in to any additional check.
 func ins01ReservationApproved(mode, permit, pair, complete, generation, review string) bool {
@@ -268,6 +282,11 @@ func ins01ReservationApproved(mode, permit, pair, complete, generation, review s
 		domain = "shapebox/ins01-reserve-source-test/v1"
 	case "compare-journal-v2":
 		domain = "shapebox/ins01-compare-journal-test/v2"
+	case "eligible-proposal-v1":
+		if !serviceinstall.INS01EligiblePair {
+			return false
+		}
+		domain = "shapebox/ins01-eligible-proposal-test/v1"
 	case "thawed-snapshot-v1":
 		if !serviceinstall.INS01SnapshotEnabled {
 			return false
@@ -342,6 +361,28 @@ func TestINS01VMStopPermission(t *testing.T) {
 	for _, changed := range [][4]string{{d, b, c, d}, {a, d, c, d}, {a, b, d, d}, {a, b, c, a}, {a[:63], a[63:] + b, c, d}} {
 		if ins01ReservationApproved(mode, stop, changed[0], changed[1], changed[2], changed[3]) {
 			t.Fatal("accepted a changed stop subject")
+		}
+	}
+}
+
+func TestINS01VMEligiblePermission(t *testing.T) {
+	a, b, c, d := ins01Digest([]byte("pair")), ins01Digest([]byte("install")), ins01Digest([]byte("generation")), ins01Digest([]byte("review"))
+	const mode = "eligible-proposal-v1"
+	permit := ins01Digest([]byte("shapebox/ins01-eligible-proposal-test/v1\x00" + a + b + c + d))
+	if ins01PairMode(mode) != serviceinstall.INS01EligiblePair ||
+		ins01ReservationApproved(mode, permit, a, b, c, d) != serviceinstall.INS01EligiblePair ||
+		ins01ReservationApproved(mode, "", a, b, c, d) {
+		t.Fatal("wrong proposal authority")
+	}
+	for _, old := range []string{"", "inspect-v1", "reserve-intent-v1", "reserve-source-v1", "compare-journal-v2",
+		"spend-journal-v1", "retain-intent-v1", "stage-target-v1", "stop-admission-v1", "thawed-snapshot-v1"} {
+		if ins01PairMode(old) == serviceinstall.INS01EligiblePair || ins01ReservationApproved(old, permit, a, b, c, d) {
+			t.Fatal("accepted proposal authority for another action")
+		}
+	}
+	for _, altered := range [][4]string{{d, b, c, d}, {a, d, c, d}, {a, b, d, d}, {a, b, c, a}, {a[:63], a[63:] + b, c, d}} {
+		if ins01ReservationApproved(mode, permit, altered[0], altered[1], altered[2], altered[3]) {
+			t.Fatal("accepted a changed proposal subject")
 		}
 	}
 }

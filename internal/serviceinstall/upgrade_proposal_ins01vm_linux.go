@@ -13,13 +13,13 @@ const ins01ProposalOrder = "ijji"
 
 // Build the two comparison values independently of the returning proposal.
 // This fixture has two units, no forwarding, no stack or resource change,
-// and one state-writing binary change. Never derive one digest from the other.
+// and one reviewed binary change. Never derive one digest from the other.
 func (first ins01VMFirst) proposalPins(initial upgradeInitialInstall, issued INS01VMReceipt, candidate ins01VerifiedRelease, created time.Time, next upgradeProposal) (string, string, upgradeProjectionApproval, bool) {
 	p, pair := first.plan, first.review
 	var zero upgradeProjectionApproval
 	var grant upgradeAuthorization
 	if !canonicalUpgradeRecord(issued.Reply, &grant) || created.IsZero() || created.Location() != time.UTC ||
-		p.Forwarding != nil || candidate.compat == nil || !candidate.compat.Record.HelperStartWritesState ||
+		p.Forwarding != nil || candidate.compat == nil || candidate.compat.Record.HelperStartWritesState == INS01EligiblePair ||
 		grant.Payload.Class != "ii" || grant.Payload.StoppedMachines != 0 || !created.Before(grant.Payload.ExpiresAt) {
 		return "", "", zero, false
 	}
@@ -27,7 +27,7 @@ func (first ins01VMFirst) proposalPins(initial upgradeInitialInstall, issued INS
 		FromPlanSHA256: p.Digest, FromReceiptSHA256: first.pin.InstallReceiptSHA256,
 		AuthorizationSHA256: hash([]byte(issued.Reply)), ManifestSHA256: pair.R2.Manifest,
 		GenerationSHA256: first.enrolled.Generation, TargetAgentSHA256: pair.R2.Agent,
-		TargetAgentSize: candidate.agent.Size, AcknowledgeNoAutomaticRollback: true,
+		TargetAgentSize: candidate.agent.Size, AcknowledgeNoAutomaticRollback: !INS01EligiblePair,
 	}
 	raw, err := json.Marshal(upgradeJournalPlan{Version: 1, Binding: b, Authorization: grant})
 	target, ok := upgradedPlan(p, candidate.manifest)
@@ -38,7 +38,10 @@ func (first ins01VMFirst) proposalPins(initial upgradeInitialInstall, issued INS
 	if !ok {
 		return "", "", zero, false
 	}
-	doc := upgradeReviewProjection{Version: 1, CreatedAt: created, Class: "ii", Target: target, Acknowledgements: []string{"no_automatic_rollback"}}
+	doc := upgradeReviewProjection{Version: 1, CreatedAt: created, Class: "ii", Target: target, Acknowledgements: []string{}}
+	if !INS01EligiblePair {
+		doc.Acknowledgements = []string{"no_automatic_rollback"}
+	}
 	doc.From.PlanSHA256, doc.From.ReceiptSHA256 = p.Digest, first.pin.InstallReceiptSHA256
 	doc.From.Release, doc.From.HelperSHA256, doc.From.GenerationSHA256 = ins01R1, pair.R1.Agent, first.enrolled.Generation
 	doc.Release.ManifestSHA256, doc.Release.SignatureSHA256 = pair.R2.Manifest, pair.R2.Signature
@@ -72,7 +75,7 @@ func (first ins01VMFirst) proposalPins(initial upgradeInitialInstall, issued INS
 	}
 	return hash(raw), hash(sealed), upgradeProjectionApproval{
 		Release:          upgradeReleasePin{pair.R2.Manifest, ins01R2, pair.Publisher},
-		Acknowledgements: upgradeAcknowledgements{NoAutomaticRollback: true},
+		Acknowledgements: upgradeAcknowledgements{NoAutomaticRollback: !INS01EligiblePair},
 		DocumentSHA256:   doc.Digest,
 	}, true
 }
@@ -117,7 +120,7 @@ func (first ins01VMFirst) compareProposal(ctx context.Context, data *os.File, s 
 	e := upgradePlanEvidence{
 		Manifest: candidate.manifest, Compat: candidate.compat, Installed: p, Host: live.Host, Generation: live.Helper.Generation,
 		NodeID: first.pin.NodeID, RuntimeTrust: []byte(s.Initial.RuntimeTrust), CertificateExpires: first.expiry,
-		HeadReceiptSHA256: first.pin.InstallReceiptSHA256, InstalledRelease: ins01R1, DataFloor: ins01R1,
+		HeadReceiptSHA256: first.pin.InstallReceiptSHA256, InstalledRelease: ins01R1, DataFloor: ins01SourceFloor,
 		SecurityFloor: &r.MinSecurityEpoch, Consumed: upgradeConsumption{},
 	}
 	raw, err := json.Marshal(e)
@@ -135,7 +138,7 @@ func (first ins01VMFirst) compareProposal(ctx context.Context, data *os.File, s 
 		}
 		return now
 	}
-	next, err := w.projectNext(ctx, s, pin, issued.Reply, string(raw), upgradeAcknowledgements{NoAutomaticRollback: true}, clock)
+	next, err := w.projectNext(ctx, s, pin, issued.Reply, string(raw), upgradeAcknowledgements{NoAutomaticRollback: !INS01EligiblePair}, clock)
 	if err != nil || calls != 2 || next.Observation != string(raw) || next.history != nil {
 		return "proposal-project"
 	}
@@ -161,7 +164,20 @@ func (first ins01VMFirst) compareProposal(ctx context.Context, data *os.File, s 
 		first.in.protected(ctx) != nil || requireNoUpgradeJournal(data) != nil {
 		return "proposal-locked"
 	}
-	if scope, err := installedLaunchScope(reviewed, next.Plan, next.Observation, time.Now().UTC().Add(time.Minute)); err != ErrRecoveryRequired || scope != (upgradeLaunchScope{}) {
+	forward := time.Now().UTC().Add(time.Minute)
+	scope, err := installedLaunchScope(reviewed, next.Plan, next.Observation, forward)
+	if INS01EligiblePair {
+		if issued.owner != nil || err != nil || scope.intent != (writerIntentPermit{}) || scope.reviewed != reviewed ||
+			scope.observation != hash(raw) || scope.installation != p.Digest || scope.node != first.pin.NodeID ||
+			scope.generation != first.enrolled.Generation || scope.boot != first.live.bootID ||
+			scope.data != live.Host.DataIdentity() || scope.dataDir != p.Snapshot.DataDir ||
+			scope.units != ([3]string{helperUnitName, nodeUnitName}) ||
+			scope.forward != forward || scope.until != forward.Add(upgradeCleanupGrace) {
+			return "proposal-scope"
+		}
+		return ""
+	}
+	if err != ErrRecoveryRequired || scope != (upgradeLaunchScope{}) {
 		return "proposal-launch"
 	}
 	if issued.owner != nil {

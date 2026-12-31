@@ -13,16 +13,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	ins01R1 = "v0.0.0-ci.3"
-	ins01R2 = "v0.0.0-ci.4"
-
-	// Independently reviewed reproducible source and executable. Still
-	// require the operator to identify this pair on each invocation.
-	ins01CycleSource = "ccb432f35e7c42c5e101374680b88f927dd4a5a8"
-	ins01CycleAgent  = "47950c65dea7380492229640e07ff6e204caf0240c22bf70134e3290da4a1cc0"
-)
-
 func (first ins01VMFirst) cycleApproved() bool {
 	r := first.review
 	return len(ins01CycleSource) == 40 && validHash(ins01CycleAgent) &&
