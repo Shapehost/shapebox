@@ -49,11 +49,27 @@ func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path stri
 // A write continuation requires both operator pins. It borrows the same
 // DATA lock synchronously and uses the caller's separate apply deadline.
 func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error), run func(*upgradeJournalSnapshot, upgradePlanEvidence, upgradeHistoryPins, upgradeReplayHistory) error) error {
-	if data == nil || next.history != nil || run != nil && (approval == nil || next.Review == "") {
+	return w.reviewLockedProposal(ctx, data, opt, s, prior, rows, next, reviewed, approval, observe, run, nil)
+}
+
+// An inspection receives facts from the verified history, never a write
+// continuation, lock, replay handle or credential. Discard these facts if
+// either the review or its enclosing owner checks fail.
+type lockedProposalFacts struct {
+	pins      upgradeHistoryPins
+	head      upgradeIssuerHead
+	signature string
+}
+
+type lockedProposalContinuation func(*upgradeJournalSnapshot, upgradePlanEvidence, upgradeHistoryPins, upgradeReplayHistory) error
+
+func (w upgradeIssuerWitness) reviewLockedProposal(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error), run lockedProposalContinuation, facts *lockedProposalFacts) error {
+	if data == nil || next.history != nil || run != nil && facts != nil ||
+		(run != nil || facts != nil) && (approval == nil || next.Review == "") {
 		return ErrRecoveryRequired
 	}
 	var history upgradeHistoryPins
-	if run != nil {
+	if run != nil || facts != nil {
 		next.history = &history
 	}
 	if approval != nil {
@@ -125,10 +141,11 @@ func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt 
 		settled = replay
 		return used, nil
 	}
+	var head upgradeIssuerHead
 	if approval == nil {
 		_, err = w.verifyNext(ctx, s, scan, prior, rows, next, reviewed)
 	} else {
-		_, err = w.verifyProjectedNext(ctx, s, scan, prior, rows, next, approval.Release, approval.Acknowledgements, reviewed, approval.DocumentSHA256)
+		head, err = w.verifyProjectedNext(ctx, s, scan, prior, rows, next, approval.Release, approval.Acknowledgements, reviewed, approval.DocumentSHA256)
 	}
 	if err != nil || !intact(true) {
 		return ErrRecoveryRequired
@@ -145,6 +162,17 @@ func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt 
 	}
 	if timer.check(ctx, plan.Authorization.Payload.ExpiresAt, evidence.CertificateExpires) != nil {
 		return ErrRecoveryRequired
+	}
+	if facts != nil {
+		// verifyProjectedNext compared this entire sealed document with a
+		// reconstruction from the authenticated candidate archive. Use its
+		// signature digest only after the final issuer challenge succeeded.
+		var doc upgradeReviewProjection
+		if decode([]byte(next.Review), &doc) != nil || !history.matches(evidence) || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		*facts = lockedProposalFacts{pins: history, head: head, signature: doc.Release.SignatureSHA256}
+		return nil
 	}
 	if run == nil {
 		return nil
