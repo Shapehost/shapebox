@@ -610,6 +610,10 @@ reviewed manifest, candidate name, release agent and kernel pin. It
 cannot establish who produced the receipt or verify disk contents.
 Older manifest-only checks omit the receipt digest.
 
+After both comparisons, a separate [disposable first boot](android-disposable-first-boot.md)
+can exercise startup and shutdown before scheduling managed qualification.
+It uses new writable clones and earns zero managed cycles.
+
 For the second check, keep the image unmounted and free of writers on
 the disposable build guest. Use a trusted Linux build guest with
 a complete view of loop devices and the distribution's e2fsprogs.
@@ -661,9 +665,9 @@ digits for `DAY` in the request ID `rn-android-DAY-template`.
 | Step | Where | Subcommand | Writes | Refuses |
 | --- | --- | --- | --- | --- |
 | B.3a plan | Mac | [`plan-v4` with the reviewed B.1 inputs](../reports/m6-android-plan-2026-12-14.md#reproduce-the-plan) | nothing | an unverified release, an unlisted build host or a noncanonical input path. The historical `plan` accepts older records only. |
-| B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `9373ab7b…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `4fea37d5…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
+| B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `a1064844…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `c2b9ade7…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
 | B.3a verify | build VM, root | `candidate-verify --image-dir "$ANDROID_IMAGE_DIR" --guest-agent-sha256 AGENT` | nothing | everything `android_persistent_acceptance.validate_candidate` refuses; a candidate outside the image base or one built before release N (`candidate-328cMHLe`); no BusyBox row (managed Android requires all 14 manifest rows, including BusyBox); a guest agent other than release N's |
-| Android pin PR | no lab | fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) from the verify output and `ANDROID_INITRD_SHA` from the qualifying node (required SHA-256 for managed format 4 restore), then the rows below | — | — |
+| Android pin PR | no lab | sets `ANDROID_RECORD_SHA` to the verified B.1 record digest and fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) from the verify output and `ANDROID_INITRD_SHA` from the qualifying node (required SHA-256 for managed format 4 restore), then the rows below | — | — |
 | Historical E.3a specs | Mac | `specs --out DIR --cycles 2\|100 --day DAY --android-node N --android-project P --nodes F` (`F`: the complete `shapebox user nodes` output of the same CP, after the Android node enrolls), then either `--linux-node L --linux-project Q` (the CP also serves install A's Linux node) or `--standalone-install` (a separate release-N install for Android only) | a new 0700 `DIR` with `artifact-policy.json`, `node-capacity.json`, `project-quota.json` (0600), and the three `shapebox user …` commands | any release-N or Android pin unfilled; neither or both of the two forms; the Android node equal to the Linux node, or the Android project equal to the LW project; a node listing that is paged, or where the Android node is not in `lab-android`, or (shared CP) the Linux node is absent or in `lab-android`, or (`--standalone-install`) any node is outside `lab-android`; cycles other than 2 or 100; an existing or relative `DIR` |
 | Historical E.3a template | Mac | `template --day DAY --policy-receipt F --out DIR` | `DIR/android-template.json` | unfilled pins; a receipt whose pool, artifacts, `manifest_sha256` (recomputed in Go field order), ID or revocation differ from the pinned Android policy |
 | E.3a check | Mac | `check-templates --templates F --policy-id ID` | nothing | operator discovery without exactly one `release-n-android` template bound to that policy in pool `lab-android`; another shape; any `network_mode`; no Android block; `raw_adb` true; ADB exposure other than guest loopback; `runtime_acceptance` other than `pending` |
@@ -706,10 +710,12 @@ the [capacity plan](../design/android-host-capacity-plan.md#template-promotion-d
 
 ### Prepare format 4 Android registration offline
 
-**Hold registration.** These offline commands prepare private files for review.
-They perform no enrollment, policy change, quota change or template registration.
-The Android pin PR must supply the qualifying node's actual initrd digest for
-this managed restore path. An empty initrd pin refuses.
+**Require a current qualification before registration.** These offline
+commands only prepare private files for review. Check the installed initrd
+against the reviewed pin and the current node receipt on the same boot.
+The managed restore path refuses an empty initrd pin. The
+[two-cycle pilot](../reports/android-qualification-amd-2026-12-29.md)
+confers no authority to reuse a reservation, receipt or template.
 
 Use the complete [format 4 review](release-n-format4.md) with Android service
 inputs, a verified service plan and the required cycle count (2 or 100).
@@ -779,21 +785,27 @@ separately. No output establishes runtime qualification.
 
 ### Pins of the release-N Android files (M6-S5)
 
-The [B.3a build](../reports/android-builder-2026-12-16.md#replacement-disk-verification)
-provided candidate `candidate-1USfkXJO` and its four file digests.
-The [installed smoke receipt](../reports/android-qualification-2026-12-26.md)
-confirmed the rendered initrd. The offline commands require the exact
-format 4 build record for `099cfea86`, even when another build shares
-the guest agent. Historical `specs` and `template` still refuse while
-G-N1 pins remain unfilled. Keep registration on hold.
-The current verifier refuses the historical build record. See the
-[composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
-before replacing any pins. Any new installation
-needs its own current qualification and an independent plan review.
+The [29 December B.3a build](../reports/android-builder-2026-12-29.md)
+provided candidate `candidate-HhKzHJPb` and its four file digests.
+The [first attempt](../reports/android-qualification-2026-12-29.md)
+ended before enrollment. The [replacement node](../reports/android-qualification-amd-2026-12-29.md#qualification)
+confirmed the installed initrd and passed the independent smoke comparison.
+The [managed pilot](../reports/android-qualification-amd-2026-12-29.md#managed-pilot)
+stopped at storage with zero cycles completed. The pins below identify
+the reviewed pilot inputs. Keep this candidate on hold. A corrected guest
+requires a new release, disk verification and independent pin review.
+The format 4 commands require the exact build record for `4328c71c1`,
+even when another build shares the guest agent. Historical `specs` and
+`template` still refuse while G-N1 pins remain unfilled.
+
+Use the [composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+before replacing any pins. Each installation needs a new service plan,
+an independent replay, and a current qualification bound to that node,
+generation and boot. Template promotion remains on hold.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `ba10f34b54d8b4530b2e62ef9f0a8601eae1e0a4d54c46405696e7384bd56e1a` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `3a27c23201f65af7f9025fb2d1b7a8dd52dc11b607e2954604e1ab409a38748e` |
 | `scripts/lab/test_release_n_android.py` (M6-S5) | `79025c9ab7beb6193d520bb3e422b0f26eef66db14eeda93ece7a30519630194` |
 
 ## Tests

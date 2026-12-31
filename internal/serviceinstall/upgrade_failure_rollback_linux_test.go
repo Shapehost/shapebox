@@ -144,6 +144,16 @@ func TestReviewRollbackFailureLocked(t *testing.T) {
 				if err != nil || got != "rollback_failed" || *c.reads != 4 {
 					t.Fatal("missing failure evidence", got, err, *c.reads)
 				}
+				retained := retainedReceiptReview{files: *files, manifest: manifest, digest: digest}
+				retained.confirmUnverified = func(context.Context) error {
+					t.Fatal("forward custody accepted a rollback failure")
+					return nil
+				}
+				releases := &interruptedReleases{opt: opt, retained: &retained}
+				d, _, err := c.w.reviewInterruption(ctx, data, c.s, c.prior, c.rows, tail.Reviewed, historical, nil, releases, false)
+				if err != ErrRecoveryRequired || d != upgradeRetainUnknown || releases.present || *c.reads != 4 {
+					t.Fatal("rollback failure entered occupied forward diagnosis")
+				}
 				if live, err := c.w.reviewRollbackFormsLocked(ctx, data, opt, c.s, c.prior, c.rows, tail.Reviewed, historical, files.observe); err != ErrRecoveryRequired || live != nil {
 					t.Fatal("terminal receipt accepted as interrupted rollback")
 				}

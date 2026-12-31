@@ -126,7 +126,7 @@ function connectedPanel(t, api, onDisplayChange) {
   });
   globalThis.document = {createElement: node};
   t.after(() => {globalThis.document = saved;});
-  const ui = new AndroidUI({root:node(), project:"f".repeat(32), machine:"a".repeat(32), api, onDisplayChange});
+  const ui = new AndroidUI({root:node(), project:"f".repeat(32), machine:"a".repeat(32), startOperationID:"c".repeat(32), api, onDisplayChange});
   ui.binding = {version:2, container_epoch:"a".repeat(64)};
   ui.file.files = [new Blob(["APK"])];
   ui.render();
@@ -335,4 +335,202 @@ test("rotation recovers a pending display only after a fresh ready epoch", async
   assert.deepEqual(changes[2],ready);
   assert.deepEqual(ui.display,ready);
   assert.equal(ui.sendText.disabled,false);
+});
+
+function refusedInput() {
+  const operation = {id:"b".repeat(32), machine_id:"a".repeat(32), project_id:"f".repeat(32),
+    start_operation_id:"c".repeat(32), command_sha256:"d".repeat(64), status:"pending",
+    issued_at:"2026-12-30T00:00:00Z", expires_at:"2026-12-30T00:05:00Z", private_until:"2026-12-30T00:20:00Z"};
+  const result = {version:1, exec_id:operation.id, command_sha256:operation.command_sha256,
+    status:"completed", exit_code:1, timed_out:false, canceled:false, truncated:false,
+    started_at:"2026-12-30T00:00:01Z", completed_at:"2026-12-30T00:00:02Z"};
+  return {operation, record:{...operation, status:"completed", result}};
+}
+
+function displayPanel(t, api, onChange) {
+  const ui = connectedPanel(t, api, onChange);
+  ui.binding = runtimeBinding("d");
+  ui.display = {orientation:"portrait", epoch:"e".repeat(32), width:720, height:1280, ready:true};
+  ui.render();
+  return ui;
+}
+
+test("no editor releases only the admitted text action without echo, delivery credit or resubmission", async t => {
+  const {operation, record} = refusedInput(), posts = [], reads = [];
+  const ui = displayPanel(t, async (path, method, body) => {
+    if (method === "POST") { posts.push(body); return {operation, replayed:false}; }
+    reads.push(path);
+    return reads.length === 1 ? operation : record;
+  });
+  ui.text.value = "private input";
+  await ui.sendText.onclick();
+  assert.equal(ui.text.value, "");
+  assert.equal(ui.connect.disabled, true);
+  assert.equal(ui.check.disabled, false);
+  await ui.check.onclick();
+  assert.deepEqual(reads, [ui.base + "/" + operation.id, ui.base + "/" + operation.id]);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].action, "text");
+  assert.equal(posts[0].display_epoch, ui.display.epoch);
+  assert.match(ui.status.textContent, /refused.*no editor/i);
+  assert.doesNotMatch(ui.status.textContent, /private input|completed|delivered|unresolved/i);
+  assert.equal(ui.pending, null);
+  assert.equal(ui.operationID, null);
+  assert.equal(ui.check.disabled, true);
+  for (const b of [ui.connect,ui.sendText,ui.landscape]) assert.equal(b.disabled, false);
+});
+
+test("stale epoch on replayed rotation clears the display until explicit reconnect", async t => {
+  const {record} = refusedInput(), posts = [], changes = [];
+  const fresh = {orientation:"portrait", epoch:"f".repeat(32), width:720, height:1280, ready:true};
+  const id = "1".repeat(32);
+  const ui = displayPanel(t, async (path, method, body) => {
+    if (method === "POST") {
+      posts.push(body.action);
+      return body.action === "orientation" ? {operation:record, replayed:true} : {operation:{id}};
+    }
+    if (path.endsWith("/" + record.id)) return record;
+    const decoded = {version:1, operation_id:id, device_id:record.machine_id, action:"describe", binding:ui.binding, display:fresh};
+    return {status:"completed", result:{exit_code:0, stdout:Buffer.from(JSON.stringify(decoded)).toString("base64")}};
+  }, d => changes.push(d));
+  await ui.landscape.onclick();
+  assert.deepEqual(posts, ["orientation"]);
+  assert.match(ui.status.textContent, /rotation refused.*connect/i);
+  assert.equal(ui.display, null);
+  assert.equal(ui.pending, null);
+  assert.equal(ui.operationID, null);
+  assert.equal(ui.connect.disabled, false);
+  assert.equal(changes.at(-1).ready, false);
+  for (const b of [ui.sendText,ui.landscape,ui.portrait,ui.check]) assert.equal(b.disabled, true);
+  await ui.connect.onclick();
+  assert.deepEqual(posts, ["orientation","describe"]);
+  assert.deepEqual(ui.display, fresh);
+  assert.equal(ui.sendText.disabled, false);
+});
+
+test("a transport error cannot masquerade as the local binding warning or echo input", async t => {
+  const {operation} = refusedInput();
+  let posts = 0;
+  const ui = displayPanel(t, async (path, method) => {
+    if (method === "POST") { posts++; return {operation}; }
+    throw Error("Text runtime binding mismatch: private input");
+  });
+  ui.text.value = "private input";
+  await ui.sendText.onclick();
+  await ui.check.onclick();
+  assert.equal(posts, 1);
+  assert.equal(ui.operationID, operation.id);
+  assert.equal(ui.sendText.disabled, true);
+  assert.match(ui.status.textContent, /^Text input outcome is unresolved/);
+  assert.doesNotMatch(ui.status.textContent, /private input|runtime binding mismatch/i);
+});
+
+test("ambiguous or foreign text results stay locked to a single admission", async t => {
+  const {operation, record} = refusedInput(), other = "9".repeat(32), digest = other + other;
+  let reply = operation, posts = 0, reads = 0;
+  const ui = displayPanel(t, async (path, method) => {
+    if (method === "POST") { posts++; return {operation, replayed:false}; }
+    reads++;
+    return reply;
+  });
+  ui.text.value = "private input";
+  await ui.sendText.onclick();
+  const original = ui.pending;
+  // Even a changed command consistent across the GET and its result is foreign.
+  const cases = [
+    {id:other, result:{...record.result,exec_id:other}}, {machine_id:other}, {project_id:other}, {start_operation_id:other},
+    {command_sha256:digest,result:{...record.result,command_sha256:digest}},
+    {status:"unknown", result:undefined}, {status:"expired", result:undefined},
+    {status:"private input", result:undefined}, {result:null}, {android_refusal:{code:"apk_native_abi_unsupported"}},
+    ...[{exec_id:other}, {status:"unknown"}, {command_sha256:digest}, {version:2}, {exit_code:2}, {exit_code:"1"},
+      {timed_out:true}, {truncated:true}, {canceled:true}, {timed_out:undefined}, {truncated:0}, {canceled:null},
+      {error_code:"busy"}, {stdout:"eA=="}, {stderr:"eA=="}, {stdout:[]}, {retirement_version:2}]
+      .map(change => ({result:{...record.result,...change}}))
+  ];
+  for (const change of cases) {
+    reply = {...record,...change};
+    await ui.check.onclick();
+    assert.equal(ui.pending, original);
+    assert.equal(ui.operationID, operation.id);
+    assert.equal(ui.check.disabled, false);
+    for (const b of [ui.connect,ui.sendText,ui.landscape]) assert.equal(b.disabled, true);
+    assert.doesNotMatch(ui.status.textContent, /private input|refused|delivered/i);
+  }
+  assert.equal(posts, 1);
+  assert.equal(reads, 1 + cases.length);
+});
+
+test("a contradictory admission never converts a later bare exit into proof", async t => {
+  const {operation, record} = refusedInput();
+  for (const [name, admission] of Object.entries({
+    unknown:{...operation, status:"unknown"},
+    missingStatus:{...operation, status:undefined},
+    pendingResult:{...operation, result:record.result},
+    pendingRefusal:{...operation, android_refusal:{}},
+    differentTerminal:{...record, result:{...record.result, exit_code:0}},
+    mismatchedTerminal:{...record, result:{...record.result, exec_id:"0".repeat(32)}},
+    expiredTerminal:{...record, result:undefined},
+    noRuntime:operation
+  })) {
+    await t.test(name, async t => {
+      let posts = 0;
+      const ui = displayPanel(t, async (path, method) => {
+        if (method === "POST") { posts++; return {operation:admission}; }
+        return record;
+      });
+      if (name === "noRuntime") ui.startOperationID = undefined;
+      ui.text.value = "private input";
+      await ui.sendText.onclick();
+      await ui.check.onclick();
+      assert.equal(posts, 1);
+      assert.equal(ui.pending?.action, "text");
+      assert.equal(ui.connect.disabled, true);
+      assert.equal(ui.sendText.disabled, true);
+      assert.doesNotMatch(ui.status.textContent, /private input|refused|delivered/i);
+    });
+  }
+});
+
+test("rotation refusal waits for the viewer to acknowledge invalidation", async t => {
+  const {operation, record} = refusedInput();
+  let posts = 0, calls = 0;
+  const ui = displayPanel(t, async (path, method) => {
+    if (method === "POST") { posts++; return {operation}; }
+    return record;
+  }, display => {
+    if (!display.ready && ++calls === 2) throw Error("viewer unavailable");
+  });
+  await ui.landscape.onclick();
+  assert.equal(ui.pending.action, "orientation");
+  assert.equal(ui.display, null);
+  assert.equal(ui.connect.disabled, true);
+  await ui.check.onclick();
+  assert.equal(posts, 1);
+  assert.equal(calls, 3);
+  assert.equal(ui.pending, null);
+  assert.equal(ui.connect.disabled, false);
+  assert.equal(ui.landscape.disabled, true);
+});
+
+test("incomplete or foreign admissions cannot prove a bare rotation refusal", async t => {
+  const {operation, record} = refusedInput(), other = "9".repeat(32);
+  for (const [name, admission] of Object.entries({
+    legacy:{id:operation.id}, project:{...operation, project_id:other}, machine:{...operation, machine_id:other},
+    digest:{...operation, command_sha256:""}, start:{...operation, start_operation_id:other}, id:{...operation, id:[operation.id]}
+  })) {
+    await t.test(name, async t => {
+      let posts = 0;
+      const ui = displayPanel(t, async (path, method) => {
+        if (method === "POST") { posts++; return {operation:admission}; }
+        return {...record, ...admission, status:"completed"};
+      });
+      await ui.landscape.onclick();
+      await ui.check.onclick();
+      assert.equal(posts, 1);
+      assert.equal(ui.pending.action, "orientation");
+      assert.equal(ui.check.disabled, false);
+      assert.equal(ui.connect.disabled, true);
+      assert.doesNotMatch(ui.status.textContent, /refused/i);
+    });
+  }
 });

@@ -541,9 +541,13 @@ func authzReuseKey(q authzRequest) (authzRequest, bool) {
 // authzValues are path/body placeholder substitutions for one variant.
 type authzValues struct{ project, machine, id, op string }
 
+func authzUpgradeReview(route authzRoute) bool {
+	return strings.HasPrefix(route.Path, authzHeartbeatPath) || route.Path == authzUpgradeAuthorizePath
+}
+
 func (f *authzFixture) render(route authzRoute, v authzValues) (string, string) {
 	node := "node-a"
-	if strings.HasPrefix(route.Path, authzHeartbeatPath) {
+	if authzUpgradeReview(route) {
 		node = hex32a
 	}
 	replacer := strings.NewReplacer("{project}", v.project, "{machine}", v.machine, "{id}", v.id, "{op}", v.op, "{user}", f.viewer.id, "{node}", node, "{policy}", f.policy, "{template}", f.template, "{fingerprint}", f.fingerprint, "{checkpoint}", f.resources["checkpoint"])
@@ -1011,7 +1015,7 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 				session = f.admin.token
 			}
 			q := f.request(route, f.real(route, ghostID), session)
-			if strings.HasPrefix(route.Path, authzHeartbeatPath) {
+			if authzUpgradeReview(route) {
 				// Without independent issuer evidence a valid request must
 				// return 404. Require the handler-specific 400 as well so
 				// removing the route cannot pass the matrix (SEC-17).
@@ -1025,7 +1029,7 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			if route.Path == authzTeardownPath && (got.status != 409 || got.code() != "conflict") {
 				t.Errorf("%s without an active review: %s", route.name(), got)
 			}
-			if strings.HasPrefix(route.Path, authzHeartbeatPath) && (got.status != 400 || got.code() != "invalid_request") {
+			if authzUpgradeReview(route) && (got.status != 400 || got.code() != "invalid_request") {
 				t.Errorf("%s malformed probe: %s", route.name(), got)
 			}
 			counts["authorized"]++

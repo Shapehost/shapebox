@@ -32,10 +32,16 @@ func initialUpgradeFixtureWithKey(t *testing.T, f *upgradeFixture, catalog map[s
 
 func initialUpgradeFixtureWithNode(t *testing.T, f *upgradeFixture, catalog map[string]upgradeReleaseArchive, key ed25519.PrivateKey, nodeSource []byte) {
 	t.Helper()
+	initialUpgradeFixtureWithDeclaration(t, f, catalog, key, nodeSource, false)
+}
+
+func initialUpgradeFixtureWithDeclaration(t *testing.T, f *upgradeFixture, catalog map[string]upgradeReleaseArchive, key ed25519.PrivateKey, nodeSource []byte, writes bool) {
+	t.Helper()
 	old := newUpgradeFixture(t)
 	old.e.Manifest.Version = "v1.3.0"
 	old.e.Compat.Record.Release = "v1.3.0"
 	old.e.Compat.Record.NodeRollbackFloor = "v1.2.0"
+	old.e.Compat.Record.HelperStartWritesState = writes
 	*old.e.Compat.Record.SecurityEpoch = 1
 	old.b.TargetAgentSHA256 = f.e.Installed.Agent.SHA256
 	_, archives := archiveUpgradeWithKey(t, old, "old", key)
@@ -87,13 +93,80 @@ func initialUpgradeFixtureWithNode(t *testing.T, f *upgradeFixture, catalog map[
 	f.e.HeadReceiptSHA256 = f.b.FromReceiptSHA256
 }
 
+func TestUpgradePreflightSourceDeclaration(t *testing.T) {
+	_, publisher, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, writes := range []bool{false, true} {
+		// Sign opposite declarations so the target cannot stand in for the
+		// installed source before completion, even after staging.
+		f := newUpgradeFixture(t)
+		f.e.Compat.Record.HelperStartWritesState = !writes
+		_, catalog := archiveUpgradeWithKey(t, f, "new", publisher)
+		initialUpgradeFixtureWithDeclaration(t, f, catalog, publisher, upgradeNodeSource(t, f.e.Installed, f.e.NodeID), writes)
+		snapshot := upgradeSnapshot{1, f.a.NodeID, hash(installIntentBytes(f.e.Installed)), f.b.FromReceiptSHA256, f.b.FromReceiptSHA256}
+		reply := upgradeCurrentReply{Envelope: string(signUpgradeSnapshot(t, key, snapshot)), Proofs: []string{}}
+		s := fixtureUpgradeSource(pub, key, f.a.NodeID, &reply)
+		s.Initial, s.Releases = f.initial, catalog
+		pins, err := s.initialPins(t.Context(), snapshot)
+		if err != nil || pins.sourceWithoutCompat || pins.sourceHelperStartWritesState != writes {
+			t.Fatalf("lost initial declaration %v, err=%v", writes, err)
+		}
+		if writes {
+			next := nextUpgradeFixture(t, f)
+			var preflight upgradeHistoryPins
+			next.history = &preflight
+			empty := func(upgradeSnapshot, verifyUpgradeRecords) (upgradeConsumption, error) {
+				return upgradeConsumption{}, nil
+			}
+			if _, err := s.verifyHistory(t.Context(), empty, &next); err != nil || !preflight.sourceHelperStartWritesState || preflight.sourceWithoutCompat {
+				t.Fatal("preflight lost the signed source declaration", err)
+			}
+		}
+
+		proof := upgradeHistoricalProof{f.e, f.now}
+		reply.Proofs = []string{string(upgradeJSON(t, proof))}
+		for _, attempt := range upgradeReplayFixture().Attempts {
+			records := upgradeRecords(t, f, attempt)
+			snapshot.HeadSHA256 = hash([]byte(records["receipt.json"]))
+			reply.Envelope = string(signUpgradeSnapshot(t, key, snapshot))
+			h, err := s.verifySnapshotHistory(t.Context(), reply, func(_ upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
+				a, err := verify(records)
+				return upgradeConsumption{a.Intent.AuthorizationSHA256: a.AuthorizationID}, err
+			})
+			want := writes
+			if attempt.Outcome == "completed" {
+				want = !writes
+				// A compact completion after a verified restart fails the
+				// outer history check after the tentative advance.
+				pins.restoredGeneration = f.e.Generation.SHA256()
+				trial := pins
+				if !trial.advance(proof, attempt, f.initial, f.b.ManifestSHA256) || trial.sourceHelperStartWritesState != want {
+					t.Fatal("expected a valid tentative completion")
+				}
+				if pins.advanceHistory(proof, attempt, f.initial, f.b.ManifestSHA256, legacyNodeSource{}, nil, "") || pins.sourceHelperStartWritesState != writes {
+					t.Fatal("rejected completion changed the source declaration")
+				}
+			}
+			if err != nil || h.pins.sourceWithoutCompat || h.pins.sourceHelperStartWritesState != want {
+				t.Fatalf("after %s wanted source declaration %v, err=%v", attempt.Outcome, want, err)
+			}
+		}
+	}
+}
+
 // A freshly signed empty history must still have independent provenance.
 func TestUpgradePlanInitialInstall(t *testing.T) {
 	pub, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"valid", "unmanaged publication", "preview missing lifecycle", "preview missing runtime", "unused reserve", "valid preview",
+	for _, name := range []string{"valid", "compact", "compact reformatted", "unmanaged publication", "preview missing lifecycle", "preview missing runtime", "unused reserve", "valid preview",
 		"wrong preflight source", "wrong node source", "wrong installed node", "wrong installed preflight", "no plan", "noncanonical plan", "wrong intent", "wrong receipt", "wrong node", "wrong trust", "missing archive", "wrong key", "wrong manifest", "wrong version", "signed different agent", "wrong size", "ticket digest", "wrong helper", "wrong smoke", "noncanonical completion", "mixed boots", "conflicting UUID", "partial device stamps", "valid stamps", "missing device", "missing inode", "file alias", "directory alias", "invalid stamp", "directory hash"} {
 		t.Run(name, func(t *testing.T) {
 			f, catalog := archivedUpgradeFixture(t)
@@ -101,6 +174,18 @@ func TestUpgradePlanInitialInstall(t *testing.T) {
 			node := f.a.NodeID
 			intent := hash(installIntentBytes(f.e.Installed))
 			switch name {
+			case "compact", "compact reformatted":
+				f.e.Installed = sizedPlanFixture(t, f.e.Installed, true, 16385)
+				initialUpgradeFixture(t, f, catalog)
+				i = f.initial
+				i.Plan = string(encodedPlanFixture(t, f.e.Installed, false))
+				intent = hash(installIntentBytes(f.e.Installed))
+				if name == "compact reformatted" {
+					i.Plan += " "
+				}
+				if _, ok := upgradedPlan(f.e.Installed, f.e.Manifest); !ok {
+					t.Fatal("compact target refused")
+				}
 			case "unmanaged publication", "preview missing lifecycle", "preview missing runtime", "unused reserve", "valid preview":
 				// Re-pin the source, regenerate the installed bytes and freshly
 				// sign the inventory. Only the installer relationship is wrong.
@@ -228,7 +313,7 @@ func TestUpgradePlanInitialInstall(t *testing.T) {
 				called = true
 				return upgradeConsumption{}, nil
 			})
-			if name == "valid" || name == "valid stamps" || name == "valid preview" {
+			if name == "valid" || name == "compact" || name == "valid stamps" || name == "valid preview" {
 				if !called || err != nil || got == nil || len(got) != 0 {
 					t.Fatal("valid install refused", err)
 				}

@@ -71,8 +71,8 @@ func verify(r request) string {
 	}
 	// Match WritePlan byte for byte, including the final newline. This also
 	// rejects duplicate keys, alternate spellings and ignored unknown fields.
-	b, err := json.MarshalIndent(p, "", "  ")
-	if err != nil || !bytes.Equal(append(b, '\n'), r.Plan) || serviceinstall.ValidatePlan(p) != nil {
+	b, err := serviceinstall.PlanFileBytes(p)
+	if err != nil || !bytes.Equal(b, r.Plan) {
 		return ""
 	}
 	if !reflect.DeepEqual(r.Config, p.Config) || !sameHost(r.Snapshot, p) || !recoveryreview.Matches(p, r.Recovery) ||

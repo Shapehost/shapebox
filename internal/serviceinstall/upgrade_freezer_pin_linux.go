@@ -12,6 +12,7 @@ import (
 type upgradeFreezerPin struct {
 	root                 *os.File
 	device, inode        uint64
+	gid                  uint32
 	dir, control, events int
 }
 
@@ -22,10 +23,12 @@ func pinUpgradeFreezer(root *os.File, device, inode uint64) (*upgradeFreezerPin,
 	p := &upgradeFreezerPin{root: root, device: device, inode: inode, dir: -1, control: -1, events: -1}
 	var err error
 	p.dir, err = interruptedOpen(int(root.Fd()), helperMemoryCgroup[1:], unix.O_DIRECTORY)
-	if err != nil || !p.group(p.dir) {
+	var st unix.Stat_t
+	if err != nil || unix.Fstat(p.dir, &st) != nil || !upgradeGroupDir(st, device, true) || st.Ino != inode {
 		p.close()
 		return nil, ErrRecoveryRequired
 	}
+	p.gid = st.Gid
 	p.control, err = interruptedOpen(p.dir, "cgroup.freeze", unix.O_RDWR)
 	if err == nil {
 		p.events, err = interruptedOpen(p.dir, "cgroup.events", unix.O_RDONLY)
@@ -51,14 +54,18 @@ func (p *upgradeFreezerPin) close() {
 
 func (p *upgradeFreezerPin) group(fd int) bool {
 	var st unix.Stat_t
-	return unix.Fstat(fd, &st) == nil && stoppedGroupDir(st, p.device) && st.Gid == 0 && st.Ino == p.inode
+	return unix.Fstat(fd, &st) == nil && upgradeGroupDir(st, p.device, true) && st.Gid == p.gid && st.Ino == p.inode
 }
 
 // Both the freeze request and its acknowledgement must remain under
 // root control, including when a stopped-service review only reads them.
 func trustedFreezerFile(st unix.Stat_t) bool {
-	return st.Ino != 0 && st.Mode&unix.S_IFMT == unix.S_IFREG &&
-		st.Uid == 0 && st.Gid == 0 && st.Nlink == 1 && st.Mode&0022 == 0
+	return trustedFreezerSample(st, 0)
+}
+
+func trustedFreezerSample(st unix.Stat_t, gid uint32) bool {
+	return (gid == 0 || gid == GID) && st.Ino != 0 && st.Mode&unix.S_IFMT == unix.S_IFREG &&
+		st.Uid == 0 && st.Gid == gid && st.Nlink == 1 && st.Mode&0022 == 0
 }
 
 func (p *upgradeFreezerPin) intact() bool {

@@ -96,6 +96,17 @@ confirmed the old agent and rejected the current one. The [26 December Amsterdam
 matched the replacement initrd in a current Linux smoke receipt. The
 node was revoked and cleanup passed. The [new disk build](../../reports/android-builder-2026-12-26.md#viewer-measurement-scope) passed offline readback. Its driver predates the per-swipe viewer measurements. All 100 installed Android cycles remain outstanding.
 
+The [29 December installed pilot](../../reports/android-qualification-amd-2026-12-29.md#managed-pilot)
+passed independent Linux smoke review and registered the isolated template.
+Cold readiness stopped at storage. The driver deleted its one machine and
+released its reservation. The [first isolated build](../../reports/android-first-boot-2026-12-30.md#observations)
+reached ready. A [second build](../../reports/android-first-boot-2026-12-30.md#second-build-and-input-checks)
+failed during readiness. A [fresh boot](../../reports/android-first-boot-2026-12-30.md#fresh-input-recheck)
+reached ready but failed its text check. A
+[31 December build](../../reports/android-builder-2026-12-31.md#isolated-input-result)
+passed the isolated input checks, including both rotations and a stale
+epoch refusal. No managed cycle completed. M6-01 and M0-10 remain open.
+
 The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026-12-16.md)
 matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate
@@ -580,7 +591,7 @@ replacement has been authorized for dispatch.
 |---|---|
 | New Linux windows and equipment | The dual-boot parent is shared. Confirm power, time, resource reserve, current jobs and target ownership. Preserve unrelated VMs. The previous window does not carry over. |
 | Sustained test slots | [Lab02 cannot yield an automatic soak allocation](../../reports/release-n-capacity-2026-12-13.md#soak-allocation-preflight-on-14-december) with the current ladder and reserve. Earlier estimates allow 1–2 days per cycle run and about 3.5 days for smoke, review, 72 hours of uninterrupted load and reporting. Reserve cleanup time separately. Never splice shorter tests into a full soak. |
-| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [15 December pair](../../reports/android-builder-2026-12-15.md) passed build and readback for `eb0a239a3`. The [replacement pair](../../reports/android-builder-2026-12-16.md#replacement-disk-verification) passed build and readback for `099cfea86`. The [Amsterdam receipt](../../reports/android-qualification-2026-12-26.md) matched the effective initrd for that installation. The [26 December replacement](../../reports/android-builder-2026-12-26.md) passed independent offline readback for `24de56d5d`. Registration and managed cycles remain open. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
+| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [15 December pair](../../reports/android-builder-2026-12-15.md) passed build and readback for `eb0a239a3`. The [replacement pair](../../reports/android-builder-2026-12-16.md#replacement-disk-verification) passed build and readback for `099cfea86`. The [Amsterdam receipt](../../reports/android-qualification-2026-12-26.md) matched the effective initrd for that installation. The [26 December replacement](../../reports/android-builder-2026-12-26.md) passed independent offline readback for `24de56d5d`. The [29 December pilot](../../reports/android-qualification-amd-2026-12-29.md#managed-pilot) registered that installation’s template and timed out during cold readiness. It completed zero managed cycles. A replacement needs its own registration and both managed runs. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
 | Second compute host | Limit the [two-host window](../../runbooks/lw18-two-host-lab.md#0-human-gates) to 24 hours including cleanup. Confirm independent physical hosts, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |

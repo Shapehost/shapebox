@@ -53,6 +53,39 @@ TRANSFERS = {
         '8443b0d471623ceb1a522dfb26d028d4f6529ceee4d8bfdd4309db475ba668ca',
         'd13bfffeb4477eb5f5762ab9f43915ab4354c183758ba2d132947a6d8cfeb1f6',
         sorted_payloads=True),
+    '2026-12-30': Transfer(
+        1183977148,
+        'b227a7a4d04dc9f9f8ca09140c9523aa7df066a15c590edcd618db7d6ae7b787',
+        'c52d0cac25ce33b66e420cc10e17c9d1622956bafc0446520e8cd0882bcc7642',
+        '9ab566b107f2c7cd8cda7dcc2bf4d65fb09d90ee33c7e544ee24adc3877a4f60',
+        sorted_payloads=True),
+    '2026-12-31': Transfer(
+        1184120399,
+        'e3e8c31452c98058cebb10f3f9d3f7b1ee0524117316064a78d01f7c0d24e3bc',
+        '00e7e78e0d850e1ccfbe3864fbf29a6b643f3ab02d4db597c6b32df8c095fc5f',
+        '1618d9e583bf3c190787309780628751ae74c5a52548b2e7272b4356db8919da',
+        sorted_payloads=True),
+}
+
+# Keep the original date-only selections above. Each existing UTC date can
+# also have a tuple of independently published transfers selected by digest.
+ADDITIONAL_TRANSFERS = {
+    '2026-12-30': (
+        Transfer(
+            1183981570,
+            '9dea6e412d41b1776c151211e0724aeff57816ddf080031e2d274ba73581cb20',
+            'e3300c1c19e4bc551792e6e09969a5a69dedfc68a9d2de2b48c34d5dd0689f96',
+            'd3ac27084d04774b1e1227c2c6dc84dfe526a9010c1543fa6498f307839d19df',
+            sorted_payloads=True),
+    ),
+    '2026-12-31': (
+        Transfer(
+            1184119526,
+            '62067b6a8624dd021b52f4d93c0ac0751f13a495da81057caef6a9d4e79cc410',
+            'c48b06cad770723c4371da9501b1c4c55701235f64022aa133abedbb20aee086',
+            '475c9e39b02e153680dec3a871fa631369f6b8af3a23055f4fbc1884f2996450',
+            sorted_payloads=True),
+    ),
 }
 
 # scripts/lab/build-android-rootfs.sh runs dpkg-query before building the disks.
@@ -105,8 +138,17 @@ def table(stream, transfer):
         return raw
 
 
-def inventory(path, build_date=DEFAULT_DATE):
+def inventory(path, build_date=None, *, transfer_sha256=None):
+    if build_date is None:
+        require(transfer_sha256 is None, 'a transfer digest requires an explicit build date')
+        build_date = DEFAULT_DATE
     transfer = TRANSFERS[build_date]
+    if transfer_sha256 is not None:
+        require(re.fullmatch(r'[0-9a-f]{64}', transfer_sha256), 'invalid transfer digest')
+        candidates = (transfer, *ADDITIONAL_TRANSFERS.get(build_date, ()))
+        matches = [item for item in candidates if item.digest == transfer_sha256]
+        require(len(matches) == 1, 'unknown or ambiguous transfer for this date')
+        transfer = matches[0]
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, 'rb') as stream:
         before = os.fstat(fd)
@@ -146,13 +188,18 @@ def inventory(path, build_date=DEFAULT_DATE):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--build-date', choices=TRANSFERS, action='append',
-                        help='select one published transfer (default 2026-12-14)')
+                        help='select the original transfer for this UTC date (default 2026-12-14)')
+    parser.add_argument('--transfer-sha256', action='append',
+                        help='full published SHA-256 for --build-date, required for additional transfers')
     parser.add_argument('transfer', type=Path)
     args = parser.parse_args(argv)
     if args.build_date and len(args.build_date) != 1:
         parser.error('specify --build-date only once')
+    if args.transfer_sha256 and (not args.build_date or len(args.transfer_sha256) != 1):
+        parser.error('specify --transfer-sha256 only once and with --build-date')
     try:
-        doc = inventory(args.transfer, args.build_date[0] if args.build_date else DEFAULT_DATE)
+        doc = inventory(args.transfer, args.build_date[0] if args.build_date else None,
+                        transfer_sha256=args.transfer_sha256[0] if args.transfer_sha256 else None)
     except (OSError, EOFError, ValueError, KeyError, tarfile.TarError):
         parser.error('inconsistent or unreadable Android transfer')
     print(json.dumps(doc, sort_keys=True, indent=2))

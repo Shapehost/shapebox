@@ -10,6 +10,16 @@ import (
 // namespaces and roots. A comparison cannot exclude an intervening writer.
 // No result from this diagnostic authorizes restoration or startup.
 func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, data, opt, cgroups *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles) (map[string]bool, error) {
+	return stoppedRollbackServices(cgroups).reviewLocked(ctx, w, data, opt, cgroups, s, prior, rows, reviewed, historical, files)
+}
+
+func stoppedRollbackServices(cgroups *os.File) rollbackServices {
+	return rollbackServices{units: observeRollbackUnits, groups: func(device uint64, units rollbackUnits, managed bool) ([5]uint64, error) {
+		return rollbackGroups(cgroups, device, units, managed)
+	}}
+}
+
+func (r rollbackServices) reviewLocked(ctx context.Context, w upgradeIssuerWitness, data, opt, cgroups *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles) (map[string]bool, error) {
 	if data == nil || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
@@ -27,13 +37,14 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	if !roots() || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
-	services := rollbackServices{units: observeRollbackUnits, groups: func(device uint64, units rollbackUnits, managed bool) ([5]uint64, error) {
-		if !roots() {
+	groups := r.groups
+	r.groups = func(device uint64, units rollbackUnits, managed bool) ([5]uint64, error) {
+		if groups == nil || !roots() {
 			return [5]uint64{}, ErrRecoveryRequired
 		}
-		return rollbackGroups(cgroups, device, units, managed)
-	}}
-	forms, err := services.review(ctx, w, data, opt, s, prior, rows, reviewed, historical, files)
+		return groups(device, units, managed)
+	}
+	forms, err := r.review(ctx, w, data, opt, s, prior, rows, reviewed, historical, files)
 	if err != nil || !roots() || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
@@ -41,8 +52,10 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 }
 
 type rollbackServices struct {
-	units  func(context.Context, Plan) (rollbackUnits, error)
-	groups func(uint64, rollbackUnits, bool) ([5]uint64, error)
+	// Required when the original admission comes from an occupied slot.
+	confirmReservation func(context.Context) error
+	units              func(context.Context, Plan) (rollbackUnits, error)
+	groups             func(uint64, rollbackUnits, bool) ([5]uint64, error)
 }
 
 // Keep the first authenticated service and file observations private to
@@ -92,6 +105,11 @@ func (r rollbackServices) review(ctx context.Context, w upgradeIssuerWitness, da
 		return files.confirm(step, first)
 	}
 	releases := &interruptedReleases{opt: opt, confirmRollback: func(step context.Context) error {
+		// Custody may block. Repeat all live reads after it returns, before
+		// the final release, journal and DATA comparisons.
+		if r.confirmReservation != nil && r.confirmReservation(step) != nil {
+			return ErrRecoveryRequired
+		}
 		if !sample(step, false) {
 			return ErrRecoveryRequired
 		}

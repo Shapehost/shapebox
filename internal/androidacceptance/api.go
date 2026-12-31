@@ -119,7 +119,7 @@ func inventoryMachine(raw json.RawMessage, id string) (machines.Machine, error) 
 		if row.ID != id {
 			continue
 		}
-		if found || (row.ObservedState == "deleted" && !row.Hold.seen) {
+		if found || ((row.ObservedState == "deleted" || row.ObservedState == "stopped") && !row.Hold.seen) {
 			return machines.Machine{}, errors.New("ambiguous or incomplete machine inventory")
 		}
 		result, found = row.Machine, true
@@ -131,11 +131,19 @@ func inventoryMachine(raw json.RawMessage, id string) (machines.Machine, error) 
 	return result, nil
 }
 
-func (a ClientAPI) Lifecycle(ctx context.Context, name, action, machine string) error {
-	if action != "stop" && action != "delete" {
-		return errors.New("unsupported lifecycle action")
+func (a ClientAPI) StopMachine(ctx context.Context, name, machine string) (machines.StopRequest, error) {
+	var out struct {
+		Stop machines.StopRequest `json:"stop"`
 	}
-	_, e := a.C.Mutate(ctx, name, a.Project, action, machine)
+	raw, e := a.C.Mutate(ctx, name, a.Project, "stop", machine)
+	if e = decodeInto(raw, e, &out); e != nil {
+		return machines.StopRequest{}, e
+	}
+	return out.Stop, nil
+}
+
+func (a ClientAPI) DeleteMachine(ctx context.Context, name, machine string) error {
+	_, e := a.C.Mutate(ctx, name, a.Project, "delete", machine)
 	return e
 }
 
@@ -219,6 +227,9 @@ func (a ClientAPI) DeleteSnapshot(ctx context.Context, name, snapshot string) er
 // operation. A transport loss after admission is reported, never resubmitted.
 func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest) (AndroidOutcome, error) {
 	var o AndroidOutcome
+	if !operationID.MatchString(q.ExpectedStartOperationID) {
+		return o, errors.New("Android action requires the expected start operation ID")
+	}
 	in := userclient.AndroidActionInput{Key: randomKey(), Action: q.Action, Binding: q.Binding, TransferID: q.TransferID, Package: q.Package, Text: q.Text, Orientation: q.Orientation, DisplayEpoch: q.DisplayEpoch}
 	raw, e := a.C.AndroidAction(ctx, a.Project, machine, in)
 	var admitted struct {
@@ -228,14 +239,22 @@ func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest
 		var rejected *userclient.APIError
 		if errors.As(e, &rejected) {
 			o.Status, o.Detail = "rejected_at_admission", fmt.Sprintf("%d %s", rejected.Status, rejected.Code)
-			// Authentication, authorization, absence and throttling say
-			// nothing about the request itself and are not refusals.
-			o.Refused = rejected.Status >= 400 && rejected.Status < 500 && rejected.Status != 401 && rejected.Status != 403 && rejected.Status != 404 && rejected.Status != 429
+			// An admission error supplies no evidence from the guest.
 			return o, nil
 		}
 		return o, e
 	}
-	o.OperationID = admitted.Operation.ID
+	op := admitted.Operation
+	if !operationID.MatchString(op.ID) {
+		o.Status, o.Detail = "invalid_result", "Android admission lacks an operation ID"
+		return o, nil
+	}
+	o.OperationID = op.ID
+	if op.ProjectID != a.Project || op.MachineID != machine || op.StartOperationID != q.ExpectedStartOperationID ||
+		!evidenceDigest.MatchString(op.CommandSHA256) {
+		o.Status, o.Detail = "invalid_result", "Android admission lacks the requested command binding"
+		return o, nil
+	}
 	timeout, poll := a.ActionTimeout, a.Poll
 	if timeout == 0 {
 		timeout = 3 * time.Minute
@@ -243,22 +262,52 @@ func (a ClientAPI) Android(ctx context.Context, machine string, q AndroidRequest
 	if poll == 0 {
 		poll = time.Second
 	}
-	end := time.Now().Add(timeout)
+	// Keep every confirming read and poll delay inside the same budget.
+	// Use the earlier parent deadline too, even if its timer has not fired.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	end, _ := ctx.Deadline()
+	check := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !time.Now().Before(end) {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
 	for {
+		if err := check(); err != nil {
+			return o, fmt.Errorf("Android operation %s: %w", o.OperationID, err)
+		}
 		raw, e = a.C.AndroidOperation(ctx, a.Project, machine, o.OperationID)
 		var r machines.ExecRecord
 		if e = decodeInto(raw, e, &r); e != nil {
+			// The client intentionally masks transport errors on reads.
+			if err := check(); err != nil {
+				e = err
+			}
 			return o, fmt.Errorf("Android operation %s read failed: %w", o.OperationID, e)
 		}
-		o.Status = r.Status
+		// Even an intermediate poll must identify the same admitted command.
+		if r.ID != op.ID || r.ProjectID != op.ProjectID || r.MachineID != op.MachineID ||
+			r.StartOperationID != op.StartOperationID || r.CommandSHA256 != op.CommandSHA256 {
+			o.Status, o.Detail = "invalid_result", "Android operation differs from admission"
+			return o, nil
+		}
 		if r.Status != "pending" {
-			return a.outcome(o, r, machine, q), nil
+			// A late or canceled reply proves neither success nor refusal.
+			terminal := o
+			terminal.Status = r.Status
+			terminal = a.outcome(terminal, r, machine, q)
+			if err := check(); err != nil {
+				return o, fmt.Errorf("Android operation %s: %w", o.OperationID, err)
+			}
+			return terminal, nil
 		}
-		if !time.Now().Before(end) {
-			return o, fmt.Errorf("Android operation %s still pending after %s", o.OperationID, timeout)
-		}
-		if e = pause(ctx, poll); e != nil {
-			return o, e
+		o.Status = r.Status
+		if e = pause(ctx, min(poll, time.Until(end))); e != nil {
+			return o, fmt.Errorf("Android operation %s: %w", o.OperationID, e)
 		}
 	}
 }
@@ -272,6 +321,7 @@ func (a ClientAPI) outcome(o AndroidOutcome, r machines.ExecRecord, machine stri
 		o.Status, o.Detail = "invalid_result", "Android operation or command binding differs"
 		return o
 	}
+	request := androidops.Request{Version: 1, DeviceID: machine, Action: q.Action, Binding: q.Binding, Upload: q.Upload, Package: q.Package, Text: q.Text, Orientation: q.Orientation, DisplayEpoch: q.DisplayEpoch}
 	if r.Status != "completed" || x == nil || x.ExitCode == nil || *x.ExitCode != 0 || x.TimedOut || x.Canceled || x.Truncated {
 		if x != nil {
 			code := -1
@@ -279,11 +329,14 @@ func (a ClientAPI) outcome(o AndroidOutcome, r machines.ExecRecord, machine stri
 				code = *x.ExitCode
 			}
 			o.Detail = fmt.Sprintf("exit=%d timed_out=%t canceled=%t truncated=%t stderr=%q", code, x.TimedOut, x.Canceled, x.Truncated, string(bytes.TrimSpace(x.Stderr)))
-			o.Refused = r.Status == "completed" && code > 0 && code <= 255 && !x.TimedOut && !x.Canceled && !x.Truncated
+			// The guest reserves a bare exit 1 for no editor and a stale display epoch.
+			o.Refused = (q.Action == "text" || q.Action == "orientation") && request.Valid() && q.TransferID == "" &&
+				operationID.MatchString(r.ID) && evidenceDigest.MatchString(r.CommandSHA256) && r.AndroidRefusal == nil &&
+				r.Status == "completed" && x.Version == 1 && code == 1 && x.ErrorCode == "" &&
+				!x.TimedOut && !x.Canceled && !x.Truncated && len(x.Stdout) == 0 && len(x.Stderr) == 0
 		}
 		return o
 	}
-	request := androidops.Request{Version: 1, DeviceID: machine, Action: q.Action, Binding: q.Binding, Upload: q.Upload, Package: q.Package, Text: q.Text, Orientation: q.Orientation, DisplayEpoch: q.DisplayEpoch}
 	result, e := androidops.DecodeResult(x.Stdout, request, o.OperationID)
 	if e != nil {
 		o.Status, o.Detail = "invalid_result", "typed result failed validation against the exact request"

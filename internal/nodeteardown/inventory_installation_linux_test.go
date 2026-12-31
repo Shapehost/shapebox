@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 )
 
 func TestOriginalInstallationReview(t *testing.T) {
-	for _, name := range []string{"stable", "locked after reboot", "plan changed", "reboot", "same boot device", "same boot mount", "foreign UUID", "other inode", "other host", "wrong DATA", "other enrollment", "plan bytes", "file pin", "intent", "completion", "missing identity", "lock lost", "journal changed", "cancelled"} {
+	for _, name := range []string{"stable", "compact", "locked after reboot", "plan changed", "reboot", "same boot device", "same boot mount", "foreign UUID", "other inode", "other host", "wrong DATA", "other enrollment", "plan bytes", "file pin", "intent", "completion", "missing identity", "lock lost", "journal changed", "cancelled"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, fixtureOptions{workspace: true})
 			mount, err := statxMountID(unix.AT_FDCWD, f.host(fxData))
@@ -32,11 +33,18 @@ func TestOriginalInstallationReview(t *testing.T) {
 				f.ip.Snapshot.DataDevice++
 			}
 			f.ip = serviceinstall.SealPlan(f.ip)
-			raw, err := json.MarshalIndent(f.ip, "", "  ")
+			if name == "compact" {
+				pretty, err := json.MarshalIndent(f.ip, "", "  ")
+				if err != nil || len(pretty) >= maxConfigFile {
+					t.Fatal("unexpected fixture size", err)
+				}
+				f.ip.Snapshot.Kernel += strings.Repeat("x", maxConfigFile-len(pretty))
+				f.ip = serviceinstall.SealPlan(f.ip)
+			}
+			raw, err := serviceinstall.PlanFileBytes(f.ip)
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw = append(raw, '\n')
 			ip, err := serviceinstall.ParsePlan(raw)
 			if err != nil {
 				t.Fatal(err)
@@ -58,6 +66,10 @@ func TestOriginalInstallationReview(t *testing.T) {
 				t.Fatal("original identity")
 			}
 			expected := installationObservation{NodeID: fxNodeID, Journal: before.Install, DataIdentity: data}
+			valid := name == "stable" || name == "compact" || name == "locked after reboot"
+			if valid && !expected.matchesRetainedPlan(before.Host, raw) {
+				t.Fatal("retained plan refused")
+			}
 			switch name {
 			case "reboot", "same boot device", "same boot mount", "foreign UUID", "other inode", "other host", "wrong DATA":
 				live := before.Host
@@ -130,7 +142,7 @@ func TestOriginalInstallationReview(t *testing.T) {
 				if observed != want {
 					t.Fatal("partial or incorrect installation observation")
 				}
-				if ok != (name == "stable" || name == "locked after reboot") {
+				if ok != valid {
 					t.Fatal("comparison", ok)
 				}
 				if !ok {
@@ -138,7 +150,7 @@ func TestOriginalInstallationReview(t *testing.T) {
 				}
 				return nil
 			})
-			if !called || (err == nil) != (name == "stable" || name == "locked after reboot") || !reflect.DeepEqual(plan, Plan{}) {
+			if !called || (err == nil) != valid || !reflect.DeepEqual(plan, Plan{}) {
 				t.Fatal(called, err)
 			}
 			lock, err := f.env.Lock(fxData)

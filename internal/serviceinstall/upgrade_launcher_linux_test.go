@@ -421,7 +421,7 @@ func TestUpgradeStageExec(t *testing.T) {
 						return name != "observer_dead_guard"
 					}})
 				}
-				err = o.serveStages(ctx, socket, cmd.Process.Pid, image)
+				err = o.serveStages(ctx, socket, cmd.Process.Pid, image, nil)
 				if err != ErrRecoveryRequired || !o.serving.Load() || !o.failed.Load() || o.retired.Load() {
 					t.Fatal("observer did not fail permanently on begin", err)
 				}

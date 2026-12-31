@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -121,9 +122,10 @@ func pinPrivate(path string) (Pin, error) {
 
 // Validate the artifacts once. Recheck the protected profile after the disk
 // reads so the plan cannot pin different bytes from the policy checks.
-func planSmokeProfile(ctx context.Context, path string, automatic bool,
+func planSmokeProfile(ctx context.Context, c Config, automatic bool, cpus int64,
 	load func(context.Context, string) (hostruntime.Profile, string, error),
 	pin func(string) (Pin, error)) (*Pin, error) {
+	path := c.SmokeProfileFile
 	if path == "" {
 		if automatic {
 			return nil, errors.New("automatic qualification requires restricted smoke profile")
@@ -139,6 +141,13 @@ func planSmokeProfile(ctx context.Context, path string, automatic bool,
 	}
 	if automatic && !profile.RestrictedNetwork {
 		return nil, errors.New("automatic qualification requires restricted network")
+	}
+	// Check new plans against the same profile bytes the helper will use.
+	// Historical plan inspection must remain independent of live source files.
+	if r := c.Runtime; automatic && r != nil && r.QualificationReserve != nil {
+		if err := profile.ValidateQualificationReserve(r.Capacity, *r.QualificationReserve, cpus); err != nil {
+			return nil, err
+		}
 	}
 	current, err := pin(path)
 	if err != nil {
@@ -181,7 +190,7 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 		return p, e
 	}
 	p.AutomaticQualification = nc.AutoQualification
-	p.SmokeProfile, e = planSmokeProfile(ctx, c.SmokeProfileFile, nc.AutoQualification, hostruntime.LoadProfileWithDigest, pinPrivate)
+	p.SmokeProfile, e = planSmokeProfile(ctx, c, nc.AutoQualification, int64(runtime.NumCPU()), hostruntime.LoadProfileWithDigest, pinPrivate)
 	if e != nil {
 		return p, e
 	}
@@ -346,19 +355,50 @@ func ValidatePlan(p Plan) error {
 	}
 	return nil
 }
-func WritePlan(path string, p Plan) error {
-	if e := ValidatePlan(p); e != nil {
-		return e
+
+// PlanFileBytes returns the exact protected file encoding, including its
+// final newline. Preserve old file pins whenever the indented form fits.
+func PlanFileBytes(p Plan) ([]byte, error) {
+	if err := ValidatePlan(p); err != nil {
+		return nil, err
 	}
-	b, e := json.MarshalIndent(p, "", "  ")
-	if e != nil {
-		return e
+	b, err := json.MarshalIndent(p, "", "  ")
+	if err == nil && len(b) >= maxJSON {
+		b, err = json.Marshal(p)
 	}
-	if len(b)+1 > maxJSON {
-		return errors.New("plan exceeds protected file bound")
+	if err != nil {
+		return nil, err
 	}
-	return exclusive(path, append(b, '\n'), 0600)
+	if len(b) >= maxJSON {
+		return nil, errors.New("plan exceeds protected file bound")
+	}
+	return append(b, '\n'), nil
 }
+
+func WritePlan(path string, p Plan) error {
+	return WritePlanAndReport(path, p, io.Discard)
+}
+
+// WritePlanAndReport writes the protected file first, then reports its exact
+// bytes. A reporting error leaves the exclusive file in place for review.
+func WritePlanAndReport(path string, p Plan, out io.Writer) error {
+	if out == nil {
+		return errors.New("missing plan output")
+	}
+	b, err := PlanFileBytes(p)
+	if err != nil {
+		return err
+	}
+	if err := exclusive(path, b, 0600); err != nil {
+		return err
+	}
+	n, err := out.Write(b)
+	if err == nil && n != len(b) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 func LoadPlan(path string) (Plan, error) {
 	var p Plan
 	if e := rootPath(path, false); e != nil {

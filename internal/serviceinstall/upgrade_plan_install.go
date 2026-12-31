@@ -32,8 +32,8 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 		return zero, ErrRecoveryRequired
 	}
 	// Require the original WritePlan encoding, including its final newline.
-	plan, err := json.MarshalIndent(p, "", "  ")
-	if err != nil || string(plan)+"\n" != i.Plan {
+	plan, err := PlanFileBytes(p)
+	if err != nil || string(plan) != i.Plan {
 		return zero, ErrRecoveryRequired
 	}
 	// Derived files have no fixed installed digest in the plan. Match their
@@ -129,7 +129,8 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 	size := installedUpgradeAgentSize(p)
 	for _, entry := range m.Files {
 		if entry.Path == "bin/node-agent" && entry.Mode == 0755 && size > 0 && entry.Size == size && entry.SHA256 == p.Agent.SHA256 {
-			return upgradeHistoryPins{release: m.Version, manifestSHA256: i.ManifestSHA256, dataFloor: floor, sourceWithoutCompat: c == nil, securityFloor: c.Epoch(), plan: p.Digest,
+			return upgradeHistoryPins{release: m.Version, manifestSHA256: i.ManifestSHA256, dataFloor: floor, securityFloor: c.Epoch(), plan: p.Digest,
+				sourceWithoutCompat: c == nil, sourceHelperStartWritesState: c != nil && c.Record.HelperStartWritesState,
 				retainedAgents: []string{p.Agent.SHA256}, installedPreflightSHA256: installedPreflightSHA256, nonPublishers: nonPublishers}, nil
 		}
 	}
