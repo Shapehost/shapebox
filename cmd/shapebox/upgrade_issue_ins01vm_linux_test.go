@@ -1,0 +1,447 @@
+//go:build linux && integration && ins01vm
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/config"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/httpapi"
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"github.com/shapehost/shapebox/migrations"
+	"golang.org/x/sys/unix"
+)
+
+const ins01Origin = "https://127.0.0.1:17443"
+
+// This test never serves an endpoint. Only the disposable VM's local
+// session and execution key are used. No publisher key or grant leaves it.
+func TestINS01VMFirstAuthorization(t *testing.T) {
+	ctx, p, path, agent, generation := ins01VMServicePins(t)
+	if os.Getenv("SHAPEBOX_INS01_VM_ISSUE") != "isolated-issuer-v1" || p.Snapshot.DataDir != "/var/lib/shapebox" {
+		t.Fatal("requires a fresh isolated issuer fixture")
+	}
+	pair := os.Getenv("SHAPEBOX_INS01_PAIR_SHA256")
+	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
+	enrollment := ins01VMEnrollment(t, pair, generation)
+	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
+		t.Fatal("issue failed at helper-prior")
+	}
+	// The separate approval covers the user, class, exact request key
+	// digest and target, but contains no cookie or raw request key.
+	var approved struct {
+		Actor, Class, KeySHA256, TargetPolicySHA256 string
+		Proposal                                    machines.UpgradeAuthorizationInput
+	}
+	raw := []byte(os.Getenv("SHAPEBOX_INS01_GRANT_REVIEW"))
+	if len(raw) == 0 || len(raw) > 2048 || ins01Digest(raw) != os.Getenv("SHAPEBOX_INS01_GRANT_REVIEW_SHA256") || json.Unmarshal(raw, &approved) != nil {
+		t.Fatal("issue failed at review")
+	}
+	canonical, err := json.Marshal(approved)
+	q := approved.Proposal
+	if err != nil || !bytes.Equal(raw, canonical) || approved.Class != "ii" || len(approved.TargetPolicySHA256) != 64 ||
+		q.NodeID != enrollment.Node || q.GenerationSHA256 != generation || q.InstallSHA256 != complete || q.ValiditySeconds != 600 {
+		t.Fatal("issue failed at proposal")
+	}
+	cfg, err := config.Load("/etc/shapebox-input/server.json")
+	if err != nil || cfg.DevLoopback || cfg.ExternalOrigin != ins01Origin || cfg.Listen != "127.0.0.1:17443" ||
+		cfg.AuthenticationPolicy != nil || len(cfg.ExecutionRetiredPublicKeys) != 0 || cfg.RecoveryReceiptFile != "" || cfg.RecoveryReceiptSHA256 != "" ||
+		cfg.DatabaseRuntimeRole != "root" || cfg.DatabaseURLFile != "/etc/shapebox-input/database.url" ||
+		cfg.ExecutionSigningKeyFile != "/etc/shapebox-input/execution-key.pem" || cfg.MigrationDatabaseURLFile != "/opt/ins01-owner/db.url" {
+		t.Fatal("issue failed at configuration")
+	}
+	if _, err := os.Lstat(cfg.MigrationDatabaseURLFile); !os.IsNotExist(err) {
+		t.Fatal("issue failed at owner")
+	}
+	// Require an anonymous pipe. Never put credentials into argv, the
+	// test environment, a file in the release tree, or diagnostics.
+	info, err := os.Stdin.Stat()
+	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatal("issue failed at pipe")
+	}
+	buf, err := io.ReadAll(io.LimitReader(os.Stdin, 4097))
+	defer clear(buf)
+	var control struct{ Session, CSRF, Actor, Policy, Manifest, RequestKey string }
+	if err != nil || len(buf) > 4096 || json.Unmarshal(buf, &control) != nil || control.Session == "" ||
+		control.CSRF != auth.CSRF(control.Session) || len(control.RequestKey) != 32 || len(control.Manifest) != 64 {
+		t.Fatal("issue failed at session")
+	}
+	db, err := sql.Open("pgx", "postgresql:///sbins?host=%2Fvar%2Frun%2Fpostgresql&user=root&sslmode=disable&application_name=ins01vm_issue")
+	if err != nil {
+		t.Fatal("issue failed at database")
+	}
+	defer db.Close()
+	if migrations.Version != 118 || migrations.CheckRuntimeRole(ctx, db, "root") != nil || migrations.Verify(ctx, db) != nil {
+		t.Fatal("issue failed at role")
+	}
+	floor, err := migrations.ReadSecurityFloor(ctx, db)
+	if err != nil || floor.Floor != 0 {
+		t.Fatal("issue failed at floor")
+	}
+	schema, err := audit.SessionSchema(ctx, db)
+	if err != nil {
+		t.Fatal("issue failed at audit")
+	}
+	audit.Configure(audit.Recorder{Schema: schema, LockTimeout: 8 * time.Second})
+	key, err := config.ReadSecret(cfg.ExecutionSigningKeyFile)
+	if err != nil {
+		t.Fatal("issue failed at signing-key")
+	}
+	signer, err := executiongrant.NewSigner(key)
+	clear(key)
+	if err != nil {
+		t.Fatal("issue failed at execution")
+	}
+	store, err := machines.NewStoreWithExecutionKeys(db, signer, nil)
+	if err != nil {
+		t.Fatal("issue failed at store")
+	}
+	svc := auth.NewService(db)
+	principal, err := svc.Authenticate(ctx, control.Session)
+	if err != nil || !principal.User.PlatformAdmin || principal.User.ID != control.Actor || principal.User.ID != approved.Actor || principal.User.Email != "ins01-operator@example.test" ||
+		principal.SessionID == "" || !time.Now().Before(principal.ExpiresAt) {
+		t.Fatal("issue failed at principal")
+	}
+	cfg.AuthenticationPolicy = &config.AuthenticationPolicyConfig{MaxAuthAgeSeconds: 600}
+	h := &ins01VMIssuer{ctx: ctx, db: db, actor: approved.Actor, enrollment: enrollment, policy: q.PolicyID, target: approved.TargetPolicySHA256, session: control.Session, csrf: control.CSRF, data: p.Snapshot.DataDir}
+	h.handler, err = httpapi.NewWithUpgradeAuthorization(svc, cfg, store, h.actor, h.source)
+	if err != nil {
+		t.Fatal("issue failed at handler")
+	}
+	requested := machines.UpgradeAuthorizationInput{NodeID: enrollment.Node, InstallSHA256: complete, GenerationSHA256: generation, ManifestSHA256: control.Manifest, PolicyID: control.Policy, ValiditySeconds: 600}
+	h.path = "/v1/nodes/" + q.NodeID + "/upgrade-authorize"
+	h.body, err = json.Marshal(machines.UpgradeAuthorizationRequest{Key: control.RequestKey, Class: "ii", UpgradeAuthorizationInput: requested})
+	bad := enrollment
+	bad.Fingerprint[0] ^= 1
+	if err != nil || !h.empty() || !h.current(ctx, enrollment) || h.current(ctx, bad) {
+		t.Fatal("issue failed at prior")
+	}
+	if requested != q || ins01Digest([]byte(control.RequestKey)) != approved.KeySHA256 || !h.rejectChangedRequest(q, approved.KeySHA256) {
+		t.Fatal("issue failed at request-drift")
+	}
+	test := serviceinstall.INS01VMGrant{Actor: h.actor, KeySHA256: approved.KeySHA256, Proposal: q, CancelAtAudit: true, Submit: h.submit}
+	if why := serviceinstall.CheckINS01VMGrant(ctx, p, path, pair, complete, enrollment, test); why != "" {
+		t.Fatalf("audit wait failed at %s %s", why, h.failure)
+	}
+	if !h.empty() || !h.blocked || h.calls != 2 || len(h.raw) != 0 {
+		t.Fatal("issue failed at cancellation")
+	}
+	test.CancelAtAudit = false
+	if why := serviceinstall.CheckINS01VMGrant(ctx, p, path, pair, complete, enrollment, test); why != "" {
+		t.Fatalf("issue failed at %s %s", why, h.failure)
+	}
+	if h.calls != 3 || len(h.raw) == 0 || h.prior.PublicKey != signer.PublicKey() || h.prior.InstallSHA256 != complete ||
+		!h.replay(q, test.KeySHA256, principal.SessionID) || !h.current(ctx, enrollment) {
+		t.Fatalf("issue failed at replay %s", h.failure)
+	}
+	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
+		t.Fatalf("issue failed at helper %s", step)
+	}
+	// Same single issuance and replay. The new reader can only retrieve
+	// committed history and never receives the execution signer or session.
+	step, finish := context.WithTimeout(ctx, 25*time.Second)
+	defer finish()
+	prior := h.prior
+	echo := serviceinstall.INS01VMReceipt{
+		Actor: approved.Actor, KeySHA256: approved.KeySHA256, Proposal: q, Prior: prior, Reply: string(h.raw),
+		Read: func(readCtx context.Context) ([]string, error) {
+			return machines.ReadUpgradeIssuerSnapshot(readCtx, db, "root", schema, q.NodeID, complete, prior.PublicKey)
+		},
+	}
+	if why := serviceinstall.CheckINS01VMReceipt(step, p, path, pair, complete, enrollment, echo); why != "" {
+		t.Fatalf("issue failed at %s", why)
+	}
+	if h.calls != 4 || h.review != nil || !h.current(step, enrollment) || step.Err() != nil {
+		t.Fatal("issue failed at echo-continuity")
+	}
+}
+
+func ins01Digest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+type ins01VMIssuer struct {
+	ctx                              context.Context
+	db                               *sql.DB
+	actor, session, csrf, path, data string
+	enrollment                       serviceinstall.INS01VMEnrollment
+	policy, target                   string
+	handler                          http.Handler
+	body, raw                        []byte
+	prior                            machines.UpgradeIssuerHead
+	review                           *machines.UpgradeAuthorizationReview
+	calls                            int
+	blocked                          bool
+	failure                          string
+}
+
+// Match the consumed enrollment to the current certificate and effective
+// inventory. An old leaf with a valid signature can outlive a rotation.
+func (h *ins01VMIssuer) current(ctx context.Context, e serviceinstall.INS01VMEnrollment) bool {
+	var ok bool
+	err := h.db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT FROM machines)
+ AND NOT EXISTS(SELECT FROM machine_reservations)
+ AND EXISTS(SELECT FROM nodes n JOIN node_inventory i ON n.id=i.id
+ JOIN node_certificates c ON c.node_id=n.id AND c.fingerprint=n.cert_fingerprint
+ JOIN enrollment_tickets t ON t.node_id=n.id AND t.consumed_at IS NOT NULL AND t.certificate_pem=c.certificate_pem
+ JOIN node_capacities d ON d.node_id=n.id
+ JOIN node_artifact_policies p ON p.pool=n.pool
+ WHERE n.id=$1 AND n.reported_generation=$2 AND n.revoked_at IS NULL AND i.state='Ready'
+ AND c.status='active' AND c.fingerprint=$3 AND t.certificate_der=$4 AND sha256(t.certificate_der)=c.fingerprint
+ AND n.cert_serial=c.serial AND n.cert_not_after=c.not_after AND c.not_before<=clock_timestamp()
+ AND c.not_after>clock_timestamp()+interval '30 minutes'
+ AND d.maintenance AND NOT d.drain_only AND p.id=$5 AND p.manifest_sha256=$6
+ AND p.revoked_at IS NULL AND p.issuer_user_id=$7)`,
+		e.Node, e.Generation, e.Fingerprint[:], e.LeafDER, h.policy, h.target, h.actor).Scan(&ok)
+	return err == nil && ok
+}
+
+// Change just the key in the actual HTTP body. Consume a separate
+// review and require refusal before evidence acquisition or SQL writes.
+func (h *ins01VMIssuer) rejectChangedRequest(q machines.UpgradeAuthorizationInput, key string) bool {
+	var changed machines.UpgradeAuthorizationRequest
+	if json.Unmarshal(h.body, &changed) != nil {
+		return false
+	}
+	changed.Key = "1" + changed.Key[1:]
+	if ins01Digest([]byte(changed.Key)) == key {
+		changed.Key = "2" + changed.Key[1:]
+	}
+	body, err := json.Marshal(changed)
+	if err != nil || bytes.Equal(body, h.body) {
+		return false
+	}
+	if _, ok := machines.ParseUpgradeAuthorization(q.NodeID, body); !ok {
+		return false
+	}
+	observer, stop := context.WithTimeout(h.ctx, 10*time.Second)
+	defer stop()
+	opened := false
+	h.review = &machines.UpgradeAuthorizationReview{Actor: h.actor, KeySHA256: key, Proposal: q, Observer: observer, VerifyGenesis: func(context.Context) (upgradegrant.GenesisLease, error) {
+		opened = true
+		return nil, machines.ErrConflict
+	}}
+	original := h.body
+	h.body = body
+	w := h.post(observer)
+	h.body = original
+	return h.calls == 1 && h.review == nil && !opened && w.Code == http.StatusConflict && !strings.Contains(w.Body.String(), "signature") && h.empty()
+}
+
+func (h *ins01VMIssuer) empty() bool {
+	var ok bool
+	err := h.db.QueryRowContext(h.ctx, `SELECT NOT EXISTS(SELECT FROM node_upgrade_heads)
+ AND NOT EXISTS(SELECT FROM node_service_upgrades) AND NOT EXISTS(SELECT FROM node_upgrade_outcomes)
+ AND NOT EXISTS(SELECT FROM audit_events WHERE action='node.upgrade.authorize')`).Scan(&ok)
+	return err == nil && ok
+}
+
+func (h *ins01VMIssuer) source(ctx context.Context) (machines.UpgradeAuthorizationReview, error) {
+	if h.review == nil || ctx.Err() != nil {
+		return machines.UpgradeAuthorizationReview{}, machines.ErrConflict
+	}
+	r := *h.review
+	h.review = nil
+	h.calls++
+	return r, nil
+}
+
+func (h *ins01VMIssuer) post(ctx context.Context) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, ins01Origin+h.path, bytes.NewReader(h.body))
+	req.RemoteAddr = "127.0.0.1:31001"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", ins01Origin)
+	req.Header.Set("X-CSRF-Token", h.csrf)
+	req.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: h.session})
+	w := httptest.NewRecorder()
+	h.handler.ServeHTTP(w, req)
+	return w
+}
+
+// The first call holds the audit head through cancellation. The second
+// uses a fresh verifier, and the final replay has no verifier at all.
+type ins01VMLease struct {
+	upgradegrant.GenesisLease
+	closed  int
+	atClose error
+}
+
+func (l *ins01VMLease) Close() {
+	l.closed++
+	l.atClose = l.Context().Err()
+	l.GenesisLease.Close()
+}
+
+func (h *ins01VMIssuer) submit(r machines.UpgradeAuthorizationReview, lose context.CancelFunc) ([]byte, error) {
+	fail := func(step string) ([]byte, error) {
+		h.failure = step
+		return nil, errors.New("disposable issuer refused")
+	}
+	step, cancel := context.WithTimeout(h.ctx, 15*time.Second)
+	defer cancel()
+	if h.calls < 1 || h.calls > 2 || !h.current(step, h.enrollment) || h.review != nil || r.VerifyGenesis == nil || r.Actor != h.actor {
+		return fail("scope")
+	}
+	verify := r.VerifyGenesis
+	var lease *ins01VMLease
+	opened := 0
+	r.VerifyGenesis = func(ctx context.Context) (upgradegrant.GenesisLease, error) {
+		opened++
+		value, err := verify(ctx)
+		if err != nil || value == nil {
+			return value, err
+		}
+		lease = &ins01VMLease{GenesisLease: value}
+		return lease, nil
+	}
+	h.review = &r
+	if h.calls == 1 {
+		tx, err := h.db.BeginTx(step, nil)
+		if err != nil {
+			return fail("holder")
+		}
+		defer tx.Rollback()
+		var blocker int
+		if tx.QueryRowContext(step, "SELECT pg_backend_pid() FROM audit_chain_head FOR UPDATE").Scan(&blocker) != nil {
+			return fail("audit-lock")
+		}
+		data, err := os.Open(h.data)
+		if err != nil {
+			return fail("lock-path")
+		}
+		defer data.Close()
+		done := make(chan struct{})
+		var w *httptest.ResponseRecorder
+		go func() {
+			defer close(done)
+			w = h.post(step)
+		}()
+		defer func() { cancel(); <-done }()
+		for {
+			var waiting bool
+			err = h.db.QueryRowContext(step, `SELECT EXISTS(SELECT FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND wait_event_type='Lock'
+ AND $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%audit_chain_head%')`, blocker).Scan(&waiting)
+			if err != nil {
+				return fail("audit-query")
+			}
+			if waiting {
+				break
+			}
+			select {
+			case <-done:
+				if opened == 0 {
+					if r.Observer.Err() != nil {
+						return fail("observer-lost")
+					}
+					if h.review != nil {
+						return fail("before-source")
+					}
+					switch w.Code {
+					case 400:
+						return fail("bad-request")
+					case 409:
+						return fail("source-conflict")
+					case 503:
+						return fail("source-unavailable")
+					}
+					return fail("before-genesis")
+				}
+				if lease == nil {
+					return fail("no-lease")
+				}
+				return fail("before-audit")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		if r.Observer.Err() != nil || unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB) != unix.EWOULDBLOCK {
+			return fail("data-unlocked")
+		}
+		lose()
+		select {
+		case <-done:
+		case <-step.Done():
+			return fail("cancel-wait")
+		}
+		if step.Err() != nil || opened != 1 || lease == nil || lease.closed != 1 || !errors.Is(lease.atClose, context.Canceled) ||
+			(w.Code != 409 && w.Code != 503) || strings.Contains(w.Body.String(), "signature") ||
+			unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil || unix.Flock(int(data.Fd()), unix.LOCK_UN) != nil ||
+			tx.Rollback() != nil {
+			return fail("cancel-check")
+		}
+		h.blocked = true
+		return nil, nil
+	}
+	w := h.post(step)
+	if opened != 1 || lease == nil || lease.closed != 1 || lease.atClose != nil {
+		return fail("release")
+	}
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "no-store" {
+		return fail("response")
+	}
+	h.prior = r.Head
+	h.raw = bytes.Clone(w.Body.Bytes())
+	return bytes.Clone(h.raw), nil
+}
+
+func (h *ins01VMIssuer) replay(q machines.UpgradeAuthorizationInput, key, sessionID string) bool {
+	// Reconstruct the next head only from the independently pinned prior
+	// and the node-verified canonical response. Never select it from SQL.
+	entry, err := json.Marshal(struct {
+		Sequence int             `json:"sequence"`
+		Parent   string          `json:"parent_sha256"`
+		Actor    string          `json:"admin_id"`
+		Request  string          `json:"request_key_sha256"`
+		Envelope json.RawMessage `json:"authorization"`
+	}{1, h.prior.HeadSHA256, h.actor, key, json.RawMessage(h.raw)})
+	if err != nil || h.review != nil || h.prior.Sequence != 0 {
+		return false
+	}
+	head := h.prior
+	head.Sequence, head.CanonicalBytes, head.HeadSHA256 = 1, len(entry), ins01Digest(entry)
+	observer, stop := context.WithTimeout(h.ctx, 15*time.Second)
+	defer stop()
+	h.review = &machines.UpgradeAuthorizationReview{Actor: h.actor, KeySHA256: key, Proposal: q, Head: head, Observer: observer}
+	w := h.post(observer)
+	if h.calls != 4 || w.Code != 200 || !bytes.Equal(h.raw, w.Body.Bytes()) {
+		h.failure = "response"
+		return false
+	}
+	var ok bool
+	err = h.db.QueryRowContext(observer, `SELECT (SELECT count(*) FROM node_upgrade_heads)=1
+ AND EXISTS(SELECT FROM node_upgrade_heads WHERE node_id=$1 AND sequence=1
+ AND install_receipt_sha256=decode($2,'hex') AND head_sha256=decode($3,'hex') AND canonical_bytes=$4)
+ AND (SELECT count(*) FROM node_service_upgrades)=1
+ AND EXISTS(SELECT FROM node_service_upgrades WHERE node_id=$1 AND canonical_entry=$5 AND envelope=$6)
+ AND (SELECT count(*) FROM node_upgrade_outcomes)=1
+ AND EXISTS(SELECT FROM node_upgrade_outcomes WHERE node_id=$1 AND install_receipt_sha256=decode($2,'hex') AND sequence=1
+ AND voided_at IS NULL AND expired_at IS NULL AND reported_at IS NULL AND receipt IS NULL AND report_sha256 IS NULL AND authorization_state IS NULL)
+ AND (SELECT count(*) FROM audit_events WHERE action='node.upgrade.authorize')=1
+ AND EXISTS(SELECT FROM audit_events WHERE action='node.upgrade.authorize' AND outcome='succeeded'
+ AND actor_id=$7 AND auth_session_id=$8 AND target_id=$1 AND details->>'authorization_sha256'=$9)`,
+		q.NodeID, q.InstallSHA256, head.HeadSHA256, len(entry), entry, h.raw, h.actor, sessionID, ins01Digest(h.raw)).Scan(&ok)
+	if err != nil || !ok {
+		h.failure = "audit"
+		return false
+	}
+	return true
+}
