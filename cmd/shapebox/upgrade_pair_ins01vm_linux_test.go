@@ -10,6 +10,9 @@ import (
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
+// Only the extra ins01cycle test binary registers the approval flag.
+var ins01CycleApproval string
+
 func ins01VMEnrollment(t *testing.T, pin, generation string) serviceinstall.INS01VMEnrollment {
 	t.Helper()
 	fingerprint, ferr := hex.DecodeString(os.Getenv("SHAPEBOX_INS01_CERTIFICATE_SHA256"))
@@ -20,6 +23,7 @@ func ins01VMEnrollment(t *testing.T, pin, generation string) serviceinstall.INS0
 	return serviceinstall.INS01VMEnrollment{
 		Node: os.Getenv("SHAPEBOX_INS01_ENROLLED_NODE"), Generation: generation,
 		Fingerprint: [32]byte(fingerprint), LeafDER: leaf,
+		CycleApproval: ins01CycleApproval,
 	}
 }
 
@@ -64,6 +68,15 @@ func TestINS01VMGenesisLease(t *testing.T) {
 	}
 	if step, err := serviceinstall.CheckINS01VMHelper(ctx, p, agent, generation); err != nil || step != "" {
 		t.Fatalf("before observation failed at %s", step)
+	}
+	if ins01CycleApproval != "" {
+		for _, invalid := range []string{"", ins01CycleApproval + ",extra"} {
+			changed := enrollment
+			changed.CycleApproval = invalid
+			if step := serviceinstall.CheckINS01VMGenesis(ctx, p, path, pin, complete, changed); step != "cycle-approval" || ctx.Err() != nil {
+				t.Fatalf("changed cycle approval refused at %s", step)
+			}
+		}
 	}
 	if step := serviceinstall.CheckINS01VMGenesis(ctx, p, path, pin, complete, enrollment); step != "" {
 		t.Fatalf("genesis observation failed at %s", step)

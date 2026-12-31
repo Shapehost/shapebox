@@ -1,0 +1,249 @@
+# INS-01 disposable first authorization on 30 December 2026
+
+**Cancellation, first authorization and exact replay passed with
+execution reconciliation both disabled and enabled.** The
+[worker-enabled test](#repeat-with-the-execution-worker-enabled)
+used two new test releases and observed the retention file before,
+during and after the guarded interval. All rehearsals stopped before
+publishing an upgrade intent. INS-01 remains open.
+
+## What ran
+
+Each attempt used a fresh Ubuntu 24.04 KVM guest. For the initial runs the
+[test-signed R1 and R2 archives](upgrade-installed-pair-2026-12-30.md)
+and public publisher were unchanged. The installed helper and node ran
+R1 under systemd. The R1 verifier also checked the extracted R2 control
+plane and CLI. The R2 CLI migrated a new PostgreSQL 16 database to
+schema 118. The migration role lost login access before enrollment.
+A separate runtime role served the local control plane. The test
+database started at security epoch zero.
+
+The [opt-in test](../../cmd/shapebox/upgrade_issue_ins01vm_linux_test.go)
+used the same database,
+fresh platform-admin session and disposable execution signer. The HTTP
+handler ran in process. There was no listening authorization endpoint.
+The fixture supplied two in-memory witnesses, a separately pinned
+proposal and an empty issuing history. These witnesses simulate separate
+authorities inside one guest. They provide no independent production trust.
+
+## Refusals and the execution worker
+
+The first guest timed out at plan review before installation. On the next
+guest all five installed checks passed, then the issuer observation was
+lost before it opened a first-grant lease. All eight independent SQL
+counts remained zero. Two more fresh installations refused at the last
+first-grant check. An unchanged enrollment identity alone did not establish
+a stable agent directory.
+
+A metadata-only trace in the fourth guest saw three replacements of
+`exec-retention.json` in a five-second interval and another during the
+1,232 ms first-grant check. The enrollment identity and accepted heartbeat
+stayed stable during the check. The [execution worker](../../internal/nodeclient/guest_exec.go)
+runs even on an empty node and [persists its rejection floor](../../internal/nodeclient/exec_retention.go)
+before collecting acknowledged identities. The replacement changes the
+directory stamp checked by the [locked reader](../../internal/serviceinstall/upgrade_genesis_data_linux.go).
+This trace establishes a conflict on the measured run. It cannot identify
+the cause of every earlier refusal.
+
+Keep the rejection floor, stamp checks and observation cancellation in
+force. The first two passing guests set `exec_reconciliation: false` in their
+original plans. Automatic qualification, lifecycle and runtime reconciliation
+remained enabled. No live service was stopped or reconfigured to create the
+window.
+
+## Verification
+
+The first pass at `7b77ff492055adf6a7b74b5c036c3ba3aa158e9e`
+used the pre-rename data root. A repeat at
+`3279daffc2e07a8aea9762b62b8e6d6c2d1e56d8` used the documented
+`/var/lib/shapebox` root. One attempt at the new path timed out at
+the plan review before installation. A fresh guest passed all checks.
+The trace was quiet during both the first-grant check and the authorization
+test in each passing guest.
+
+| Fixture | First-grant check | Authorization test |
+| --- | ---: | ---: |
+| Original | 1,936 ms | 6,869 ms |
+| Documented data root | 1,512 ms | 6,624 ms |
+
+- Checked both signed releases, restricted networking, the running helper
+  and node, Linux readiness, current enrollment certificate, original
+  installation receipt and absence of retained machines. An altered
+  certificate pin failed the live check.
+- Approved a helper-only artifact change on a cordoned node. An otherwise
+  valid request with a different key received HTTP 409 before acquiring
+  a verifier. No authorization rows or audit event appeared.
+- Held the audit chain head, observed PostgreSQL waiting on that lock and
+  confirmed a separate DATA lock could not be acquired. Canceled the
+  observer. The lease closed once, DATA became available and the transaction
+  left no grant, issuing head, outcome or authorization audit event.
+- A fresh observation issued one 600-second class (ii) grant. The
+  [installed verifier](../../internal/serviceinstall/upgrade_issue_ins01vm_linux.go)
+  checked the signature, release, generation and floors. An altered
+  authorization, wrong manifest and omitted state-writing acknowledgement
+  were refused. The acknowledged projection retained the rollback refusal.
+- Reconstructed the successor head from the pinned prior and signed
+  response. Replayed without a new verifier. The bytes matched. SQL
+  contained exactly one head, one grant, one open unreported outcome
+  and one successful authorization audit event bound to the operator,
+  session, node and envelope digest.
+- The six installed checks passed. Heartbeats advanced from 1 to 2, 4
+  and 5. Installation replay retained both original service invocations
+  and zero restarts. There was no upgrade journal or installed R2 agent.
+  Each VM powered off and its disposable disks were removed.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Original test executable | `042ea71b2a89009b8d812009b6b2ffac0648e367d4ec8023b71c8fabcf28b2ac` |
+| Reviewed R2 control plane | `7c830bfe124566307936b9e2567ff8d22dd97013ef3185ae22dac223b2d4fc95` |
+| R2 manifest | `b584882e3bc208b1e9ffb8085793665986b23414130ea91e009f48ce07931b5f` |
+| Worker-enabled trace review | `ced3c8ea51f6e4208687dd9ffd97619839f1c8058c83d214d010a33ffeb9928d` |
+| Worker-enabled cleanup | `8da12941b8e4bf7a78a7887e9cf7c37deff542b0ac97f630d1e298bb28e9f84f` |
+| Original result | `0a90c893a780afb2ff77baf07a38f6fd34a441bdb198a036b8dae8886a6b1c43` |
+| Original review | `f27f0de88466dfd0d02d2d7cea5fe9e6330238453ce0b7d0fd97a9322e1ae758` |
+| Original cleanup | `b15e18f9053382dbcb1451d8c5d6d000652c26f74b63e84335b0c075e196c04d` |
+| Documented root test executable | `d49dac8a473d03131fecf1ab25db9ce7b2fcc05b743dab3e151dd5cb22e8db00` |
+| Documented root result | `9c80d18be449acfc7f312c38b76843834817a578cbd5f37d4ef8ae194cb9c4c6` |
+| Documented root review | `089db0a6bb16d627d4f1840860bb006d6043ce7095f158a423de2e3462ac0e2f` |
+| Documented root cleanup | `1b21d09ecc85a9ecf0ef088ecfb76f941cea28b65b8c1e1db7143f2a87d5c8b1` |
+
+## Compare the committed receipt to an independently reconstructed entry
+
+A fresh guest used the same two releases, the documented DATA path and
+the worker-disabled plan. The tagged test at `4e746117ed368c95376bffd7c0d11ce5f9bb12b3`
+read the single authorization with `machines.ReadUpgradeIssuerSnapshot`
+under the runtime role. The expected row came from the approved actor,
+request key digest, original installation and verified reply. The
+database did not choose the expected head.
+
+The verifier locked DATA again, watched the agent directory, held both
+process identities and checked the installation before and after the
+comparison. Fresh guest-local inventory and issuer witnesses answered
+11 distinct challenges. A changed request key failed after four
+challenges. A changed history entry paired with that key failed after
+three. The original entry and slot matched after four further challenges.
+Both negative cases used in-memory inputs and left SQL untouched.
+
+The grant test, including cancellation, issuance, replay and receipt
+checks, took 8.700 seconds. All eight final SQL counts were one. The
+heartbeat sequence advanced from 1 to 2, then 4 and 5 across the
+observations. The helper and node kept their original service invocations.
+Installation replay succeeded, both services stopped and the disposable
+storage was removed. The guest ran for 205.31 seconds.
+
+This confirms correspondence in one isolated guest. It cannot establish
+independent operator custody, continuity between observations, absence
+of later revocation, or permission to consume the grant. No installed
+upgrade journal or candidate was created.
+
+| Receipt comparison | SHA-256 |
+| --- | --- |
+| Test executable | `006874fd78d6b3a339e0e40f5091107daa8a9cf8d39588628e0b6cc04c9477a6` |
+| Result | `de0baf5d7313dfe3fdfb3466b49460222b417d214f9ff09d42fb7c80f6efea37` |
+| Review | `c0889c0aa3e7c0071996b0059b99995ec1538689b214b5ce828af76094ee62aa` |
+| Cleanup | `ecf850fea130ec407ccbee47139f74052abcdef95ea13bb42c1f9da63cccc707` |
+
+See the [disposable procedure](../testing/upgrade-installed-helper.md#verify-first-authorization-in-a-disposable-guest).
+
+## Repeat with the execution worker enabled
+
+The earlier installed run refused a directory change while an idle
+worker advanced its retention floor. The next run used two independently
+reproduced test packages. Both declared that helper startup writes state.
+The source participates in the [exec lock](../exec-request-retention.md).
+The target adds the opt-in authorization code. Neither is a public release.
+
+| Verified input | Installed source | Target and control plane |
+| --- | --- | --- |
+| Version | `v0.0.0-ci.3` | `v0.0.0-ci.4` |
+| Commit | `ccb432f35e7c42c5e101374680b88f927dd4a5a8` | `40f7d005940b4f5af11bda1d2874cc4837237303` |
+| Archive SHA-256 | `a387f96ffc923d0874a8a26acbcc9ea6ac42392418d47900012d413515a3f412` | `fdc6bda9ea7dde068213c1e3c661a2f4cd5681ffd38e4aee474b2a4c3523210e` |
+| Manifest SHA-256 | `27f20157f9cd6ebb8ff659f8b473c66df8a1c13c931127fc6c7a94446fd6eae8` | `2f2b4a293b977e2567cf0e88a5a9ff42bbb584f4f84fae2b99958e16859ebf26` |
+| Node agent SHA-256 | `47950c65dea7380492229640e07ff6e204caf0240c22bf70134e3290da4a1cc0` | `d7fc9616897ab15d486a918cf97613af65d29661fc5a65cfc688b80640ebfdad` |
+| Packaged compatibility SHA-256 | `cb940772215da54eb99ad31665d33be5456498f1793fba3be59cd10e7ea3a265` | `6584be730ec4ca73e0f27d897e079b16c611841e9e02ae367b4d383937890352` |
+
+The verifier used the compatibility record embedded by the packager,
+including the source commit. The input declaration alone has different
+bytes. Two clean builds per release agreed under a temporary signing
+identity. A restored test publisher signed both final manifests. The
+test VM received only public verification material. Both CLI checks
+matched all 16 fields and refused a higher epoch.
+
+A fresh Ubuntu 24.04 guest installed the source with exec reconciliation
+enabled from the outset. The tagged observer at
+`9b01361d3ecb4b1ff933f5a2348aaf4ad6534789` required
+separate approval of the source and agent. It compared both running
+executables, the process-visible bind, the original installed configuration
+and unit identities, the lifetime lock and the enrollment. It held a
+separate exclusive lock on the agent directory during each guarded
+observation. An independent watch still canceled the observation on
+process loss or directory changes.
+
+Two atomic retention-file replacements were observed during the
+five seconds before standalone genesis. In that command the test
+refused missing and altered approval, then checked an unchanged
+watermark stamp for **five seconds under lock**. The full command took
+7.859 seconds. The worker replaced the file again after release.
+
+All six guest tests passed with heartbeat samples 1, 2, 4 and 5,
+unchanged service invocations and zero restarts. The authorization
+command took 11.746 seconds. Its audit cancellation, single issuance,
+exact replay, receipt comparison and all eight database checks passed.
+The original worker replaced the retention file again after that command.
+The outer monitor observed one replacement during the standalone command
+and three during the authorization command. Those commands include
+work outside each protected interval. Neither observation relied on
+silencing the entire worker or ignoring directory events.
+
+The original installation replay passed. Both services stopped and
+the guest powered off after 202.31 seconds. The disposable storage
+was retired after receipt review. The test did not consume the grant,
+publish an installed intent, stage the target or settle an upgrade.
+
+| Worker-enabled test | SHA-256 |
+| --- | --- |
+| Signed pair review | `21171bf3e70cfc37c5172d4c2569653ae1c0719168e3dba157d644a05f1d8908` |
+| Test executable | `1cc00c25ead545a1a8cd711a26b5ec55f246c7c35572259a517839f7b5127869` |
+| Result | `a9792909f890f50901e5d0092ff030aa76c8da52c666ae828852e3cf73c52a7a` |
+| Review | `77770e9db99eecaf3534385ea51738326f7cc7b206e9a10b53ed6fe48c2cc9cb` |
+| Cleanup | `a7593cac17f696fba9e2d466007e39f4d4eab9bf1eb9456ec5b472231b50763a` |
+
+See the [worker-enabled procedure](../testing/upgrade-installed-helper.md#repeat-first-authorization-with-exec-reconciliation-enabled).
+Independent production custody, installed upgrade, service health,
+recovery and settlement still require separate evidence.
+
+## Compare the sealed proposal on the installed node
+
+A fresh Ubuntu 24.04 guest repeated the worker-enabled test with
+observer `abbdbd7eedd4a5a6474cf3069996a860f25458af` and the same
+two signed releases. The observer rebuilt the proposed journal and
+operator document independently from the issued grant, signed
+manifests, current installation and recorded creation time. It
+compared the exact sealed bytes and the acknowledgement that
+automatic rollback is unavailable.
+
+Under the original data lock, a changed journal digest and a changed
+operator document digest each failed before a live probe or witness
+challenge. The original proposal passed with one fresh observation
+between four new signed challenges. The issuer, inventory, inventory
+and issuer responses brought the receipt and proposal total to 15.
+The test supplied no continuation. The installed launch check still
+refused this state-writing upgrade.
+
+The combined authorization, replay, receipt and proposal test took
+14.573 seconds. All eight database counts were one. Heartbeat sequence
+numbers advanced from 1 to 2, 4 and 5 with zero service restarts.
+The worker resumed, the install replay passed, the target remained
+absent and no upgrade journal appeared. The guest powered off after
+209.76 seconds. Its disposable storage was removed after verification.
+
+| Locked proposal test | SHA-256 |
+| --- | --- |
+| Test executable | `292ee1f6b349ce80e68c141d0be92e8befba70e6ce070cae95e5a1dc62cea9c5` |
+| Result | `8067cae4d1da57d944eb3e1088cf31ca02950058fcbd121d49bd35c19413ca05` |
+| Review | `45e39eac21bd2a4786d165bef198005992a7a219a258aecac1da585eff1d7156` |
+| Cleanup | `0a5df3bf443ffba1c367ffe4e74237e391201671dbf2b55e744daad1dcef3a81` |
+
+The [test procedure](../testing/upgrade-installed-helper.md#check-the-sealed-proposal-before-admission)
+uses guest-local test witnesses. Independent owner approval, upgrade
+execution, recovery and settlement remain open.

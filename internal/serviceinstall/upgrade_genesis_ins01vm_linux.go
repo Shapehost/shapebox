@@ -15,6 +15,7 @@ import (
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/release"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
 
@@ -23,6 +24,39 @@ import (
 // for the preselected initial installation and empty issuance history.
 // The lease stays here and is canceled without issuing a grant.
 func CheckINS01VMGenesis(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment) string {
+	return withINS01VMGenesis(ctx, p, path, pair, completion, enrolled, nil)
+}
+
+// The standalone cancellation test and the disposable issuer each need
+// their own observation, keys, challenges and single-use verifier.
+type ins01VMFirst struct {
+	plan     Plan
+	review   ins01PairReview
+	live     runningUpgradeUnits
+	in       installedObservationInput
+	pin      upgradeGenesisPin
+	enrolled INS01VMEnrollment
+	expiry   time.Time
+}
+
+type ins01VMCheck func(context.Context, ins01VMFirst, upgradeInitialInstall, upgradeReleaseArchive) string
+
+type ins01VMConsumer func(context.Context, context.Context, context.CancelFunc, ins01VMFirst, func(context.Context) (upgradegrant.GenesisLease, error)) string
+
+func withINS01VMGenesis(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, use ins01VMConsumer) string {
+	return withINS01VMInstallation(ctx, p, path, pair, completion, enrolled, func(ctx context.Context, first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
+		if use == nil {
+			if why := first.proveCycle(ctx); why != "" {
+				return why
+			}
+		}
+		return first.exercise(ctx, initial, archive, use)
+	})
+}
+
+// Share the pinned installation, enrollment and process checks. Each
+// observation supplies its own witnesses and has no access to earlier keys.
+func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, check ins01VMCheck) string {
 	plan, err := PlanFileBytes(p)
 	if err != nil || upgradeReviewExpired(ctx) || ValidatePlan(p) != nil || os.Geteuid() != 0 ||
 		p.Snapshot.Architecture != "amd64" || p.Forwarding != nil || p.RuntimeTrust == nil ||
@@ -103,7 +137,8 @@ func CheckINS01VMGenesis(ctx context.Context, p Plan, path, pair, completion str
 	}
 	var step string
 	after, err := withRunningProcesses(ctx, live.node.MainPID, live.helper.MainPID, func() (runningUpgradeUnits, error) {
-		step = exerciseINS01VMGenesis(ctx, in, p, pin, initial, archive, enrolled, expiry)
+		first := ins01VMFirst{p, review, live, in, pin, enrolled, expiry}
+		step = first.inspectCycle(ctx, initial, archive, check)
 		if step != "" {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
@@ -122,7 +157,8 @@ func CheckINS01VMGenesis(ctx context.Context, p Plan, path, pair, completion str
 	return ""
 }
 
-func exerciseINS01VMGenesis(ctx context.Context, in installedObservationInput, p Plan, pin upgradeGenesisPin, initial upgradeInitialInstall, archive upgradeReleaseArchive, enrolled INS01VMEnrollment, expiry time.Time) string {
+func (first ins01VMFirst) exercise(ctx context.Context, initial upgradeInitialInstall, archive upgradeReleaseArchive, use ins01VMConsumer) string {
+	in, p, pin, enrolled, expiry := first.in, first.plan, first.pin, first.enrolled, first.expiry
 	inventory, journalKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return "inventory-key"
@@ -187,6 +223,16 @@ func exerciseINS01VMGenesis(ctx context.Context, in installedObservationInput, p
 	verify, err := in.genesisVerifier(observer, pin, enrolled.LeafDER)
 	if err != nil || verify == nil || len(seen) != 0 {
 		return "prepare-genesis"
+	}
+	if use != nil {
+		first.in = in
+		if why := use(ctx, observer, cancel, first, verify); why != "" {
+			return why
+		}
+		if len(seen) != len(order) {
+			return "genesis-challenges"
+		}
+		return ""
 	}
 	lease, err := verify(ctx)
 	if err != nil || lease == nil {
