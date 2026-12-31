@@ -99,7 +99,7 @@ func ins01SettlementFixture(t *testing.T, n int) (*ins01Settlement, ins01Settlem
 	journalOK(t, err)
 	defer clear(publisher)
 	_, catalog := archiveUpgradeWithKey(t, f, "new", publisher)
-	initialUpgradeFixtureWithDeclaration(t, f, catalog, publisher, upgradeNodeSource(t, f.e.Installed, f.e.NodeID), true)
+	initialUpgradeFixtureWithDeclaration(t, f, catalog, publisher, upgradeNodeSource(t, f.e.Installed, f.e.NodeID), ins01SourceWritesState)
 	prior := initialUpgradeIssuerHead(f.a.NodeID, f.b.FromReceiptSHA256)
 	actor, request, auth := strings.Repeat("c", 32), hash([]byte("request")), f.sign(t)
 	row := string(upgradeJSON(t, upgradeIssuerEntry{1, prior.SHA256, actor, request, json.RawMessage(auth)}))

@@ -44,7 +44,11 @@ func TestINS01LaunchRequest(t *testing.T) {
 	if !r.authorized() {
 		t.Fatal("valid ordinary request refused")
 	}
-	for _, domain := range []string{"eligible-proposal", "reserve-intent", "stop-admission", "operator-login", "thawed-snapshot"} {
+	other := "rollback-launch"
+	if INS01RollbackPair {
+		other = "ordinary-launch"
+	}
+	for _, domain := range []string{other, "eligible-proposal", "reserve-intent", "stop-admission", "operator-login", "thawed-snapshot"} {
 		t.Run(domain, func(t *testing.T) {
 			bad := r
 			bad.permit = hash([]byte("shapebox/ins01-" + domain + "-test/v1\x00" + r.pair + r.completion + r.enrolled.Generation + r.review))

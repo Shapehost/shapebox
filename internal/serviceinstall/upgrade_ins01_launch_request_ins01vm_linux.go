@@ -14,13 +14,6 @@ import (
 // inspection, login rehearsal or writer slot can select an installed launch.
 // Exact reviewed test releases must also pass the normal signature, floor,
 // installation, projection and journal checks.
-const (
-	ins01LaunchPair   = "099ca84127880aac59255fe06de4771c565e32c721a48314aef197e99f6e55d7"
-	ins01LaunchTarget = "edc4468d91b6d100e1db96a90ddca95bede6a7f9e2d00f89b38cc9077e3c0092"
-	ins01LaunchAgent  = "1b726f8e7cb01f400ca61eaedb0ec66f90d940317d3f4bbb1e58bfc38ecf0ce9"
-	ins01LaunchDomain = "shapebox/ins01-ordinary-launch-test/v1\x00"
-)
-
 type ins01LaunchApproval struct {
 	Actor, Class, KeySHA256, TargetPolicySHA256 string
 	Proposal                                    machines.UpgradeAuthorizationInput

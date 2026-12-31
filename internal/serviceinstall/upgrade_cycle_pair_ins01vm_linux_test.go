@@ -5,7 +5,11 @@ package serviceinstall
 import "testing"
 
 func TestINS01PairCompatibility(t *testing.T) {
-	if INS01EligiblePair {
+	if INS01RollbackPair {
+		if !INS01EligiblePair || ins01R1 != "v0.0.0-ci.5" || ins01R2 != "v0.0.0-ci.6" || ins01SourceFloor != "v0.0.0-ci.4" {
+			t.Fatal("changed rollback pair or lost the installed floor")
+		}
+	} else if INS01EligiblePair {
 		if ins01R1 != "v0.0.0-ci.4" || ins01R2 != "v0.0.0-ci.5" || ins01SourceFloor != "v0.0.0-ci.3" {
 			t.Fatal("changed eligible pair or lost the previous source floor")
 		}
@@ -16,7 +20,7 @@ func TestINS01PairCompatibility(t *testing.T) {
 		version, floor string
 		writes         bool
 	}{
-		{ins01R1, ins01SourceFloor, true}, {ins01R2, ins01R1, !INS01EligiblePair},
+		{ins01R1, ins01SourceFloor, !INS01RollbackPair}, {ins01R2, ins01R1, !INS01EligiblePair},
 	} {
 		if !ins01ExpectedRelease(role.version, role.floor, role.writes) ||
 			ins01ExpectedRelease(role.version, role.floor, !role.writes) ||
@@ -26,7 +30,7 @@ func TestINS01PairCompatibility(t *testing.T) {
 			t.Fatal("wrong compatibility accepted for", role.version)
 		}
 	}
-	if INS01EligiblePair && (ins01ExpectedRelease(ins01R1, ins01R1, true) ||
+	if INS01EligiblePair && (ins01ExpectedRelease(ins01R1, ins01R1, !INS01RollbackPair) ||
 		ins01ExpectedRelease(ins01R2, ins01SourceFloor, false)) {
 		t.Fatal("interchanged signed floors")
 	}
