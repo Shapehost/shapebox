@@ -17,8 +17,12 @@ func TestINS01PeerLaunchApproval(t *testing.T) {
 	id := func(c string) string { return strings.Repeat(c, 32) }
 	sha := func(c string) string { return strings.Repeat(c, 64) }
 	der := []byte("enrollment carried by trusted parent")
-	p := ins01ParentApproval{Pair: ins01EligibleReview, Completion: sha("a"), Generation: sha("c"), Node: id("d"), Actor: id("e"), Login: id("b"), Leaf: hex.EncodeToString(der), Fingerprint: ins01Digest(der)}
-	q := machines.UpgradeAuthorizationInput{NodeID: p.Node, GenerationSHA256: p.Generation, InstallSHA256: p.Completion, ManifestSHA256: ins01ForwardManifest, PolicyID: id("f"), ValiditySeconds: 600}
+	want, other := ins01ExpectedPeerPins()
+	p := ins01ParentApproval{Pair: want.pair, Completion: sha("a"), Generation: sha("c"), Node: id("d"), Actor: id("e"), Login: id("b"), Leaf: hex.EncodeToString(der), Fingerprint: ins01Digest(der)}
+	q := machines.UpgradeAuthorizationInput{NodeID: p.Node, GenerationSHA256: p.Generation, InstallSHA256: p.Completion, ManifestSHA256: want.manifest, PolicyID: id("f"), ValiditySeconds: 600}
+	permit := func(a *ins01ParentApproval, domain string) {
+		a.Permit = ins01Digest([]byte(domain + a.Pair + a.Completion + a.Generation + a.Review))
+	}
 	approve := func(q machines.UpgradeAuthorizationInput) ins01ParentApproval {
 		a := p
 		raw, err := json.Marshal(struct {
@@ -30,12 +34,12 @@ func TestINS01PeerLaunchApproval(t *testing.T) {
 		}
 		a.Approval = string(raw)
 		a.Review = ins01Digest(raw)
-		a.Permit = ins01Digest([]byte(ins01ForwardPermit + a.Pair + a.Completion + a.Generation + a.Review))
+		permit(&a, want.permit)
 		return a
 	}
 	accepted := approve(q)
 	got, err := accepted.checked(p.Actor)
-	if err != nil || got.Node != p.Node || got.Generation != p.Generation || got.CycleApproval != ins01ForwardCycle || !bytes.Equal(got.LeafDER, der) {
+	if err != nil || got.Node != p.Node || got.Generation != p.Generation || got.CycleApproval != want.cycle || !bytes.Equal(got.LeafDER, der) {
 		t.Fatal("positive binding")
 	}
 	for name, change := range map[string]func(*ins01ParentApproval){
@@ -43,6 +47,24 @@ func TestINS01PeerLaunchApproval(t *testing.T) {
 		"session":     func(x *ins01ParentApproval) { x.Login = x.Actor },
 		"certificate": func(x *ins01ParentApproval) { x.Fingerprint = x.Generation },
 		"pair":        func(x *ins01ParentApproval) { x.Pair = sha("6") },
+		// Recompute the dependent values so stale hashes cannot hide a scope error.
+		"other pair": func(x *ins01ParentApproval) {
+			x.Pair = other.pair
+			permit(x, want.permit)
+		},
+		"other permit": func(x *ins01ParentApproval) { permit(x, other.permit) },
+		"other manifest": func(x *ins01ParentApproval) {
+			a := q
+			a.ManifestSHA256 = other.manifest
+			*x = approve(a)
+		},
+		"other fixture": func(x *ins01ParentApproval) {
+			a := q
+			a.ManifestSHA256 = other.manifest
+			*x = approve(a)
+			x.Pair = other.pair
+			permit(x, other.permit)
+		},
 		"direction": func(x *ins01ParentApproval) {
 			x.Permit = ins01Digest([]byte("shapebox/ins01-eligible-proposal-test/v1\x00" + x.Pair + x.Completion + x.Generation + x.Review))
 		},

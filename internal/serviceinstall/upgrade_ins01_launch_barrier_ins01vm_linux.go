@@ -20,7 +20,7 @@ func (h *ins01StageHolders) verifiedNode(ctx context.Context) (bool, error) {
 }
 
 func (h *ins01StageHolders) verifiedEntry(ctx context.Context, name string) (bool, error) {
-	if name != nodeStartedName && name != nodeVerifiedName {
+	if name != nodeStartedName && name != nodeVerifiedName && (!INS01RollbackPair || name != "receipt.json") {
 		return false, ErrRecoveryRequired
 	}
 	if h == nil || h.lost.Load() || h.state.data == nil || !validHash(h.reviewed) || upgradeReviewExpired(ctx) {
@@ -56,6 +56,7 @@ type ins01InstallerBarrier struct {
 	exchange                    *ins01Exchange
 	starting, sampled           atomic.Bool
 	entered, used, passed, lost atomic.Bool
+	rollback                    atomic.Pointer[ins01RollbackReadback]
 }
 
 func (b *ins01InstallerBarrier) exclusive(ctx context.Context) (err error) {
@@ -77,6 +78,9 @@ func (b *ins01InstallerBarrier) exclusive(ctx context.Context) (err error) {
 			return b.window.Load().after(ctx, b.awaitQualification)
 		}
 		return nil
+	}
+	if INS01RollbackPair {
+		return b.rollbackExclusive(ctx)
 	}
 	o := h.stage.Load()
 	if o == nil || !o.retired.Load() {
@@ -115,6 +119,7 @@ type ins01SupervisorBarrier struct {
 	arrived       chan struct{}
 	measured      chan struct{}
 	used          atomic.Bool
+	rollback      ins01RollbackMeasurement
 }
 
 func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge) (ins01LaunchAnswer, error) {
@@ -127,6 +132,13 @@ func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge)
 		if validHash(d.reviewed) && q == (ins01LaunchChallenge{Role: q.Role, Reviewed: d.reviewed}) {
 			s.phase = q.Role
 		}
+		return zero, s.fail()
+	}
+	if q.Role == ins01ConfirmRollbackMeasurement {
+		s.phase = "measurement"
+		return s.rollbackAnswer(ctx, q)
+	}
+	if INS01RollbackPair && q.Role == ins01ConfirmMeasurement {
 		return zero, s.fail()
 	}
 	if q.Role == ins01ConfirmQualification {

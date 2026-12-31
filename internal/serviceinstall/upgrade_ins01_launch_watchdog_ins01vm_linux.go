@@ -26,7 +26,11 @@ func (s *ins01LaunchSession) observing(ctx context.Context) error {
 	if o == nil || o != s.timeline.stage.Load() || o.failed.Load() || o.reviewed != s.timeline.draft.reviewed || !s.timeline.holds(ctx) {
 		return s.fail()
 	}
-	if o.retired.Load() {
+	if INS01RollbackPair {
+		if s.barrier == nil || !s.barrier.rollback.protected(ctx, h, o) {
+			return s.fail()
+		}
+	} else if o.retired.Load() {
 		if !h.forwardHeld(ctx) {
 			return s.fail()
 		}
@@ -53,7 +57,7 @@ func (s *ins01LaunchSession) observe(ctx context.Context, request ins01LaunchReq
 		return s.fail()
 	}
 	// The first guard publishes the measured holder just before its caller
-	// pins the observer. No guard waits on this goroutine.
+	// pins the observer. Rollback begin waits only for the running source.
 	for s.timeline.stage.Load() == nil {
 		if s.failed.Load() || s.timeline.failed.Load() || upgradeReviewExpired(ctx) {
 			return s.fail()
@@ -79,6 +83,9 @@ func (s *ins01LaunchSession) observe(ctx context.Context, request ins01LaunchReq
 		Observation: d.next.Observation, PlanSHA256: d.reviewed, InstallSHA256: request.completion, ManifestSHA256: ins01LaunchTarget, TargetSHA256: ins01LaunchAgent,
 		IssuerHeadSHA256: head.HeadSHA256, NodeConfig: []byte(in.catalog.Initial.NodeConfig), NodeCA: in.ca, HelperPreflight: []byte(in.catalog.Initial.HelperPreflight),
 		Enrollment: request.enrolled, Intent: s.timeline.intent, Issuer: d.authorities.head, Protected: s.observing,
+	}
+	if INS01RollbackPair {
+		return s.observeRollback(ctx, sample, head, submit)
 	}
 	return s.observeHeartbeat(ctx, sample, head, submit, INS01ObserveLaunch)
 }

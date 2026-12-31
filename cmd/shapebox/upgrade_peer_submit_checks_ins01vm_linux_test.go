@@ -18,6 +18,12 @@ func TestINS01PeerForwardOffer(t *testing.T) {
 	_, _, r := ins01ForwardFixture(t)
 	now := time.Now()
 	offer := ins01CoordinateOffer{upgradegrant.CoordinationRegistration{Forward: &r}, now.Add(27 * time.Second), now.Add(45 * time.Second)}
+	if serviceinstall.INS01RollbackPair {
+		if offer.valid(now) {
+			t.Fatal("forward offer in rollback fixture")
+		}
+		return
+	}
 	if !offer.valid(now) {
 		t.Fatal("valid offer")
 	}

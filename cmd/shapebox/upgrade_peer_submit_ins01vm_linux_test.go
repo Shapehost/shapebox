@@ -14,8 +14,8 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
-type ins01Initiate struct{ Scope ins01ForwardScope }
-type ins01IntentReady struct{ Scope ins01ForwardScope }
+type ins01Initiate struct{ Scope ins01PeerScope }
+type ins01IntentReady struct{ Scope ins01PeerScope }
 type ins01CoordinateOffer struct {
 	Registration              upgradegrant.CoordinationRegistration
 	ReviewUntil, ObserveUntil time.Time
@@ -46,15 +46,15 @@ func (l *ins01Link) exchange(ctx context.Context, f func() error) error {
 // There is only one submitter. The child may supply public role keys but
 // never the scope, observed registration, review digest or login identity.
 type ins01Submitter struct {
-	link          *ins01Link
-	cp            *net.UnixConn
-	actor, login  string
-	enrolled      serviceinstall.INS01VMEnrollment
-	scope         atomic.Pointer[ins01ForwardScope]
-	bundle        atomic.Pointer[serviceinstall.INS01ChildChannels]
-	claimed       atomic.Bool
-	confirmed     atomic.Pointer[ins01CoordinateConfirmed]
-	qualification atomic.Pointer[ins01QualificationPin]
+	ins01LaunchState
+	link         *ins01Link
+	cp           *net.UnixConn
+	actor, login string
+	enrolled     serviceinstall.INS01VMEnrollment
+	scope        atomic.Pointer[ins01PeerScope]
+	bundle       atomic.Pointer[serviceinstall.INS01ChildChannels]
+	claimed      atomic.Bool
+	confirmed    atomic.Pointer[ins01CoordinateConfirmed]
 }
 
 func (s *ins01Submitter) open(ctx context.Context, node, plan string) (serviceinstall.INS01OwnerLinks, error) {
@@ -63,7 +63,7 @@ func (s *ins01Submitter) open(ctx context.Context, node, plan string) (servicein
 		!ins01Actor.MatchString(s.login) || s.login == s.actor || ctx == nil || ctx.Err() != nil {
 		return zero, errINS01Peer
 	}
-	scope := ins01ForwardScope{node, plan, s.enrolled.Generation, s.enrolled.Fingerprint}
+	scope := ins01PeerScope{Node: node, Plan: plan, SourceGeneration: s.enrolled.Generation, Certificate: s.enrolled.Fingerprint, Completion: s.completion}
 	if !scope.valid() || !s.scope.CompareAndSwap(nil, &scope) {
 		return zero, errINS01Peer
 	}
@@ -98,16 +98,29 @@ func (s *ins01Submitter) issue(ctx context.Context, k serviceinstall.INS01ChildK
 }
 
 func (o ins01CoordinateOffer) valid(now time.Time) bool {
-	return o.Registration.Valid() && o.Registration.Forward != nil && o.ReviewUntil.After(now) &&
+	if !o.Registration.Valid() || (o.Registration.Rollback != nil) != serviceinstall.INS01RollbackPair {
+		return false
+	}
+	var expires time.Time
+	if serviceinstall.INS01RollbackPair {
+		expires = o.Registration.Rollback.Expires
+	} else {
+		expires = o.Registration.Forward.Expires
+	}
+	return o.ReviewUntil.After(now) &&
 		!o.ReviewUntil.After(now.Add(30*time.Second)) && !o.ReviewUntil.After(o.ObserveUntil) &&
-		!o.ObserveUntil.After(now.Add(180*time.Second)) && !o.ObserveUntil.After(o.Registration.Forward.Expires)
+		!o.ObserveUntil.After(now.Add(180*time.Second)) && !o.ObserveUntil.After(expires)
 }
 
 func (s *ins01Submitter) submit(ctx context.Context, e machines.UpgradeHeartbeatEvidence) error {
-	if s == nil || ctx == nil || ctx.Err() != nil || !s.claimed.CompareAndSwap(false, true) || s.link == nil || s.cp == nil || e.Forward == nil || e.Rollback != nil {
+	if s == nil || ctx == nil || ctx.Err() != nil || !s.claimed.CompareAndSwap(false, true) || s.link == nil || s.cp == nil {
 		return errINS01Peer
 	}
-	pin := ins01QualificationPin{reg: *e.Forward, head: e.Head, review: e.ReviewUntil}
+	original := e
+	if e.Forward != nil {
+		snapshot := *e.Forward
+		original.Forward = &snapshot
+	}
 	scope, bundle := s.scope.Load(), s.bundle.Load()
 	end, ok := ctx.Deadline()
 	// Shorten the local windows before sending their UTC timestamps to the
@@ -119,7 +132,7 @@ func (s *ins01Submitter) submit(ctx context.Context, e machines.UpgradeHeartbeat
 	if cap := now.Add(27 * time.Second); e.ReviewUntil.After(cap) {
 		e.ReviewUntil = cap
 	}
-	offer := ins01CoordinateOffer{upgradegrant.CoordinationRegistration{Forward: e.Forward}, e.ReviewUntil, end.UTC()}
+	offer := ins01CoordinateOffer{ins01ObservedRegistration(e), e.ReviewUntil, end.UTC()}
 	if !ok || scope == nil || bundle == nil || !offer.valid(time.Now()) {
 		return errINS01Peer
 	}
@@ -132,14 +145,14 @@ func (s *ins01Submitter) submit(ctx context.Context, e machines.UpgradeHeartbeat
 	if _, err := o.MarshalPacket(); err != nil {
 		return errINS01Peer
 	}
-	pin.deadline = offer.ObserveUntil
 	if s.link.exchange(ctx, func() error {
 		step, cancel := context.WithDeadline(ctx, offer.ReviewUntil)
 		defer cancel()
 		var reply ins01CoordinateAccepted
 		c := s.link.channel
 		if c.SetDeadline(offer.ReviewUntil) != nil || ins01Send(c, offer) != nil || s.link.approveReview(step, digest) != nil || ins01Receive(c, &reply) != nil ||
-			reply.Approved != digest || step.Err() != nil || httpapi.SendUpgradeObservation(ctx, s.cp, o) != nil ||
+			reply.Approved != digest || step.Err() != nil || s.startCustody(step, *bundle, offer, digest) != nil ||
+			step.Err() != nil || httpapi.SendUpgradeObservation(ctx, s.cp, o) != nil ||
 			step.Err() != nil || ins01Send(c, ins01CoordinateArmed{digest}) != nil || c.SetDeadline(offer.ObserveUntil) != nil {
 			return errINS01Peer
 		}
@@ -148,7 +161,7 @@ func (s *ins01Submitter) submit(ctx context.Context, e machines.UpgradeHeartbeat
 			return errINS01Peer
 		}
 		return nil
-	}) != nil || !s.qualification.CompareAndSwap(nil, &pin) {
+	}) != nil || !s.retainConfirmation(original, offer.ObserveUntil) {
 		return errINS01Peer
 	}
 	return nil

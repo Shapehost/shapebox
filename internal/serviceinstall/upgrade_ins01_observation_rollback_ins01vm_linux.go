@@ -23,6 +23,12 @@ import (
 // the operator's readiness signal. No callback authorizes a service job.
 func INS01ObserveRollback(ctx context.Context, in INS01ObservationInput, sourceManifestSHA256 string,
 	restart func(context.Context) (time.Time, error), submit func(context.Context, machines.UpgradeHeartbeatEvidence) error) (result error) {
+	return ins01ObserveRollback(ctx, in, sourceManifestSHA256, nil, restart, submit, nil)
+}
+
+func ins01ObserveRollback(ctx context.Context, in INS01ObservationInput, sourceManifestSHA256 string,
+	captured func(context.Context, restoredFleetSource) error, restart func(context.Context) (time.Time, error),
+	submit func(context.Context, machines.UpgradeHeartbeatEvidence) error, restored *runningUpgradeUnits) (result error) {
 	if upgradeReviewExpired(ctx) || restart == nil || submit == nil || in.Protected == nil || in.Issuer == nil || in.Intent == nil ||
 		in.Data == nil || in.Agent == nil || in.Opt == nil || in.Units == nil || in.Config == nil ||
 		len(in.Observation) > 128<<10 || len(in.NodeConfig) > maxJSON || len(in.HelperPreflight) > maxJSON ||
@@ -67,7 +73,10 @@ func INS01ObserveRollback(ctx context.Context, in INS01ObservationInput, sourceM
 	o.lease = lease
 	source, err := captureRestoredFleetSource(ctx, original.Installed, in.PlanSHA256, in.Enrollment.Generation,
 		runningReportReview{observeRunningUpgrade, ins01ObservedGeneration}, o.owns, nodeHealthUsec)
-	if err != nil || !o.capture(ctx) || !lease.Intact() || !o.waitStage(ctx, "rollback_intent") {
+	// Signal only after a real source capture. capture waits for admission
+	// closure, which cannot occur while the first stage guard is held.
+	if err != nil || captured != nil && (!INS01RollbackPair || !lease.Intact() || captured(ctx, source) != nil) ||
+		!o.capture(ctx) || !lease.Intact() || !o.waitStage(ctx, "rollback_intent") {
 		return ErrRecoveryRequired
 	}
 	at, err := restart(ctx)
@@ -88,7 +97,16 @@ func INS01ObserveRollback(ctx context.Context, in INS01ObservationInput, sourceM
 		return ErrRecoveryRequired
 	}
 	o.registration = evidence.Rollback.Registration
-	return o.submit(step, evidence, submit)
+	if o.submit(step, evidence, submit) != nil {
+		return ErrRecoveryRequired
+	}
+	if restored != nil {
+		if !INS01RollbackPair || o.units == (runningUpgradeUnits{}) || !o.owns(step, o.units.process) {
+			return ErrRecoveryRequired
+		}
+		*restored = o.units
+	}
+	return nil
 }
 
 type ins01RollbackObserver struct {

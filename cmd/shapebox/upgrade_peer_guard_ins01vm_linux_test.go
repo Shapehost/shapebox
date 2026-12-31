@@ -106,7 +106,7 @@ func ins01GuestMedia() (unix.Stat_t, error) {
 }
 
 func ins01ProtectGuest(ctx context.Context, control *net.UnixConn) (*ins01GuestGuard, error) {
-	if ctx == nil || ctx.Err() != nil || control == nil || os.Geteuid() != 0 || os.Getenv("SB_INS01_ACTION") != "peer-coordinate-v1" {
+	if ctx == nil || ctx.Err() != nil || control == nil || os.Geteuid() != 0 || os.Getenv("SB_INS01_ACTION") != ins01LaunchAction {
 		return nil, errINS01Peer
 	}
 	script, err := ins01GuestMedia()

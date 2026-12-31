@@ -189,7 +189,7 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 	child.attempt.freezeDir = freeze
 	child.attempt.observation.channels = channels
 	child.attempt.observation.protect = guard.check
-	if child.runInherited(ctx, args) != nil {
+	if !barrier.transportExit(ctx, child.runInherited(ctx, args)) {
 		switch {
 		case worker.lost.Load():
 			return "child-worker"

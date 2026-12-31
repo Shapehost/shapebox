@@ -1,4 +1,4 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && !ins01rollback
 
 package main
 

@@ -65,6 +65,18 @@ func (in INS01LaunchInput) request(ctx context.Context) (ins01LaunchRequest, err
 // INS01Launch uses only the ordinary installed owner path. A staged plan,
 // operator receipt or successfully reaped child alone is insufficient.
 func INS01Launch(ctx context.Context, in INS01LaunchInput) (out upgradegrant.Terminal, why string) {
+	return ins01Launch(ctx, in, nil)
+}
+
+// The rollback-only entry point owns a separate result and never returns a
+// forward terminal. Both profiles share the authenticated owner preparation.
+type ins01RollbackHook func(context.Context, context.Context, context.CancelFunc, *ins01LaunchSession, *os.File,
+	UpgradeListener, <-chan struct{}, string, func() error) string
+
+func ins01Launch(ctx context.Context, in INS01LaunchInput, rollback ins01RollbackHook) (out upgradegrant.Terminal, why string) {
+	if INS01RollbackPair != (rollback != nil) {
+		return out, "launch-request"
+	}
 	var zero upgradegrant.Terminal
 	r, err := in.request(ctx)
 	if err != nil {
@@ -103,14 +115,19 @@ func INS01Launch(ctx context.Context, in INS01LaunchInput) (out upgradegrant.Ter
 		return zero, "launch-draft"
 	}
 	defer func() {
-		if d.authorities.close() != nil && why == "" {
+		// settleRollback consumes the test signing authority on every
+		// return. Earlier refusals still have to erase it here.
+		d.authorities.mu.Lock()
+		consumed := rollback != nil && d.authorities.closed
+		d.authorities.mu.Unlock()
+		if !consumed && d.authorities.close() != nil && why == "" {
 			out, why = zero, "launch-revoke"
 		}
 	}()
-	return d.run(ctx, r, in)
+	return d.run(ctx, r, in, rollback)
 }
 
-func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS01LaunchInput) (out upgradegrant.Terminal, why string) {
+func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS01LaunchInput, rollback ins01RollbackHook) (out upgradegrant.Terminal, why string) {
 	var zero upgradegrant.Terminal
 	release := func(f *os.File) {
 		if f.Close() != nil && why == "" {
@@ -187,6 +204,16 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 		}
 		observed <- err
 	}()
+	if rollback != nil {
+		join := func() error {
+			serverErr, observerErr := <-served, <-observed
+			if s.retire() != nil || serverErr != nil || observerErr != nil {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		return zero, rollback(ctx, step, stop, s, image, observer, in.Lost, r.approved.Actor, join)
+	}
 	refuseRestart := func(context.Context) error { return ErrRecoveryRequired }
 	terminal, err := launchInstalledUpgrade(ctx, image, owner, pin, in.Lost, d.in.protected, d.reviewed, d.next.Plan, d.next.Observation, d.scope.forward, d.in, t.protect, observer, refuseRestart, archive)
 	if err != nil {

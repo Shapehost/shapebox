@@ -15,13 +15,7 @@ import (
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
-	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"github.com/shapehost/shapebox/migrations"
-)
-
-const (
-	ins01ForwardCycle  = "inspect-v1,40f7d005940b4f5af11bda1d2874cc4837237303,d7fc9616897ab15d486a918cf97613af65d29661fc5a65cfc688b80640ebfdad"
-	ins01ForwardPermit = "shapebox/ins01-ordinary-launch-test/v1\x00"
 )
 
 // Received from the guest media program over its inherited private socket.
@@ -29,10 +23,6 @@ const (
 type ins01ParentApproval struct {
 	Pair, Completion, Generation, Node, Fingerprint, Leaf, Actor, Login string
 	Approval, Review, Permit                                            string
-}
-type ins01ParentResult struct {
-	Terminal upgradegrant.Terminal
-	Review   string
 }
 
 func (p ins01ParentApproval) checked(actor string) (serviceinstall.INS01VMEnrollment, error) {
@@ -44,7 +34,7 @@ func (p ins01ParentApproval) checked(actor string) (serviceinstall.INS01VMEnroll
 	if p.Pair != ins01EligibleReview || actor != p.Actor || actor == p.Login || !ins01Actor.MatchString(actor) || !ins01Actor.MatchString(p.Login) || !ins01Actor.MatchString(p.Node) ||
 		!ins01ExpectedPin(p.Completion) || !ins01ExpectedPin(p.Generation) || !ins01ExpectedPin(p.Fingerprint) ||
 		!ins01ExpectedPin(p.Review) || p.Review != ins01Digest([]byte(p.Approval)) || len(p.Approval) > 16384 ||
-		p.Permit != ins01Digest([]byte(ins01ForwardPermit+p.Pair+p.Completion+p.Generation+p.Review)) ||
+		p.Permit != ins01Digest([]byte(ins01PermitDomain+p.Pair+p.Completion+p.Generation+p.Review)) ||
 		len(p.Leaf) == 0 || len(p.Leaf) > 32768 || json.Unmarshal([]byte(p.Approval), &a) != nil {
 		return zero, errINS01Peer
 	}
@@ -52,7 +42,7 @@ func (p ins01ParentApproval) checked(actor string) (serviceinstall.INS01VMEnroll
 	q := a.Proposal
 	if err != nil || !bytes.Equal(raw, []byte(p.Approval)) || a.Actor != actor || a.Class != "ii" ||
 		!ins01ExpectedPin(a.KeySHA256) || !ins01ExpectedPin(a.TargetPolicySHA256) || q.NodeID != p.Node ||
-		q.InstallSHA256 != p.Completion || q.GenerationSHA256 != p.Generation || q.ManifestSHA256 != ins01ForwardManifest ||
+		q.InstallSHA256 != p.Completion || q.GenerationSHA256 != p.Generation || q.ManifestSHA256 != ins01TargetManifest ||
 		q.ValiditySeconds != 600 || !ins01Actor.MatchString(q.PolicyID) {
 		return zero, errINS01Peer
 	}
@@ -60,7 +50,7 @@ func (p ins01ParentApproval) checked(actor string) (serviceinstall.INS01VMEnroll
 	if err != nil || hex.EncodeToString(cert) != p.Leaf || ins01Digest(cert) != p.Fingerprint {
 		return zero, errINS01Peer
 	}
-	return serviceinstall.INS01VMEnrollment{Node: p.Node, Generation: p.Generation, Fingerprint: sha256.Sum256(cert), LeafDER: cert, CycleApproval: ins01ForwardCycle}, nil
+	return serviceinstall.INS01VMEnrollment{Node: p.Node, Generation: p.Generation, Fingerprint: sha256.Sum256(cert), LeafDER: cert, CycleApproval: ins01SourceCycle}, nil
 }
 
 // Check the reviewed login event independently before arming any service
@@ -130,17 +120,7 @@ func (l *ins01Link) install(ctx context.Context, cp *net.UnixConn, p ins01Parent
 		}
 		return machines.ReadUpgradeIssuerSnapshot(step, db, "root", schema, node, install, key)
 	}
-	w := &ins01QualificationWitness{peer: s, approval: p, guard: g, db: db, schema: schema}
-	out, why := serviceinstall.INS01Launch(ctx, serviceinstall.INS01LaunchInput{Pair: p.Pair, Completion: p.Completion, Review: p.Review, Permit: p.Permit,
-		Approval: []byte(p.Approval), Enrolled: e, Read: read, Protected: g.proof, Lost: g.lost, Open: s.open, Submit: s.submit,
-		ObserveQualification: w.observe})
-	if why != "" {
-		return zero, why
-	}
-	held, done := s.scope.Load(), s.confirmed.Load()
-	if !w.accepted.Load() || !out.Valid() || held == nil || held.Plan != out.Plan || done == nil || !ins01ExpectedPin(done.Confirmed) || done.Confirmed == p.Review ||
-		!p.operatorActive(ctx, db) || g.proof(ctx) != nil {
-		return zero, "owner-confirmation"
-	}
-	return ins01ParentResult{out, done.Confirmed}, ""
+	in := serviceinstall.INS01LaunchInput{Pair: p.Pair, Completion: p.Completion, Review: p.Review, Permit: p.Permit,
+		Approval: []byte(p.Approval), Enrolled: e, Read: read, Protected: g.proof, Lost: g.lost, Open: s.open, Submit: s.submit}
+	return s.launch(ctx, in, p, g, db, schema)
 }

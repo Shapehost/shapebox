@@ -1,4 +1,4 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && !ins01rollback
 
 package main
 
@@ -35,7 +35,7 @@ func ins01QualificationFixture(t *testing.T) (ins01QualificationPin, string, []i
 			Expires: when.Add(time.Minute), Sequence: 8, Generation: g.SHA256(),
 			Pending: upgradegrant.Pending{Plan: ins01Digest([]byte("plan")), Authorization: ins01Digest([]byte("authorization"))}},
 		Intent: when.Add(-time.Second), SourceGeneration: ins01Digest([]byte("source")),
-		TargetManifest: ins01ForwardManifest, TargetHelper: g.HelperSHA256}
+		TargetManifest: ins01TargetManifest, TargetHelper: g.HelperSHA256}
 	pin := ins01QualificationPin{reg: r, review: when.Add(time.Second), deadline: when.Add(45 * time.Second)}
 	base := ins01QualificationSample{at: when.Add(time.Millisecond), heartbeat: when, epoch: 2}
 	pending := base

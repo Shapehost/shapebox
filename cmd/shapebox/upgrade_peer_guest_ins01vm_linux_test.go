@@ -19,10 +19,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	ins01EligibleReview = "099ca84127880aac59255fe06de4771c565e32c721a48314aef197e99f6e55d7"
-	ins01EligibleCLI    = "7d88f9b4ec4e4e45640c7e56bba91fac81d205f49e3ad8ba2048b0fe6905e314"
-)
+// Both reviewed candidates contain this exact operator CLI.
+const ins01EligibleCLI = "7d88f9b4ec4e4e45640c7e56bba91fac81d205f49e3ad8ba2048b0fe6905e314"
 
 func ins01VerifiedProgram(path, pin string, mode uint32, self bool) bool {
 	if !ins01ExpectedPin(pin) {
@@ -85,7 +83,7 @@ func ins01PeerGuest(side string) bool {
 	return ins01PeerProgram(side, "peer-login-v1")
 }
 func ins01PeerProgram(side, action string) bool {
-	if action != "peer-login-v1" && action != "peer-coordinate-v1" || action == "peer-coordinate-v1" && (ins01ApprovalDevice(true) == "" || ins01ApprovalDevice(true) == ins01ReviewDevice()) ||
+	if !ins01AllowedAction(action) || action == ins01LaunchAction && (ins01ApprovalDevice(true) == "" || ins01ApprovalDevice(true) == ins01ReviewDevice()) ||
 		os.Geteuid() != 0 || os.Getenv("SB_INS01_ACTION") != action ||
 		os.Getenv("SB_INS01_PAIR_SHA256") != ins01EligibleReview || os.Getenv("SB_INS01_SHAPEBOX_SHA256") != ins01EligibleCLI {
 		return false
@@ -232,7 +230,7 @@ func TestINS01Operator(t *testing.T) {
 		if l.approveLogin(step) != nil {
 			return ins01SessionRefusal(123)
 		}
-		if action == "peer-coordinate-v1" {
+		if action == ins01LaunchAction {
 			if err := l.coordinateOperator(step); err != nil {
 				return err
 			}
@@ -262,7 +260,7 @@ func TestINS01VMCoordinator(t *testing.T) {
 	ins01RunCoordinator(t, "peer-login-v1")
 }
 func TestINS01VMLaunch(t *testing.T) {
-	ins01RunCoordinator(t, "peer-coordinate-v1")
+	ins01RunCoordinator(t, ins01LaunchAction)
 }
 func ins01RunCoordinator(t *testing.T, action string) {
 	t.Helper()
@@ -295,12 +293,12 @@ func ins01RunCoordinator(t *testing.T, action string) {
 		if err != nil || l.approveLogin(step) != nil || ins01Send(control, struct{ Login string }{actor}) != nil {
 			return errINS01Peer
 		}
-		if action == "peer-coordinate-v1" {
+		if action == ins01LaunchAction {
 			if why := l.runInstalled(step, control, observer, actor); why != "" {
 				t.Logf("installed launch refused at %s", why)
 				return errINS01Peer
 			}
-			t.Log("verified installed upgrade and independent authenticated confirmation")
+			t.Log(ins01LaunchMessage)
 		}
 		var done ins01Finished
 		if ins01Receive(control, &done) != nil || done.Complete != actor || step.Err() != nil || ins01Send(l.channel, done) != nil {

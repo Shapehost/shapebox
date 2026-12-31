@@ -109,7 +109,7 @@ func ins01Gate(ctx context.Context, side, local string, review bool) (string, er
 func (l *ins01Link) approveReview(ctx context.Context, digest string) error {
 	if l == nil || !l.issued.Load() || l.local == nil || l.local.root == nil || l.peer == nil || l.peer.root == nil ||
 		!ins01ExpectedPin(digest) || digest == l.local.public.Pair || digest == l.loginReview(os.Getenv("SB_INS01_TEST_SHA256")) ||
-		os.Getenv("SB_INS01_ACTION") != "peer-coordinate-v1" {
+		os.Getenv("SB_INS01_ACTION") != ins01LaunchAction {
 		return errINS01Peer
 	}
 	path, login := ins01ApprovalDevice(true), ins01ReviewDevice()

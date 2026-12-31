@@ -28,6 +28,7 @@ type ins01SettlementInput struct {
 	DB                                  *sql.DB
 	Audit                               audit.RollbackAuditPins
 	Protected                           func(context.Context) error
+	measured                            runningUpgradeUnits
 }
 
 // Only the full candidate restart path counts. A seven-stage swap rollback
@@ -102,7 +103,8 @@ func (r *ins01SettlementReview) generation(ctx context.Context, pid int) (hostru
 func (r *ins01SettlementReview) running(ctx context.Context, p Plan, digest string) (runningUpgradeUnits, error) {
 	u, err := observeRunningUpgrade(ctx, p, digest)
 	if err != nil || digest != ins01CycleAgent || u.node.invocation != r.evidence.window.invocation ||
-		u.helper.MainPID <= 1 || !u.helper.validInvocation() || r.units != (runningUpgradeUnits{}) && u != r.units || !r.intact(ctx) {
+		u.helper.MainPID <= 1 || !u.helper.validInvocation() || r.units != (runningUpgradeUnits{}) && u != r.units ||
+		INS01RollbackPair && u != r.in.measured || !r.intact(ctx) {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
 	r.units = u

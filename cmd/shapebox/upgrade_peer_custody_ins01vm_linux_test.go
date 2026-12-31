@@ -20,7 +20,7 @@ import (
 const ins01IntentRequests = 1 + 2*3
 
 func ins01IntentDirectory() (*os.File, error) {
-	if os.Geteuid() != 0 || os.Getenv("SB_INS01_ACTION") != "peer-coordinate-v1" {
+	if os.Geteuid() != 0 || os.Getenv("SB_INS01_ACTION") != ins01LaunchAction {
 		return nil, errINS01Peer
 	}
 	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
@@ -54,7 +54,7 @@ type ins01StoredIntent struct {
 	Node, Plan, Digest string
 }
 
-func (s ins01ForwardScope) intentRecord(raw []byte) bool {
+func (s ins01PeerScope) intentRecord(raw []byte) bool {
 	var p ins01StoredIntent
 	if !s.valid() || len(raw) > 256 || json.Unmarshal(raw, &p) != nil || p.Version != 3 || p.Node != s.Node || p.Plan != s.Plan || !ins01ExpectedPin(p.Digest) {
 		return false
@@ -63,7 +63,7 @@ func (s ins01ForwardScope) intentRecord(raw []byte) bool {
 	return err == nil && bytes.Equal(b, raw)
 }
 
-func (s ins01ForwardScope) serveIntent(ctx context.Context, endpoint serviceinstall.UpgradeListener, dir *os.File) error {
+func (s ins01PeerScope) serveIntent(ctx context.Context, endpoint serviceinstall.UpgradeListener, dir *os.File) error {
 	if ctx == nil || ctx.Err() != nil || dir == nil || !s.valid() || endpoint.Listener == nil {
 		return errINS01Peer
 	}
@@ -147,7 +147,7 @@ func (l *ins01Link) coordinateOperator(ctx context.Context) error {
 	return nil
 }
 
-func (l *ins01Link) reviewOperator(ctx context.Context, scope ins01ForwardScope, bundle serviceinstall.INS01ChildChannels) error {
+func (l *ins01Link) reviewOperator(ctx context.Context, scope ins01PeerScope, bundle serviceinstall.INS01ChildChannels) error {
 	var offer ins01CoordinateOffer
 	c := l.channel
 	if ins01Receive(c, &offer) != nil || !offer.valid(time.Now()) {
@@ -156,18 +156,23 @@ func (l *ins01Link) reviewOperator(ctx context.Context, scope ins01ForwardScope,
 	step, stop := context.WithDeadline(ctx, offer.ReviewUntil)
 	defer stop()
 	doc, err := scope.review(bundle, offer.Registration)
-	if err != nil || l.materializeReview(bundle, doc) != nil {
+	if err != nil {
 		return errINS01Peer
 	}
-	digest := ins01Digest(doc)
+	return l.acceptReview(ctx, step, bundle, offer, doc)
+}
+
+func (l *ins01Link) armedReview(ctx, step context.Context, offer ins01CoordinateOffer, digest string,
+	run func(context.Context, string) error) error {
+	c := l.channel
 	var ack ins01CoordinateArmed
-	if l.approveReview(step, digest) != nil || step.Err() != nil || c.SetDeadline(offer.ReviewUntil) != nil ||
+	if run == nil || step.Err() != nil || c.SetDeadline(offer.ReviewUntil) != nil ||
 		ins01Send(c, ins01CoordinateAccepted{digest}) != nil || ins01Receive(c, &ack) != nil || ack.Armed != digest || step.Err() != nil {
 		return errINS01Peer
 	}
 	live, cancel := context.WithDeadline(ctx, offer.ObserveUntil)
 	defer cancel()
-	if c.SetDeadline(offer.ObserveUntil) != nil || ins01CoordinateCLI(live, digest) != nil || live.Err() != nil ||
+	if c.SetDeadline(offer.ObserveUntil) != nil || run(live, digest) != nil || live.Err() != nil ||
 		ins01Send(c, ins01CoordinateConfirmed{digest}) != nil {
 		return errINS01Peer
 	}
