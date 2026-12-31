@@ -256,7 +256,7 @@ existing installation or reuse its ticket. Build the observer with
 in the original node input before reviewing the plan.
 
 Independently verify the source commit and both installed executables
-against the reviewed [source build](../../internal/serviceinstall/upgrade_cycle_ins01vm_linux.go).
+against the reviewed [source build](../../internal/serviceinstall/upgrade_cycle_writer_pair_ins01vm_linux.go).
 Supply `-ins01-cycle=inspect-v1,<source commit>,<node-agent SHA-256>`
 on each test invocation. Neither a version string nor an uncontended
 directory lock establishes that a running worker participates. The
@@ -595,3 +595,33 @@ Require both the admission confirmation and
 Repeat the independent 36-second check and retire the guest. The
 permission ends here. It cannot authorize a freezer write, a fifth record,
 a service change or rollback.
+
+## Verify a rollback-eligible proposal
+
+Use a fresh disposable VM with exec reconciliation, the same separate
+admissions and the two exact [eligible source pins](../../internal/serviceinstall/upgrade_cycle_eligible_pair_ins01vm_linux.go).
+Build the observer with
+`-tags 'integration ins01vm ins01cycle ins01eligible'`.
+Use a newly signed pair review for `v0.0.0-ci.4` and `v0.0.0-ci.5`.
+The original archive remains a state writer with signed rollback floor
+`v0.0.0-ci.3`. The candidate must be a non-writer at startup, with
+floor `v0.0.0-ci.4`. Verify that behavior separately on the exact
+signed executable. Reject a missing declaration, a different floor
+or a changed source. Keep the two distinct service binaries pinned.
+
+For first authorization select
+`SHAPEBOX_INS01_VM_OWNER_REVIEW=eligible-proposal-v1`. Set
+`SHAPEBOX_INS01_VM_RESERVE_SHA256` to the lowercase SHA-256 digest of
+`shapebox/ins01-eligible-proposal-test/v1`, one NUL byte and the four
+lowercase hex digests of the pair review, installation receipt,
+generation and approved grant request, concatenated in that order.
+This choice excludes the writer modes. It never acquires the owner
+slot. An unnecessary `no_automatic_rollback` acknowledgement must fail.
+
+Require the exact message
+`verified ordinary launch scope and rollback eligibility, no reservation or service change`.
+Verify empty custody and owner state, unchanged service invocations and
+installation receipt, worker resumption, no staged target or journal,
+and a fresh heartbeat from the original generation. Retire this guest.
+An accepted scope alone does not establish a successful launch, upgrade
+or rollback.

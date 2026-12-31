@@ -690,3 +690,53 @@ writes and cannot authorize automatic rollback.
 | Review | `3c31921a8e1b1ba8c38516729d7f60ed45624c9007a4df982b98e6cec69e368c` |
 | Cleanup | `271cc6682d5dfe6ede316e92ff68ea460ab7256471a3f8ad68ee589377fabb86` |
 | Redacted timing receipt | `3df14e8d735f490b6e8f4267aaa2c2da5a7000af5c1160e34996f36644799af8` |
+
+## Rollback-eligible proposal on 31 December
+
+A new disposable VM installed the exact signed `v0.0.0-ci.4` archive
+from the previous test. It preserved the signed floor
+`v0.0.0-ci.3` and state-writing declaration. The signed
+`v0.0.0-ci.5` target declared no persistent writes during helper
+startup and a floor of `v0.0.0-ci.4`. Its source was
+`77584f4906fc1dbfe9c9e1eeee1e6cd01f98adf7`. Both signatures and
+all 16 candidate fields matched. Raising the minimum security epoch
+caused the expected refusal for each archive.
+
+The [eligible proposal test](../testing/upgrade-installed-helper.md#verify-a-rollback-eligible-proposal)
+ran from `a66d637f640e594bf99fd928130fafc66200cda8`. The isolated control plane
+had schema 118 and epoch zero. A canceled first request left no
+authorization. The accepted grant and exact replay yielded one
+matching row in each of eight database and audit checks. The
+11.886-second grant window included both projection checks. A
+state-writer acknowledgement, an altered journal digest and a changed
+review digest all failed. The unchanged proposal matched the ordinary
+installed launch scope, with no intent-only permission. The rollback
+classifier allowed backup inspection.
+
+The observer retained two live process references and compared both
+service invocations with the originals. The exec worker resumed after
+the check and heartbeat sequence moved from 5 to 6 without a helper
+generation change. The owner files and two custody directories
+remained empty. No target, backup tree or upgrade journal appeared.
+Both services stopped cleanly during final VM teardown. This verifies
+eligibility and the launch inputs. It does not show a helper swap,
+installed upgrade or rollback.
+
+An earlier run passed the comparisons but the old teardown assumed
+the node was already stopped. It correctly failed final cleanup.
+The guest powered off and its disposable storage was removed. The
+failed cleanup receipt has SHA-256
+`ce4b7b859670d7542d541809abe0a519b5c3c6122513103580abeb1ca034aa00`.
+The fresh run explicitly stopped and checked both units.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Source archive | `fdc6bda9ea7dde068213c1e3c661a2f4cd5681ffd38e4aee474b2a4c3523210e` |
+| Candidate archive | `e1612ab4deca0d3b206bced178d3cd92d9ffa55341189f665969ca38d7d3c567` |
+| Candidate manifest | `edc4468d91b6d100e1db96a90ddca95bede6a7f9e2d00f89b38cc9077e3c0092` |
+| Pair review | `099ca84127880aac59255fe06de4771c565e32c721a48314aef197e99f6e55d7` |
+| Test executable | `12132e7ed702f6da147d5782b16cdc310cd45af9947cd70024b5ac76dc31c67f` |
+| Result | `a5ecd77dbe32ad0fa4239eb41b4e71cd0859447eee74d14d7105f20be00c6656` |
+| Review | `d904246f7e6dcb6abeec9dd52c08bf102614df16d9810b2fe687f4514b340140` |
+| Cleanup | `313d2b5d9324e8d074f03f92f9c576282bfefad528a87c0d6a76738d5dd9a821` |
+| Redacted launch input receipt | `1fe680e4b4995e791ab897ac3cd46c51701846faa6b9987a292660132988ce4d` |
