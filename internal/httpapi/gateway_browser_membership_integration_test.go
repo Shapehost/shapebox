@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/shapehost/shapebox/internal/a2lab"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
 )
@@ -39,6 +40,7 @@ const (
 	a2Idle a2BrowserMode = iota
 	a2Dashboard
 	a2Interrupted
+	a2Private
 )
 
 // A real dashboard issues terminal reads and polls inventory. Keep its
@@ -92,7 +94,7 @@ func TestA2GatewayBrowser(t *testing.T) {
 
 func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machine, surface, role string, mode a2BrowserMode, ready func()) {
 	t.Helper()
-	if (mode != a2Idle && mode != a2Dashboard && mode != a2Interrupted) ||
+	if (mode != a2Idle && mode != a2Dashboard && mode != a2Interrupted && mode != a2Private) ||
 		!(surface == "terminal" && role == "operator" || surface == "desktop" && role == "viewer") {
 		t.Fatal("unexpected A2 fixture")
 	}
@@ -137,7 +139,7 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 	must(err)
 	private, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
-	ca := filepath.Join(private, "server.pem")
+	ca := filepath.Join(private, "ca.pem")
 	state := filepath.Join(private, "admin")
 	must(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
 	cli := func(parent context.Context, action string, input []byte, args ...string) ([]byte, error) {
@@ -166,7 +168,14 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 	must(err)
 	stdout, err := cmd.StdoutPipe()
 	must(err)
+	var peer *os.File
+	if mode == a2Private {
+		peer = a2Peer(t, cmd)
+	}
 	must(cmd.Start())
+	if peer != nil {
+		must(cmd.ExtraFiles[0].Close())
+	}
 	defer func() {
 		stop()
 		if cmd.ProcessState == nil {
@@ -209,8 +218,13 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 		}
 		input["dashboard"] = map[string]any{"generation": rows[0].Generation, "receipt_id": authzHex(t), "clock_error_ms": clockBound()}
 	}
+	if mode == a2Private {
+		input["dashboard"].(map[string]any)["private_channel"] = true
+	}
 	must(send.Encode(input))
-	expect("ready")
+	if mode != a2Private {
+		expect("ready")
+	}
 	if mode == a2Idle {
 		ready()
 	}
@@ -270,21 +284,29 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 		}
 		return result
 	}
-	cycle := a2Membership{
-		project: f.project, user: member.User.ID, role: role,
-		removeName: authzHex(t), restoreName: authzHex(t), cli: cli, committed: committed,
+	if mode == a2Private {
+		must(stdin.Close())
+		a2PrivateKit(t, ctx, peer, private, filepath.Dir(exe), input, admin.User.ID, committed)
+		expect("verified")
+		must(cmd.Wait())
+		checkRole(ctx, role)
+		return
 	}
+	cycle := a2lab.NewFixture(a2lab.Target{
+		Project: f.project, User: member.User.ID, Role: role,
+		RemoveName: authzHex(t), RestoreName: authzHex(t),
+	}, cli, committed)
 	cleanupStarted := false
 	restore := func() {
-		if cycle.removal.ID == "" || cleanupStarted {
+		if !cycle.Removed() || cleanupStarted {
 			return
 		}
 		cleanupStarted = true
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		checkRole(cleanup, "absent")
-		acknowledged := cycle.restore(cleanup)
-		if !cycle.restored {
+		acknowledged := cycle.Restore(cleanup)
+		if !cycle.Restored() {
 			t.Fatal("membership restoration proof failed")
 		}
 		checkRole(cleanup, role)
@@ -303,7 +325,7 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 		defer func() {
 			check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if !cycle.restored {
+			if !cycle.Restored() {
 				t.Fatal("interrupted observation did not restore membership")
 			}
 			checkRole(check, role)
@@ -315,7 +337,7 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 	defer restore()
 
 	bound := clockBound()
-	receipt, invoked, ok := cycle.remove(ctx, bound)
+	receipt, invoked, ok := cycle.Remove(ctx, bound)
 	if !ok {
 		t.Fatal("membership removal or its proof failed")
 	}

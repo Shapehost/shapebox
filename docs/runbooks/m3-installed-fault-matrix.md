@@ -285,6 +285,98 @@ return 403, and the same login retains viewer access. Its simulated
 receiver cannot verify the guest filesystem. Check the destination in
 the installed guest even when the CLI reports failure.
 
+### Rehearse A2 over a private socket
+
+Use the [administrator helper](../../scripts/lab/m3-fm-a2/main.go)
+only with a disposable project and an approved test window. It needs a
+dedicated, trusted workstation and a separate, authenticated browser
+account. There is no network listener. The helper is excluded from
+release builds.
+
+First exercise the [loopback pair](../../internal/httpapi/gateway_browser_private_integration_test.go)
+in the same setup as the dashboard regression. Use matching binaries and
+a private executable temporary directory. From the repository root run
+
+```sh
+go build -tags integration -o "$BIN/m3-fm-a2" ./scripts/lab/m3-fm-a2
+(cd internal/httpapi && SHAPEBOX_A2_PRIVATE_BROWSER=1 "$BIN/httpapi.test" \
+  -test.v -test.timeout=3m -test.run='^TestA2PrivateBrowser$')
+```
+
+This checks both surfaces, the actual child processes, both database
+receipts and the final role against a simulated node. Require both named
+subtests to pass. Skips provide no evidence.
+
+For an installed rehearsal prepare a fresh, canonical absolute directory
+owned by the administrator with mode 0700. Use a separate machine or
+account for any unrelated work. Stage a reviewed `shapebox` executable
+(0700), the reviewed control-plane CA in `ca.pem` (0600), and a new
+`admin` CLI state directory (0700). Log in through the normal administrator
+CLI with that state, origin and CA. Keep its credentials off the browser
+channel. Verify a separate enabled owner and an ordinary member with
+operator access for terminal or viewer access for desktop. Pause other
+membership administration until reconciliation finishes.
+
+Write `plan.json` (0600, at most 4096 bytes). The following illustrates
+the exact key order. Preserve the order and types, replace every placeholder
+and review the SHA-256 of the completed bytes independently. The scope
+string is fixed. Keep the plan and all files in this directory private.
+
+```json
+{
+  "scope": "disposable-membership-rehearsal-v1",
+  "expires_at": "<UTC RFC3339 time>",
+  "admin_id": "<administrator>",
+  "cli_sha256": "<reviewed CLI digest>",
+  "ca_sha256": "<reviewed CA digest>",
+  "remove_request": "<fresh request name>",
+  "restore_request": "<different fresh request name>",
+  "request": {
+    "origin": "https://control.example.invalid",
+    "project_id": "<disposable project>",
+    "machine_id": "<running machine>",
+    "generation": 1,
+    "user_id": "<ordinary user>",
+    "surface": "terminal",
+    "receipt_id": "<fresh case identifier>",
+    "clock_error_ms": 100
+  }
+}
+```
+
+Use distinct nonzero 32-digit lowercase hexadecimal identifiers and request
+names. Use 64 lowercase hexadecimal digits per digest. Set expiry three to
+thirty minutes ahead, before the administrator session expires. Set the
+observed generation, surface and measured clock bound explicitly. The
+example numbers confer no permission to assume a bound.
+
+Have a trusted local supervisor create a fresh Unix stream socket pair.
+Give the administrator process one endpoint on descriptor 3 and the W1
+browser worker the other on descriptor 3. Close the supervisor's copies.
+Do not pass extra descriptors, secret environment values or the private
+directory to the browser. Run the pinned administrator binary with only
+the absolute directory and reviewed plan digest as arguments. From the
+preselected W1 panel in the browser worker, call
+[`observeA2OnSocket(page, request)`](../../scripts/lab/m3_fm_a2_channel.mjs)
+once with its independently approved request. The
+[exchange](../../scripts/lab/m3_fm_a2_exchange.mjs) checks the selected
+scope and original login and uses different challenges before removal
+and after restoration. Never select targets from a browser reply.
+
+The administrator exclusively creates `claimed.json` before starting and
+`result.json` after the attempt. Allow two minutes for the observation,
+five seconds for removal lookup and 45 seconds for independent cleanup.
+Keep the supervisor alive through cleanup even after a browser failure.
+Require both processes to succeed, `verified` to be true for the reviewed
+plan digest, both receipts, the expected timings and independent operator
+confirmation of the original role. A missing result or unconfirmed receipt
+is inconclusive. Keep the claim, result, profile and CLI request records
+private for reconciliation. Never reuse the directory or repeat a mutation
+after a failed exchange. Follow the
+[uncertain-change procedure](project-membership.md#check-an-uncertain-membership-change)
+and stop on any concurrent change. Installed acceptance still requires the
+reviewed W1 environment and independent evidence for all matrix rows.
+
 ## Procedure
 
 For L2 and J1, build the clients and CLI from the same reviewed revision
