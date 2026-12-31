@@ -215,25 +215,34 @@ func TestINS01Operator(t *testing.T) {
 	defer l.close()
 	err = l.withDashboard(ctx, func(step context.Context) error {
 		actor, err := l.login(step)
-		if err != nil || l.approveLogin(step) != nil {
-			return errINS01Peer
+		if err != nil {
+			return err
+		}
+		if step.Err() != nil {
+			return ins01SessionRefusal(121)
+		}
+		if ins01ReviewDevice() == "" {
+			return ins01SessionRefusal(122)
+		}
+		if l.approveLogin(step) != nil {
+			return ins01SessionRefusal(123)
 		}
 		var req ins01Finished
 		if ins01Receive(l.channel, &req) != nil || req.Complete != actor || step.Err() != nil {
-			return errINS01Peer
+			return ins01SessionRefusal(124)
 		}
 		client, err := userclient.Open(ins01Profile())
 		if err != nil {
-			return errINS01Peer
+			return ins01SessionRefusal(125)
 		}
 		defer client.Close()
 		if client.Logout(step) != nil || ins01Send(l.channel, ins01LoggedOut{actor}) != nil {
-			return errINS01Peer
+			return ins01SessionRefusal(126)
 		}
 		return nil
 	})
 	if err != nil {
-		t.Fatal("operator session refused")
+		t.Fatalf("operator session refused code=%d", ins01SessionCode(err))
 	}
 	t.Log("verified isolated operator login and logout")
 }

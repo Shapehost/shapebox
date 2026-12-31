@@ -78,6 +78,10 @@ func (l *ins01Link) forwardDashboard(ctx context.Context, c net.Conn) error {
 			return errINS01Peer
 		}
 	}
+	return ins01Duplex(ctx, c, d)
+}
+
+func ins01Duplex(ctx context.Context, c, d net.Conn) error {
 	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Now()); d.SetDeadline(time.Now()) })
 	defer stop()
 	// A TLS close-notify in either direction must not truncate the reply.
@@ -149,6 +153,9 @@ func (l *ins01Link) withDashboard(ctx context.Context, run func(context.Context)
 	listener.Close()
 	wg.Wait()
 	if !ok {
+		if code, valid := err.(ins01SessionRefusal); valid {
+			return code
+		}
 		return errINS01Peer
 	}
 	return nil
@@ -221,43 +228,94 @@ func ins01Profile() userclient.Config {
 	return userclient.Config{Origin: ins01Origin, CAFile: ins01Private + "/dashboard.pem", StateDirectory: ins01Private + "/profile"}
 }
 
+// A failed operator run emits one fixed stage number. Keep the error,
+// session state, request body, user identifier and endpoint private.
+type ins01SessionRefusal uint8
+
+func (ins01SessionRefusal) Error() string { return "operator stage refused" }
+func ins01SessionCode(err error) int {
+	if n, ok := err.(ins01SessionRefusal); ok && n >= 101 && n <= 129 {
+		return int(n)
+	}
+	return 129
+}
+func ins01LoginRefusal(ctx context.Context, err error) ins01SessionRefusal {
+	if ctx.Err() != nil {
+		return 111
+	}
+	if api, ok := err.(*userclient.APIError); ok {
+		switch api.Status {
+		case 400:
+			return 112
+		case 401:
+			return 113
+		case 403:
+			return 114
+		case 429:
+			return 115
+		}
+		return 116
+	}
+	return 117
+}
+
 func (l *ins01Link) login(ctx context.Context) (string, error) {
 	var request ins01Login
-	if ins01Receive(l.channel, &request) != nil || !ins01Actor.MatchString(request.Actor) || !ins01DashboardCA(request.Certificate) {
-		return "", errINS01Peer
+	if ins01Receive(l.channel, &request) != nil {
+		return "", ins01SessionRefusal(101)
+	}
+	if !ins01Actor.MatchString(request.Actor) {
+		return "", ins01SessionRefusal(102)
+	}
+	if !ins01DashboardCA(request.Certificate) {
+		return "", ins01SessionRefusal(103)
 	}
 	cfg := ins01Profile()
 	f, err := os.OpenFile(cfg.CAFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return "", errINS01Peer
+		return "", ins01SessionRefusal(104)
 	}
 	n, err := f.Write(request.Certificate)
 	if f.Close() != nil || err != nil || n != len(request.Certificate) {
-		return "", errINS01Peer
+		return "", ins01SessionRefusal(105)
 	}
 	password, err := ins01FixturePassword(l.channel, l.local.public.Pair)
 	if err != nil {
-		return "", errINS01Peer
+		return "", ins01SessionRefusal(106)
 	}
 	client, err := userclient.Open(cfg)
 	if err != nil {
-		return "", errINS01Peer
+		return "", ins01SessionRefusal(107)
 	}
 	defer client.Close()
-	if client.Login(ctx, ins01Admin, password) != nil {
-		return "", errINS01Peer
+	if err = client.Login(ctx, ins01Admin, password); err != nil {
+		return "", ins01LoginRefusal(ctx, err)
 	}
 	raw, err := client.Session(ctx)
 	defer clear(raw)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ins01SessionRefusal(108)
+		}
+		if _, ok := err.(*userclient.APIError); ok {
+			return "", ins01SessionRefusal(109)
+		}
+		return "", ins01SessionRefusal(110)
+	}
 	var session struct {
 		User struct {
 			ID            string `json:"id"`
 			PlatformAdmin bool   `json:"platform_admin"`
 		} `json:"user"`
 	}
-	if err != nil || json.Unmarshal(raw, &session) != nil || session.User.ID != request.Actor || !session.User.PlatformAdmin ||
-		ctx.Err() != nil || ins01Send(l.channel, struct{ Login string }{request.Actor}) != nil {
-		return "", errINS01Peer
+	if json.Unmarshal(raw, &session) != nil || session.User.ID != request.Actor {
+		return "", ins01SessionRefusal(118)
+	}
+	if !session.User.PlatformAdmin {
+		return "", ins01SessionRefusal(119)
+	}
+	if ctx.Err() != nil || ins01Send(l.channel, struct{ Login string }{request.Actor}) != nil {
+		return "", ins01SessionRefusal(120)
 	}
 	return request.Actor, nil
 }
