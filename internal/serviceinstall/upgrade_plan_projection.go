@@ -184,18 +184,26 @@ type upgradeFileChange struct {
 	Kind       string `json:"kind"`
 }
 
-// Build the complete diff by construction. The only caller has verified
-// the class, grant, release and starting plan. No caller-supplied target,
-// path list or replacement file can expand the class (ii) allowlist.
+// Build the complete diff by construction. Callers verify the class,
+// grant, release and starting plan. No caller-supplied target, path
+// list or replacement file can expand the class (ii) allowlist.
 func projectUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgradeAuthorizationPayload, digests release.Digests, initial upgradeInitialInstall) (upgradeReviewProjection, error) {
+	r, _, err := deriveUpgradeReview(e, b, a, digests, initial)
+	return r, err
+}
+
+// Return the original preflight digest used in this exact diff so a
+// writer can check its history pins without deriving the target twice.
+// Never take the digest or target from the supplied review document.
+func deriveUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgradeAuthorizationPayload, digests release.Digests, initial upgradeInitialInstall) (upgradeReviewProjection, string, error) {
 	p, m := e.Installed, e.Manifest
 	target, ok := upgradedPlan(p, m)
 	if !ok {
-		return upgradeReviewProjection{}, ErrRecoveryRequired
+		return upgradeReviewProjection{}, "", ErrRecoveryRequired
 	}
 	before, after, ok := upgradedPreflights(p, target, initial)
 	if !ok || bytes.Equal(before, after) {
-		return upgradeReviewProjection{}, ErrRecoveryRequired
+		return upgradeReviewProjection{}, "", ErrRecoveryRequired
 	}
 	r := upgradeReviewProjection{Version: 1, Class: "ii", Target: target, Acknowledgements: []string{}}
 	r.From.PlanSHA256, r.From.ReceiptSHA256 = b.FromPlanSHA256, b.FromReceiptSHA256
@@ -230,13 +238,14 @@ func projectUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgrade
 		from, oldOK := InstalledFileBytes(p, path)
 		to, newOK := InstalledFileBytes(target, path)
 		if !oldOK || !newOK || bytes.Equal(from, to) {
-			return upgradeReviewProjection{}, ErrRecoveryRequired
+			return upgradeReviewProjection{}, "", ErrRecoveryRequired
 		}
 		r.Changes = append(r.Changes, upgradeFileChange{path, hash(from), hash(to), "unit"})
 	}
-	r.Changes = append(r.Changes, upgradeFileChange{configRoot + "/preflight.json", hash(before), hash(after), "preflight"})
+	from := hash(before)
+	r.Changes = append(r.Changes, upgradeFileChange{configRoot + "/preflight.json", from, hash(after), "preflight"})
 
-	return r, nil
+	return r, from, nil
 }
 
 func (r upgradeReviewProjection) seal(created time.Time) (string, error) {

@@ -11,7 +11,7 @@ func TestUpgradeOriginals(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root-owned service files")
 	}
-	for _, name := range []string{"stable", "canceled", "changed_unit", "changed_preflight", "missing_unit", "linked_unit", "directory_mode", "directory_replaced", "wrong_initial"} {
+	for _, name := range []string{"stable", "fresh_scan", "canceled", "changed_unit", "changed_preflight", "missing_unit", "linked_unit", "directory_mode", "directory_replaced", "wrong_initial"} {
 		t.Run(name, func(t *testing.T) {
 			f, _ := archivedUpgradeFixture(t)
 			proof := upgradeHistoricalProof{f.e, f.now}
@@ -32,6 +32,25 @@ func TestUpgradeOriginals(t *testing.T) {
 			defer cancel()
 			unit := filepath.Join(files.units.Name(), nodeUnitName)
 			switch name {
+			case "fresh_scan":
+				var first, next upgradeFormScan
+				_, err = scanUpgradeOriginals(ctx, files.units, files.config, proof, f.initial, &first)
+				journalOK(t, err)
+				journalOK(t, exclusive(unit+".new", []byte(p.NodeUnit), 0644))
+				journalOK(t, os.Chown(unit+".new", 0, 0))
+				journalOK(t, os.Rename(unit+".new", unit))
+				_, err = scanUpgradeOriginals(ctx, files.units, files.config, proof, f.initial, &next)
+				journalOK(t, err)
+				key := unitPath(nodeUnitName)
+				if first.files[1][key] != next.files[1][key] || first.stamps[1][key].Ino == next.stamps[1][key].Ino {
+					t.Fatal("missed identical replacement between original scans")
+				}
+				invalid := proof
+				invalid.Manifest.Files = nil
+				if got, err := scanUpgradeOriginals(ctx, files.units, files.config, invalid, f.initial, &next); err != ErrRecoveryRequired || got != nil {
+					t.Fatal("reused a previous target plan", err)
+				}
+				return
 			case "canceled":
 				cancel()
 			case "changed_unit":

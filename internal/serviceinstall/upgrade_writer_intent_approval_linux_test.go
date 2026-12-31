@@ -223,3 +223,40 @@ func TestWriterIntentApproval(t *testing.T) {
 		t.Fatal("intent comparison enabled installed launch")
 	}
 }
+
+func TestWriterIntentProjectionHistoryPins(t *testing.T) {
+	a, review, now := writerIntentFixture(t)
+	owner, cancel := context.WithDeadline(t.Context(), a.forward.Add(upgradeCleanupGrace))
+	defer cancel()
+	lost := make(chan struct{})
+	commitment := a.commitment()
+	var plan upgradeJournalPlan
+	var e upgradePlanEvidence
+	var doc upgradeReviewProjection
+	if !review.proposal.canonicalRecords(&plan, &e) || !canonicalUpgradeRecord(review.proposal.Review, &doc) ||
+		!commitment.matches(owner, lost, now, a, review) {
+		t.Fatal("expected an exact writer review")
+	}
+	target, to, ok := review.pins.target(e, review.input.catalog.Initial)
+	want := upgradeFileChange{configRoot + "/preflight.json", review.pins.installedPreflightSHA256, to, "preflight"}
+	if !ok || target.Digest != doc.Target.Digest || len(doc.Changes) == 0 || doc.Changes[len(doc.Changes)-1] != want {
+		t.Fatal("projection differs from history target or preflight")
+	}
+	// The same signed proposal must be rechecked against this guard's pins.
+	for _, name := range []string{"source absent", "target retained", "preflight changed"} {
+		t.Run(name, func(t *testing.T) {
+			r := review
+			switch name {
+			case "source absent":
+				r.pins.retainedAgents = nil
+			case "target retained":
+				r.pins.retainedAgents = []string{a.sourceAgent, a.targetAgent}
+			case "preflight changed":
+				r.pins.installedPreflightSHA256 = to
+			}
+			if _, _, ok := r.pins.target(e, r.input.catalog.Initial); ok || commitment.matches(owner, lost, now, a, r) {
+				t.Fatal("changed history accepted")
+			}
+		})
+	}
+}

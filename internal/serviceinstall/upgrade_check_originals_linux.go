@@ -73,7 +73,7 @@ func scanUpgradeOriginals(ctx context.Context, units, config *os.File, proof upg
 			return nil, ErrRecoveryRequired
 		}
 	}
-	if _, err := compareUpgradeFileRecords(proof, nil, initial, expected.files[1], expected.files[1], false); err != nil {
+	if _, err := compareDerivedUpgradeFiles(from, target, old, replacement, nil, expected.files[1], expected.files[1], false); err != nil {
 		return nil, ErrRecoveryRequired
 	}
 	return items, nil

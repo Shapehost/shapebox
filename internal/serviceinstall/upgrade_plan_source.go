@@ -234,6 +234,12 @@ func upgradedPreflights(p, target Plan, initial upgradeInitialInstall) (from, to
 	return from, to, true
 }
 
+// Check the agents derived from the installation and signed manifest.
+// The destination must also be absent on disk at staging time.
+func (pins upgradeHistoryPins) permitsAgents(installed, target string) bool {
+	return slices.Contains(pins.retainedAgents, installed) && !slices.Contains(pins.retainedAgents, target)
+}
+
 // The first attempt starts at the completion checked by initialPins.
 // After that, require the exact installed bytes left by the preceding attempt.
 func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInitialInstall) (Plan, string, bool) {
@@ -241,8 +247,7 @@ func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInit
 	// The installed plan digest identifies the current agent. A later
 	// staged rollback can also occupy a release directory (§§3.4, 3.6).
 	// Live staging must check for unrecorded leftovers as well.
-	if !ok || !slices.Contains(pins.retainedAgents, e.Installed.Agent.SHA256) ||
-		slices.Contains(pins.retainedAgents, target.Agent.SHA256) {
+	if !ok || !pins.permitsAgents(e.Installed.Agent.SHA256, target.Agent.SHA256) {
 		return Plan{}, "", false
 	}
 	from, to, ok := upgradedPreflights(e.Installed, target, initial)
