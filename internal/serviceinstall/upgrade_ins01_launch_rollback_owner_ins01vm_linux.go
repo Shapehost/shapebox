@@ -27,6 +27,10 @@ type INS01RollbackPost struct {
 // reporting a forward completion, clearing the owner slot or retrying.
 type INS01RollbackResult struct {
 	Plan, Receipt, Generation, Inventory string
+	// These are local inputs to the two independent inventory reads.
+	// The operator and the public result do not receive them.
+	Confirmation upgradegrant.RollbackHeartbeatConfirmation `json:"-"`
+	VerifiedAt   time.Time                                  `json:"-"`
 }
 
 type ins01RollbackOwner struct {

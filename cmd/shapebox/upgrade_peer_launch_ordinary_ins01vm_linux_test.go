@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"net"
 	"sync/atomic"
 	"time"
 
@@ -30,6 +31,10 @@ func (s *ins01Submitter) retainConfirmation(e machines.UpgradeHeartbeatEvidence,
 type ins01ParentResult struct {
 	Terminal upgradegrant.Terminal
 	Review   string
+}
+
+func (r ins01ParentResult) returnToParent(_, _ context.Context, control net.Conn) error {
+	return ins01Send(control, r)
 }
 
 func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01LaunchInput, p ins01ParentApproval, g *ins01GuestGuard, db *sql.DB, schema string) (ins01ParentResult, string) {

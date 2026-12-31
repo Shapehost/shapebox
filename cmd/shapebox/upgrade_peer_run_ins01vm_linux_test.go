@@ -88,7 +88,7 @@ func (l *ins01Link) runInstalled(ctx context.Context, control, cp *net.UnixConn,
 	if why != "" {
 		return why
 	}
-	if live.Err() != nil || ins01Send(control, receipt) != nil {
+	if live.Err() != nil || receipt.returnToParent(ctx, live, control) != nil {
 		return "owner-return"
 	}
 	return ""

@@ -32,6 +32,7 @@ func (s *ins01Submitter) retainConfirmation(e machines.UpgradeHeartbeatEvidence,
 type ins01ParentResult struct {
 	Rollback serviceinstall.INS01RollbackResult
 	Review   string
+	fixture  *ins01FixtureReadings
 }
 
 func (s ins01PeerScope) matches(r upgradegrant.CoordinationRegistration, now time.Time) bool {
@@ -125,6 +126,10 @@ func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01Laun
 		}
 		return h.withSettlement(step, run)
 	}
+	before, err := w.fixtureInventory(ctx, nil)
+	if err != nil {
+		return zero, "owner-inventory-before"
+	}
 	out, why := serviceinstall.INS01LaunchRollback(ctx, in, post)
 	if why != "" {
 		return zero, why
@@ -133,7 +138,20 @@ func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01Laun
 	if h == nil || !h.committed.Load() || !s.audited.Load() || !ins01HealthActive(ctx) || !p.operatorActive(ctx, db) || g.proof(ctx) != nil {
 		return zero, "owner-rollback-settlement"
 	}
-	return ins01RollbackReceipt(p, h.reg, out, s.confirmed.Load().Confirmed)
+	after, err := w.fixtureInventory(ctx, &h.reg)
+	if err != nil {
+		return zero, "owner-inventory-after"
+	}
+	readings, err := ins01CheckedReadings(before, after, out, h.reg, w.posted)
+	if err != nil || !p.operatorActive(ctx, db) || g.proof(ctx) != nil {
+		return zero, "owner-inventory-pair"
+	}
+	result, why = ins01RollbackReceipt(p, h.reg, out, s.confirmed.Load().Confirmed)
+	if why != "" {
+		return zero, why
+	}
+	result.fixture = readings
+	return result, ""
 }
 
 func ins01RollbackReceipt(p ins01ParentApproval, r upgradegrant.RollbackHeartbeatRegistration, out serviceinstall.INS01RollbackResult, review string) (ins01ParentResult, string) {

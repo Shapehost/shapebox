@@ -139,6 +139,7 @@ func (p *ins01RollbackOwner) settle(ctx context.Context, s *ins01LaunchSession, 
 		ReceiptSHA256: pin.digest, DB: p.DB, Audit: pins, Protected: guard, measured: units}
 	var used, rejected atomic.Bool
 	var committed string
+	var confirmation upgradegrant.RollbackHeartbeatConfirmation
 	err = p.WithReads(ctx, func(step context.Context, reads INS01RollbackReads) (err error) {
 		if !used.CompareAndSwap(false, true) || reads.vault == nil || reads.vault.reg != reg || !fresh(step) {
 			rejected.Store(true)
@@ -162,6 +163,7 @@ func (p *ins01RollbackOwner) settle(ctx context.Context, s *ins01LaunchSession, 
 			hash([]byte(evidence.historical)) != t.record.Load().Historical || !fresh(step) {
 			return ErrRecoveryRequired
 		}
+		confirmation = evidence.confirmation
 		committed, err = reserved.settleRollback(step, in)
 		if err != nil || !validHash(committed) || committed == reserved.anchor || !fresh(step) {
 			return ErrRecoveryRequired
@@ -184,6 +186,13 @@ func (p *ins01RollbackOwner) settle(ctx context.Context, s *ins01LaunchSession, 
 	if m.comparison.Load().after(ctx, reg, d.source.node, units.node, pin.digest, fresh) != nil {
 		return ErrRecoveryRequired
 	}
-	p.result = INS01RollbackResult{Plan: d.reviewed, Receipt: pin.digest, Generation: reg.Generation, Inventory: digest}
+	var receipt upgradegrant.RollbackReceipt
+	raw := before.records["0001-"+d.reviewed]["receipt.json"]
+	if !canonicalUpgradeRecord(raw, &receipt) || hash([]byte(raw)) != pin.digest ||
+		!confirmation.Matches(reg, units.node.invocation) || receipt.VerifiedAt.Before(confirmation.AcceptedAt) || !fresh(ctx) {
+		return ErrRecoveryRequired
+	}
+	p.result = INS01RollbackResult{Plan: d.reviewed, Receipt: pin.digest, Generation: reg.Generation, Inventory: digest,
+		Confirmation: confirmation, VerifiedAt: receipt.VerifiedAt}
 	return nil
 }
