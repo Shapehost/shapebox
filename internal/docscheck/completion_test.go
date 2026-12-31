@@ -73,6 +73,10 @@ func TestCompletionMilestones(t *testing.T) {
 	expected := map[string]string{}
 	for line := range strings.SplitSeq(tracker, "\n") {
 		if m := task.FindStringSubmatch(line); m != nil {
+			// A pipe in the status text can hide the rest of the evidence in GitHub's table.
+			if n := len(splitRow(line)); n != 3 {
+				t.Errorf("%s: tracker row has %d cells, want 3 (escape literal pipes)", m[1], n)
+			}
 			if _, found := expected[m[1]]; found {
 				t.Errorf("duplicate tracker task %s", m[1])
 			}
