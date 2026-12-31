@@ -138,6 +138,13 @@ func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion
 	// The final comparison belongs to the same worker exclusion as the
 	// observation. A healthy worker can replace a retention file as soon
 	// as the lock is released, changing the service-agent directory stamp.
+	if stop := reviewedINS01Stop(ctx); stop != nil {
+		first := ins01VMFirst{p, review, live, in, pin, enrolled, expiry}
+		return stop.installation(ctx, first, initial, archive, check, func() bool {
+			final, err := readINS01PairInputs(p, path)
+			return err == nil && reflect.DeepEqual(inputs, final)
+		})
+	}
 	var confirmed runningUpgradeUnits
 	finish := func(step context.Context, first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
 		if why := check(step, first, initial, archive); why != "" {

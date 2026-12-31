@@ -16,6 +16,14 @@ import (
 // intent confirmation. It does not expose a production service command.
 const INS01StageEnabled = true
 
+// A stop is available only in the separately compiled and selected
+// fixture. The staged receipt alone cannot authorize an admission change.
+type ins01StageStop interface {
+	ins01VMStop
+	finishStage(context.Context, *ins01StagedTarget, ins01StageBoundary, ed25519.PrivateKey, upgradeStageClock) bool
+	closedState(*ins01StageMirror, *os.File, *upgradeJournalSnapshot) bool
+}
+
 type ins01StagedTarget struct {
 	gate     ins01StageGate
 	ctx      context.Context
@@ -24,6 +32,9 @@ type ins01StagedTarget struct {
 	permit   []byte
 	releases interruptedReleaseStamps
 	at       time.Time
+
+	// Only the separately built stop path can retain the adopted descriptors.
+	closedReadback ins01ClosedReadback
 }
 
 func newINS01StageRetention() ins01Retention {
@@ -182,10 +193,15 @@ func (t *ins01StagedTarget) copy(ctx context.Context, b ins01StageBoundary, key 
 		!g.active(c) || !c.intact() || !b.originals(ctx) {
 		return "stage-observation"
 	}
-	if !t.rememberStaged(ctx, b, key) {
+	t.at = at
+	if transition := reviewedINS01Stop(ctx); transition != nil {
+		stop, ok := transition.(ins01StageStop)
+		if !ok || stop != g.mirror.Load().stop || !stop.finishStage(ctx, t, b, key, clock) {
+			return "stage-admission"
+		}
+	} else if g.mirror.Load().stop != nil || !t.rememberStaged(ctx, b, key) {
 		return "stage-observation"
 	}
-	t.at = at
 	return ""
 }
 
@@ -214,14 +230,18 @@ func (t *ins01StagedTarget) matches(ctx context.Context, data, opt *os.File, ver
 	}
 	o, m, r := w.observer, g.mirror.Load(), w.result.Load()
 	if m == nil || r == nil || m.files != r || m.after.Load() == nil || o.journal == nil || len(o.journal.attempts) != 1 ||
-		len(o.times) != 2 || o.times[0] != t.proof.IntentTime || o.times[1] != t.at || o.last != t.at ||
-		o.admissionClosed.Load() || o.complete || o.failed.Load() || o.files.releases != t.releases ||
+		len(o.times) < 2 || o.times[0] != t.proof.IntentTime || o.times[1] != t.at ||
+		o.retired.Load() || o.complete || o.failed.Load() || o.files.releases != t.releases ||
 		!ins01StageArchives(r.original) || g.guard(data) != nil {
+		return false
+	}
+	prefix := t.readbackPrefix(m)
+	if !prefix.held(ctx, t, m) || !prefix.observed(data, m, o) {
 		return false
 	}
 	name := "0001-" + r.reviewed
 	records := o.journal.records[name]
-	if o.journal.attempts[0] != name || len(records) != 3 || hash([]byte(records["plan.json"])) != r.reviewed ||
+	if o.journal.attempts[0] != name || hash([]byte(records["plan.json"])) != r.reviewed ||
 		hash([]byte(records["intent.json"])) != m.decision.intent || hash([]byte(records["staged.json"])) != m.decision.staged {
 		return false
 	}
@@ -231,7 +251,7 @@ func (t *ins01StagedTarget) matches(ctx context.Context, data, opt *os.File, ver
 		return false
 	}
 	fresh, err := scanUpgradeRecords(data)
-	return err == nil && reflect.DeepEqual(fresh, o.journal) && g.guard(data) == nil && !upgradeReviewExpired(ctx)
+	return err == nil && reflect.DeepEqual(fresh, o.journal) && g.guard(data) == nil && prefix.held(ctx, t, m) && !upgradeReviewExpired(ctx)
 }
 func (t *ins01StagedTarget) confirmed(ctx context.Context, c *writerJournalClaim) bool {
 	m, w := t.gate.mirror.Load(), t.gate.writer

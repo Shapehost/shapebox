@@ -14,6 +14,13 @@ import (
 // the append. Pin a separate read before the writer releases any lock.
 // There is no constructor from the interrupted installation on reentry.
 func (t *ins01StagedTarget) rememberStaged(ctx context.Context, b ins01StageBoundary, key ed25519.PrivateKey) bool {
+	return t.rememberPrefix(ctx, b, key, "staged")
+}
+
+func (t *ins01StagedTarget) rememberPrefix(ctx context.Context, b ins01StageBoundary, key ed25519.PrivateKey, stage string) bool {
+	if ctx == nil || t == nil || t.gate.writer == nil || b.claim == nil || b.source.data == nil || b.originals == nil {
+		return false
+	}
 	g, c := &t.gate, b.claim
 	w, m := g.writer, g.mirror.Load()
 	check, _ := ctx.Value(ins01StagedNonceKey{}).(ins01StagedNonce)
@@ -22,26 +29,29 @@ func (t *ins01StagedTarget) rememberStaged(ctx context.Context, b ins01StageBoun
 		return false
 	}
 	s, data, o := c.transport.scope, b.source.data, w.observer
-	if !m.decision.verifies(s, b.proof, t.permit) || !g.stagedFiles(ctx, data, m, s, c.transport.review.proposal.Plan, t.releases) ||
+	prefix := t.readbackPrefix(m)
+	if prefix.stage != stage || !prefix.held(ctx, t, m) || !m.decision.verifies(s, b.proof, t.permit) ||
+		!g.observedFiles(ctx, data, m, s, c.transport.review.proposal.Plan, t.releases, prefix) ||
 		len(o.historical) == 0 || len(o.historical) > 128<<10 || !b.originals(ctx) {
 		return false
 	}
 	// The owner uses its pinned forms and recovery directory. The new
 	// snapshot also opens the exact backup parent, absent from the mirror.
-	d := writerPrefixReadback{stage: "staged", owner: s.intent.key}
+	d := writerPrefixReadback{stage: prefix.stage, owner: s.intent.key}
 	view, err := d.snapshot(ctx, data, w.roots, s, w.reader.dir, false)
-	expected := *m.after.Load()
+	expected := *prefix.journal
 	expected.stamps = maps.Clone(expected.stamps)
 	expected.stamps[data.Name()+"/"+upgradeBackupRootName] = m.files.parent
 	if err != nil || !reflect.DeepEqual(view.journal, &expected) || !reflect.DeepEqual(view.forms, m.files.forms) ||
 		view.releases != o.files.releases || view.archive != w.retained || !b.originals(ctx) ||
-		!g.active(c) || !c.held() || g.guard(data) != nil || upgradeReviewExpired(ctx) {
+		!g.active(c) || !c.held() || g.guard(data) != nil || !prefix.held(ctx, t, m) || upgradeReviewExpired(ctx) {
 		return false
 	}
 	digest := view.digest(d.stage, c.slot, w.record.Admission, o.historical, m.base.root)
 	d.fetch = ins01StagedReply(d.owner, key, digest, func(step context.Context, role byte, nonce [32]byte) bool {
 		return g.reviewed.Load() && g.reader.Load() == nil && !w.failed.Load() && !w.confirmed &&
-			g.mirror.Load() == m && w.result.Load() == m.files && check(step, role, nonce)
+			g.mirror.Load() == m && w.result.Load() == m.files && prefix.held(step, t, m) &&
+			check(step, role, nonce) && prefix.held(step, t, m)
 	})
 	return d.fetch != nil && g.reader.CompareAndSwap(nil, &d)
 }

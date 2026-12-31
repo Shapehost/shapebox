@@ -36,17 +36,94 @@ func (d ins01StageCommitment) exactStaged(j *upgradeJournalSnapshot, reviewed, p
 	return first == (upgradeJournalStage{"intent", b, reviewed}) && second == (upgradeJournalStage{"staged", b, d.intent})
 }
 
+// Only the opt-in stop build supplies this check. A journal, the original
+// staged signature or a stopped service alone can never choose a new mode.
+type ins01ClosedReadback interface {
+	held(context.Context, *ins01StagedTarget, *ins01StageMirror) bool
+}
+
+type ins01ReadbackPrefix struct {
+	stage   string
+	journal *upgradeJournalSnapshot
+	closed  ins01ClosedReadback
+}
+
+// Choose from the original receipt, not from disk or an observed exit.
+func (t *ins01StagedTarget) readbackPrefix(m *ins01StageMirror) ins01ReadbackPrefix {
+	if t == nil || t.ctx == nil || m == nil {
+		return ins01ReadbackPrefix{}
+	}
+	if reviewedINS01Stop(t.ctx) == nil {
+		return ins01ReadbackPrefix{"staged", m.after.Load(), nil}
+	}
+	return ins01ReadbackPrefix{"admission_closed", m.closed.Load(), t.closedReadback}
+}
+
+func (p ins01ReadbackPrefix) held(ctx context.Context, t *ins01StagedTarget, m *ins01StageMirror) bool {
+	if ctx == nil || t == nil || t.ctx == nil || m == nil || p.journal == nil || m.claim == nil ||
+		upgradeReviewExpired(ctx) || upgradeReviewExpired(t.ctx) || t.gate.mirror.Load() != m ||
+		t.gate.writer == nil || t.gate.writer.target != t || t.gate.writer.failed.Load() ||
+		reviewedINS01Retention(ctx) != t.gate.writer || reviewedINS01Retention(t.ctx) != t.gate.writer ||
+		t.ctx.Done() == nil || t.ctx.Done() != m.claim.transport.lost || p != t.readbackPrefix(m) {
+		return false
+	}
+	stop := reviewedINS01Stop(t.ctx)
+	if stop != reviewedINS01Stop(ctx) {
+		return false
+	}
+	if stop == nil {
+		return p.stage == "staged" && t.closedReadback == nil && m.closed.Load() == nil
+	}
+	return p.stage == "admission_closed" && p.closed != nil && stop.adopted() && p.closed.held(ctx, t, m)
+}
+
+// The observer's compact scan omits the two guard directories. Keep the
+// full scan untouched and compare every remaining stamp and exact byte.
+func (p ins01ReadbackPrefix) observed(data *os.File, m *ins01StageMirror, o *stageObserver) bool {
+	if data == nil || m == nil || m.files == nil || p.journal == nil || o == nil || o.journal == nil ||
+		o.reviewed != m.files.reviewed || o.failed.Load() || o.retired.Load() || o.complete ||
+		len(o.times) < 2 || o.times[0] != m.decision.receipt.At || o.times[1].Before(o.times[0]) ||
+		o.last.Before(o.times[1]) || o.last.After(time.Now()) {
+		return false
+	}
+	records := o.journal.records["0001-"+o.reviewed]
+	switch p.stage {
+	case "staged":
+		if p.closed != nil || m.closed.Load() != nil || p.journal != m.after.Load() || o.admissionClosed.Load() ||
+			len(records) != 3 || len(o.times) != 2 || o.last != o.times[1] || o.previous != m.decision.staged {
+			return false
+		}
+	case "admission_closed":
+		if p.closed == nil || p.journal != m.closed.Load() || !o.admissionClosed.Load() || o.identity == (observerIdentity{}) ||
+			len(records) != 4 || records["admission_closed.json"] == "" || len(o.times) != 3 ||
+			o.last != o.times[2] || o.previous != hash([]byte(records["admission_closed.json"])) {
+			return false
+		}
+	default:
+		return false
+	}
+	compact := *p.journal
+	compact.stamps = maps.Clone(compact.stamps)
+	delete(compact.stamps, data.Name()+"/service-agent")
+	delete(compact.stamps, data.Name()+"/"+terminalStageName)
+	return reflect.DeepEqual(&compact, o.journal)
+}
+
 // Compare named originals, copies and both release identities without
 // consuming another observation. Only the original observer may record
 // "staged". The witnessed interruption review hashes both agents.
 func (g *ins01StageGate) stagedFiles(ctx context.Context, data *os.File, m *ins01StageMirror, s upgradeLaunchScope, plan string, releases interruptedReleaseStamps) bool {
+	// The separate stop domain still requires an intact three-record
+	// staged view before dispatch. It cannot consume a closed readback.
+	return g.observedFiles(ctx, data, m, s, plan, releases, ins01ReadbackPrefix{"staged", m.after.Load(), nil})
+}
+
+func (g *ins01StageGate) observedFiles(ctx context.Context, data *os.File, m *ins01StageMirror, s upgradeLaunchScope, plan string, releases interruptedReleaseStamps, p ins01ReadbackPrefix) bool {
 	w, o := g.writer, g.writer.observer
 	d, j := m.decision, m.after.Load()
-	if o == nil || o.failed.Load() || o.retired.Load() || o.complete || o.admissionClosed.Load() ||
-		o.reviewed != s.reviewed || o.roots == nil || *o.roots != w.roots || !w.roots.intact() ||
-		len(o.times) != 2 || o.times[0] != d.receipt.At || o.times[1] != o.last ||
-		o.last.Before(o.times[0]) || o.last.After(time.Now()) || !o.last.Before(s.forward) ||
-		o.previous != d.staged || hash([]byte(o.historical)) != d.receipt.Historical ||
+	target, _ := w.target.(*ins01StagedTarget)
+	if !p.observed(data, m, o) || o.reviewed != s.reviewed || o.roots == nil || *o.roots != w.roots || !w.roots.intact() ||
+		!o.last.Before(s.forward) || hash([]byte(o.historical)) != d.receipt.Historical ||
 		!d.exactStaged(j, s.reviewed, plan) || !releases.targetPresent || o.files.releases != releases ||
 		releases.installed != m.files.original.destination.installed || g.guard(data) != nil {
 		return false
@@ -55,11 +132,13 @@ func (g *ins01StageGate) stagedFiles(ctx context.Context, data *os.File, m *ins0
 	// Verify that it is the one pinned before staging.
 	path := data.Name() + "/" + terminalStageName
 	stamp, pinned := m.base.journal.stamps[path]
-	if !pinned || stamp.Ino == 0 || j.stamps[path] != stamp {
+	if !pinned || stamp.Ino == 0 || j.stamps[path] != stamp || p.journal.stamps[path] != stamp {
 		return false
 	}
 	current, err := scanUpgradeRecords(data)
-	if err != nil || !reflect.DeepEqual(current, o.journal) || !d.exactStaged(current, s.reviewed, plan) {
+	if err != nil || !reflect.DeepEqual(current, o.journal) ||
+		(p.stage == "staged" && !d.exactStaged(current, s.reviewed, plan)) ||
+		(p.stage == "admission_closed" && !p.held(ctx, target, m)) {
 		return false
 	}
 	got, err := w.roots.scanRelease(ctx, s.intent.approval.sourceAgent, s.reviewed, current, false)
@@ -113,13 +192,16 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 	}
 	reader := g.reader.Swap(nil)
 	w, m, s := g.writer, g.mirror.Load(), r.scope
+	target, _ := w.target.(*ins01StagedTarget)
+	prefix := target.readbackPrefix(m)
 	defer func() {
 		if err != nil {
 			w.failed.Store(true)
 		}
 	}()
 	if ctx == nil || upgradeReviewExpired(ctx) || !g.used.Load() || !w.used.Load() || w.failed.Load() || w.confirmed ||
-		reader == nil || reader.owner != s.intent.key || reader.stage != "staged" || reader.fetch == nil ||
+		reader == nil || reader.owner != s.intent.key || reader.stage != prefix.stage || reader.fetch == nil ||
+		!prefix.held(ctx, target, m) ||
 		m == nil || m.base == nil || m.base.phase != ins01IntentOnly || m.base.journal == nil ||
 		m.files == nil || m.files.reviewed != s.reviewed || w.result.Load() != m.files || w.view.Load() != m.base ||
 		w.pin == nil || w.pin.closed.Load() || a.dir != w.reader.dir || !a.valid() ||
@@ -179,7 +261,8 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 		default:
 			return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(v.owner) && r.pin.occupied.Load() &&
 				!w.failed.Load() && !w.confirmed && g.mirror.Load() == m && m.decision == d &&
-				m.after.Load() == after && w.result.Load() == m.files && w.view.Load() == m.base
+				m.after.Load() == after && w.result.Load() == m.files && w.view.Load() == m.base &&
+				prefix.held(ctx, target, m)
 		}
 	}
 	if !live() || r.check(ctx) != nil || !live() || !a.separate(s, r.root) || rootPath(s.dataDir, true) != nil {
@@ -227,7 +310,7 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 			err = ErrRecoveryRequired
 		}
 	}()
-	if !intact() || !g.stagedFiles(ctx, data, m, s, q.next.Plan, releases) {
+	if !intact() || !g.observedFiles(ctx, data, m, s, q.next.Plan, releases, prefix) {
 		return ErrRecoveryRequired
 	}
 	// Bind fresh recovery streams to the originally approved role pins.
@@ -248,7 +331,7 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 	// Same four recovery connections and historical challenge, now
 	// under both service locks and the two owner comparisons as well.
 	if reader.reviewLocked(ctx, data, s, in, q.next, a, intact) != nil || opens != 4 || !intact() ||
-		!g.stagedFiles(ctx, data, m, s, q.next.Plan, releases) || !d.verifies(s, proof, signature) || !intact() {
+		!g.observedFiles(ctx, data, m, s, q.next.Plan, releases, prefix) || !d.verifies(s, proof, signature) || !intact() {
 		return ErrRecoveryRequired
 	}
 	return nil

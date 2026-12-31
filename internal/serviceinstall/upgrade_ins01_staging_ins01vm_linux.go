@@ -64,11 +64,13 @@ func (a ins01StageCommitment) message(s upgradeLaunchScope, proof upgradeHistori
 // ordinary prefix guard still rejects a third record, even on this build.
 type ins01StageMirror struct {
 	claim    *writerJournalClaim
+	stop     ins01StageStop
 	base     *ins01WriterView
 	files    *ins01WriterResult
 	source   upgradeJournalStamp
 	decision ins01StageCommitment
 	after    atomic.Pointer[upgradeJournalSnapshot]
+	closed   atomic.Pointer[upgradeJournalSnapshot] // populated solely by the separately approved node stop
 }
 
 func (m *ins01StageMirror) fileDigest(w *ins01InstalledWriter) string {
@@ -133,6 +135,13 @@ func (g *ins01StageGate) proposal(c *writerJournalClaim, in ins01StageDecisionIn
 		return nil
 	}
 	m := &ins01StageMirror{claim: c, base: base, files: in.files, source: in.source}
+	if transition := reviewedINS01Stop(watch.receipt); transition != nil {
+		stop, ok := transition.(ins01StageStop)
+		if !ok || stop.adopted() {
+			return nil
+		}
+		m.stop = stop
+	}
 	m.decision = ins01StageCommitment{hash(msg), intent, hash(raw), m.fileDigest(w), w.record}
 	return m
 }
@@ -255,12 +264,24 @@ func (g *ins01StageGate) guard(data *os.File) error {
 		w.failed.Store(true)
 		return ErrRecoveryRequired
 	}
+	adopted := m.stop != nil && m.stop.adopted()
+	closed := m.closed.Load()
+	if adopted != (closed != nil) || closed != nil && m.after.Load() == nil {
+		w.failed.Store(true)
+		return ErrRecoveryRequired
+	}
 	if m.after.Load() == nil {
 		return w.ins01WriterPrefix.guard(data)
 	}
 	root, ok := ownerDirectoryStamp(data)
 	current, err := scanUpgradeJournal(data, nil)
-	if ok && root == m.base.root && err == nil && reflect.DeepEqual(current, m.after.Load()) && !w.failed.Load() {
+	matches := func() bool {
+		if adopted {
+			return m.stop.closedState(m, data, current)
+		}
+		return reflect.DeepEqual(current, m.after.Load())
+	}
+	if ok && root == m.base.root && err == nil && matches() && !w.failed.Load() {
 		if end, ok := ownerDirectoryStamp(data); ok && end == root {
 			return nil
 		}

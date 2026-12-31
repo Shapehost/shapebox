@@ -42,6 +42,8 @@ type ins01StageBoundary struct {
 	files          *ins01WriterResult
 	signature      []byte
 	timer          *upgradeReviewClock
+	roots          *upgradeServiceRoots
+	backups        *os.File
 	originals      func(context.Context) bool
 }
 
@@ -68,8 +70,8 @@ func (w *ins01InstalledWriter) guard(data *os.File) error {
 	return w.ins01WriterPrefix.guard(data)
 }
 
-// Neither rehearsal spawns a child or controls services. Keep the supervisor's
-// descriptors open until the independent read of the occupied slot completes.
+// Keep the supervisor's descriptors open until the independent read of
+// the occupied slot completes. Service control requires its own stop binding.
 type ins01InstalledWriter struct {
 	ins01WriterPrefix
 	target             ins01WriterStage
@@ -197,8 +199,10 @@ func (w *ins01InstalledWriter) publish(window context.Context, c *writerJournalC
 		}
 		return nil
 	}
+	transition := reviewedINS01Stop(window)
 	guard := func(step context.Context, stopped bool) error {
-		if stopped || check(step) != nil || v.review.input.protected(c.ctx) != nil || check(step) != nil {
+		if stopped != (transition != nil && transition.adopted()) ||
+			check(step) != nil || v.review.input.protected(c.ctx) != nil || check(step) != nil {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -246,7 +250,13 @@ func (w *ins01InstalledWriter) publish(window context.Context, c *writerJournalC
 	}
 	at, err := w.write(window, c, source, sig, owner)
 	if w.staged() {
-		if err != nil || at.IsZero() || w.record.At != at || !c.intact() || !w.target.confirmed(window, c) {
+		held := func() bool {
+			if transition != nil {
+				return transition.heldAfterStop(window, c)
+			}
+			return c.intact()
+		}
+		if err != nil || at.IsZero() || w.record.At != at || !held() || !w.target.confirmed(window, c) {
 			return reason
 		}
 		return ""

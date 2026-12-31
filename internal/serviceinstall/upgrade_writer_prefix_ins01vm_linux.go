@@ -372,6 +372,7 @@ func (p *ins01WriterPrefix) write(window context.Context, c *writerJournalClaim,
 		boundary := ins01StageBoundary{
 			claim: c, source: source, stage: stage, proof: proof, plan: plan, before: before, intent: advanced,
 			files: sealed, signature: signature, timer: &timer,
+			roots: roots, backups: backups,
 			originals: func(step context.Context) bool {
 				if step != ctx || !roots.intact() || !stage.intact() || peer.check(step) != nil {
 					return false

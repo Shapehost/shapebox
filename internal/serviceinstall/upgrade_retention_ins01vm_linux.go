@@ -26,6 +26,28 @@ type ins01Retention interface {
 	final(*os.File) error
 }
 
+// Only the separately selected stop fixture has a binding. Receipt,
+// installation and worker scopes otherwise keep the original live checks.
+type ins01VMStop interface {
+	matches(context.Context, INS01VMReceipt) bool
+	originalRead(context.Context) ([]string, error)
+	installation(context.Context, ins01VMFirst, upgradeInitialInstall, upgradeReleaseArchive, ins01VMCheck, func() bool) string
+	cycle(context.Context, ins01VMFirst, uint64, func() string) (context.Context, func() string)
+	echo(context.Context, ins01VMFirst, func() string) func() string
+	mount(ins01VMFirst, upgradeJournalStamp) (uint64, bool)
+	adopted() bool
+	heldAfterStop(context.Context, *writerJournalClaim) bool
+	protected(context.Context) error
+	snapshot(context.Context) (upgradeGenesisObservation, error)
+}
+
+type ins01StopBindingKey struct{}
+
+func reviewedINS01Stop(ctx context.Context) ins01VMStop {
+	v, _ := ctx.Value(ins01StopBindingKey{}).(ins01VMStop)
+	return v
+}
+
 type ins01RetentionKey struct{}
 
 func reviewedINS01Retention(ctx context.Context) ins01Retention {

@@ -190,9 +190,16 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 	if reason != "" {
 		return "cycle-watch"
 	}
+	outer, transition := ctx, reviewedINS01Stop(ctx)
+	if transition != nil {
+		ctx, stop = transition.cycle(ctx, first, bind, stop)
+		if ctx == nil || stop == nil {
+			return "cycle-watch"
+		}
+	}
 	defer func() {
 		loss := stop()
-		if loss != "" || upgradeReviewExpired(ctx) {
+		if loss != "" || upgradeReviewExpired(outer) {
 			trial := reviewedINS01Retention(ctx)
 			if trial == nil || !trial.staged() {
 				why = "cycle-loss"
@@ -204,7 +211,13 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 
 	intact := func() bool {
 		current, currentMount, ok := upgradeAgentLockParent(state.agent)
-		serviceMount, bound := first.cycleBind(parent)
+		var serviceMount uint64
+		var bound bool
+		if transition != nil {
+			serviceMount, bound = transition.mount(first, parent)
+		} else {
+			serviceMount, bound = first.cycleBind(parent)
+		}
 		stamp, same := first.cycleFiles(expected)
 		var named unix.Stat_t
 		return ok && current == parent && currentMount == mount && bound && serviceMount == bind &&
@@ -222,6 +235,23 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		// Full initial, signed-source and final reads bracket the worker
 		// interval. Check the original live identities on every guard.
 		prior = func(step context.Context) error {
+			if transition != nil && transition.adopted() {
+				// The lifetime callback may have the separate owner context.
+				// Keep the binding on the original receipt and join the caller's
+				// cancellation and earlier deadline for this observation.
+				until, ok := step.Deadline()
+				if !ok || upgradeReviewExpired(step) {
+					return ErrRecoveryRequired
+				}
+				scoped, cancel := context.WithDeadline(ctx, until)
+				defer cancel()
+				stop := context.AfterFunc(step, cancel)
+				err := transition.protected(scoped)
+				if !stop() || err != nil || upgradeReviewExpired(step) || upgradeReviewExpired(scoped) {
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
 			now, err := trial.observe(step, p, p.Agent.SHA256)
 			if err != nil || now != first.live || requireINS01Current(step, p, trial.staged()) != nil {
 				return ErrRecoveryRequired
