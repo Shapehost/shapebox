@@ -411,3 +411,43 @@ journal exists. An occupied slot forbids another reservation, including
 after closing the lease. Leave it intact until the disposable guest is
 powered off and retired. This procedure grants no service transition or
 rollback permission.
+
+## Compare the reserved source with the running services
+
+Start again from the [single-reservation procedure](#reserve-one-intent-slot-without-launching-a-child)
+with a fresh VM, installation, test owner and grant. Use
+`SHAPEBOX_INS01_VM_OWNER_REVIEW=reserve-source-v1` and replace only the
+first string in the digest formula with
+`shapebox/ins01-reserve-source-test/v1`. Keep the NUL byte and all four
+reviewed digests. A reservation-only decision cannot request the live
+comparison.
+
+Require the exact message
+`owner reservation and live fleet binding verified, drift and replay refused, no journal`.
+The original owner keeps the occupied slot. The observer locks DATA
+again, checks the installed files and target signature and verifies
+that the live helper still holds the fleet lock. Both a changed start
+time and a changed admission ticket must fail. Confirm the same node
+and helper invocations afterwards. Require an absent target, no journal
+and an occupied slot through shutdown. Never use this comparison as
+permission to start a writer.
+
+## Compare journal permission on an occupied installation
+
+Repeat the [live source procedure](#compare-the-reserved-source-with-the-running-services)
+on a fresh disposable installation. Prepare an additional empty,
+root-owned directory at `/root/ins01vm/intent-review` on persistent
+storage with mode 0700. Record its device, inode, change time and
+empty contents separately from the owner directory before approval.
+Use `SHAPEBOX_INS01_VM_OWNER_REVIEW=compare-journal-v1` and the domain
+`shapebox/ins01-compare-journal-test/v1` in the reservation formula.
+Keep the NUL and all four reviewed digests.
+
+Require the exact message
+`occupied source and journal permission compared, drift and replay refused, no custody request or journal write`.
+Compare the archive directory with the original after the check.
+Require an unchanged empty directory, the original occupied slot and
+no upgrade journal. The test generates distinct client and server test
+certificates in memory. It issues a separate test signature after
+reservation and checks both admission tickets. No endpoint is contacted
+by the comparison. The operator cannot use its verdict to launch a child.
