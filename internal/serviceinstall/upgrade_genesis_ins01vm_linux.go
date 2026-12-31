@@ -135,24 +135,39 @@ func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion
 		}
 		return nil
 	}
+	// The final comparison belongs to the same worker exclusion as the
+	// observation. A healthy worker can replace a retention file as soon
+	// as the lock is released, changing the service-agent directory stamp.
+	var confirmed runningUpgradeUnits
+	finish := func(step context.Context, first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
+		if why := check(step, first, initial, archive); why != "" {
+			return why
+		}
+		now, err := observeRunningUpgrade(step, p, p.Agent.SHA256)
+		if err != nil || now != live || !in.state.intactInstallation(p, p.Snapshot, false) || checkINS01Ending(step, data) != nil {
+			return "genesis-continuity"
+		}
+		final, err := readINS01PairInputs(p, path)
+		if err != nil || !reflect.DeepEqual(inputs, final) || upgradeReviewExpired(step) {
+			return "genesis-final"
+		}
+		confirmed = now
+		return ""
+	}
 	var step string
 	after, err := withRunningProcesses(ctx, live.node.MainPID, live.helper.MainPID, func() (runningUpgradeUnits, error) {
 		first := ins01VMFirst{p, review, live, in, pin, enrolled, expiry}
-		step = first.inspectCycle(ctx, initial, archive, check)
+		step = first.inspectCycle(ctx, initial, archive, finish)
 		if step != "" {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
-		return observeRunningUpgrade(ctx, p, p.Agent.SHA256)
+		return confirmed, nil
 	})
 	if step != "" {
 		return step
 	}
-	if err != nil || after != live || !in.state.intactInstallation(p, p.Snapshot, false) || checkINS01Ending(ctx, data) != nil {
+	if err != nil || after != live || upgradeReviewExpired(ctx) {
 		return "genesis-continuity"
-	}
-	final, err := readINS01PairInputs(p, path)
-	if err != nil || !reflect.DeepEqual(inputs, final) || upgradeReviewExpired(ctx) {
-		return "genesis-final"
 	}
 	return ""
 }

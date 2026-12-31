@@ -74,13 +74,21 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 			why = "source-lease-close"
 		}
 	}()
+	retention := reviewedINS01Retention(ctx)
+	observe := observeRunningUpgrade
+	if retention != nil {
+		if !spend {
+			return "source-permission"
+		}
+		observe = retention.observe
+	}
 	sample := func(step context.Context) (restoredFleetSource, error) {
 		if step != l.forward || upgradeReviewExpired(ctx) || l.intact(ctx) != nil || !lease.Intact() || !in.roots.intact() {
 			return restoredFleetSource{}, ErrRecoveryRequired
 		}
 		// Delegate live I/O to the shorter watched receipt context.
 		source, err := captureRestoredFleetSource(ctx, first.plan, r.approved.journal, first.enrolled.Generation,
-			runningReportReview{observeRunningUpgrade, runningHelperGeneration},
+			runningReportReview{observe, runningHelperGeneration},
 			func(step context.Context, p upgradeHelperProcess) bool {
 				return p == first.live.process && p.holdsFleet(step, lease.HeldBy)
 			}, nodeHealthUsec)
@@ -93,12 +101,8 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 	if err != nil {
 		return "source-sample"
 	}
-	retention := reviewedINS01Retention(ctx)
 	guard := requireNoUpgradeJournal
 	if retention != nil {
-		if !spend {
-			return "source-permission"
-		}
 		guard = retention.guard
 	}
 	protected := in.protected

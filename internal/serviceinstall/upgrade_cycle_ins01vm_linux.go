@@ -213,10 +213,21 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 			interruptedStamp(named) == interruptedStamp(lock) && fsidentity.ExclusiveFlockHeld(fd, parent.Ino) &&
 			!upgradeReviewExpired(ctx)
 	}
-	if trial := reviewedINS01Retention(ctx); trial != nil && !trial.watch(first.live, intact) {
-		return "writer-watch"
-	}
 	prior := first.in.protected
+	if trial := reviewedINS01Retention(ctx); trial != nil {
+		if !trial.watch(first.live, intact) {
+			return "writer-watch"
+		}
+		// Full initial, signed-source and final reads bracket the worker
+		// interval. Check the original live identities on every guard.
+		prior = func(step context.Context) error {
+			now, err := trial.observe(step, p, p.Agent.SHA256)
+			if err != nil || now != first.live || requireCurrentUnits(step, p, showUpgradeReload) != nil {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+	}
 	first.in.protected = func(step context.Context) error {
 		if !intact() || prior(step) != nil || !intact() {
 			return ErrRecoveryRequired

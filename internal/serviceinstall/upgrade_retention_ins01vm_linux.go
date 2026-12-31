@@ -13,6 +13,7 @@ import (
 type ins01Retention interface {
 	open(context.Context, string, string) (writerJournalChannels, *os.File, upgradeJournalStamp, error)
 	watch(runningUpgradeUnits, func() bool) bool
+	observe(context.Context, Plan, string) (runningUpgradeUnits, error)
 	prepare(context.Context) context.Context
 	publish(context.Context, *writerJournalClaim, writerJournalSource, ed25519.PrivateKey) string
 	inspect(context.Context, writerIntentInspection, writerIntentRequest, upgradeLaunchScope) error

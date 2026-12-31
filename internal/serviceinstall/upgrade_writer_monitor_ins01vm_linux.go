@@ -4,6 +4,7 @@ package serviceinstall
 
 import (
 	"context"
+	"os"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -47,13 +48,31 @@ func ins01WriterProcess(ctx context.Context, p upgradeHelperProcess, uid uint32,
 		unix.Stat(proc+"/exe", &st) == nil && interruptedStamp(st) == p.executable && !upgradeReviewExpired(ctx)
 }
 
-// The writer separately checks the installed file by name and stamp at
-// each boundary. Never derive new process pins from a changed live unit.
+func (w *ins01InstalledWriter) observe(ctx context.Context, p Plan, digest string) (runningUpgradeUnits, error) {
+	return w.monitor.observe(ctx, p, digest)
+}
+
+// Match the original hashed executable by name, device, inode, ctime
+// and size. The full source review independently rehashes the bytes.
+// Never derive new process pins from a changed live unit.
 func (m ins01WriterMonitor) observe(ctx context.Context, p Plan, digest string) (runningUpgradeUnits, error) {
 	var zero runningUpgradeUnits
 	pin := m.live
 	if m.worker == nil || upgradeReviewExpired(ctx) || !m.worker() || digest != pin.process.digest || digest != pin.nodeProcess.digest ||
 		digest != p.Agent.SHA256 || p.Forwarding != nil {
+		return zero, ErrRecoveryRequired
+	}
+	const path = releaseRoot + "/releases"
+	if rootPath(path, true) != nil {
+		return zero, ErrRecoveryRequired
+	}
+	releases, err := os.Open(path)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	defer releases.Close()
+	named, err := interruptedAgent(ctx, int(releases.Fd()), digest, false)
+	if err != nil || named[1] != pin.process.executable || !rollbackRootMatches(releases, path) {
 		return zero, ErrRecoveryRequired
 	}
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
@@ -67,7 +86,8 @@ func (m ins01WriterMonitor) observe(ctx context.Context, p Plan, digest string) 
 		return zero, ErrRecoveryRequired
 	}
 	obs.process, obs.nodeProcess = pin.process, pin.nodeProcess
-	if obs != pin || !m.worker() || upgradeReviewExpired(ctx) {
+	again, err := interruptedAgent(ctx, int(releases.Fd()), digest, false)
+	if obs != pin || err != nil || again != named || !rollbackRootMatches(releases, path) || !m.worker() || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	return obs, nil
