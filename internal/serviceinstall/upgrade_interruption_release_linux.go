@@ -62,6 +62,7 @@ func (w upgradeIssuerWitness) reviewStoppedInterruptionLocked(ctx context.Contex
 type interruptedReleases struct {
 	retained        *retainedReceiptReview
 	confirmRollback func(context.Context) error
+	confirmIntent   func(context.Context) error
 	intentAgent     upgradeJournalStamp
 	stopped         func(context.Context, upgradeReplayHistory, upgradeInterruptedTail) error
 	opt             *os.File

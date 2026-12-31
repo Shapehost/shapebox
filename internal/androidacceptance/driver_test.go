@@ -270,11 +270,22 @@ func (a fakeAPI) Machine(ctx context.Context, id string) (machines.Machine, erro
 		pending.NodeGenerationSHA256 = hexN(3, 64)
 		return pending, nil
 	}
-	if f.m.ObservedState == "stopped" && a.w.hit("transient_stop_drift") {
-		pending := f.m
-		pending.ObservedState = "stopping"
-		pending.NodeGenerationSHA256 = hexN(3, 64)
-		return pending, nil
+	if f.m.ObservedState == "stopped" {
+		row := f.m
+		switch {
+		case a.w.hit("stop_desired_running"):
+			row.DesiredState = "running"
+		case a.w.hit("stop_not_current"):
+			row.RuntimeCurrent = false
+		case a.w.hit("stop_no_operation"):
+			row.LifecycleOperationID = ""
+		case a.w.hit("stop_held"):
+			row.CheckpointHeld = true
+		case a.w.hit("transient_stop_drift"):
+			row.ObservedState = "stopping"
+			row.NodeGenerationSHA256 = hexN(3, 64)
+		}
+		return row, nil
 	}
 	if f.phase == "restart" && a.w.hit("pending_restart_operation") {
 		pending := f.m
@@ -348,7 +359,52 @@ func (a fakeAPI) StartMachine(ctx context.Context, name, id string) (machines.Ma
 	return admission, nil
 }
 
-func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
+func (a fakeAPI) StopMachine(ctx context.Context, name, id string) (machines.StopRequest, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.StopRequest{}, e
+	}
+	if failName(a.w, name) {
+		return machines.StopRequest{}, errFake
+	}
+	f := a.w.machines[id]
+	f.m.LifecycleOperationID = a.w.id()
+	f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "stopped", "stopped", true
+	// The snapshot API will echo the changed assignment. Its internal
+	// consistency cannot establish continuity with create.
+	switch {
+	case a.w.hit("stop_assignment"):
+		f.m.AssignmentID = a.w.id()
+	case a.w.hit("stop_epoch"):
+		f.m.AssignmentEpoch++
+	case a.w.hit("stop_generation"):
+		f.m.Generation++
+	}
+	if a.w.on("stop_hangs") {
+		f.m.ObservedState = "running"
+	}
+	f.app.launched = false
+	f.foreground = ""
+	stop := machines.StopRequest{MachineID: id, OperationID: f.m.LifecycleOperationID, NodeID: f.m.NodeID,
+		CreateOperationID: f.m.CurrentOperationID, CommandSHA256: hexN(8, 64), RequestedAt: a.w.now}
+	switch {
+	case a.w.hit("stop_other_operation"):
+		stop.OperationID = a.w.id()
+	case a.w.hit("stop_reused_start"):
+		stop.OperationID = stop.CreateOperationID
+		f.m.LifecycleOperationID = stop.OperationID
+	case a.w.hit("stop_wrong_start"):
+		stop.CreateOperationID = a.w.id()
+	case a.w.hit("stop_other_machine"):
+		stop.MachineID = a.w.id()
+	case a.w.hit("stop_other_node"):
+		stop.NodeID = a.w.id()
+	case a.w.hit("stop_missing_command"):
+		stop.CommandSHA256 = ""
+	}
+	return stop, nil
+}
+
+func (a fakeAPI) DeleteMachine(ctx context.Context, name, id string) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
@@ -356,26 +412,15 @@ func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
 		return errFake
 	}
 	f := a.w.machines[id]
-	switch action {
-	case "stop":
-		f.m.LifecycleOperationID = a.w.id()
-		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "stopped", "stopped", true
-		if a.w.on("stop_hangs") {
-			f.m.ObservedState = "running"
-		}
-		f.app.launched = false
-		f.foreground = ""
-	case "delete":
-		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", true
-		if f.phase == "fork" && a.w.hit("held_fork_deletion") {
-			f.m.CheckpointHeld = true
-		}
-		if f.phase == "fork" && a.w.hit("stale_fork_deletion") {
-			f.m.RuntimeCurrent = false
-		}
-		if a.w.on("delete_hangs") {
-			f.m.ObservedState = "stopped"
-		}
+	f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", true
+	if f.phase == "fork" && a.w.hit("held_fork_deletion") {
+		f.m.CheckpointHeld = true
+	}
+	if f.phase == "fork" && a.w.hit("stale_fork_deletion") {
+		f.m.RuntimeCurrent = false
+	}
+	if a.w.on("delete_hangs") {
+		f.m.ObservedState = "stopped"
 	}
 	return nil
 }
@@ -483,6 +528,8 @@ func (a fakeAPI) CreateSnapshot(ctx context.Context, name, machine string) (mach
 		RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), IssuedAt: a.w.now}
 	// Each substituted command is internally valid and its manifest is rehashed.
 	switch {
+	case a.w.on("snapshot_changed_command"):
+		cmd.SourceStartCommandSHA256 = hexN(7, 64)
 	case a.w.on("snapshot_no_initrd"):
 		cmd.InitrdSHA256 = ""
 	case a.w.on("snapshot_no_profile"):
@@ -1079,7 +1126,9 @@ func (o fakeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, e
 		stage = "display"
 	}
 	b := f.binding()
-	if f.phase == "restart" && stage == "ready" {
+	// Keep the observer internally consistent for the independent API
+	// comparison in cold_restart_describe.
+	if f.phase == "restart" {
 		if o.w.on("foreign_restart_boot") {
 			b.GuestBootID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 		}
@@ -1174,6 +1223,9 @@ func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, err
 	if o.w.hit("identity_no_ssh_keys") {
 		id.SSHHostKeys = ""
 	}
+	if o.w.hit("identity_bad_ssh_keys") {
+		id.SSHHostKeys = "invalid"
+	}
 	if o.w.hit("identity_no_adb_keys") {
 		id.ADBKeys = ""
 	}
@@ -1193,6 +1245,21 @@ func (o fakeObserver) Privilege(ctx context.Context, m MachineRef) (Privilege, e
 		return Privilege{}, e
 	}
 	x := goodPrivilege(m, o.w.machines[m.ID].container)
+	b := o.w.machines[m.ID].binding()
+	if o.w.hit("startup_wrong_epoch") {
+		b.ContainerEpoch = strings.Repeat("e", 64)
+	}
+	x.Startup = startupCounts{BeforeBytes: 65536, AfterBytes: 8192}
+	x.Startup.BindingSHA256 = x.Startup.binding(m, b)
+	if o.w.hit("startup_replaced_runtime") {
+		x.CurrentOperation = strings.Repeat("f", 32)
+	}
+	if o.w.hit("startup_missing") {
+		x.Startup = startupCounts{}
+	}
+	if o.w.hit("startup_changed_count") {
+		x.Startup.AfterBytes++
+	}
 	if o.w.hit("privilege_other_container") {
 		x.GuestContainerID = strings.Repeat("f", 64)
 	}
@@ -1315,6 +1382,31 @@ func failedIDs(r *Report) map[string]bool {
 	return out
 }
 
+func TestStartupInspectionReportContainsOnlyTheBoundPair(t *testing.T) {
+	for _, fault := range []string{"", "startup_wrong_epoch", "startup_changed_count", "privilege_observer"} {
+		t.Run("case_"+fault, func(t *testing.T) {
+			faults := map[string]int{}
+			want := "before_bytes=65536 after_bytes=8192"
+			if fault != "" {
+				faults[fault], want = -1, "unconfirmed"
+			}
+			r := run(t, faults, 2)
+			seen := 0
+			for _, a := range r.Assertions {
+				if a.ID == "M6-05.startup_inspection_bytes" {
+					seen++
+					if a.Cycle != 0 || a.Observed != want || a.Passed != (fault == "") {
+						t.Fatal("incorrect or overbroad startup assertion")
+					}
+				}
+			}
+			if seen != 1 || r.Passed != (fault == "") || r.Teardown["passed"] != true {
+				t.Fatal("incorrect startup verdict or cleanup")
+			}
+		})
+	}
+}
+
 func TestPassingRunRecordsEveryAssertionAndMetrics(t *testing.T) {
 	r := run(t, nil, 3)
 	if !r.Passed || len(r.Failures) != 0 {
@@ -1406,6 +1498,10 @@ var failureCases = []struct {
 	{"M6-05.raw_previews_refused", map[string]int{"raw_previews_accepted": -1}},
 	{"M6-05.other_project_denied", map[string]int{"foreign_allowed": -1}},
 	{"M6-05.adb_loopback_only", map[string]int{"exposure_wildcard": 1}},
+	{"M6-05.startup_inspection_bytes", map[string]int{"startup_missing": -1}},
+	{"M6-05.startup_inspection_bytes", map[string]int{"startup_wrong_epoch": -1}},
+	{"M6-05.startup_inspection_bytes", map[string]int{"startup_replaced_runtime": -1}},
+	{"M6-05.startup_inspection_bytes", map[string]int{"startup_changed_count": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_host_docker": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_other_container": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_observer": -1}},
@@ -1450,7 +1546,9 @@ var failureCases = []struct {
 	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_kept": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_foreign": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_ssh_keys_kept": -1}},
-	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 1}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_bad_ssh_keys": 1}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_bad_ssh_keys": 2}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": -1}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 2}},
 	{"M6-03.android_identifiers_copied", map[string]int{"fork_android_id_reset": -1}},
 	{"M6-03.android_identifiers_copied", map[string]int{"fork_adb_keys_changed": -1}},
@@ -1583,13 +1681,13 @@ func TestEveryAssertionHasAFailureCase(t *testing.T) {
 	}
 }
 
-func TestAndroidForkOptionalKeysAbsentOnBothSides(t *testing.T) {
-	r := run(t, map[string]int{"identity_no_ssh_keys": -1, "identity_no_adb_keys": -1}, 2)
+func TestAndroidForkGeneratesHostKeyForFreshSource(t *testing.T) {
+	r := run(t, map[string]int{"identity_no_ssh_keys": 1, "identity_no_adb_keys": -1}, 2)
 	if !r.Passed {
 		t.Fatal(r.Failures)
 	}
 	for id, observation := range map[string]string{
-		"M6-03.platform_identity_reset":    "ssh_keys_present=false",
+		"M6-03.platform_identity_reset":    "ssh_keys_present=true",
 		"M6-03.android_identifiers_copied": "adb_keys_present=false",
 	} {
 		if !slices.ContainsFunc(r.Assertions, func(a Assertion) bool {
@@ -1613,6 +1711,36 @@ func TestAndroidForkRequiresSnapshotInitrd(t *testing.T) {
 	}
 	if s.State != "deleted" || r.Teardown["passed"] != true {
 		t.Fatalf("verified capture was not cleaned up: %v", r.Teardown)
+	}
+}
+
+func TestAndroidStopContinuity(t *testing.T) {
+	for _, fault := range []string{
+		"stop_assignment", "stop_epoch", "stop_generation", "stop_desired_running",
+		"stop_not_current", "stop_no_operation", "stop_held", "stop_other_operation",
+		"stop_reused_start", "stop_wrong_start", "stop_other_machine", "stop_other_node", "stop_missing_command",
+	} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults[fault] = 1
+			r := driver(w, 2).Run(t.Context())
+			if r.Passed || !failedIDs(r)["M6-01.stop"] || w.hits["snapshot_create"] != 0 ||
+				w.hits["restore"] != 0 || len(r.Cycles) != 0 || r.Identity["snapshot_id"] != "" {
+				t.Fatalf("mismatched stop entered capture: failures=%v snapshots=%d restores=%d", r.Failures, w.hits["snapshot_create"], w.hits["restore"])
+			}
+			if m := w.machines[r.Identity["machine_id"]]; m == nil || m.m.ObservedState != "deleted" {
+				t.Fatal("source cleanup was skipped")
+			}
+		})
+	}
+}
+
+func TestAndroidSnapshotMatchesStoppedCommand(t *testing.T) {
+	w := newWorld()
+	w.faults["snapshot_changed_command"] = -1
+	r := driver(w, 2).Run(t.Context())
+	if r.Passed || !failedIDs(r)["M6-03.snapshot"] || w.hits["snapshot_create"] != 1 || w.hits["restore"] != 0 || r.Identity["snapshot_id"] != "" || len(r.Cycles) != 0 {
+		t.Fatalf("changed startup command accepted: %v", r.Failures)
 	}
 }
 
@@ -1926,7 +2054,8 @@ func TestFakeWorldHonoursCancellation(t *testing.T) {
 		"CreateMachine":    func() error { _, e := api.CreateMachine(ctx, "n", "tmpl"); return e },
 		"Machine":          func() error { _, e := api.Machine(ctx, f.m.ID); return e },
 		"StartMachine":     func() error { _, e := api.StartMachine(ctx, "n", f.m.ID); return e },
-		"Lifecycle":        func() error { return api.Lifecycle(ctx, "n", "stop", f.m.ID) },
+		"StopMachine":      func() error { _, e := api.StopMachine(ctx, "n", f.m.ID); return e },
+		"DeleteMachine":    func() error { return api.DeleteMachine(ctx, "n", f.m.ID) },
 		"CheckpointAction": func() error { _, e := api.CheckpointAction(ctx, "n", "suspend", f.m.ID); return e },
 		"Checkpoint":       func() error { _, e := api.Checkpoint(ctx, "c"); return e },
 		"Collect":          func() error { _, e := api.Collect(ctx, "n", "c"); return e },
@@ -2041,6 +2170,68 @@ func TestSourceRestartRequiresForkAndSnapshotCleanup(t *testing.T) {
 				if a.ID == "M6-01.start" || a.ID == "M6-01.cold_restart_readiness" {
 					t.Fatalf("source restart attempted before cleanup after %s", fault)
 				}
+			}
+		})
+	}
+}
+
+// The observer is a separate process for each poll. Simulate a change
+// between polls while keeping the machine and both operation IDs fixed.
+type readinessPolls struct {
+	Observer
+	fault string
+}
+
+func (o readinessPolls) Readiness(ctx context.Context, m MachineRef) (Readiness, error) {
+	r, err := o.Observer.Readiness(ctx, m)
+	if err != nil {
+		return r, err
+	}
+	switch r.Stage {
+	case "agent":
+		r.ContainerID = ""
+		if o.fault == "early boot" {
+			r.GuestBootID = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+		} else {
+			r.GuestBootID = ""
+		}
+	case "container":
+		switch o.fault {
+		case "boot":
+			r.GuestBootID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		case "container":
+			r.ContainerID = hexN(999, 64)
+		case "missing":
+			r.ContainerID = ""
+		case "malformed":
+			r.GuestBootID = "invalid"
+		}
+	case "android":
+		// A temporary loss of visibility must not reset earlier identities.
+		r.Stage, r.GuestBootID, r.ContainerID = "agent", "", ""
+	case "binder":
+		r.Stage = "display"
+		if o.fault == "display" {
+			r.ContainerID = hexN(998, 64)
+		}
+	}
+	return r, nil
+}
+
+func TestReadinessPollsKeepIncarnation(t *testing.T) {
+	for _, fault := range []string{"stable", "early boot", "boot", "container", "missing", "malformed", "display"} {
+		t.Run(fault, func(t *testing.T) {
+			d := driver(newWorld(), 2)
+			d.Observer = readinessPolls{d.Observer, fault}
+			r := d.Run(t.Context())
+			if fault == "stable" {
+				if !r.Passed || len(r.Cycles) != 2 || r.Teardown["passed"] != true {
+					t.Fatalf("stable startup refused: %v", r.Failures)
+				}
+				return
+			}
+			if r.Passed || !failedIDs(r)["M6-01.cold_readiness"] || len(r.Cycles) != 0 || r.Teardown["passed"] != true {
+				t.Fatalf("passed=%t failures=%v cycles=%d teardown=%v", r.Passed, r.Failures, len(r.Cycles), r.Teardown)
 			}
 		})
 	}

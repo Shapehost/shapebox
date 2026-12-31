@@ -139,6 +139,25 @@ class ManagedAndroidTests(unittest.TestCase):
             value['cycles']=100;value['binary_sha256']['vmctl']='0'*64
             with self.assertRaises(ValueError):load('/config','/bins')
 
+    def test_sampler_looks_up_only_the_named_container(self):
+        from android_managed_fixture import sampler
+        machine = dict(operation_id='a'*32, current_operation_id='b'*32)
+        proof = dict(launched=dict(process=dict(pid=123)))
+        seen = []
+        def execute(argv):
+            seen.append(argv)
+            return ''
+        with patch('runtime_ownership_fixture.read_record', return_value=({}, None)), \
+                patch('runtime_ownership_fixture.verify', return_value=proof), \
+                patch('android_persistent_acceptance.PersistentRuntime.request', return_value={}):
+            sample = sampler(workspace='/fixture', state=lambda _: machine, execute=execute, progress={})
+            with self.assertRaisesRegex(RuntimeError, 'container lost'):
+                sample('run')
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][:2], ['/bin/sh', '-c'])
+        self.assertIn("/usr/bin/docker inspect --type container --format '{{.Id}}' agents-cloud-android)",
+                      seen[0][2])
+
     def test_workspace_rechecked_before_candidate_binding(self):
         profile = {'workspace': '/fixture/runtime'}
         fixture = SimpleNamespace(profile=profile)

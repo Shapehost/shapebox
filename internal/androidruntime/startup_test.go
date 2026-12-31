@@ -85,6 +85,7 @@ func (f *fakeRunner) Run(_ context.Context, bin string, args ...string) ([]byte,
 	case "start":
 		f.c.State.Running = true
 		f.c.State.Pid = 42
+		f.c.State.StartedAt = "2026-11-16T01:00:00.123456789Z"
 		if f.fail == "start" {
 			return nil, errors.New("lost reply")
 		}
@@ -275,6 +276,40 @@ func TestStartupStagesDoNotLeakCommandFailures(t *testing.T) {
 	}
 }
 
+// A caller-controlled wrapper must not be able to supply a trusted label.
+type untrustedStartupWrapper struct{ cause error }
+
+func (w untrustedStartupWrapper) Error() string { panic("must not format foreign errors") }
+func (w untrustedStartupWrapper) Unwrap() error { return w.cause }
+
+func TestStartupFailureMessage(t *testing.T) {
+	for _, stage := range []startupStage{
+		"startup_identity", "startup_lock", "storage", "docker_info",
+		"firewall_input", "firewall_forward",
+		"image_list", "image_archive", "image_load", "image_inspect",
+		"container_list", "container_create", "container_inspect_before",
+		"container_image_profile", "container_start", "container_inspect_after",
+		"adb_connect", "text_helper",
+	} {
+		err := startupStageError{stage}
+		want := "Android startup unconfirmed (stage=" + string(stage) + ")"
+		if StartupFailureMessage(err) != want || err.Error() != want || !errors.Is(err, ErrUnconfirmed) {
+			t.Fatalf("unexpected startup diagnostic for %s", stage)
+		}
+	}
+
+	known := startupStageError{"image_load"}
+	for _, err := range []error{
+		nil, ErrUnconfirmed, errors.New(known.Error()), untrustedStartupWrapper{known},
+		errors.Join(known, errors.New("private output")), startupStageError{},
+		startupStageError{"image_load\nprivate output"}, startupStageError{"future_stage"},
+	} {
+		if StartupFailureMessage(err) != "Android startup unconfirmed" {
+			t.Fatal("unexpected diagnostic for untrusted error")
+		}
+	}
+}
+
 func TestTextSetupRunnerFencesCurrentIncarnation(t *testing.T) {
 	for _, change := range []string{"pid", "start", "profile", "stopped"} {
 		t.Run(change, func(t *testing.T) {
@@ -282,7 +317,11 @@ func TestTextSetupRunnerFencesCurrentIncarnation(t *testing.T) {
 			f.c.State.Running = true
 			f.c.State.Pid = 100
 			f.c.State.StartedAt = "2026-11-16T01:00:00Z"
-			id, run, e := textStartupRunner(context.Background(), f)
+			epoch, e := ContainerEpoch(f.c.ID, true, f.c.State.Pid, f.c.State.StartedAt)
+			if e != nil {
+				t.Fatal(e)
+			}
+			id, run, e := textStartupRunner(context.Background(), f, epoch)
 			if e != nil || id != f.c.ID {
 				t.Fatal(e)
 			}

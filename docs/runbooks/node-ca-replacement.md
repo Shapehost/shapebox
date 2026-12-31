@@ -516,7 +516,7 @@ Move the old installation aside. Do not delete it: keep it until the new node
 is verified. A rename inside one filesystem keeps inodes. `service-apply`
 refuses any of these paths ([what apply does](../operator/install.md#what-apply-does);
 `internal/serviceinstall/apply.go:151-152`, `:168-172`, `:181-185`; constants
-`internal/serviceinstall/plan.go:26-29`):
+`internal/serviceinstall/plan.go:27-30`):
 
 ```sh
 OLD=OLD_NODE_ID
@@ -614,7 +614,7 @@ shapebox node service-apply --plan /etc/shapebox-input/service-plan-ops36.json
 
 `service-plan` takes `--config` and a new `--output`, and `service-apply`
 takes only `--plan` (`cmd/shapebox/services.go:37-62`). The plan pins the node CA
-file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:75`,
+file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:76`,
 `internal/installer/nodeinputs.go:92`). **Check that hash before you apply.** A
 plan that still carries the old CA enrolls a node that pins the old CA. Its
 enrollment fails with `node issuer pin mismatch`

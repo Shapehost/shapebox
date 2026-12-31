@@ -41,7 +41,7 @@ shared with the split-service installation and are not part of this question.
 Before removal, both front ends used `installer.BuildApplyPlan`. The current
 `serviceinstall.BuildPlan` uses `installer.PinNodeInputs` to validate the pinned
 agent, node configuration and CAs without rendering an inventory unit
-(`internal/serviceinstall/plan.go:155`). Both front ends targeted `shapebox-node.service` at the same path, so they cannot coexist.
+(`internal/serviceinstall/plan.go:164`). Both front ends targeted `shapebox-node.service` at the same path, so they cannot coexist.
 `service-apply` refuses a host that has inventory-agent paths
 (`internal/serviceinstall/apply.go:183`). The typed node teardown also refuses them as
 `legacy_installation_path` (`internal/nodeteardown/planner_linux.go:595`). No teardown

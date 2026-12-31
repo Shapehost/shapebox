@@ -4,9 +4,11 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import uuid
@@ -60,6 +62,56 @@ class DisposableBuilder(unittest.TestCase):
             self.assertEqual(verified, dict(receipt, candidate_manifest_sha256=base[-1],
                                             candidate_receipt_sha256=fixtures.sha(raw.encode())))
             self.assertEqual(len(self.host.ran(str(self.cfg.verifier))), 6)
+
+    def test_disposable_first_boot_plan_binds_original_receipt_and_bootstrap(self):
+        import android_disposable_cold as smoke
+
+        receipt = self.invoke()
+        manifest, args, raw = self.candidate_files(receipt, self.record)
+        # Use the real candidate, source and initramfs checks with a tiny ELF
+        # fixture. No virtual machine, image file or local Git checkout is needed.
+        bootstrap = b'\x7fELF\x02\x01' + bytes(12) + b'\x3e\x00' + bytes(34) + b'\x38\x00' + bytes(8)
+        archive = runpy.run_path(str(smoke.HERE / 'build-guest-initramfs.py'))['archive'](bootstrap)
+        folder = self.directory.parent / 'release'
+        folder.mkdir()
+        (folder / 'guest-bootstrap').write_bytes(bootstrap)
+        release = (SimpleNamespace(release=folder), dict(self.record, guest_bootstrap_sha256=smoke.sha(bootstrap)))
+        options = dict(rev=self.cfg.rev, day=self.cfg.day, tools=str(self.cfg.tools), record_sha256=self.pin,
+                       linux_go=fixtures.LINUX_GO, bundle=str(self.directory), bundle_sha256=receipt['plan_sha256'],
+                       manifest=manifest[1], manifest_sha256=manifest[-1], receipt=args[1],
+                       receipt_sha256=smoke.sha(raw.encode()), candidate=args[-1],
+                       initrd_sha256=smoke.sha(archive), data_uuid=str(uuid.uuid4()), check_inputs=False)
+
+        def git(command, **_):
+            self.assertEqual(command[:2], ['git', '--no-replace-objects'])
+            if command[2] == 'rev-parse':
+                return (self.cfg.rev + '\n').encode()
+            if command[2] == 'status':
+                return b''
+            self.assertEqual(command[2], 'show')
+            self.assertTrue(command[3].startswith(self.cfg.rev + ':scripts/lab/'))
+            return (smoke.HERE / command[3].split('/')[-1]).read_bytes()
+
+        with patch.object(smoke.subprocess, 'check_output', side_effect=git), \
+                patch.object(tool.release, 'checked_release', return_value=release):
+            plan = smoke.coordinator(SimpleNamespace(**options))
+            self.assertEqual(plan['scope'], smoke.SCOPE)
+            checked = smoke.coordinator(SimpleNamespace(**dict(options, check_inputs=True)))
+            self.assertEqual(checked['scope'], smoke.INPUT_SCOPE)
+            self.assertEqual(checked['pins'], plan['pins'])
+            self.assertFalse(checked['qualified'])
+            self.assertEqual(plan['builder_uuid'], receipt['smbios_uuid'])
+            self.assertNotEqual(plan['smbios_uuid'], receipt['smbios_uuid'])
+            self.assertEqual(plan['pins']['manifest'], manifest[-1])
+            self.assertEqual(plan['pins']['initrd'], smoke.sha(archive))
+            self.assertEqual(plan['pins']['agent'], self.record['manifest_files']['bin/guest-agent'])
+            self.assertFalse(plan['qualified'])
+            for key in ('receipt_sha256', 'manifest_sha256', 'bundle_sha256', 'initrd_sha256'):
+                with self.subTest(key=key), self.assertRaises((ValueError, tool.release.Refused)):
+                    smoke.coordinator(SimpleNamespace(**dict(options, **{key: 'f'*64})))
+            (folder / 'guest-bootstrap').write_bytes(bootstrap + b'x')
+            with self.assertRaisesRegex(ValueError, 'bootstrap differs'):
+                smoke.coordinator(SimpleNamespace(**options))
 
     def test_round_trip_build_only(self):
         receipt = self.invoke()

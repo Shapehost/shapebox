@@ -17,7 +17,17 @@ const admissionFixtureCA = "fixture node CA"
 // The supervised pipe probe binds the real boot before signing.
 func launchScopeBootFixture(t *testing.T, forwarding bool, boot string) (reviewed, plan, observation string, forward time.Time) {
 	t.Helper()
+	return launchScopeRecoveryFixture(t, forwarding, boot, false)
+}
+
+func launchScopeRecoveryFixture(t *testing.T, forwarding bool, boot string, writer bool) (reviewed, plan, observation string, forward time.Time) {
+	t.Helper()
 	f := newUpgradeFixture(t)
+	if writer {
+		f.e.Compat.Record.HelperStartWritesState = true
+		archiveUpgrade(t, f, "new")
+		f.b.AcknowledgeNoAutomaticRollback = true
+	}
 	f.e.Installed.Snapshot.BootID, f.e.Host.BootID, f.e.Generation.BootID = boot, boot, boot
 	now := time.Now().UTC().Truncate(time.Second)
 	p := &f.e.Installed
@@ -44,6 +54,19 @@ func launchScopeBootFixture(t *testing.T, forwarding bool, boot string) (reviewe
 	}
 	plan = string(upgradeJSON(t, upgradeJournalPlan{1, f.b, auth}))
 	return hash([]byte(plan)), plan, string(upgradeJSON(t, f.e)), now.Add(time.Minute)
+}
+
+func TestWriterReviewDoesNotAllowInstalledLaunch(t *testing.T) {
+	reviewed, plan, observation, forward := launchScopeRecoveryFixture(t, false, hiBootA, true)
+	var e upgradePlanEvidence
+	journalOK(t, decode([]byte(observation), &e))
+	o := stageObserver{reviewed: reviewed, evidence: e}
+	if !o.acceptsProposal(plan, e.NodeID, time.Now()) {
+		t.Fatal("invalid writer proposal fixture")
+	}
+	if got, err := installedLaunchScope(reviewed, plan, observation, forward); err != ErrRecoveryRequired || got != (upgradeLaunchScope{}) {
+		t.Fatal("operator review enabled an installed writer", err)
+	}
 }
 
 func TestInstalledLaunchScope(t *testing.T) {

@@ -1785,6 +1785,15 @@ uses the authenticated predecessor of the interrupted attempt to select
 the source protocol. A modern source requires an approved manifest and
 agent pair. A missing approval or observation stops the review.
 
+The [catalog reader](../../internal/serviceinstall/upgrade_release_catalog.go)
+checks each separately supplied pair against the exact signed manifest,
+its compatibility declaration and the executable `bin/node-agent` entry.
+Approval requires an independent review of the source protocol. A verified
+target needs its own approval before serving as a rollback source.
+The [installer](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+checks the authenticated predecessor before starting the stage exchange
+and rechecks eligibility after readiness and at intent.
+
 With DATA locked, the [live review](../../internal/serviceinstall/upgrade_rollback_review_linux.go)
 compares the boot, invocation, PID and start time to the retained restart
 window. It checks the exact receipt and historical proof against that

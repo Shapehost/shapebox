@@ -67,3 +67,12 @@ The last case injects a supervisor refusal after the write. It leaves the
 parent alive for diagnosis. Recovery after actual supervisor loss requires
 independent evidence. See [issuer deployment work](../design/upgrade-issuer-storage.md#remaining-deployment-work)
 and [installed supervision](../design/upgrade-interruption-review.md#parent-supervision-on-27-december).
+
+## Follow-up after a supervisor exit
+
+A separate [reservation and recovery drill](../design/upgrade-interruption-review.md#retaining-the-intent-reservation)
+terminated the supervisor after signed staging and after its simulated
+writer exited. A new reader recovered the admission classification.
+The same reader refused diagnosis when the independent commitment was
+withheld. This exercise used disposable identities and simulated service
+ownership. Installed recovery with a writer still active remains open.
