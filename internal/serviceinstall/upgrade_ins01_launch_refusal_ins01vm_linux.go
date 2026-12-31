@@ -16,7 +16,7 @@ func ins01ChildFailure(stage string) bool {
 		"child-installation", "child-issuance", "child-grant", "child-source", "child-candidate",
 		"child-pins", "child-trust", "child-continuity", "child-health", "child-freeze",
 		"child-dirs", "child-open", "child-bind", "child-inherited", "child-exclusive",
-		"child-lock", "child-stage", "child-barrier", "child-close":
+		"child-worker", "child-preflight", "child-lock", "child-stage", "child-barrier", "child-close":
 		return true
 	}
 	return false
@@ -47,6 +47,23 @@ func (s *ins01LaunchSession) refusal() string {
 		return "launch-installed"
 	}
 	t := s.timeline
+	// A subsequent authenticated refusal confirms receipt of earlier
+	// answers. Never use these counts to decide whether to proceed.
+	if s.phase == "child-preflight" {
+		switch s.replies {
+		case "I":
+			return "launch-child-issuer"
+		case "IC":
+			return "launch-child-inventory"
+		case "ICC":
+			return "launch-child-inventory-pair"
+		case "ICCI":
+			return "launch-child-witnesses"
+		case "":
+		default:
+			return "launch-child-other-replies"
+		}
+	}
 	if ins01ChildFailure(s.phase) {
 		return "launch-" + s.phase
 	}

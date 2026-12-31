@@ -79,7 +79,7 @@ func (v ins01Instruction) authority() (upgradeLaunchScope, error) {
 // Reopening the exact installation here keeps the issuer row, observed
 // source generation, two signed packages, original plan and authority on
 // the correct side of the process boundary.
-func (v ins01Instruction) reconstruct(ctx context.Context, dirs ins01LaunchRoots, exclusive func(context.Context) error, send ins01LaunchForward) (*installedChild, *ins01StageInput, string) {
+func (v ins01Instruction) reconstruct(ctx context.Context, dirs ins01LaunchRoots, worker *ins01WorkerHold, exclusive func(context.Context) error, send ins01LaunchForward) (*installedChild, *ins01StageInput, string) {
 	scope, err := v.authority()
 	until, ok := ctx.Deadline()
 	if err != nil || !ok || !until.Equal(v.Forward) || upgradeReviewExpired(ctx) || exclusive == nil || send == nil || exclusive(ctx) != nil {
@@ -127,9 +127,12 @@ func (v ins01Instruction) reconstruct(ctx context.Context, dirs ins01LaunchRoots
 			if !ok || reviewed != scope.reviewed || sealed != hash([]byte(v.Review)) || approval != v.Approval {
 				return "child-pins"
 			}
+			if worker.retain(step, in.state, first.worker) != nil {
+				return "child-worker"
+			}
 			protected := in.protected
 			in.protected = func(ctx context.Context) error {
-				if !source.intact(ctx) || protected(ctx) != nil || !source.intact(ctx) {
+				if !worker.intact(ctx) || !source.intact(ctx) || protected(ctx) != nil || !source.intact(ctx) || !worker.intact(ctx) {
 					return ErrRecoveryRequired
 				}
 				return nil

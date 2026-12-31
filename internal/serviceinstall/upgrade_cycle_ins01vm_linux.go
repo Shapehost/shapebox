@@ -259,6 +259,7 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 	if first.in.protected(ctx) != nil {
 		return "cycle-prior"
 	}
+	first.worker = held
 	if why := check(ctx, first, initial, archive); why != "" {
 		return why
 	}

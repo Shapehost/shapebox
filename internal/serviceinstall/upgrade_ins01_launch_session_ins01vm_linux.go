@@ -14,7 +14,7 @@ import (
 // authenticated child. Publish the exact PID with its pidfd retained through
 // Wait. Closing the auxiliary channel does not release the service lease.
 type ins01LaunchSession struct {
-	phase                             string // written only by serve, read after joining it
+	phase, replies                    string // written only by serve, read after joining it
 	barrier                           *ins01SupervisorBarrier
 	timeline                          *ins01LaunchTimeline
 	relay                             ins01RelayPin

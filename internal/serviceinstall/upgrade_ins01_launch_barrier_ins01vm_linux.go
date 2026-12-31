@@ -44,9 +44,9 @@ func (h *ins01StageHolders) forwardHeld(ctx context.Context) bool {
 }
 
 type ins01InstallerBarrier struct {
-	guard              *ins01StageHolders
-	exchange           *ins01Exchange
-	used, passed, lost atomic.Bool
+	guard                       *ins01StageHolders
+	exchange                    *ins01Exchange
+	entered, used, passed, lost atomic.Bool
 }
 
 func (b *ins01InstallerBarrier) exclusive(ctx context.Context) (err error) {
@@ -62,6 +62,7 @@ func (b *ins01InstallerBarrier) exclusive(ctx context.Context) (err error) {
 	if h.live(ctx) != nil {
 		return ErrRecoveryRequired
 	}
+	b.entered.Store(true)
 	if b.passed.Load() {
 		return nil
 	}
@@ -109,7 +110,15 @@ func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge)
 		if q.Role == "issuer" || q.Role == "inventory" {
 			s.phase = q.Role
 		}
-		return d.answer(ctx, q)
+		response, err := d.answer(ctx, q)
+		if err == nil && len(s.replies) < 5 {
+			if q.Role == "issuer" {
+				s.replies += "I"
+			} else if q.Role == "inventory" {
+				s.replies += "C"
+			}
+		}
+		return response, err
 	}
 	s.phase = "measurement"
 	b := s.barrier

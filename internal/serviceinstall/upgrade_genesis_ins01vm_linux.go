@@ -37,6 +37,8 @@ type ins01VMFirst struct {
 	pin      upgradeGenesisPin
 	enrolled INS01VMEnrollment
 	expiry   time.Time
+	// Borrowed only inside the approved cycle callback.
+	worker *os.File
 }
 
 type ins01VMCheck func(context.Context, ins01VMFirst, upgradeInitialInstall, upgradeReleaseArchive) string
@@ -139,7 +141,7 @@ func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion
 	// observation. A healthy worker can replace a retention file as soon
 	// as the lock is released, changing the service-agent directory stamp.
 	if stop := reviewedINS01Stop(ctx); stop != nil {
-		first := ins01VMFirst{p, review, live, in, pin, enrolled, expiry}
+		first := ins01VMFirst{plan: p, review: review, live: live, in: in, pin: pin, enrolled: enrolled, expiry: expiry}
 		return stop.installation(ctx, first, initial, archive, check, func() bool {
 			final, err := readINS01PairInputs(p, path)
 			return err == nil && reflect.DeepEqual(inputs, final)
@@ -163,7 +165,7 @@ func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion
 	}
 	var step string
 	after, err := withRunningProcesses(ctx, live.node.MainPID, live.helper.MainPID, func() (runningUpgradeUnits, error) {
-		first := ins01VMFirst{p, review, live, in, pin, enrolled, expiry}
+		first := ins01VMFirst{plan: p, review: review, live: live, in: in, pin: pin, enrolled: enrolled, expiry: expiry}
 		step = first.inspectCycle(ctx, initial, archive, finish)
 		if step != "" {
 			return runningUpgradeUnits{}, ErrRecoveryRequired

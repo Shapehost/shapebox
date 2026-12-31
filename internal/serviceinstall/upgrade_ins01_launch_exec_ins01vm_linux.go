@@ -138,7 +138,13 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 			result = "child-close"
 		}
 	}()
-	child, source, why := v.Instruction.reconstruct(ctx, dirs, w.check, x.forward)
+	var worker ins01WorkerHold
+	defer func() {
+		if worker.close() != nil && result == "" {
+			result = "child-close"
+		}
+	}()
+	child, source, why := v.Instruction.reconstruct(ctx, dirs, &worker, w.check, x.forward)
 	if why != "" {
 		return why
 	}
@@ -185,17 +191,21 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 	child.attempt.observation.protect = guard.check
 	if child.runInherited(ctx, args) != nil {
 		switch {
+		case worker.lost.Load():
+			return "child-worker"
 		case guard.lost.Load():
 			return "child-lock"
 		case barrier.lost.Load():
 			return "child-exclusive"
 		case guard.stage.Load() != nil:
 			return "child-stage"
+		case barrier.entered.Load():
+			return "child-preflight"
 		default:
 			return "child-inherited"
 		}
 	}
-	if !barrier.passed.Load() || barrier.lost.Load() || guard.lost.Load() || guard.stage.Load() == nil || guard.agent.Load() == nil || !source.intact(ctx) || w.check(ctx) != nil {
+	if !barrier.passed.Load() || barrier.lost.Load() || guard.lost.Load() || guard.stage.Load() == nil || guard.agent.Load() == nil || !worker.intact(ctx) || !source.intact(ctx) || w.check(ctx) != nil {
 		return "child-barrier"
 	}
 	return ""
