@@ -264,10 +264,13 @@ accepts up to one second and requires the coordinator on the browser host.
 The separate administrator callback takes project_id, user_id and
 expected_role. Run the conditional member-remove command once with a
 fresh request key and bounded runtime. Return its decoded receipt.
-Reconcile an uncertain mutation using its original request and receipt.
-Verify membership and restore the original role with expected_role
-`absent` after removal, including after any observation failure. Stop
-on concurrent changes. Keep administrator state outside the browser.
+Reconcile an uncertain reply with [`member-remove-receipt` or
+`member-set-receipt`](project-membership.md#check-an-uncertain-membership-change)
+using the original request and spec. Require a matching removal receipt
+and current absence before restoring the original role with expected_role
+`absent`, including after any observation failure. Verify restoration
+independently. Stop on unresolved outcomes or concurrent changes. Keep
+administrator state outside the browser.
 
 Record invocation-to-close time as an upper bound and the signed
 difference from the database receipt time with the clock error bound.

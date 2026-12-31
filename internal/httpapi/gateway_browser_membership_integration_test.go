@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -100,7 +99,7 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal("A2 fixture operation failed")
 		}
 	}
 	token, _ := gatewayMember(t, f, f.project, role)
@@ -183,7 +182,7 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 			ClosedMS int64
 		}
 		if !lines.Scan() || json.Unmarshal(lines.Bytes(), &result) != nil || result.Stage != stage {
-			t.Fatal("missing Chromium observation", stage, "last stage", result.Stage)
+			t.Fatal("missing Chromium observation", stage)
 		}
 		return result.ClosedMS
 	}
@@ -271,41 +270,31 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 		}
 		return result
 	}
-	change := func(check context.Context, action, name string, spec auth.ProvisionSpec) auth.ProvisionReceipt {
-		t.Helper()
-		input, err := json.Marshal(spec)
-		must(err)
-		out, err := cli(check, strings.Replace(action, ".", "-", 1), input, "--request", name, "--project", f.project, "--user", member.User.ID, "--spec-stdin")
-		readback, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		result := committed(readback, action, name, spec)
-		var receipt auth.ProvisionReceipt
-		if err != nil || json.Unmarshal(out, &receipt) != nil || receipt != result {
-			t.Error("membership CLI response missing or inconsistent with commit")
-		}
-		return result
+	cycle := a2Membership{
+		project: f.project, user: member.User.ID, role: role,
+		removeName: authzHex(t), restoreName: authzHex(t), cli: cli, committed: committed,
 	}
-	removeName, restoreName := authzHex(t), authzHex(t)
-	removal := auth.ProvisionSpec{ExpectedRole: auth.ExpectedRole(role)}
-	attempted, restoring := false, false
+	cleanupStarted := false
 	restore := func() {
-		if !attempted || restoring {
+		if cycle.removal.ID == "" || cleanupStarted {
 			return
 		}
-		restoring = true
+		cleanupStarted = true
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		committed(cleanup, "member.remove", removeName, removal)
 		checkRole(cleanup, "absent")
-		receipt := change(cleanup, "member.set", restoreName, auth.ProvisionSpec{Role: role, ExpectedRole: "absent"})
-		if receipt.Action != "member.set" || receipt.Role != role || receipt.ProjectID != f.project || receipt.UserID != member.User.ID {
-			t.Fatal("invalid restoration receipt")
+		acknowledged := cycle.restore(cleanup)
+		if !cycle.restored {
+			t.Fatal("membership restoration proof failed")
 		}
 		checkRole(cleanup, role)
 		projects, err := f.service.Projects(cleanup, token)
 		must(err)
 		if len(projects) != 1 || projects[0].ID != f.project || projects[0].Role != role {
 			t.Fatal("restoration not visible to original user")
+		}
+		if !acknowledged {
+			t.Fatal("membership restored but CLI confirmation failed")
 		}
 	}
 	if mode == a2Interrupted {
@@ -314,7 +303,7 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 		defer func() {
 			check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if !attempted || !restoring {
+			if !cycle.restored {
 				t.Fatal("interrupted observation did not restore membership")
 			}
 			checkRole(check, role)
@@ -326,9 +315,10 @@ func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machin
 	defer restore()
 
 	bound := clockBound()
-	invoked := time.Now().UnixMilli()
-	attempted = true
-	receipt := change(ctx, "member.remove", removeName, removal)
+	receipt, invoked, ok := cycle.remove(ctx, bound)
+	if !ok {
+		t.Fatal("membership removal or its proof failed")
+	}
 	issued := receipt.CreatedAt.UnixMilli()
 	if receipt.Action != "member.remove" || receipt.UserID != member.User.ID || receipt.ProjectID != f.project ||
 		issued < invoked-bound || issued > time.Now().UnixMilli()+bound {
