@@ -85,8 +85,17 @@ func TestINS01PeerIntentCustody(t *testing.T) {
 				t.Fatal("intent directory")
 			}
 			defer dir.Close()
+			if dir.Chmod(0700) != nil {
+				t.Fatal("intent permissions")
+			}
+			ctx, stop := context.WithCancel(ctx)
 			result := make(chan error, 1)
-			go func() { result <- scope.serveIntent(ctx, live, dir) }()
+			go func() { defer close(result); result <- scope.serveIntent(ctx, live, dir) }()
+			defer func() {
+				stop()
+				for range result {
+				}
+			}()
 			digest := ins01Digest([]byte("retained commitment"))
 			if pin.Publish(ctx, digest) != nil {
 				t.Fatal("intent publish")
