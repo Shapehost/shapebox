@@ -364,17 +364,20 @@ func (b *linuxAndroidBackend) Observe(ctx context.Context, p AndroidProfile, q A
 	return r, nil
 }
 
+// Keep ReadFrom private so os/exec's io.Copy cannot bypass the frame limit.
 type androidScreenOutput struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	overflow bool
 }
 
+func (o *androidScreenOutput) Bytes() []byte { return o.buf.Bytes() }
+
 func (o *androidScreenOutput) Write(p []byte) (int, error) {
-	if o.Len()+len(p) > 4*1024*1024 {
+	if len(p) > 4*1024*1024-o.buf.Len() {
 		o.overflow = true
 		return 0, errAndroid
 	}
-	return o.Buffer.Write(p)
+	return o.buf.Write(p)
 }
 func androidScreen(ctx context.Context) ([]byte, error) {
 	c := exec.CommandContext(ctx, "/usr/bin/adb", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p")

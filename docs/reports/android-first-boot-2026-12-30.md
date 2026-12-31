@@ -167,6 +167,43 @@ supplied only the client APK class path. The [runtime path review](../android-ma
 identified missing Android init exports, but this run did not capture
 the precise point of failure. Keep this candidate on hold.
 
+## Landscape check on 31 December
+
+**The first no-editor refusal was confirmed. Rotation remained
+unconfirmed.** The coordinator, builder and offline reader used artifacts
+from `f0eeff1fd06b1e43be8a81cd0a2ad86da81b98bd`. The guest
+reached storage, ADB and ready on a fresh pair of disks. It described
+the portrait display and returned the expected error for a text request
+without a focused editor. The first request to rotate to landscape
+returned `android_action_unconfirmed` after 10,624 ms. The run lasted
+690.026 seconds and completed zero managed cycles. It stopped before
+the stale-epoch check and the return to portrait.
+
+| Record | SHA-256 |
+| --- | --- |
+| B.1 record | `07ec3fe0cbb5f8d1077f49ca30368b61feb2054249a14da1b05167e184b09976` |
+| Guest agent | `4bb6ea84f96a7a1fd13d05e1307921aae3b3e189c70abff87fd44e2c1dee8a9d` |
+| Candidate manifest | `00e7e78e0d850e1ccfbe3864fbf29a6b643f3ab02d4db597c6b32df8c095fc5f` |
+| Candidate receipt | `6b2c1b6cac0d63e7d919ae08496d257bbe2397a497ff2196ff87fcc061ce6efe` |
+| Input plan | `0af8f838edb605738d7e0ce4afbb2588fd58eb57945f14f6cd840b00e864745a` |
+| Cold result | `5ca6782100ce48c1e6f5a62ead50c2b1c324d19bb1e411477792cafd149d6339` |
+| Passive cgroup sample | `4423df90e62a3c3879cdd60c0563af807e32da12d0fae6e82c3d32deef1b7339` |
+
+A separate offline VM mounted the failed run read-only. Its first
+inspection was discarded because a saved reference named an older
+disk digest. A fresh reader verified the disk digest before and after
+inspection and replayed the journal only on a memory-backed copy.
+The saved Android settings recorded `user_rotation=1`,
+`accelerometer_rotation=0` and `ignoreOrientationRequest=true`.
+Those values cannot establish the native frame dimensions or when
+the display applied the change. The failed run still reports retained
+work. The outer VMs powered off and their temporary disks were
+released after the independent inspection.
+
+This build used the earlier rotation policy. Test the
+[fixed rotation mode](../android-signed-orientation.md#rotation-and-frame-fencing)
+on a fresh candidate. Preserve the failed operation without retrying it.
+
 ## Remaining checks
 
 Repeat the installation and policy reviews on an adequately sized host
