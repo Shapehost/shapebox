@@ -73,6 +73,7 @@ The node keeps its own lifetime lock throughout.
 The signed test inventory records the upgrade history. The
 [L10 rehearsal](../runbooks/resilience-drills.md#compare-a-class-ii-rollback-offline)
 also needs independent fleet inventories and a duplicate-runtime
-check. Repeatability, recovery after interruption, the supported
+check. A [second installed rollback](upgrade-installed-inventory-2026-12-31.md)
+supplied those observations. Repeatability, recovery after interruption, the supported
 operator commands and production release qualification still require
 separate evidence. See [INS-01](../security/findings-register.md#ins-01).
