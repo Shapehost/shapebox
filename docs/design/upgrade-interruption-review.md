@@ -100,6 +100,26 @@ without a receipt, the reader accepts a matching pending marker and refuses
 a well-formed completion report for the same plan and authorization. Each
 case checks that ordinary replay stays closed and the evidence is unchanged.
 
+Active recovery checks the same [rollback decision](../../internal/serviceinstall/upgrade_interruption.go)
+before inspecting a stopped swap or sampling the running candidate's
+resources. A signed startup writer or a data floor above the installed
+release blocks both paths. The candidate's own rollback floor applies
+from `swapped` onward because startup can precede `helper_started`.
+The [journal writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+checks the authenticated predecessor again before recording rollback
+intent. Independently, the [stage observer](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+requires both an allowed stage (`swap_intent` or `helper_started`) and
+the same rollback decision before it consults a service guard. Passing
+these checks alone gives no authority to stop a service or replace a file.
+
+The [stopped swap tests](../../internal/serviceinstall/upgrade_restore_linux_test.go),
+[running candidate tests](../../internal/serviceinstall/upgrade_candidate_restore_linux_test.go)
+and [observer tests](../../internal/serviceinstall/upgrade_stage_observer_linux_test.go)
+use signed fixtures. They check that a refusal leaves the journal and
+service files unchanged, with no recovery callbacks. The stopped swap
+fixture also demonstrates that a higher candidate floor alone does not
+block restoration before the candidate can start.
+
 The journal review cannot detect evidence removed before observation.
 The optional [file comparison](#backup-comparison-under-the-installation-lock)
 requires a separate observer. Service health, workspace safety, installed
@@ -1609,6 +1629,28 @@ It checks that a second review sees the same records and that late loss
 of ownership or custody prevents a match. It leaves service health and
 control-plane acceptance unproven. A matching local result leaves the
 marker and reservation intact.
+
+### Diagnosing an unverified node under an occupied slot
+
+A node can fail verification after admission may have reopened. Preserve
+the pending marker, reservation, failure receipt, backup files and both
+releases. Keep recovery under the original owner's control. Treat service
+health and admission as unknown.
+
+The [failure reader](../../internal/serviceinstall/upgrade_owner_unverified_linux.go)
+requires independent digests of the source manifest and the exact
+`node_unverified` receipt. It takes the owner lock before DATA and then
+locks the unit and configuration roots. It checks the reservation, signed
+histories, journal and installed forms before confirming intent custody
+again. The last observed stage must precede the original forward deadline.
+Changing the receipt, losing the owner or replacing the receipt with the
+same bytes fails the review. An ordinary interrupted prefix, a rollback
+failure and a successful completion have separate readers.
+
+The [disposable fixture](../../internal/serviceinstall/upgrade_owner_unverified_linux_test.go)
+uses a real occupied slot after supervisor loss and models the later
+service stages. A match identifies the retained failure only. It grants
+no authority to restart, roll back, retry, acknowledge or free the slot.
 
 ### Delivery to independent readers
 

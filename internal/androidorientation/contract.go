@@ -5,6 +5,8 @@ import (
 	"regexp"
 )
 
+// ErrStaleEpoch is returned before changing a ready display under the owner's lock.
+var ErrStaleEpoch = errors.New("Android display epoch changed")
 var ErrInvalid = errors.New("Android display orientation unconfirmed")
 var epoch = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)

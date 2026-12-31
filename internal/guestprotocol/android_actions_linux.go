@@ -41,6 +41,10 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 	if !binding.Valid() || (q.Binding != nil && *q.Binding != binding) {
 		return result, errAndroid
 	}
+	// The app_process runtime paths are specific to the reviewed image.
+	if q.Action == "text" && (p.ImageID != androidruntime.ImageID || containers[0].Image != p.ImageID) {
+		return result, errAndroid
+	}
 	observation := AndroidObserveRequest{Version: 1, GuestBootID: binding.GuestBootID, AgentEpoch: binding.AgentEpoch, ProfileSHA256: binding.ProfileSHA256, ContainerID: binding.ContainerID}
 	ready, err := b.Observe(ctx, p, observation)
 	if err != nil || ready.ValidateFor(observation, p) != nil || !ready.Ready {
@@ -89,6 +93,9 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		if err = store.Lease(ctx, owner, state, func() error {
 			return androidtext.Send(ctx, b.run, binding.ContainerID, operation, q.Text, checkIncarnation)
 		}); err != nil {
+			if err == androidtext.ErrNoEditor && checkIncarnation() != nil {
+				return result, errAndroid
+			}
 			return result, err
 		}
 	case "logcat":
@@ -108,6 +115,11 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 				return b.rotateDisplay(ctx, binding.ContainerID, q.Orientation, w, h, checkIncarnation)
 			})
 			if e != nil {
+				// A dispatched rotation returns the newly written snapshot,
+				// even on failure. Only a pre-dispatch refusal is definite.
+				if e == androidorientation.ErrStaleEpoch && (current.Epoch != "" || checkIncarnation() != nil) {
+					return result, errAndroid
+				}
 				return result, e
 			}
 		}
@@ -134,13 +146,15 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		}
 		result.Package = q.Package
 	case "launch":
-		raw, err = android("cmd", "package", "resolve-activity", "--brief", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
-		component := strings.TrimSpace(string(raw))
+		// On Android 14 --brief prints resolver details before the name.
+		// Request only the component and reject extra output before launch.
+		raw, err = android("cmd", "package", "resolve-activity", "--components", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", q.Package)
+		component := strings.TrimSuffix(string(raw), "\n")
 		if err != nil || !androidops.ValidActivity(component, q.Package) {
 			return result, errAndroid
 		}
 		raw, err = android("am", "start", "-W", "--user", "0", "-n", component)
-		if err != nil || !strings.Contains(string(raw), "Status: ok\n") || !strings.Contains(string(raw), "Activity: "+component+"\n") {
+		if err != nil || !confirmedAndroidLaunch(raw, component) {
 			return result, errAndroid
 		}
 		result.Package = q.Package
@@ -187,6 +201,33 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		return result, errAndroid
 	}
 	return result, nil
+}
+
+// am start -W emits one status, the resolved activity and a final Complete
+// line. Startup and timing details cannot stand in for these fields.
+func confirmedAndroidLaunch(raw []byte, component string) bool {
+	status, activity := false, false
+	report, complete := strings.CutSuffix(string(raw), "Complete\n")
+	if !complete || !strings.HasSuffix(report, "\n") {
+		return false
+	}
+	for line := range strings.Lines(report) {
+		switch {
+		case strings.HasPrefix(line, "Status:"):
+			if status || line != "Status: ok\n" {
+				return false
+			}
+			status = true
+		case strings.HasPrefix(line, "Activity:"):
+			if !status || activity || line != "Activity: "+component+"\n" {
+				return false
+			}
+			activity = true
+		case line == "Complete\n":
+			return false
+		}
+	}
+	return status && activity
 }
 
 // packageInstall streams the sealed APK to the package manager and proves the

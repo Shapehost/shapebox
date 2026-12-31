@@ -27,7 +27,7 @@ func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files u
 	}
 	last := authenticated.attempts[len(authenticated.attempts)-1]
 	records := authenticated.records[last]
-	if len(records) != 7 || records["swap_intent.json"] == "" {
+	if len(records) != 7 || records["swap_intent.json"] == "" || activeRollbackPredecessor(proof, len(records)-1) != "swap_intent" {
 		return nil, ErrRecoveryRequired
 	}
 	mixed, review, err := files.rollbackSwapReview(ctx, before, proof, records, in.initial)
