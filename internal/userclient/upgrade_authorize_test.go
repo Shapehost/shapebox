@@ -65,6 +65,7 @@ func TestReviewedUpgradeAuthorization(t *testing.T) {
 		admin bool
 		code  int
 		reply []byte
+		extra string
 	}
 	var scenario atomic.Pointer[response]
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +90,9 @@ func TestReviewedUpgradeAuthorization(t *testing.T) {
 			}
 			if cfg.code == 307 {
 				w.Header().Set("Location", "/v1/nodes/"+node+"/upgrade-authorize")
+			}
+			if cfg.extra != "" {
+				w.Header().Add(cfg.extra, "unexpected")
 			}
 			w.WriteHeader(cfg.code)
 			_, _ = w.Write(cfg.reply)
@@ -123,7 +127,7 @@ func TestReviewedUpgradeAuthorization(t *testing.T) {
 			t.Fatalf("unexpected result, sessions %d submissions %d success %t", sessions.Load(), posts.Load(), err == nil)
 		}
 	}
-	ok := response{true, 200, good}
+	ok := response{admin: true, code: 200, reply: good}
 	exact := func(t *testing.T, r response, valid bool) {
 		ask(t, t.Context(), node, request, path, pin, r, 1, 1, valid)
 	}
@@ -140,6 +144,10 @@ func TestReviewedUpgradeAuthorization(t *testing.T) {
 	check(os.Chmod(path, 0644))
 	ask(t, t.Context(), node, request, path, pin, ok, 0, 0, false)
 	check(os.Chmod(path, 0600))
+	other := path + ".hardlink"
+	check(os.Link(path, other))
+	ask(t, t.Context(), node, request, path, pin, ok, 0, 0, false)
+	check(os.Remove(other))
 	change := func(fn func(*UpgradeAuthorizationTarget)) []byte { v := target; fn(&v); return encoded(v) }
 	for name, b := range map[string][]byte{
 		"alternate encoding": append(bytes.Clone(file), '\n'),
@@ -158,9 +166,16 @@ func TestReviewedUpgradeAuthorization(t *testing.T) {
 		})
 	}
 	check(os.WriteFile(path, file, 0600))
-	ask(t, t.Context(), node, request, path, pin, response{false, 200, good}, 1, 0, false)
+	ask(t, t.Context(), node, request, path, pin, response{admin: false, code: 200, reply: good}, 1, 0, false)
 	for _, code := range []int{201, 307, 409, 503} {
-		exact(t, response{true, code, good}, false)
+		exact(t, response{admin: true, code: code, reply: good}, false)
+	}
+	for _, header := range []string{"Cache-Control", "Content-Type", "Content-Encoding"} {
+		t.Run(header, func(t *testing.T) {
+			r := ok
+			r.extra = header
+			exact(t, r, false)
+		})
 	}
 	for name, raw := range map[string][]byte{
 		"partial":   good[:len(good)-1],
@@ -169,7 +184,7 @@ func TestReviewedUpgradeAuthorization(t *testing.T) {
 		"signature": bytes.Replace(good, []byte(`"signature":"`), []byte(`"signature":"A`), 1),
 		"oversize":  bytes.Repeat([]byte("x"), 16<<10+1),
 	} {
-		t.Run(name, func(t *testing.T) { exact(t, response{true, 200, raw}, false) })
+		t.Run(name, func(t *testing.T) { exact(t, response{admin: true, code: 200, reply: raw}, false) })
 	}
 	for name, edit := range map[string]func(*upgradegrant.Payload){
 		"wrong node":   func(p *upgradegrant.Payload) { p.NodeID = actor },
@@ -194,11 +209,11 @@ func TestReviewedUpgradeAuthorization(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := payload
 			edit(&p)
-			exact(t, response{true, 200, sign(p)}, false)
+			exact(t, response{admin: true, code: 200, reply: sign(p)}, false)
 		})
 	}
 	// Reconciliation is a new, explicit invocation with the same inputs.
 	exact(t, ok, true)
-	exact(t, response{true, 401, good}, false)
+	exact(t, response{admin: true, code: 401, reply: good}, false)
 	ask(t, t.Context(), node, request, path, pin, ok, 0, 0, false)
 }

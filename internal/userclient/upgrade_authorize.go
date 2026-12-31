@@ -119,7 +119,8 @@ func (c *Client) AuthorizeUpgrade(ctx context.Context, node, key, path, pin stri
 		_ = c.clearSession()
 	}
 	if resp.StatusCode != http.StatusOK || len(resp.Header.Values("Content-Type")) != 1 ||
-		resp.Header.Get("Content-Type") != "application/json" || resp.Header.Get("Cache-Control") != "no-store" ||
+		resp.Header.Get("Content-Type") != "application/json" || len(resp.Header.Values("Cache-Control")) != 1 ||
+		resp.Header.Get("Cache-Control") != "no-store" ||
 		len(resp.Header.Values("Content-Encoding")) != 0 || resp.ContentLength > 16<<10 || !live() {
 		return nil, errUpgradeAuthorization
 	}
