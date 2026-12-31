@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,6 +24,7 @@ type bridgePublicInput struct {
 	Initial           upgradeInitialInstall
 	Issuer, Inventory ed25519.PublicKey
 	Publishers        map[string]ed25519.PublicKey
+	ModernSources     map[string]string
 	Prior             upgradeIssuerHead
 	Rows              []string
 }
@@ -43,7 +45,7 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 	write := func(path string, raw []byte, mode os.FileMode) {
 		t.Helper()
 		journalOK(t, exclusive(path, raw, mode))
-		// The interrupted-restore fixture tracks the three new live
+		// The occupied swap fixtures track the three new live
 		// inodes only after checking their contents against both plans.
 		if !replaceForms || path == "/tmp/"+bridgePublicFile {
 			trackBridgePath(t, path)
@@ -60,7 +62,16 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 
 func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (lockedCatalogFixture, upgradeProposal, upgradeLaunchScope) {
 	t.Helper()
-	c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+	var approve fixtureSourceApproval
+	replaceForms := name == "signed_owner_rollback" || name == "signed_owner_unverified"
+	if stagesBridgeRelease(name) || replaceForms || name == "signed_source_drift" {
+		// The disposable owner chooses one exact source. The signed
+		// candidate never gains approval as a side effect of verification.
+		approve = func(manifest string) modernNodeSource {
+			return modernNodeSource{manifest: manifest, agent: hash([]byte("old"))}
+		}
+	}
+	c := buildLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
 		f.now = time.Now().UTC().Truncate(time.Second)
 		f.a.IssuedAt, f.a.ExpiresAt = f.now, f.now.Add(30*time.Minute)
 		f.e.CertificateExpires = f.now.Add(time.Hour)
@@ -70,7 +81,7 @@ func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (
 		f.e.Generation.ResourceEnvelope = nil
 		f.b.GenerationSHA256 = f.e.Generation.SHA256()
 		f.a.GenerationSHA256 = f.b.GenerationSHA256
-	})
+	}, false, approve)
 	next := nextUpgradeFixture(t, c.f)
 	reviewed := hash([]byte(next.Plan))
 	// Challenge the synthetic issuer and current inventory under the
@@ -78,18 +89,38 @@ func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (
 	scan := func(s upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
 		return readUpgradeJournal(c.j.data, upgradeJournalPins{s.InstallIntentSHA256, s.InstallReceiptSHA256, s.HeadSHA256}, verify)
 	}
+	var pins upgradeHistoryPins
+	next.history = &pins
 	_, err := c.w.verifyNext(ctx, c.s, scan, c.prior, c.rows, next, reviewed)
 	journalOK(t, err)
+	next.history = nil
+	if approve != nil {
+		var plan upgradeJournalPlan
+		source := c.s.modernSource(pins.manifestSHA256)
+		if len(c.s.modernSources) != 1 || !canonicalUpgradeRecord(next.Plan, &plan) || !source.eligible(pins, c.f.e, plan) {
+			t.Fatal("signed predecessor is ineligible for controlled rollback")
+		}
+	}
 	journalOK(t, c.j.data.Close())
 	scope, err := installedLaunchScope(reviewed, next.Plan, next.Observation, time.Now().UTC().Add(20*time.Second))
 	journalOK(t, err)
 	public := bridgePublicInput{
 		Plan: next.Plan, Observation: next.Observation, Forward: scope.forward, Initial: c.s.Initial,
 		Issuer: c.w.Key, Inventory: c.s.Witness, Publishers: make(map[string]ed25519.PublicKey),
-		Prior: c.prior, Rows: c.rows,
+		Prior: c.prior, Rows: c.rows, ModernSources: maps.Clone(c.s.modernSources),
 	}
 	for digest, archive := range c.s.Releases {
 		public.Publishers[digest] = archive.Key
+	}
+	if approve != nil {
+		mirror := public.testInput(t, scope)
+		original := admissionInputFixture(t, scope, next.Plan)
+		original.witness, original.catalog, original.prior, original.rows = c.w, c.s, c.prior, c.rows
+		ca := c.f.e.Installed.NodeCA.SHA256
+		trust := original.trustDigest(ca)
+		if !mirror.matchesInstaller(c.w, c.s, c.prior, c.rows) || trust == "" || mirror.trustDigest(ca) != trust {
+			t.Fatal("bridge changed the approved history or admission trust")
+		}
 	}
 	if name == "signed_invalid" {
 		var bad upgradeJournalPlan
@@ -98,8 +129,8 @@ func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (
 		bad.Binding.AuthorizationSHA256 = hash(upgradeJSON(t, bad.Authorization))
 		public.Plan = string(upgradeJSON(t, bad))
 	}
-	provisionStageBridge(t, c.f.e, public, name == "signed_owner_rollback")
-	if stagesBridgeRelease(name) || name == "signed_owner_rollback" {
+	provisionStageBridge(t, c.f.e, public, replaceForms)
+	if stagesBridgeRelease(name) || replaceForms {
 		provisionBridgeRelease(t, ctx, c)
 	}
 	return c, next, scope
@@ -172,7 +203,7 @@ func checkStageBridge(t *testing.T, boot, name, sentinel string) {
 	}
 	actual, err := scanUpgradeRecords(peer.state.data)
 	journalOK(t, err)
-	if name == "signed_invalid" || name == "signed_trust" {
+	if name == "signed_invalid" || name == "signed_trust" || name == "signed_source_drift" {
 		if checks != 0 || peer.journal != nil || len(actual.attempts) != 0 {
 			t.Fatal("untrusted request reached begin or created an attempt")
 		}
@@ -244,6 +275,7 @@ func (public bridgePublicInput) testInput(t *testing.T, scope upgradeLaunchScope
 	input := admissionInputFixture(t, scope, public.Plan)
 	input.witness.Key, input.catalog.Witness = public.Issuer, public.Inventory
 	input.catalog.Initial, input.prior, input.rows = public.Initial, public.Prior, public.Rows
+	input.catalog.modernSources = maps.Clone(public.ModernSources)
 	for digest, key := range public.Publishers {
 		input.catalog.Releases[digest] = upgradeReleaseArchive{Key: key}
 	}
@@ -279,13 +311,19 @@ func runStageBridgeChild(t *testing.T, boot, name string) {
 	if name == "signed_trust" {
 		input.witness.Key[0]++
 	}
+	if name == "signed_source_drift" {
+		if len(input.catalog.modernSources) != 1 {
+			t.Fatal("missing approved source in fixture")
+		}
+		input.catalog.modernSources = nil
+	}
 	var evidence upgradePlanEvidence
 	journalOK(t, decode([]byte(public.Observation), &evidence))
 	trust := input.trustDigest(evidence.Installed.NodeCA.SHA256)
 	ticket, err := readInstalledTicket(ctx, pipes.input, scope, trust)
-	if name == "signed_trust" {
+	if name == "signed_trust" || name == "signed_source_drift" {
 		if trust == "" || err != ErrRecoveryRequired || len(ticket) != 0 || ctx.Err() != nil {
-			t.Fatal("accepted a different issuer")
+			t.Fatal("accepted different admission trust")
 		}
 		journalOK(t, image.Close())
 		journalOK(t, control.Close())

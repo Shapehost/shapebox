@@ -23,12 +23,15 @@ is no caller-supplied command or raw ADB operation. Screenshot bytes remain loca
 and are not returned through this readiness response.
 
 Storage admission checks host and container mount inventories. Writable persistent
-storage outside the two specified disks is refused, as are shadow mounts under
-Android data, foreign overlay upper/work paths and additional Docker binds.
+storage outside the two specified disks is refused, as are unrecognized mounts
+under Android data, foreign overlay upper/work paths and additional Docker binds.
 Canonical backing directories must resolve without symlinks onto the data device.
 Docker's generated hosts/hostname/resolv.conf mounts must come from the exact
-container's data-backed directory. Explicit virtual filesystems are volatile;
-this contract does not pretend that their contents survive a cold disk fork.
+container's data-backed directory. The pinned image also mounts parts of its
+own overlay and data disk at multiple Android paths. Readiness checks the
+[complete mount layout](../android-storage-identity.md#installed-android-mounts)
+before probing Android boot. Volatile filesystem contents have no cold fork
+persistence guarantee.
 
 The historical experimental candidate used host networking and firewall rules
 around wildcard adbd. It does not satisfy this capability's stricter contract.

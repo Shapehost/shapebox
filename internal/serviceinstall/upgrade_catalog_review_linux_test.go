@@ -19,10 +19,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Only the synthetic owner in an opted-in test may name an approved pair.
+type fixtureSourceApproval func(manifest string) modernNodeSource
+
 // Build a retained catalog outside DATA, with genuine signed archives and
 // the production release basenames. Only the publisher is shared between
 // the installation and candidate. Neither witness supplies a release path.
-func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey, legacy bool) (upgradeCurrentSource, upgradeReleasePin) {
+func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey, legacy, initialWrites bool, approve fixtureSourceApproval) (upgradeCurrentSource, upgradeReleasePin) {
 	t.Helper()
 	root := t.TempDir()
 	archives, keys := filepath.Join(root, "archives"), filepath.Join(root, "keys")
@@ -34,7 +37,7 @@ func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSourc
 	journalOK(t, os.WriteFile(filepath.Join(keys, release.KeyID(pub)+".pem"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0600))
 	f.e.Manifest.Archive.Name = "shapebox-" + f.e.Manifest.Version + "-linux-amd64.tar.gz"
 	_, catalog := archiveUpgradeWithKey(t, f, "new", k)
-	initialUpgradeFixtureWithKey(t, f, catalog, k)
+	initialUpgradeFixtureWithDeclaration(t, f, catalog, k, upgradeNodeSource(t, f.e.Installed, f.e.NodeID), initialWrites)
 	if legacy {
 		legacyInitialRelease(t, f, catalog, k)
 	}
@@ -68,7 +71,11 @@ func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSourc
 	journalOK(t, err)
 	defer file.Close()
 	s.Initial = f.initial
-	source, err := s.withReleaseCatalog(t.Context(), file, hash(raw), archives, keys, issuer)
+	var approved []modernNodeSource
+	if approve != nil {
+		approved = append(approved, approve(f.initial.ManifestSHA256))
+	}
+	source, err := s.withReleaseCatalog(t.Context(), file, hash(raw), archives, keys, issuer, approved...)
 	journalOK(t, err)
 	return source, upgradeReleasePin{f.b.ManifestSHA256, f.e.Manifest.Version, f.e.Manifest.KeyID}
 }
@@ -94,7 +101,7 @@ func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 
 func newConfiguredLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture)) lockedCatalogFixture {
 	t.Helper()
-	return buildLockedCatalogFixture(t, name, configure, false)
+	return buildLockedCatalogFixture(t, name, configure, false, nil)
 }
 
 func newLegacyLockedCatalogFixture(t *testing.T) lockedCatalogFixture {
@@ -102,10 +109,15 @@ func newLegacyLockedCatalogFixture(t *testing.T) lockedCatalogFixture {
 	return buildLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
 		f.e.Installed.Config.ResourceEnvelope = false
 		f.e.Generation.ResourceEnvelope = nil
-	}, true)
+	}, true, nil)
 }
 
-func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture), legacy bool) lockedCatalogFixture {
+func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture), legacy bool, approve fixtureSourceApproval) lockedCatalogFixture {
+	t.Helper()
+	return buildDeclaredLockedCatalog(t, name, configure, legacy, false, approve)
+}
+
+func buildDeclaredLockedCatalog(t *testing.T, name string, configure func(*upgradeFixture), legacy, initialWrites bool, approve fixtureSourceApproval) lockedCatalogFixture {
 	t.Helper()
 	j := newUpgradeJournal(t, 0)
 	root := j.data.Name()
@@ -122,6 +134,12 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 	p.NodeConfig.SHA256 = hash(upgradeNodeSource(t, *p, f.a.NodeID))
 	p.HelperPreflight.SHA256 = hash(upgradeJSON(t, p.Config.Installer))
 	*p = sealFixture(*p)
+	if initialWrites {
+		// The owner comparison uses a live clock. The initial plan predates
+		// the observed running generation and its authorization.
+		p.CreatedAt, p.Snapshot.ObservedAt = f.now.Add(-time.Hour), f.now.Add(-time.Hour)
+		p.Digest = planHash(*p)
+	}
 	f.e.Host = p.Snapshot
 	f.e.Host.ObservedAt = f.now
 	f.b.FromPlanSHA256 = p.Digest
@@ -131,7 +149,7 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 	journalOK(t, err)
 	reply := upgradeCurrentReply{Proofs: []string{}}
 	node := f.a.NodeID
-	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer, legacy)
+	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer, legacy, initialWrites, approve)
 	install := f.b.FromReceiptSHA256
 	intent := installIntentBytes(*p)
 	journalOK(t, os.WriteFile(root+"/service-install/intent.json", intent, 0600))
@@ -209,24 +227,34 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {
-	for _, name := range []string{"initial", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "late installed agent drift", "omitted consumption", "missing issuance"} {
+	for _, name := range []string{"initial", "writer", "writer missing approval", "writer stripped review", "writer stale digest", "writer stale document", "writer expired", "writer changed declaration", "spurious acknowledgement", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "late installed agent drift", "omitted consumption", "missing issuance"} {
 		t.Run(name, func(t *testing.T) {
-			fixture := newLockedCatalogFixture(t, name)
+			writer := strings.HasPrefix(name, "writer")
+			var fixture lockedCatalogFixture
+			if writer {
+				fixture = newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+					f.e.Compat.Record.HelperStartWritesState = true
+				})
+			} else {
+				fixture = newLockedCatalogFixture(t, name)
+			}
 			j, f, s, pin, prior, rows, w, raw := fixture.j, fixture.f, fixture.s, fixture.pin, fixture.prior, fixture.rows, fixture.w, fixture.raw
 			root, node := j.data.Name(), f.a.NodeID
 			probes := 0
 			before, err := scanUpgradeJournal(j.data, nil)
 			journalOK(t, err)
 			journalOK(t, j.data.Close())
-			next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), upgradeAcknowledgements{}, func() time.Time { return f.now })
+			ack := upgradeAcknowledgements{NoAutomaticRollback: writer}
+			next, err := w.projectNext(t.Context(), s, pin, string(raw), string(upgradeJSON(t, f.e)), ack, func() time.Time { return f.now })
 			journalOK(t, err)
+			f.b.AcknowledgeNoAutomaticRollback = writer
 			reviewed := hash([]byte(nextUpgradeFixture(t, f).Plan))
 			// Simulate a separate review before any substitution. Recompute
 			// the approved digest independently of the embedded value.
 			var doc upgradeReviewProjection
 			journalOK(t, json.Unmarshal([]byte(next.Review), &doc))
 			doc.Digest = ""
-			approval := upgradeProjectionApproval{Release: pin, DocumentSHA256: hash(upgradeJSON(t, doc))}
+			approval := upgradeProjectionApproval{Release: pin, Acknowledgements: ack, DocumentSHA256: hash(upgradeJSON(t, doc))}
 			opt := upgradeFixtureOpt(t)
 			releases := filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases")
 			target := filepath.Join(releases, f.b.TargetAgentSHA256)
@@ -275,7 +303,22 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 				approval.Release.PublisherID = hash(nil)
 			case "changed acknowledgement":
 				approval.Acknowledgements.Stopped = true
-			case "missing document":
+			case "writer expired":
+				next.Clock = func() time.Time { return f.a.ExpiresAt }
+			case "writer changed declaration":
+				f.e.Compat.Record.HelperStartWritesState = false
+				next.Observation = string(upgradeJSON(t, f.e))
+			case "spurious acknowledgement":
+				approval.Acknowledgements.NoAutomaticRollback = true
+			case "writer missing approval":
+				approval.Acknowledgements.NoAutomaticRollback = false
+			case "writer stale digest":
+				f.b.AcknowledgeNoAutomaticRollback = false
+				reviewed = hash([]byte(nextUpgradeFixture(t, f).Plan))
+			case "writer stale document":
+				doc.Acknowledgements = []string{}
+				approval.DocumentSHA256 = hash(upgradeJSON(t, doc))
+			case "missing document", "writer stripped review":
 				next.Review = ""
 			}
 			observe := func(context.Context) (upgradeGenesisObservation, error) {
@@ -290,14 +333,14 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 				}
 				return upgradeGenesisObservation{NodeID: node, RuntimeTrustSHA256: hash(f.e.RuntimeTrust), CertificateExpires: f.e.CertificateExpires, Host: f.e.Host, Helper: hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: f.e.Generation, SHA256: f.e.Generation.SHA256()}}, nil
 			}
-			if name == "journal only" {
+			if name == "journal only" || name == "writer stripped review" {
 				err = w.checkLockedNext(t.Context(), root, opt, s, prior, rows, next, reviewed, observe)
 			} else {
 				err = w.checkLockedProjectedNext(t.Context(), root, opt, s, prior, rows, next, reviewed, approval, observe)
 			}
 			wantReads, wantProbes := 4, 1
 			switch name {
-			case "initial", "after rollback", "installed and retained":
+			case "initial", "writer", "after rollback", "installed and retained":
 				journalOK(t, err)
 			default:
 				if err != ErrRecoveryRequired {
@@ -309,7 +352,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 					if _, err := os.Lstat(target); err != nil {
 						t.Fatal("removed unrecorded destination", err)
 					}
-				case "missing releases", "linked releases", "unsafe releases", "detached opt", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only":
+				case "missing releases", "linked releases", "unsafe releases", "detached opt", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "writer missing approval", "writer stale digest", "writer stale document", "writer stripped review", "writer expired", "writer changed declaration", "spurious acknowledgement":
 					wantReads, wantProbes = 0, 0
 				case "late installed agent drift":
 					got, err := os.ReadFile(agent)

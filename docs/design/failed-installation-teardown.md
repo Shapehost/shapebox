@@ -98,8 +98,8 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | Object | Created by | Evidence of ownership today | Removed by |
 |---|---|---|---|
 | Units `shapebox-{helper,node}.service`, optional `shapebox-network.service`, enablement links | Installer, exclusive writes (`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/apply.go:502-504`; enable `:264-268`) | Plan bytes (`Plan.NodeUnit`, `Plan.HelperUnit`); per-file record in `complete.json` only on success | d03, m3, r4, e604 (archive); OPS-36 (`mv`) |
-| `/etc/shapebox-services/` (`node.json`, `ticket`, `helper.json`, `preflight.json`, trust, optional `network.json` and publication credentials) | Installer (`internal/serviceinstall/plan.go:26`, `internal/serviceinstall/apply.go:215-228`) | Same | d03, m3, r4, e604, OPS-36 |
-| `/opt/shapebox-services/releases/<sha256>/node-agent` | Installer (`internal/serviceinstall/plan.go:27`, `internal/serviceinstall/units.go:11`) | Same, plus the agent pin in the plan | d03, m3, r4, e604, OPS-36 |
+| `/etc/shapebox-services/` (`node.json`, `ticket`, `helper.json`, `preflight.json`, trust, optional `network.json` and publication credentials) | Installer (`internal/serviceinstall/plan.go:27`, `internal/serviceinstall/apply.go:215-228`) | Same | d03, m3, r4, e604, OPS-36 |
+| `/opt/shapebox-services/releases/<sha256>/node-agent` | Installer (`internal/serviceinstall/plan.go:28`, `internal/serviceinstall/units.go:11`) | Same, plus the agent pin in the plan | d03, m3, r4, e604, OPS-36 |
 | `DATA/service-install/` (`intent.json`, `complete.json`) | Installer (`internal/serviceinstall/apply.go:148`, `:210`, `:281`) | Is itself the ownership proof; replay accepts exactly two files (`internal/serviceinstall/replay.go:68-76`) | d03, m3, r4, e604, OPS-36 |
 | `DATA/service-agent/` (identity and private key, certificate, sequence, command inbox, journals, `revoked.json`) | Installer creates the directory (`internal/serviceinstall/apply.go:149`, `:215-234`); node agent fills it | Directory record in `complete.json` (`internal/serviceinstall/apply.go:239`); contents are node-agent records | d03, m3, r4 (archive), purge (secrets); OPS-36 |
 | `DATA/service-network/` and the forwarding sysctls | Installer forwarding transaction (`internal/serviceinstall/forwarding.go:173`) | Journal per boot; rollback is a product command (`internal/serviceinstall/forwarding.go:138`, `cmd/shapebox/services.go:28-35`), same boot only | d03, m3, r4 run `network-recover`, then archive; OPS-36 runs it by hand |
@@ -129,7 +129,7 @@ foreign unit or drop-in exists (`internal/serviceinstall/apply.go:186-194`). It 
 `intent.json` with only the plan digest and the account IDs
 (`internal/serviceinstall/apply.go:210-212,289-297`). From that point on, "any error intentionally
 retains intent and owned resources" (`internal/serviceinstall/apply.go:213-214`). Files are
-created `O_EXCL` (`internal/serviceinstall/plan.go:411`) and recorded in memory
+created `O_EXCL` (`internal/serviceinstall/plan.go:420`) and recorded in memory
 (`internal/serviceinstall/apply.go:360-383`). They reach disk only in `complete.json`, after
 `daemon-reload`, start and health (`internal/serviceinstall/apply.go:252-284`).
 
@@ -143,10 +143,10 @@ So there are three shapes:
 
 The intent holds only a digest, so a teardown of an intent-only shape needs the plan file
 itself, and the plan's digest must equal the intent's. `ValidatePlan` recomputes that digest
-(`internal/serviceinstall/plan.go:247`, `:344`). A plan fixes every path the installer would
+(`internal/serviceinstall/plan.go:256`, `:344`). A plan fixes every path the installer would
 write, and every byte **except two secrets**. Unit bytes and generated configuration come
 from the plan (`internal/serviceinstall/apply.go:502-506`), and inputs are pinned by SHA-256
-(`internal/serviceinstall/plan.go:58-61`). But the enrollment ticket and the publication
+(`internal/serviceinstall/plan.go:59-62`). But the enrollment ticket and the publication
 credentials are read at apply time with `protected.ReadSecret`, not pinned
 (`internal/serviceinstall/apply.go:497`, `internal/serviceinstall/publication_config.go:137`).
 Both are recorded with `noHash`, so `complete.json` has no `sha256` for them either
@@ -287,7 +287,7 @@ enablement links whose target equals the installed unit path.
 ### 3.3 The teardown plan
 
 Canonical JSON, version 1, strict decoder (unknown fields refused, as in
-`internal/serviceinstall/plan.go:86-96`). Fields:
+`internal/serviceinstall/plan.go:87-97`). Fields:
 
 - `host`: machine-id hash, boot ID, data directory device, inode, mount ID and filesystem
   UUID. These are the fields of `sameHost` (`internal/serviceinstall/apply.go:105-107`), plus
@@ -353,7 +353,7 @@ step 2.
 ### 3.5 Hostile-path rules
 
 - Path roots are plan constants: `configRoot`, `releaseRoot` and the unit directory
-  (`internal/serviceinstall/plan.go:26-29`), and `DATA` from the install plan. Components
+  (`internal/serviceinstall/plan.go:27-30`), and `DATA` from the install plan. Components
   from records (operation IDs, release digests) pass `hostpath.Component` or `ID` before
   any join.
 - Every directory walk opens with `O_NOFOLLOW|O_DIRECTORY` from the parent's descriptor,

@@ -256,18 +256,65 @@ JSONB document cannot recover these bytes.
 
 Before first settlement the reviewer must bind the node, certificate,
 sequence, generation, installation, issuer and all four terminal fields.
-It must keep the installation evidence valid through commit. Under the
-node lock, storage checks the sequence, heartbeat time, generation and
-full JSONB inventory against the accepted request. A newer heartbeat
-invalidates that comparison.
+The private reviewer must call the settlement operation once, while
+holding its installation locks. The operation compares the digest of
+the original report bytes and runs inside both the authenticated request
+and observation lifetimes. Under the node lock, storage checks the
+sequence, heartbeat time, generation and full JSONB inventory against
+the accepted request. A newer heartbeat invalidates that comparison.
 
-Only a committed result yields the private acknowledgement containing
-the node and terminal fields. Without a reviewer, a fresh authenticated
-heartbeat can only confirm a matching retained outcome. This path
+The Linux inspector keeps the service roots locked during its callback.
+After the callback, it reads the helper generation again and rechecks the
+service files, executables, marker and journal. Both process identities
+must match the original observations before and after these reads.
+A failed final check can follow a committed write. In that case the
+control plane withholds the acknowledgement.
+The installer retains the marker. A fresh authenticated heartbeat without
+a reviewer can only confirm a matching retained outcome. This path
 rechecks inventory and issuer history without emitting a second event.
-No public handler uses this comparison. The independent evidence
-transport, installed review through commit, delivery to the agent and
-marker retirement remain open. No result grants Ready.
+
+### Reading a recorded settlement on a later heartbeat
+
+Before serving, a trusted caller can register `EnableUpgradeSettlementReadback`
+on the [final HTTPS handler](../../internal/httpapi/nodes.go) once per node.
+The caller supplies the independently verified node ID, installation
+receipt digest and execution public key. Authentication, enrollment and
+machine storage must share one database pool. Neither an upgrade observer
+nor an issuer registration enables readback. The control-plane executable
+leaves it disabled.
+
+On `POST /v1/nodes/heartbeat` the existing handler authenticates the
+node certificate and commits the heartbeat once. The optional
+[reader](../../internal/machines/upgrade_report_readback.go) then checks
+the original request and accepted inventory against the retained outcome.
+The comparison has one second from the start of heartbeat storage or the
+earlier request deadline. An absent, pending, malformed or conflicting
+report, unavailable history or timeout omits the optional field. A
+successful ordinary heartbeat still returns HTTP 200 with its inventory.
+Enrollment refusals retain their original status.
+
+An exact match adds `service_upgrade_settlement` at the top level of the
+response alongside `id` and `sequence`. Its four fields are
+`authorization_sha256`, `plan_sha256`, `receipt_sha256` and `outcome`.
+The inventory echo in `capabilities` cannot stand in for this field.
+Readback records no new outcome or event. First acceptance still needs
+an authenticated channel between the installed inspector and control
+plane.
+
+The optional [node client method](../../internal/nodeclient/upgrade_settlement.go)
+`HeartbeatWithUpgradeSettlement` sends a single ordinary heartbeat over
+the existing authenticated endpoint. It takes the completed report
+from the pinned service marker. The returned boolean requires a separate
+settlement field, the exact node and sequence, and an inventory echo
+matching the submitted report and observed host generation. The client
+rechecks the marker and enrolled identity after qualification. A missing,
+ambiguous or mismatched comparison returns no acknowledgement and leaves
+the ordinary heartbeat result unchanged. A deferred qualification still
+reports its own error alongside any confirmed settlement.
+
+The service loop does not call this method. No confirmation is cached,
+the marker stays in place and the installer still requires independent
+confirmation before retirement. No result grants Ready.
 
 ### Completion receipt checks
 
@@ -1737,6 +1784,15 @@ The [proposal reader](../../internal/serviceinstall/upgrade_rollback_proposal_li
 uses the authenticated predecessor of the interrupted attempt to select
 the source protocol. A modern source requires an approved manifest and
 agent pair. A missing approval or observation stops the review.
+
+The [catalog reader](../../internal/serviceinstall/upgrade_release_catalog.go)
+checks each separately supplied pair against the exact signed manifest,
+its compatibility declaration and the executable `bin/node-agent` entry.
+Approval requires an independent review of the source protocol. A verified
+target needs its own approval before serving as a rollback source.
+The [installer](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+checks the authenticated predecessor before starting the stage exchange
+and rechecks eligibility after readiness and at intent.
 
 With DATA locked, the [live review](../../internal/serviceinstall/upgrade_rollback_review_linux.go)
 compares the boot, invocation, PID and start time to the retained restart

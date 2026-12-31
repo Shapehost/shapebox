@@ -26,13 +26,17 @@ type upgradeSessionAttempt struct {
 	policyRefused bool
 }
 
+func (u *sessionUpgradeIssuer) accepts(ctx context.Context, p auth.Principal) bool {
+	request, ok := audit.RequestFrom(ctx)
+	return ok && u != nil && u.store != nil && u.store.db != nil && u.refusals != nil && u.maxAge >= 0 &&
+		commandID.MatchString(p.SessionID) && commandID.MatchString(u.actor) &&
+		u.actor == p.User.ID && request.UserID == u.actor && request.AuthnMethod == audit.AuthnSession && request.AuthSessionID == p.SessionID
+}
+
 // Neither the request nor its archive can supply the session or the
 // independent evidence. The caller must authenticate them separately.
 func (u *sessionUpgradeIssuer) issue(ctx context.Context, p auth.Principal, key string, req upgradeIssueRequest, e upgradeIssueEvidence) ([]byte, error) {
-	request, ok := audit.RequestFrom(ctx)
-	if !ok || u == nil || u.store == nil || u.store.db == nil || u.refusals == nil || u.maxAge < 0 ||
-		!commandID.MatchString(p.SessionID) || !commandID.MatchString(u.actor) ||
-		u.actor != p.User.ID || request.UserID != u.actor || request.AuthnMethod != audit.AuthnSession || request.AuthSessionID != p.SessionID {
+	if !u.accepts(ctx, p) {
 		return nil, ErrUnauthorized
 	}
 	attempt := &upgradeSessionAttempt{principal: p, maxAge: u.maxAge}

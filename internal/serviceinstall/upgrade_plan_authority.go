@@ -42,6 +42,8 @@ type upgradePlanBinding struct {
 	GenerationSHA256, TargetAgentSHA256      string
 	TargetAgentSize                          int64
 	AcknowledgeDowngrade, AcknowledgeStopped bool
+	// Omit the new field to preserve the canonical bytes of older plans.
+	AcknowledgeNoAutomaticRollback bool `json:",omitempty"`
 }
 
 // upgradeConsumption maps each consumed envelope digest to its signed ID.
@@ -242,6 +244,14 @@ func checkUpgradeRelease(b upgradePlanBinding, a upgradeAuthorizationPayload, e 
 	}
 	if c.Epoch() < *e.SecurityFloor {
 		return &release.SecurityFloorError{Epoch: c.Epoch(), Floor: *e.SecurityFloor}
+	}
+	// Historical state writers can lack the new acknowledgement. A new
+	// projection requires it, and it can never waive either rollback floor.
+	if b.AcknowledgeNoAutomaticRollback {
+		ok, err := satisfiesRollbackFloors(e, 7)
+		if !c.HelperStartWritesState || err != nil || !ok {
+			return errUpgradeRollback
+		}
 	}
 	return nil
 }

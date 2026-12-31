@@ -14,6 +14,10 @@ real startup gate before notifying systemd. An installed helper, exclusive
 service ownership, a complete upgrade and rollback still need separate
 evidence.
 
+Use the [installed helper test](upgrade-installed-helper.md) in a separate
+VM to compare the live helper with a signed release and an authenticated
+control-plane generation.
+
 ## Prepare a fresh guest
 
 1. On a trusted Linux amd64 builder, use the reviewed revision and the

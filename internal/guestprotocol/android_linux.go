@@ -111,8 +111,8 @@ type androidContainer struct {
 		Ports map[string][]androidruntime.PortBinding
 	}
 	Mounts []struct {
-		Type, Source, Destination string
-		RW                        bool
+		Type, Source, Destination, Propagation string
+		RW                                     bool
 	}
 	GraphDriver struct {
 		Name string
@@ -256,7 +256,7 @@ func androidStorage(c androidContainer, raw []byte, p AndroidProfile, verify fun
 	}
 	m := c.Mounts[0]
 	b := androidruntime.ContainerBind
-	if m.Type != "bind" || m.Source != b.Path || m.Destination != b.ContainerPath || !m.RW {
+	if m.Type != "bind" || m.Source != b.Path || m.Destination != b.ContainerPath || m.Propagation != "rprivate" || !m.RW {
 		return errAndroid
 	}
 	for _, k := range []string{"UpperDir", "WorkDir", "MergedDir"} {
@@ -295,7 +295,7 @@ func (b *linuxAndroidBackend) Observe(ctx context.Context, p AndroidProfile, q A
 		return r, nil
 	}
 	containerMounts, e := b.read("/proc/" + strconv.Itoa(c.State.Pid) + "/mountinfo")
-	if e != nil || androidContainerMounts(containerMounts, c, p) != nil {
+	if e != nil || androidContainerMounts(raw, containerMounts, c, p) != nil {
 		return r, nil
 	}
 	r.Stage = "android"
@@ -364,17 +364,20 @@ func (b *linuxAndroidBackend) Observe(ctx context.Context, p AndroidProfile, q A
 	return r, nil
 }
 
+// Keep ReadFrom private so os/exec's io.Copy cannot bypass the frame limit.
 type androidScreenOutput struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	overflow bool
 }
 
+func (o *androidScreenOutput) Bytes() []byte { return o.buf.Bytes() }
+
 func (o *androidScreenOutput) Write(p []byte) (int, error) {
-	if o.Len()+len(p) > 4*1024*1024 {
+	if len(p) > 4*1024*1024-o.buf.Len() {
 		o.overflow = true
 		return 0, errAndroid
 	}
-	return o.Buffer.Write(p)
+	return o.buf.Write(p)
 }
 func androidScreen(ctx context.Context) ([]byte, error) {
 	c := exec.CommandContext(ctx, "/usr/bin/adb", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p")
@@ -414,82 +417,52 @@ func androidBackingPaths(c androidContainer) error {
 	}
 	return nil
 }
-func androidContainerMounts(raw []byte, c androidContainer, p AndroidProfile) error {
-	root, data := false, false
-	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
-		// Only ASCII spaces delimit mountinfo fields. Unicode whitespace is path data.
-		f := strings.Split(line, " ")
-		if slices.Contains(f, "") {
+
+// androidContainerMounts first proves the storage anchors. Only the pinned
+// image may project them at additional paths during Android initialization.
+func androidContainerMounts(guest, raw []byte, c androidContainer, p AndroidProfile) error {
+	rows, ok := readAndroidMounts(raw)
+	if !ok {
+		return errAndroid
+	}
+	root, data := rows.one("/"), rows.one("/data")
+	if root.fs != "overlay" || root.source != "overlay" || root.root != "/" || !root.writable() ||
+		!root.matchesGraph(c) || data.fs != "ext4" || data.source != p.DataDevice || data.root != "/android" || !data.writable() {
+		return errAndroid
+	}
+	var views map[string]bool
+	if p.ImageID == androidruntime.ImageID {
+		views = installedAndroidViews(guest, rows, c, p)
+		if views == nil {
 			return errAndroid
 		}
-		sep := -1
-		for i, v := range f {
-			if v == "-" {
-				sep = i
-				break
-			}
+	}
+	for _, m := range rows {
+		if m.id == root.id || m.id == data.id || views[m.id] {
+			continue
 		}
-		if sep < 6 || len(f) < sep+4 {
+		if strings.HasPrefix(m.target, "/data/") {
 			return errAndroid
 		}
-		target, fs := f[4], f[sep+1]
-		if strings.Contains(target, "\\") {
-			return errAndroid
-		}
-		rw := false
-		for _, v := range strings.Split(f[5], ",") {
-			if v == "rw" {
-				rw = true
-			}
-		}
-		if target == "/" {
-			if root || fs != "overlay" || !rw {
-				return errAndroid
-			}
-			root = true
-			options := map[string]string{}
-			for _, v := range strings.Split(f[sep+3], ",") {
-				kv := strings.SplitN(v, "=", 2)
-				if len(kv) == 2 {
-					options[kv[0]] = kv[1]
-				}
-			}
-			if options["upperdir"] != c.GraphDriver.Data["UpperDir"] || options["workdir"] != c.GraphDriver.Data["WorkDir"] {
+		if m.target == "/etc/hosts" || m.target == "/etc/hostname" || m.target == "/etc/resolv.conf" {
+			if m.fs != "ext4" || m.source != p.DataDevice || m.device != data.device ||
+				m.root != "/runtime/docker/containers/"+c.ID+"/"+filepath.Base(m.target) {
 				return errAndroid
 			}
 			continue
 		}
-		if target == "/data" {
-			if data || fs != "ext4" || f[sep+2] != p.DataDevice || f[3] != "/android" || !rw {
-				return errAndroid
-			}
-			data = true
+		if !m.rw {
 			continue
 		}
-		if strings.HasPrefix(target, "/data/") {
-			return errAndroid
-		}
-		if target == "/etc/hosts" || target == "/etc/hostname" || target == "/etc/resolv.conf" {
-			if fs != "ext4" || f[sep+2] != p.DataDevice || f[3] != "/runtime/docker/containers/"+c.ID+"/"+filepath.Base(target) {
-				return errAndroid
-			}
-			continue
-		}
-		if !rw {
-			continue
-		}
-		switch fs {
+		switch m.fs {
 		case "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup2", "devpts", "mqueue", "binder":
 		case "securityfs", "selinuxfs", "hugetlbfs", "debugfs", "fusectl", "pstore", "bpf", "autofs":
-			if !androidKernelPseudoMount(fs, f[sep+2], target, f[3]) {
+			if !androidKernelPseudoMount(m.fs, m.source, m.target, m.root) {
 				return errAndroid
 			}
 		default:
 			return errAndroid
 		}
-	}
-	if !root || !data {
-		return errAndroid
 	}
 	return nil
 }

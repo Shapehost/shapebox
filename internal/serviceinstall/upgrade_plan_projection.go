@@ -14,8 +14,9 @@ import (
 // These are explicit operator choices, never inferred from the grant or
 // SemVer order. Both unnecessary and missing acknowledgements refuse.
 type upgradeAcknowledgements struct {
-	Downgrade bool
-	Stopped   bool
+	Downgrade           bool
+	Stopped             bool
+	NoAutomaticRollback bool `json:",omitempty"`
 }
 
 // projectNext constructs a private class (ii) journal projection and
@@ -80,11 +81,15 @@ func (w upgradeIssuerWitness) buildUpgradeProjection(ctx context.Context, s upgr
 	if err != nil || digests.ManifestSHA256 != pin.ManifestSHA256 || compat == nil || !reflect.DeepEqual(m, e.Manifest) || !reflect.DeepEqual(compat, e.Compat) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
+	if ack.NoAutomaticRollback != compat.Record.HelperStartWritesState {
+		return zero, ErrRecoveryRequired
+	}
 	b := upgradePlanBinding{
 		AuthorizationSHA256: hash(raw), ManifestSHA256: pin.ManifestSHA256,
 		FromPlanSHA256: e.Installed.Digest, FromReceiptSHA256: e.HeadReceiptSHA256,
 		GenerationSHA256:     e.Generation.SHA256(),
 		AcknowledgeDowngrade: ack.Downgrade, AcknowledgeStopped: ack.Stopped,
+		AcknowledgeNoAutomaticRollback: ack.NoAutomaticRollback,
 	}
 	for _, file := range m.Files {
 		if file.Path == "bin/node-agent" {
@@ -206,6 +211,9 @@ func projectUpgradeReview(e upgradePlanEvidence, b upgradePlanBinding, a upgrade
 	}
 	if b.AcknowledgeDowngrade {
 		r.Acknowledgements = append(r.Acknowledgements, "downgrade")
+	}
+	if b.AcknowledgeNoAutomaticRollback {
+		r.Acknowledgements = append(r.Acknowledgements, "no_automatic_rollback")
 	}
 
 	// Stage 3 creates a new digest path exclusively. Empty from_sha256

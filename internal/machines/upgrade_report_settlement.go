@@ -78,6 +78,9 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
 	}
 	ctx, cancel := context.WithDeadline(ctx, r.ReviewUntil)
 	defer cancel()
+	// The authenticated request or the live inspector may expire first.
+	// Carry that earlier bound through the database audit commit window.
+	until, _ := ctx.Deadline()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
@@ -121,7 +124,7 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
  AND n.last_heartbeat_at>=u.issued_at AND n.last_heartbeat_at<=clock_timestamp()
  AND (u.generation_sha256=decode($6,'hex') OR o.voided_at IS NOT NULL OR u.expires_at<=n.last_heartbeat_at OR o.expired_at IS NOT NULL)
  FOR UPDATE OF o`, r.Node, h.InstallSHA256, r.Report.Authorization, r.Envelope, r.LastSequence,
-		r.Generation, fp[:], r.ReviewUntil).Scan(&grant, &reported, &retained, &observed, &start, &end)
+		r.Generation, fp[:], until).Scan(&grant, &reported, &retained, &observed, &start, &end)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrConflict
 	}
@@ -165,7 +168,9 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
 		if errors.Is(err, audit.ErrCommitWindow) {
 			return ErrConflict
 		}
-		return err
+		// A failed response from the audit/commit operation cannot be
+		// used as proof that no receipt was written. Preserve the cause.
+		return errors.Join(errUpgradeReportUnconfirmed, err)
 	}
 	return nil
 }

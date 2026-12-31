@@ -138,6 +138,9 @@ func (s upgradeCurrentSource) current(ctx context.Context) (upgradeCurrentReply,
 // Neither runtime trust rotation nor a security floor override is encoded.
 type upgradeHistoryPins struct {
 	sourceWithoutCompat bool
+	// Only meaningful with signed compatibility metadata. A missing
+	// declaration cannot establish that the source starts without writes.
+	sourceHelperStartWritesState bool
 	// A verified source restart pins the resulting generation and health
 	// time. Older compact receipts only establish an intent time floor.
 	restoredGeneration       string
@@ -339,6 +342,7 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 	}
 	if a.Outcome == "completed" {
 		next.sourceWithoutCompat = false
+		next.sourceHelperStartWritesState = c.HelperStartWritesState
 		next.release = proof.Manifest.Version
 		next.manifestSHA256 = targetManifestSHA256
 		next.securityFloor = c.Epoch()
@@ -366,6 +370,15 @@ type upgradeProposal struct {
 	Observation string
 	Clock       func() time.Time
 	Review      string // Canonical offline class (ii) review. Separate from the journal Plan.
+}
+
+func (next upgradeProposal) canonicalRecords(plan *upgradeJournalPlan, e *upgradePlanEvidence) bool {
+	if !canonicalUpgradeRecord(next.Plan, plan) || plan.Version != 1 || len(next.Observation) > 128<<10 ||
+		decode([]byte(next.Observation), e) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(e)
+	return err == nil && string(canonical) == next.Observation
 }
 
 // verifyScan requires an exhaustive scanner operating under the installation
@@ -406,12 +419,8 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 	var observed upgradePlanEvidence
 	var auth []byte
 	if next != nil {
-		if next.Clock == nil || !canonicalUpgradeRecord(next.Plan, &plan) || plan.Version != 1 || len(next.Observation) > 128<<10 ||
-			decode([]byte(next.Observation), &observed) != nil {
-			return nil, ErrRecoveryRequired
-		}
-		canonical, err := json.Marshal(observed)
-		if err != nil || string(canonical) != next.Observation || observed.NodeID != snapshot.NodeID || observed.HeadReceiptSHA256 != snapshot.HeadSHA256 ||
+		if next.Clock == nil || !next.canonicalRecords(&plan, &observed) ||
+			observed.NodeID != snapshot.NodeID || observed.HeadReceiptSHA256 != snapshot.HeadSHA256 ||
 			!pins.matches(observed) || observed.Consumed == nil || !maps.Equal(observed.Consumed, used) {
 			return nil, ErrRecoveryRequired
 		}
