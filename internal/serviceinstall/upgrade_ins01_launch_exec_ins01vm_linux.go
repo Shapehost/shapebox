@@ -75,6 +75,10 @@ func INS01RunInstaller(args []string, keys INS01ChildKeys, open INS01OpenInstall
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer stop()
+	ctx, err := ins01GenerationContext(ctx)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
 	release := func(f *os.File) {
 		if f.Close() != nil {
 			result = ErrRecoveryRequired

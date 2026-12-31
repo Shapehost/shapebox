@@ -37,6 +37,10 @@ func INS01LaunchRollback(ctx context.Context, in INS01LaunchInput, post INS01Rol
 		post.DB == nil || post.Audit == nil || post.WithReads == nil || upgradeReviewExpired(ctx) {
 		return zero, "launch-request"
 	}
+	ctx, err := ins01GenerationContext(ctx)
+	if err != nil {
+		return zero, "launch-rollback-reader"
+	}
 	owner := ins01RollbackOwner{INS01RollbackPost: post}
 	terminal, why := ins01Launch(ctx, in, owner.launch)
 	if why != "" {

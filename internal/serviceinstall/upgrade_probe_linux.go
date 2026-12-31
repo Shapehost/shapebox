@@ -35,10 +35,10 @@ func runUpgradeNodeProbe(ctx context.Context, pid int, binary *os.File) (localhe
 	return response, nil
 }
 
-// runningHelperGeneration samples the listener as the node account. The
+// sampleHelperGeneration samples the listener as the node account. The
 // caller must pin the live service process and compare the generation with
 // the authorized release. A valid observation alone cannot establish health.
-func runningHelperGeneration(ctx context.Context, pid int) (hostruntime.GenerationObservation, error) {
+func sampleHelperGeneration(ctx context.Context, pid int) (hostruntime.GenerationObservation, error) {
 	binary, err := os.Open("/proc/self/exe")
 	if err != nil {
 		return hostruntime.GenerationObservation{}, ErrRecoveryRequired
