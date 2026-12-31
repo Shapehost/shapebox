@@ -19,6 +19,17 @@ func TestINS01PeerRestartProgress(t *testing.T) {
 	const id = "aaaabbbbccccddddeeeeffff00001111"
 	g := transitiontest.QualificationLane()
 	g.HelperSHA256 = strings.Split(ins01SourceCycle, ",")[2]
+	artifacts := *g.Artifacts
+	artifacts.Helper = g.HelperSHA256
+	g.Artifacts = &artifacts
+	if g.ResourceEnvelope != nil {
+		envelope := *g.ResourceEnvelope
+		envelope.NodeExecutableSHA256 = g.HelperSHA256
+		g.ResourceEnvelope = &envelope
+	}
+	if !g.ValidQualificationGeneration() {
+		t.Fatal("inconsistent source fixture")
+	}
 	r.Generation = g.SHA256()
 	v := transitiontest.QualificationReceipt(g, id)
 	v.StartedAt, v.CompletedAt = at.Add(2*time.Second), at.Add(3*time.Second)
@@ -96,6 +107,18 @@ func TestINS01PeerRestartProgress(t *testing.T) {
 		if ok, err := q.check(r, &post); ok || err == nil {
 			t.Error(name)
 		}
+	}
+	other := transitiontest.QualificationReceipt(transitiontest.QualificationLane(), id)
+	other.StartedAt, other.CompletedAt = v.StartedAt, v.CompletedAt
+	different, err := json.Marshal(other)
+	if err != nil || !other.ValidQualificationEvidence() || other.GenerationSHA256 == r.Generation {
+		t.Fatal("inconsistent other fixture")
+	}
+	alternate, first, final := r, post, complete
+	alternate.Generation, first.generation, final.generation = other.GenerationSHA256, other.GenerationSHA256, other.GenerationSHA256
+	final.receipt, final.digest = different, ins01Digest(different)
+	if ok, err := final.check(alternate, &first); ok || err == nil {
+		t.Error("valid qualification for a different helper")
 	}
 	if (&ins01RestartWitness{}).observe(context.Background(), r, false) == nil {
 		t.Fatal("incomplete witness")
