@@ -19,10 +19,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Only the synthetic owner in an opted-in test may name an approved pair.
+type fixtureSourceApproval func(manifest string) modernNodeSource
+
 // Build a retained catalog outside DATA, with genuine signed archives and
 // the production release basenames. Only the publisher is shared between
 // the installation and candidate. Neither witness supplies a release path.
-func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey, legacy bool) (upgradeCurrentSource, upgradeReleasePin) {
+func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey, legacy bool, approve fixtureSourceApproval) (upgradeCurrentSource, upgradeReleasePin) {
 	t.Helper()
 	root := t.TempDir()
 	archives, keys := filepath.Join(root, "archives"), filepath.Join(root, "keys")
@@ -68,7 +71,11 @@ func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSourc
 	journalOK(t, err)
 	defer file.Close()
 	s.Initial = f.initial
-	source, err := s.withReleaseCatalog(t.Context(), file, hash(raw), archives, keys, issuer)
+	var approved []modernNodeSource
+	if approve != nil {
+		approved = append(approved, approve(f.initial.ManifestSHA256))
+	}
+	source, err := s.withReleaseCatalog(t.Context(), file, hash(raw), archives, keys, issuer, approved...)
 	journalOK(t, err)
 	return source, upgradeReleasePin{f.b.ManifestSHA256, f.e.Manifest.Version, f.e.Manifest.KeyID}
 }
@@ -94,7 +101,7 @@ func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 
 func newConfiguredLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture)) lockedCatalogFixture {
 	t.Helper()
-	return buildLockedCatalogFixture(t, name, configure, false)
+	return buildLockedCatalogFixture(t, name, configure, false, nil)
 }
 
 func newLegacyLockedCatalogFixture(t *testing.T) lockedCatalogFixture {
@@ -102,10 +109,10 @@ func newLegacyLockedCatalogFixture(t *testing.T) lockedCatalogFixture {
 	return buildLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
 		f.e.Installed.Config.ResourceEnvelope = false
 		f.e.Generation.ResourceEnvelope = nil
-	}, true)
+	}, true, nil)
 }
 
-func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture), legacy bool) lockedCatalogFixture {
+func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture), legacy bool, approve fixtureSourceApproval) lockedCatalogFixture {
 	t.Helper()
 	j := newUpgradeJournal(t, 0)
 	root := j.data.Name()
@@ -131,7 +138,7 @@ func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgrad
 	journalOK(t, err)
 	reply := upgradeCurrentReply{Proofs: []string{}}
 	node := f.a.NodeID
-	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer, legacy)
+	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer, legacy, approve)
 	install := f.b.FromReceiptSHA256
 	intent := installIntentBytes(*p)
 	journalOK(t, os.WriteFile(root+"/service-install/intent.json", intent, 0600))

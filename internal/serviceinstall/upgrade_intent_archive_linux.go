@@ -16,8 +16,9 @@ import (
 // The independent owner supplies a separate persistent directory and a
 // dedicated custodian connection. No path, role or time comes from the child.
 type upgradeIntentArchive struct {
-	dir *os.File
-	pin IntentPinClient
+	dir   *os.File
+	pin   IntentPinClient
+	owner string // occupied slot commitment, derived under the service owner lock
 }
 
 // This is a reservation, not evidence that intent was ever appended. Keep
@@ -32,33 +33,43 @@ type reservedUpgradeIntent struct {
 const reservedIntentLimit = 1024
 
 func (a upgradeIntentArchive) valid() bool {
-	return a.dir != nil && a.pin.Open != nil && upgradeID.MatchString(a.pin.Node) && len(a.pin.Plan) == 64 && validHash(a.pin.Plan)
+	return a.dir != nil && a.pin.Open != nil && upgradeID.MatchString(a.pin.Node) &&
+		len(a.pin.Plan) == 64 && validHash(a.pin.Plan) && (a.owner == "" || validHash(a.owner))
 }
 
 func (a upgradeIntentArchive) provisioned(scope upgradeLaunchScope, owner *os.File) bool {
-	if !a.valid() || owner == nil || a.pin.Node != scope.node || a.pin.Plan != scope.reviewed ||
+	var st unix.Stat_t
+	return a.separate(scope, owner) &&
+		unix.Fstatat(int(a.dir.Fd()), a.pin.Plan+".intent", &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT
+}
+
+func (a upgradeIntentArchive) separate(scope upgradeLaunchScope, owner *os.File) bool {
+	if a.owner != "" || !a.valid() || owner == nil || a.pin.Node != scope.node || a.pin.Plan != scope.reviewed ||
 		a.dir.Name() == scope.dataDir || strings.HasPrefix(a.dir.Name(), scope.dataDir+"/") {
 		return false
 	}
 	dir, ok := ownerDirectoryStamp(a.dir)
 	other, held := ownerDirectoryStamp(owner)
 	var fs unix.Statfs_t
-	var st unix.Stat_t
 	fd := int(a.dir.Fd())
 	return ok && held && (dir.Dev != other.Dev || dir.Ino != other.Ino) &&
 		(dir.Dev != scope.data.DataDevice || dir.Ino != scope.data.DataInode) &&
-		unix.Fstatfs(fd, &fs) == nil && uint32(fs.Type) != unix.TMPFS_MAGIC && uint32(fs.Type) != unix.RAMFS_MAGIC &&
-		unix.Fstatat(fd, a.pin.Plan+".intent", &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT
+		unix.Fstatfs(fd, &fs) == nil && uint32(fs.Type) != unix.TMPFS_MAGIC && uint32(fs.Type) != unix.RAMFS_MAGIC
 }
 
 // Bind the exact file identity as well as the bytes. A copied file must
 // not reestablish continuity after a restart.
-func intentCommitment(raw []byte, stamp retirementStamp) string {
+func (a upgradeIntentArchive) commitment(raw []byte, stamp retirementStamp) string {
 	id, err := json.Marshal(upgradeJournalStamp{stamp.dev, stamp.ino, stamp.changed, stamp.size})
 	if err != nil {
 		return ""
 	}
-	return hash([]byte("shapebox/upgrade-intent/v1\x00" + hash(id) + hash(raw)))
+	base := hash([]byte("shapebox/upgrade-intent/v1\x00" + hash(id) + hash(raw)))
+	if a.owner == "" {
+		return base
+	}
+	// Owner-bound readers never try the standalone commitment on failure.
+	return hash([]byte("shapebox/upgrade-owner-intent/v1\x00" + a.owner + base))
 }
 
 func (a upgradeIntentArchive) retain(ctx context.Context, scope upgradeLaunchScope, admission string, at time.Time, historical string, syncFile func(*os.File) error) error {
@@ -91,7 +102,7 @@ func (a upgradeIntentArchive) retain(ctx context.Context, scope upgradeLaunchSco
 	if err != nil || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	digest := intentCommitment(raw, stamp)
+	digest := a.commitment(raw, stamp)
 	if err := a.pin.Publish(ctx, digest); err != nil {
 		return ErrRecoveryRequired
 	}
@@ -130,7 +141,7 @@ func (a upgradeIntentArchive) load(ctx context.Context) (reservedUpgradeIntent, 
 		}
 		return nil
 	})
-	if err != nil || intentCommitment(raw, stamp) != digest {
+	if err != nil || a.commitment(raw, stamp) != digest {
 		return zero, ErrRecoveryRequired
 	}
 	again, err := a.pin.Current(ctx)
@@ -161,6 +172,30 @@ func (w upgradeIssuerWitness) reviewReservedReleasesLocked(ctx context.Context, 
 	rows = slices.Clone(rows)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	reservation, err := a.reservation(ctx, data, observation, admission)
+	if err != nil {
+		return refuse()
+	}
+	releases := &interruptedReleases{opt: opt, confirmIntent: reservation.confirm}
+	disposition, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, reservation.historical, nil, releases, false)
+	if err != nil {
+		return refuse()
+	}
+	return disposition, releases.present, nil
+}
+
+// Both diagnostic paths recover the original time from independent
+// custody. Each must confirm it again after verifying signed history.
+type reservedReview struct {
+	historical string
+	confirm    func(context.Context) error
+}
+
+func (a upgradeIntentArchive) reservation(ctx context.Context, data *os.File, observation, admission string) (reservedReview, error) {
+	refuse := func() (reservedReview, error) { return reservedReview{}, ErrRecoveryRequired }
+	if data == nil || !a.valid() || len(observation) > 128<<10 || !validHash(admission) || upgradeReviewExpired(ctx) {
+		return refuse()
+	}
 	root, err := lockedUpgradeDataStamp(data)
 	if err != nil {
 		return refuse()
@@ -182,7 +217,7 @@ func (w upgradeIssuerWitness) reviewReservedReleasesLocked(ctx context.Context, 
 	}
 	var evidence upgradePlanEvidence
 	if err != nil || first.Admission != admission || first.Observation != hash([]byte(observation)) ||
-		decode([]byte(observation), &evidence) != nil || evidence.NodeID != s.NodeID {
+		decode([]byte(observation), &evidence) != nil || evidence.NodeID != a.pin.Node {
 		return refuse()
 	}
 	canonical, err := json.Marshal(evidence)
@@ -193,16 +228,11 @@ func (w upgradeIssuerWitness) reviewReservedReleasesLocked(ctx context.Context, 
 	if err != nil || hash(raw) != first.Historical {
 		return refuse()
 	}
-	releases := &interruptedReleases{opt: opt, confirmIntent: func(step context.Context) error {
+	return reservedReview{historical: string(raw), confirm: func(step context.Context) error {
 		last, err := a.load(step)
 		if err != nil || last != first || !intact() {
 			return ErrRecoveryRequired
 		}
 		return nil
-	}}
-	disposition, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, string(raw), nil, releases, false)
-	if err != nil {
-		return refuse()
-	}
-	return disposition, releases.present, nil
+	}}, nil
 }
