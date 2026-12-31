@@ -29,8 +29,16 @@ func TestMain(m *testing.M) {
 			if run(os.Args[1:], os.Stdout) == nil {
 				os.Exit(0)
 			}
+		case "installed-upgrade-child":
+			if ins01InstallerEnabled && dispatchINS01Installer(os.Args[1:]) {
+				os.Exit(0)
+			}
+		case string(serviceinstall.UpgradeProbeStoppedStack):
+			if ins01InstallerEnabled && len(os.Args) == 3 && runUpgradeProbeChild(os.Args[2:], os.Stdout, serviceinstall.UpgradeProbeStoppedStack) == nil {
+				os.Exit(0)
+			}
 		case string(serviceinstall.UpgradeProbeSnapshot):
-			if serviceinstall.INS01SnapshotEnabled && len(os.Args) == 3 &&
+			if (serviceinstall.INS01SnapshotEnabled || ins01InstallerEnabled) && len(os.Args) == 3 &&
 				runUpgradeProbeChild(os.Args[2:], os.Stdout, serviceinstall.UpgradeProbeSnapshot) == nil {
 				os.Exit(0)
 			}
@@ -51,6 +59,8 @@ func TestINS01VMDispatchRefusals(t *testing.T) {
 	defer self.Close()
 	for _, args := range [][]string{
 		{"installed-upgrade-child"},
+		{"installed-upgrade-child", "extra"},
+		{"installed-upgrade-child-untrusted"},
 		{"-test.list=."},
 		{serviceinstall.UpgradeSupervisorChildCommand},
 		{string(serviceinstall.UpgradeProbeGeneration), "02"},
