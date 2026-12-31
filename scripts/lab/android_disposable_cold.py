@@ -461,28 +461,19 @@ def text_client_trace(rt, container, operation, result):
         result['client_exit'] = client_exit(events)
 
 
-def failed_text_probe(rt, cold, binding, epoch, operation):
-    """Sample only after a bound unconfirmed reply. Never connect or retry."""
-    unknown = dict(listener='unknown', marker='unknown', client_exit='unknown')
+def bound_input_sample(rt, cold, binding, epoch, operation, sample):
+    """Bracket one read-only diagnostic with the original startup identity."""
     original = getattr(rt, 'deadline', 0)
     if (time.monotonic() >= original or not is_pin(binding.get('container_id'))
             or not is_pin(epoch) or type(operation) is not str or operation == '0'*32
             or not re.fullmatch('[0-9a-f]{32}', operation)):
-        return unknown
+        return {}
     try:
         rt.deadline = min(original, time.monotonic() + 12)
         before = startup(rt, cold, binding, include_epoch=True)
         if before['container_epoch'] != epoch:
-            return unknown
-        container = binding['container_id']
-        result = unknown.copy()
-        reply = rt.command('/usr/bin/docker', 'exec', '--user', '0', container,
-                           '/system/bin/toybox', 'grep', '-E', '-c', IME_LISTENER,
-                           '/proc/net/unix', allow_failure=True)
-        if type(reply['exit_code']) is int and reply['timed_out'] is False and reply['stderr'] == '':
-            result['listener'] = {(0, '1\n'): 'single_match', (1, '0\n'): 'no_match'}.get(
-                (reply['exit_code'], reply['stdout']), 'unknown')
-        text_client_trace(rt, container, operation, result)
+            return {}
+        result = sample(binding['container_id'])
         after = startup(rt, cold, binding, include_epoch=True)
         if time.monotonic() < rt.deadline and before == after:
             return result
@@ -491,7 +482,64 @@ def failed_text_probe(rt, cold, binding, epoch, operation):
         pass
     finally:
         rt.deadline = original
-    return unknown
+    return {}
+
+
+def failed_text_probe(rt, cold, binding, epoch, operation):
+    unknown = dict(listener='unknown', marker='unknown', client_exit='unknown')
+
+    def sample(container):
+        result = unknown.copy()
+        reply = rt.command('/usr/bin/docker', 'exec', '--user', '0', container,
+                           '/system/bin/toybox', 'grep', '-E', '-c', IME_LISTENER,
+                           '/proc/net/unix', allow_failure=True)
+        if type(reply['exit_code']) is int and reply['timed_out'] is False and reply['stderr'] == '':
+            result['listener'] = {(0, '1\n'): 'single_match', (1, '0\n'): 'no_match'}.get(
+                (reply['exit_code'], reply['stdout']), 'unknown')
+        text_client_trace(rt, container, operation, result)
+        return result
+
+    return bound_input_sample(rt, cold, binding, epoch, operation, sample) or unknown
+
+
+def failed_orientation_probe(rt, cold, binding, epoch, operation):
+    """Report only fixed WM states and one bound Android observation, never a new action."""
+    def sample(container):
+        def read(query):
+            reply = rt.command('/usr/bin/docker', 'exec', '--user', '0', container,
+                               '/system/bin/wm', query, allow_failure=True)
+            out = reply['stdout']
+            if (type(reply['exit_code']) is int and reply['exit_code'] == 0
+                    and reply['timed_out'] is False and reply['stderr'] == ''
+                    and type(out) is str and out.isascii() and len(out) <= 128):
+                return out.strip()
+            return ''
+
+        rotations = {'lock ' + str(i): 'lock_' + str(i) for i in range(4)}
+        rotations['free'] = 'free'
+        flags = {'ignoreOrientationRequest ' + value + ' for displayId=0': value
+                 for value in ('true', 'false')}
+        result = dict(wm_user_rotation=rotations.get(read('user-rotation'), 'unknown'),
+                      wm_ignore_orientation_request=flags.get(read('get-ignore-orientation-request'), 'unknown'))
+        fixed = read('fixed-to-user-rotation')
+        result['wm_fixed_rotation'] = fixed if fixed in ('enabled', 'disabled', 'default') else 'unknown'
+        token = uuid.uuid4().hex
+        reply = rt.request(dict(version=1, id=token, op='android_observe', android=binding))
+        if encode(reply) == encode(dict(version=1, id=token, error='android_observation_unconfirmed')):
+            return dict(result, rotation_observation='unconfirmed')
+        value = reply['android']
+        stage = cold.observation_stage(value, binding)
+        # Normal startup requires portrait. This diagnostic can also see a rotated frame.
+        expected = dict(version=1, binding=binding, image_id=cold.IMAGE_ID, stage=stage, ready=stage == 'ready')
+        if stage == 'ready':
+            width, height = value['width'], value['height']
+            need(type(width) is int and type(height) is int, 'invalid geometry')
+            expected.update(width=width, height=height)
+            stage = {(720, 1280): 'portrait', (1280, 720): 'landscape'}[width, height]
+        need(encode(reply) == encode(dict(version=1, id=token, android=expected)), 'invalid observation')
+        return dict(result, rotation_observation=stage)
+
+    return bound_input_sample(rt, cold, binding, epoch, operation, sample)
 
 
 def check_inputs(rt, cold, ready, binding, container_epoch, result):
@@ -516,6 +564,8 @@ def check_inputs(rt, cold, ready, binding, container_epoch, result):
             probe['elapsed_ms'] = min(1320000, max(0, int((time.monotonic() - start)*1000)))
             if action == 'text' and probe['status'] == 'unconfirmed':
                 probe.update(failed_text_probe(rt, cold, binding, container_epoch, operation))
+            elif action == 'orientation' and probe['status'] == 'unconfirmed':
+                probe.update(failed_orientation_probe(rt, cold, binding, container_epoch, operation))
             result['input_probe'] = probe
             raise
         finally:

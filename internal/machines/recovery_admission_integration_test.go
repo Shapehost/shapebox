@@ -49,7 +49,7 @@ func TestRecoveryPublicationAdmission(t *testing.T) {
 // machines depend on nodeclient. The certificate belongs to the worker.
 type RecoveryDelivery func(*testing.T, *sql.DB, *Store, PublicationBackend) (string, *x509.Certificate, func(Command))
 
-func checkRecoveredAdmission(t *testing.T, db *sql.DB, signer *executiongrant.Signer, issuer *nodepki.Issuer, ref cprecovery.ArtifactReference, reconstruct func(), delivery RecoveryDelivery) {
+func checkRecoveredAdmission(t *testing.T, db *sql.DB, signer *executiongrant.Signer, issuer *nodepki.Issuer, ref cprecovery.ArtifactReference, reconstruct func(), delivery RecoveryDelivery) *Command {
 	t.Helper()
 	ctx := t.Context()
 	s, err := NewStoreWithExecutionKeys(db, signer, nil)
@@ -142,7 +142,7 @@ func checkRecoveredAdmission(t *testing.T, db *sql.DB, signer *executiongrant.Si
 		t.Fatal("restore differs from verified publication", err)
 	}
 	// Exercise the guest parser on the actual replacement command before
-	// allowing import. The fixture never launches the synthetic disks.
+	// allowing import. This fixture never launches a guest.
 	var pins hostruntime.RuntimeArtifacts
 	if json.Unmarshal(cmd.Artifacts, &pins) != nil || pins.Initrd != snap.Command.InitrdSHA256 || pins.Kernel != snap.Command.KernelSHA256 {
 		t.Fatal("replacement boot artifacts changed")
@@ -163,7 +163,7 @@ func checkRecoveredAdmission(t *testing.T, db *sql.DB, signer *executiongrant.Si
 		if next, err := s.NextCommand(ctx, cert); err != nil || next != nil {
 			t.Fatal("command remained pending", err)
 		}
-		return
+		return cmd
 	}
 	if _, err := s.AckCommand(ctx, cert, cmd.OperationID, cmd.SHA256()); err != nil {
 		t.Fatal(err)
@@ -187,4 +187,5 @@ func checkRecoveredAdmission(t *testing.T, db *sql.DB, signer *executiongrant.Si
 	if err := executiongrant.VerifyFor(signer.PublicKey(), grant, cmd.SHA256(), target, cmd.NodeGeneration, cmd.OperationID, time.Now()); err != nil {
 		t.Fatal("start grant", err)
 	}
+	return nil
 }
