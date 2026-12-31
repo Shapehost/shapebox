@@ -566,3 +566,7 @@ func (s *Store) RevokeNode(ctx context.Context, actor, nodeID string, r RevokeRe
 	}
 	return result, audit.RecordAndCommit(ctx, tx, event)
 }
+
+// SharesDatabase verifies that an optional heartbeat reader uses the
+// enrollment pool without exposing the underlying database handle.
+func (s *Store) SharesDatabase(db *sql.DB) bool { return s != nil && db != nil && s.db == db }
