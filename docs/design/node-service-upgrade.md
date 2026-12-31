@@ -87,8 +87,8 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
 `shapebox node service-plan --config C --output P` builds a plan, and `shapebox node service-apply
 --plan P` applies it (`cmd/shapebox/main.go:71-72`, `cmd/shapebox/services.go:37-68`). `BuildPlan`
 pins every input by SHA-256, observes the host and runs the upgrade preflight
-(`internal/serviceinstall/plan.go:153-246`). The digest covers the whole plan
-(`internal/serviceinstall/plan.go:247`). The single executable is installed content-addressed at
+(`internal/serviceinstall/plan.go:162-255`). The digest covers the whole plan
+(`internal/serviceinstall/plan.go:256`). The single executable is installed content-addressed at
 `/opt/shapebox-services/releases/<sha256>/node-agent`, and both units name it
 (`internal/serviceinstall/units.go:11`, `:23`, `:76`). The forwarding unit names it too
 (`internal/serviceinstall/forwarding.go:111`).
@@ -122,11 +122,11 @@ path that existed before the intent might belong to someone else: a hand install
 removal or another tool. Adopting it would mean guessing ownership. The fail-closed answer
 is `existing installation path requires explicit reconciliation`, with no override. The
 same rule makes a second plan with a new digest fail (`ErrRecoveryRequired`,
-`internal/serviceinstall/plan.go:32`). The journal holds one intent, so a second intent has nowhere to go
+`internal/serviceinstall/plan.go:33`). The journal holds one intent, so a second intent has nowhere to go
 (`internal/serviceinstall/replay.go:68`).
 
 The preflight's refusals (`internal/serviceinstall/upgrade_preflight.go:18-25`) are `ErrUpgradeRuntimeNotDrained`
-and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`internal/serviceinstall/plan.go:239`). Today
+and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`internal/serviceinstall/plan.go:248`). Today
 they protect only a fresh install over a reused workspace, because no upgrade path exists.
 
 ### 1.2 What the M5 installed transition provides
@@ -432,9 +432,9 @@ happen before the upgrade, because snapshot creation is generation-bound too (§
 | Failure | State left | Fail-closed property |
 |---|---|---|
 | Release, chain, drain, authorization or KVM check fails | nothing changed (before intent) | refusal names the check |
-| Crash before `swap_intent` | new release staged, old units installed, helper maybe stopped | `upgrade-apply --recover` restarts the old helper and node from the journal; staged release kept |
-| Crash between `swap_intent` and `admission_reopen_intent` | units in old or new form, helper stopped or new | `--recover` restores the old form byte for byte and verifies; a byte matching neither form refuses and retains (handoff rule) |
-| New helper fails stage 1 | automatic rollback as above | the node agent never ran on the new release |
+| Crash before `swap_intent` | new release staged, old units installed, helper possibly stopped | Keep the staged release. Require a reviewed recovery path before restarting services. |
+| Crash between `swap_intent` and `admission_reopen_intent` | units in old or new form, helper stopped or new | Only an eligible rollback can restore and verify the old forms. A state writer, unsafe floor or unrecognized file requires retention and operator review. |
+| New helper fails stage 1 | rollback if eligible, otherwise keep admission closed | The new node agent has never run. Preserve both releases and the journal if the helper may have written incompatible state. |
 | Rollback's old helper fails stage 1 | both releases on disk, helper down, node closed | stop at `rollback_failed`; no further unit action; operator review. The CP sees a stale heartbeat. Machines: none (drained) |
 | New node agent fails stage 2 | new release running, node unit maybe restarting | no automatic action (route 2 rule). Receipt `node_unverified`. Operator chooses fix-forward or a downgrade plan |
 | Node qualifies but stays `Validating` | node up, not Ready | no pool policy equals the new artifacts. The authorization should have caught it; register the policy |
@@ -606,7 +606,7 @@ New commands, all local root on the node unless marked CP:
 
 | Command | Side | Effect |
 |---|---|---|
-| `shapebox user node-upgrade-authorize --node N --class C --target-artifacts FILE --request KEY` | CP, platform administrator | Re-runs the maintenance plan in the same transaction and checks the class predicate (§2). Checks an unrevoked pool policy equal to the target. Records a row and returns a signed authorization (execution key, its own signing domain `linux_node_service_upgrade`, not an execution-grant scope; expiry ≤ 30 min; binding rules below). Idempotent on `KEY`: a replay returns the same authorization, never a second one. Writes nothing on the node |
+| `shapebox user node-upgrade-authorize --origin HTTPS --state-dir PATH [--ca-file PATH] --node N --class ii --target-artifacts FILE --review-sha256 HEX --request KEY` | CP, platform administrator | The [client and opt-in handler](upgrade-issuer-storage.md#requesting-a-reviewed-grant) support class (ii). The issuer rechecks the plan and the unrevoked target policy in the same transaction. The client verifies the signed authorization (execution key, signing domain `linux_node_service_upgrade`, expiry ≤ 30 min). A reviewed replay on the same key and input returns identical bytes. Writes nothing on the node. |
 | `shapebox node upgrade-plan --installed-plan P --config C --release DIR --authorization A --output NEW` | node | Read-only. Verifies the release, the installed chain, the authorization against the installed `runtime-trust.json`, and the drain and stack. Writes a new plan file and prints its digest |
 | `shapebox node upgrade-apply --plan NEW --plan-sha256 HEX` | node | Mutating. Refuses unless `HEX` equals the plan's digest. That digest is the value the operator reviewed, so a plan rewritten after review is refused (the G6 command-hash pattern) |
 | `shapebox node upgrade-apply --recover --plan NEW --plan-sha256 HEX` | node | Mutating. Journal-driven recovery of an interrupted apply (§3.6) |
@@ -821,7 +821,7 @@ services are stopped across the renames, so no process observes a mixed set.
 
 `Ready` is not part of the node-side receipt. It needs qualification and policy. The CP side
 reports it (§3.7). Service health is not enrollment, qualification or Ready
-(`internal/serviceinstall/plan.go:471`, last default action).
+(`internal/serviceinstall/plan.go:480`, last default action).
 
 ### 3.6 Rollback and recovery
 
@@ -1032,7 +1032,7 @@ no number needs settling now. Whichever slice lands later takes the next free nu
 |---|---|---|---|
 | **U0** facts | Test-only. Pins the facts this design relies on: §1.4.1 envelope refusal, §1.4.4 admission state, §1.4.5 restart and snapshot refusal after a helper change and after a boot change, and whether delete of such a stopped machine still completes, §1.4.6 template-policy binding, a helper restart ending a microVM in its cgroup | source-only (root-gated hostruntime parts on the Mac Colima VM; PG parts on the lab host) | the tests themselves; each fails on a deliberate mutation of the cited predicate |
 | **U1** `compat.json` | Release build writes and signs it as a manifest entry; `release verify` reports it; schema and strict reader | source-only | golden bytes; a manifest without it still verifies (old releases); tampered bytes refuse; reproducibility of two builds |
-| **U2** CP authorization | Migrations [0099 and 0100](upgrade-issuer-storage.md) (authorization rows, idempotency, outcomes, expiry index); `node-upgrade-authorize`; signing domain `linux_node_service_upgrade` (§3.1); `service_upgrade` capability reader; maintenance-plan field | source-only (PG on the lab host) | per class predicate (cordoned, `upgrade.allowed`, policy present, schema); idempotent replay; expiry; generation change, maintenance-mode change out of `cordoned` and a placement on the node each void it; a completion report of a voided authorization is recorded as `voided`, not refused; an execution grant does not verify as an authorization and an authorization does not verify as an execution grant (both directions, including the REV_S3 helper's `validPayload`); authorization matrix row (admin only; node, member and owner refused); cross-node: a node cannot complete another node's authorization |
+| **U2** CP authorization | Migrations [0099 and 0100](upgrade-issuer-storage.md) (authorization rows, idempotency, outcomes, expiry index); [class (ii) authorization client](upgrade-issuer-storage.md#requesting-a-reviewed-grant) and separately enabled handler; signing domain `linux_node_service_upgrade` (§3.1); `service_upgrade` capability reader; maintenance-plan field | source-only (PG on the lab host) | per class predicate (cordoned, `upgrade.allowed`, policy present, schema); idempotent replay; expiry; generation change, maintenance-mode change out of `cordoned` and a placement on the node each void it; a completion report of a voided authorization is recorded as `voided`, not refused; an execution grant does not verify as an authorization and an authorization does not verify as an execution grant (both directions, including the REV_S3 helper's `validPayload`); authorization matrix row (admin only; node, member and owner refused); cross-node: a node cannot complete another node's authorization |
 | **U3** node upgrade, classes (i) and (ii) | `upgrade-plan`, `upgrade-apply`, `--recover`, `upgrade-verify`; journal; Go KVM inventory; stage 1 and 2; `ErrUpgradedInstallation`; agent ack file and capability | source + **lab** | Unit: class derivation from `changes`; each preflight refusal; digest binding. Fake systemd and filesystem: crash at every stage record (14 stages × before/after write) then `--recover` reaches `rolled_back` or the documented refusal; a byte matching neither form retains. Real systemd in the disposable container (the `run_m5_delivery_systemd.sh` pattern on systemd 255 and 257): full apply, stage-1 failure rollback, stage-2 failure stop, KVM-holding fake refusal (`/dev/full` identity as in the handoff tests). Mutation: ≥ 20 named mutants (lock removal, skipped re-hash, swapped stop order, missing `fsync`, rollback past stage 11, health deadline) all killed |
 | **U4** docs and runbook | `docs/operator/upgrade.md` procedure per class; `known-gaps.md`, `docs/supported-versions.md:27` rewritten after the lab drill | — | doc link check |
 | **U5** class (iv) | `--host-stack` plan and apply around `sanctionHostStack`; `declared_fields`; the `iv-sanction` authorization | source + **lab** | Unit: undeclared field refuses with nothing written; drained check before write; re-observation. Lab: Firecracker pin change as class (ii) plus sanction; a kernel reboot drill only if the owner accepts a lab02 reboot window (Q8) |
@@ -1194,7 +1194,7 @@ nor a new release.
 | Runtime trust is decoded strictly: an unknown field, trailing bytes or an invalid key refuses | `internal/localhelper/runtime.go:104-121`; `:53-68` |
 | The verifier is chosen by the grant's `key_id`; an unknown `key_id` falls back to the current key, which then refuses | `internal/localhelper/runtime.go:44-51` |
 | The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:447`; `internal/localhelper/operator_recovery.go:57`, `:61`, `:89` |
-| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
+| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:66`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
 | The ordinary CP heartbeat checks `host_generation_sha256`, `host_stack` and known node CA trust reports. It stores the capabilities as JSONB with a 16 KiB input bound. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:335`, `:343-349`, `:352-356`, `:362-366`, `:403` |
 | The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:888`, `:963` |
@@ -1562,7 +1562,7 @@ exists. U3a stays unimplemented. Here is why each class (i) input is blocked.
 | Input | Why it cannot change today | Needs |
 |---|---|---|
 | `server-ca.pem` (§2.1) | The agent binds the SHA-256 of the server CA bytes in `identity.json`, as it binds the node CA (`server_ca_sha256`, set at first open, `internal/nodeclient/client.go:439`). At every open it refuses other bytes with `node state trust mismatch` (`internal/nodeclient/client.go:454-455`). `TestNodeStateBindsBothCAFileHashes` pins this for the case "server CA replaced" (`internal/nodeclient/ca_pin_test.go:59`, `:92`). §2.1 missed this, and §7.3 designs a rebind only for `node-ca.pem`. A class (i) apply would restart the agent into that refusal. The tool may not write `identity.json` (§4.1), so it would need an agent-side rebind like `node_ca_rebind`. The server CA is what authenticates the CP to the node (`docs/design/authority-key-rotation.md` §1.2), so changing it with no CP authorization is a **[security design]** choice | a server-CA rebind design (a §7.3 analogue), then INS-01 **Q1** |
-| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:488`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
+| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:497`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
 | `node-ca.pem`, `runtime-trust.json` | Classes (i-T) and (i-R) are K3 and K4, not U3a (§7.8) | K3, K4; OPS-05 **Q4**, **Q7**; INS-01 **Q1** |
 | any input, without a CP authorization | §2.1 and §7.2 propose that class (i) needs none. That is the open part of Q1, "Is class (i) exempt?" (§6) | INS-01 **Q1** |
 
@@ -1593,7 +1593,7 @@ boundaries within U3. Each row describes what would allow the next step.
 |---|---|---|---|
 | U0 | Installed → constraints established | Source and unit tests pin the shared agent/helper executable, cgroup ownership and generation constraints. Real process and systemd observations remain. | Keep services unchanged if ownership or a compatible generation cannot be established. |
 | U1 | Candidate → authenticated target | Format 4 signs `share/shapebox/compat.json` through the manifest. The strict v1/v2 reader, builder and epoch checks exist. The [CI fixture](../ci.md#linux-amd64-archive-test) exercises a tracked test declaration. The [offline verifier rehearsal](../reports/ins01-upgrade-candidate-2026-12-29.md) covers a signed test target and an incompatible Android candidate. Require the actual candidate declaration and [installed startup observations](upgrade-interruption-review.md#helper-startup-observations) before qualification. | Absence can pass standalone verification but cannot qualify a target. Correct the input and repeat read-only verification. |
-| U2 | Cordoned, drained node → authorized attempt | The [internal class (ii) issuer](upgrade-issuer-storage.md) verifies a signed release, maintenance, policy and schema, signs and audits one durable grant, and supports replay, invalidation and bounded expiry. A private session adapter records target-policy conflicts and verified cordon and drain refusals. Authenticated transport, independent witness provisioning, broader refusal auditing, completion and CP floor recording remain open. | Matching retries require a current head and return the original bytes. Changed inputs conflict. A completion after voiding must preserve both records. |
+| U2 | Cordoned, drained node → authorized attempt | The [internal class (ii) issuer](upgrade-issuer-storage.md) verifies a signed release, maintenance, policy and schema, signs and audits one durable grant, and supports replay, invalidation and bounded expiry. The [opt-in TLS handler](upgrade-issuer-storage.md#administrator-transport-for-class-ii) binds an administrator session to a separately reviewed proposal. Independent witness provisioning, single-writer deployment, broader refusal auditing, completion and CP floor recording remain open. | Matching retries require a current head and return the original bytes. Changed inputs conflict. A completion after voiding must preserve both records. |
 | U3 | Authorized attempt → reviewed plan → intent → closed admission → verified helper → reopen intent → verified node → receipt | Offline checks cover class (ii) proposal authority, release compatibility and replay against both witnessed histories. S08 owns the plan builder, chain verification, locked apply, post-stop drain, exclusive ownership checks, ack and recovery. | Before intent repeat validation. Once intent exists use recovery only. See the outcomes below. |
 | U4 | Rehearsed candidate → supported procedure | No accepted procedure. Require reviewed interruption and rollback evidence, actual release-key custody and a candidate-specific installed rehearsal before publishing support. | Keep the current operator warning. Keep old releases until explicit prune. |
 | U5 | Declared stack change → verified baseline | The existing [stack guard and sanction](../runbooks/host-stack-upgrades.md) remain separate. Class (iv) authorization, declared-field comparison, re-observation and reboot rehearsal remain. | Refuse undeclared drift or any checkpoint dependency. A reboot needs its own owner-approved window. |
@@ -2056,6 +2056,27 @@ digests, compatibility, the authorization summary and per-path changes.
 The release has an empty source hash because its destination must be absent.
 The changed units include the forwarding unit when configured. The original
 network configuration remains bound to the initial installation (§3.8).
+
+For a new class (ii) review of a release that declares
+`helper_start_writes_state: true`, the operator must separately acknowledge
+`no_automatic_rollback`. The constructor checks the declaration against the
+signed archive. It binds the acknowledgement to the private journal as
+`AcknowledgeNoAutomaticRollback` and includes it in the outer review digest.
+A non-writing release rejects this acknowledgement. Omitting the field on
+older journals preserves their exact bytes and permits historical diagnosis.
+
+The [locked review tests](../../internal/serviceinstall/upgrade_catalog_review_linux_test.go)
+check both independently retained digests. Removing the operator document
+cannot convert a state writer into a journal-only review. The issuer and
+journal readers check the pinned node, trust, canonical records, grant,
+reported consumption and release declaration before contacting witnesses.
+The signed history and final time checks must still pass. Historical
+diagnosis uses the recorded intent time (§3.6). The installed
+release must still meet the current data floor and the candidate's rollback
+floor. The target must still meet the data and security floors. This review
+does not authorize an installed launch, a rollback, or a retry. The
+[launch check](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+continues to reject state writers.
 
 Only the installed preflight's agent self pin changes. Replay starts from the
 original completion's installed preflight digest and verifies the exact old

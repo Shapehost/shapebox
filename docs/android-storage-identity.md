@@ -24,7 +24,7 @@ The declared profile remains `/dev/vda` and `/dev/vdb`.
 The observer also recognizes a fixed set of kernel pseudo-filesystem mounts at
 exact guest targets, without permitting those filesystems at arbitrary writable
 paths or treating a different disk as a covered writable layer. This preserves
-the existing refusal of foreign writable filesystems, nested Android/data mounts
+the existing refusal of foreign writable filesystems, unexpected nested Android/data mounts
 and overlay upper/work directories outside the fixed data disk.
 
 Native runtime/protocol race checks passed (1.209s and 1.205s). Linux/amd64 test
@@ -44,6 +44,37 @@ and `bpf` use their own names as sources; the fixed `autofs` target uses
 complete captured table, failed identity verification, a foreign writable disk,
 and altered pseudo-filesystem target/source. This comparison is source evidence;
 it does not modify the frozen candidate or prove a fresh readiness pass.
+
+## Installed Android mounts
+
+On 29 December 2026 the installed guest reached the container stage, then
+remained at storage until the cold readiness deadline. The guest inventory
+and Docker configuration passed. In the container, Android mounted
+`/system/etc` at `/etc` and projected the same filesystems at other paths.
+The previous observer rejected these mounts. Two reads yielded the same
+21 guest rows and 81 container rows after replacing runtime identifiers.
+
+The observer now checks one private (`rprivate`) Docker data bind. For
+the image pinned by `androidruntime.ImageID` it also requires the following
+layout inside the container.
+
+* The root overlay matches the guest's merged layer on the data disk,
+  including its device, upper directory, work directory and filesystem
+  options. The `/etc` and flattened APEX mounts use this overlay.
+* The user-0 data, profile and media mounts project specific directories
+  from the same ext4 disk as `/data`. The two empty-file mounts also
+  come from this disk.
+* The user, installer, Android-writable and storage views of emulated
+  storage share one FUSE device and the observed mount options. Each has
+  data-disk mounts for both `Android/data` and `Android/obb`. The
+  pass-through path must also map to the data disk.
+
+Each mount must have the expected parent in its own namespace. Mount IDs
+and line order can change. Incomplete views leave readiness at `storage`
+so the next observation can retry. A new image or changed layout needs
+a fresh comparison. The [Linux regression](../internal/guestprotocol/android_installed_mounts_linux_test.go)
+replays the anonymized tables through the first boot query. A live boot,
+resume and fork still have to establish Android behavior and persistence.
 
 Root reviewed exact source `2180259ded586acbea0e1f765db4066104aea850` with no
 blocking findings. Actual Linux/arm64 execution of `^TestAndroid` passed all nine

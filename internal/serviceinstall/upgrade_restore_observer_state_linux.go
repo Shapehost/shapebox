@@ -4,6 +4,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/shapehost/shapebox/internal/installer"
 	"golang.org/x/sys/unix"
 )
 
@@ -21,9 +22,13 @@ func (s restoredObserverState) intact(proof upgradeHistoricalProof) bool {
 // A completed forward publication retains its report. Only the parent
 // readback may allow that name, and must verify its contents separately.
 func (s restoredObserverState) intactForReport(proof upgradeHistoricalProof, published bool) bool {
-	h := proof.Host
-	if s.data == nil || s.agent == nil || s.data.Name() != h.DataDir || h.DataDir != proof.Installed.Config.Installer.DataDir ||
-		h.DataDevice != proof.Installed.Snapshot.DataDevice || h.DataInode != proof.Installed.Snapshot.DataInode {
+	return s.intactInstallation(proof.Installed, proof.Host, published)
+}
+
+// The first grant has no historical authorization or intent timestamp.
+func (s restoredObserverState) intactInstallation(installed Plan, h installer.Snapshot, published bool) bool {
+	if s.data == nil || s.agent == nil || s.data.Name() != h.DataDir || h.DataDir != installed.Config.Installer.DataDir ||
+		h.DataDevice != installed.Snapshot.DataDevice || h.DataInode != installed.Snapshot.DataInode {
 		return false
 	}
 	defer runtime.KeepAlive(s)

@@ -368,6 +368,15 @@ type upgradeProposal struct {
 	Review      string // Canonical offline class (ii) review. Separate from the journal Plan.
 }
 
+func (next upgradeProposal) canonicalRecords(plan *upgradeJournalPlan, e *upgradePlanEvidence) bool {
+	if !canonicalUpgradeRecord(next.Plan, plan) || plan.Version != 1 || len(next.Observation) > 128<<10 ||
+		decode([]byte(next.Observation), e) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(e)
+	return err == nil && string(canonical) == next.Observation
+}
+
 // verifyScan requires an exhaustive scanner operating under the installation
 // lock. Rechallenge after scanning so a changed inventory yields no result.
 func (s upgradeCurrentSource) verifyScan(ctx context.Context, scan upgradeScanner) (upgradeConsumption, error) {
@@ -406,12 +415,8 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 	var observed upgradePlanEvidence
 	var auth []byte
 	if next != nil {
-		if next.Clock == nil || !canonicalUpgradeRecord(next.Plan, &plan) || plan.Version != 1 || len(next.Observation) > 128<<10 ||
-			decode([]byte(next.Observation), &observed) != nil {
-			return nil, ErrRecoveryRequired
-		}
-		canonical, err := json.Marshal(observed)
-		if err != nil || string(canonical) != next.Observation || observed.NodeID != snapshot.NodeID || observed.HeadReceiptSHA256 != snapshot.HeadSHA256 ||
+		if next.Clock == nil || !next.canonicalRecords(&plan, &observed) ||
+			observed.NodeID != snapshot.NodeID || observed.HeadReceiptSHA256 != snapshot.HeadSHA256 ||
 			!pins.matches(observed) || observed.Consumed == nil || !maps.Equal(observed.Consumed, used) {
 			return nil, ErrRecoveryRequired
 		}

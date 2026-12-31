@@ -136,7 +136,8 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if rollingBack || observe != nil || releases.stopped != nil || releases.confirmRollback != nil {
 			return refuse()
 		}
-		if retained.capture(ctx, tail) != nil {
+		if retained.capture(ctx, tail) != nil || retained.confirmUnverified != nil &&
+			(retained.rollback != nil || releases.confirmIntent != nil || retained.receipt.Outcome != "node_unverified") {
 			return refuse()
 		}
 	}
@@ -263,8 +264,19 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 	if !unchanged() {
 		return refuse()
 	}
+	if retained != nil && retained.confirmUnverified != nil {
+		if result != upgradeRetainReopened || retained.confirmUnverified(ctx) != nil || !unchanged() {
+			return refuse()
+		}
+	}
 	if retained != nil && retained.rollback != nil {
 		if retained.rollback.confirm(ctx, data, s, pins, head, historical, before, tail, initial.installed[1], unchanged) != nil || !unchanged() {
+			return refuse()
+		}
+	}
+	if releases != nil && releases.confirmIntent != nil {
+		if rollingBack || observe != nil || retained != nil || releases.stopped != nil || releases.confirmRollback != nil ||
+			releases.confirmIntent(ctx) != nil || !unchanged() {
 			return refuse()
 		}
 	}

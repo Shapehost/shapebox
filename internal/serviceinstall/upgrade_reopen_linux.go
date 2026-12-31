@@ -23,6 +23,22 @@ func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated 
 	return appendStoppedJournal(ctx, s, authenticated, proof, plan, next, false, check, syncFile, nil)
 }
 
+// Check the authenticated forward prefix before entering recovery and again
+// at the journal append. A candidate may have run after the swapped record,
+// even without a durable helper_started record. An eligible prefix alone
+// never establishes ownership or authorizes a stop or file replacement.
+func activeRollbackPredecessor(proof upgradeHistoricalProof, count int) string {
+	prev := upgradeRollbackPredecessor(count)
+	if prev == "" || proof.Compat == nil {
+		return ""
+	}
+	disposition, err := rollbackDisposition(proof, count)
+	if err != nil || disposition != upgradeInspectBackups {
+		return ""
+	}
+	return prev
+}
+
 // The active caller must establish rollback safety under the original
 // locks. Recording intent alone never authorizes recovery or a restart.
 func recordRollbackIntent(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
@@ -59,9 +75,8 @@ func appendCheckedJournal(ctx context.Context, s *terminalStage, authenticated *
 	if rollback {
 		// Reuse the exact binding and link from the authenticated forward
 		// prefix. Only the stage changes at the rollback branch.
-		prev := upgradeRollbackPredecessor(next)
-		disposition, err := rollbackDisposition(proof, next)
-		if prev == "" || err != nil || disposition != upgradeInspectBackups ||
+		prev := activeRollbackPredecessor(proof, next)
+		if prev == "" ||
 			intent.PreviousSHA256 != hash([]byte(authenticated.records[name][prev+".json"])) {
 			return nil, nil, ErrRecoveryRequired
 		}

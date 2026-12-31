@@ -238,6 +238,53 @@ outcomes differed under the same issuer head. Both refused a later head.
 This test also requires `SHAPEBOX_TEST_POSTGRES_BIN` and a separate
 `SHAPEBOX_TEST_RESTORE_DATABASE_URL`. Without them the case skips.
 
+### First grant on an installed node
+
+The [installation observer](../../internal/serviceinstall/upgrade_genesis_installed_linux.go)
+can prepare a single-use verifier for an installation that has never
+received a grant. Supply an independently retained install receipt,
+the empty issuer head for that receipt, an explicit empty history, the
+execution key, both signed witnesses and protected directory handles.
+Missing history cannot stand in for an empty inventory.
+
+The owner supplies the authenticated public node certificate and its
+enrollment fingerprint. The verifier checks the active issuer, node URI
+and validity window. While the agent runs, the observer checks the
+identity file's owner, mode and file identity. It leaves the agent's
+private identity with the agent.
+
+The verifier acquires DATA only when the issuer requests first-grant
+evidence. It checks the running service pair and helper generation,
+verifies both witnesses and checks the empty journal again. The owner
+must exclude changes to the observed installation through commit or
+rollback and cancel on any loss of control. The lease retains DATA until
+the caller closes it. Under database locks, evidence checks use the
+lease and cancellation state without another filesystem scan.
+
+The [Linux tests](../../internal/serviceinstall/upgrade_genesis_installed_linux_test.go)
+exercise custody, live enrollment changes, cancellation and competing
+locks using fixture service observations. A production caller must still
+supply the independent owner and verify the running installation.
+
+### Comparing an authorization response
+
+The [Linux receipt check](../../internal/serviceinstall/upgrade_issuer_receipt_linux.go)
+answers one question. Does the response match the administrator's
+original request for this installation, and is it still within its
+validity window and unused in the local journal?
+
+Supply the original request fields, administrator ID, request key
+digest, trust and installation pins independently of the response.
+Keep DATA locked throughout the comparison and cancel on any loss of
+protection. The check verifies the signed bytes, both witnesses, the
+issuer prefix and the exact row for the administrator and key. A retry
+may refer to a row before the latest grant. An expired or consumed
+response fails even when that row matches.
+
+This comparison cannot detect a control-plane void. It grants no
+permission to execute, consume the authorization or advance either
+checkpoint. The caller still needs a current review before use.
+
 ## Restored checkpoint session
 
 At `f6556a533`, the [private adapter](../../internal/serviceinstall/upgrade_issuer_postgres.go)
@@ -254,10 +301,108 @@ use fresh logins. Existing pooled sessions can retain earlier defaults.
 A durable local commit still needs an independent witness to establish
 which history is current.
 
+## Administrator transport for class (ii)
+
+The [operator handler](../../internal/httpapi/upgrade_authorize.go) accepts
+`POST /v1/nodes/{node}/upgrade-authorize` only when explicitly provisioned
+through `NewWithUpgradeAuthorization` or `EnableUpgradeAuthorization`.
+A valid request on the default handler returns 404. Both require TLS, a signing store sharing
+the authentication database, one administrator ID and an independent
+[review source](../../internal/machines/upgrade_authorize.go). Keep one
+writer per administrator across replicas. Use the existing browser
+session, origin, CSRF and authentication age checks.
+
+For a dashboard with enrollment or relays, first assemble the complete
+handler. Before serving, call `EnableUpgradeAuthorization` once on that
+handler. Registration preserves the heartbeat review registry. A second
+registration fails and leaves the original operator, source and refusal
+window in place. The heartbeat observer cannot provide issuance approval.
+The control-plane binary leaves this registration disabled.
+
+The body is at most 16 KiB. Encode `UpgradeAuthorizationRequest` with
+`json.Marshal` and send the exact bytes without a trailing newline.
+In order, its fields are `key`, `class` (the string `ii`), `node_id`,
+`install_receipt_sha256`, `generation_sha256`, `manifest_sha256`,
+`policy_id` and `validity_seconds` (1 through 1800). The node ID must
+match the path. Additional fields, duplicate keys and alternate encodings
+fail canonical comparison.
+
+The review source independently authenticates the actor, request key
+digest, complete proposal, current head, installation and signed release.
+Its observation must have a deadline within 30 seconds. Cancel it on
+loss of continuity. Each retry needs another current review. The issuer
+rechecks the session and maintenance under the transaction locks. The
+earliest applicable request, review, certificate or session deadline
+limits the commit.
+
+A successful response contains the exact signed bytes committed with
+the audit event. A lost response or a review that expires during delivery
+can leave a committed grant. Reconcile with the original input and request
+key under a fresh review before taking further action. A grant alone
+cannot launch an installer, acknowledge completion or reopen admission.
+
+## Requesting a reviewed grant
+
+On Linux or macOS, sign in with the designated administrator profile.
+Use the explicitly configured HTTPS handler above. The standard
+control-plane binary leaves issuance disabled.
+
+Obtain the target file and a SHA-256 digest approved independently by
+the reviewer. Computing a digest of a newly downloaded file cannot
+establish approval. Keep the file in an owner-only directory (0700),
+as a regular file owned by the operator (0600, one link). Use absolute
+paths without symlinks. The [client](../../internal/userclient/upgrade_authorize.go)
+reads up to 16 KiB and requires the exact `json.Marshal` encoding of
+`UpgradeAuthorizationTarget`, without a newline. In order, supply the
+following fields.
+
+| Fields | Reviewed values |
+|---|---|
+| `version`, `origin`, `actor_id`, `request_key_sha256`, `class` | `1`, the exact HTTPS origin, administrator ID, lowercase SHA-256 of the UTF-8 request key and `"ii"`. Use an opaque public idempotency key. |
+| `proposal` | Object containing `node_id`, `install_receipt_sha256`, `generation_sha256`, `manifest_sha256`, `policy_id` and `validity_seconds` in that order. |
+| `execution_public_key` | Independently trusted public verification key in unpadded base64url. |
+| `cp_schema_version`, `cp_release`, `previous_release`, `stopped_machines` | Expected control-plane schema, current release, predecessor (empty if absent) and exact stopped count. |
+| `artifacts` | [Runtime artifacts](../../internal/runtimeartifacts/artifacts.go) in declaration order. Omit an absent `initrd`. Supply `amd64` and the six required content digests. |
+
+Use an unused output path in a private directory. Protect the file
+against replacement and preserve stdout byte for byte.
+
+```sh
+(
+  set -euC
+  umask 077
+  shapebox user node-upgrade-authorize \
+    --origin "$ORIGIN" --state-dir "$PROFILE" --ca-file "$CA" \
+    --node "$NODE" --class ii --target-artifacts "$REVIEW_FILE" \
+    --review-sha256 "$REVIEW_SHA256" --request "$REQUEST_KEY" >"$NEW_GRANT"
+)
+```
+
+The [command](../../cmd/shapebox/user_upgrade_authorize.go) checks the
+live administrator session and makes at most one submission. Only the
+key, class and proposal fields go to the issuer. The client verifies
+the canonical signed response against the target, including the
+execution identity, validity window, release, artifacts and count.
+Treat even a partial write or a timeout as an uncertain result. Preserve
+the original inputs, discard incomplete output and reconcile with the
+issuer under a fresh review before using the same key again.
+
+The signature omits the actor, request key and install receipt. Verify
+their association through independently witnessed issuance history and
+the locked installation check. A successful request leaves the node
+unchanged and grants no permission to skip these checks.
+
+To exercise the [integration test](../../internal/httpapi/upgrade_authorize_cli_integration_test.go),
+build `./cmd/shapebox`, set `SHAPEBOX_UPGRADE_CLI` to the absolute path
+of the executable and run `TestUpgradeAuthorizationCLI` with the
+`integration` tag against an isolated test database. It signs in again
+and checks that replay returns the original bytes with a single
+issuance and audit record.
+
 ## Remaining deployment work
 
-A production caller still needs authenticated administrator transport,
-protected installation observations, a trusted release catalog, independent
+A production caller still needs a single writer, an independently
+provisioned review source, protected installation observations, a trusted release catalog, independent
 witness publication and retention, signing-key rotation and completion
 reconciliation.
 

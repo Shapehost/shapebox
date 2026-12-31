@@ -15,8 +15,11 @@ func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, fi
 		return nil, zero, ErrRecoveryRequired
 	}
 	records := started.records[started.attempts[len(started.attempts)-1]]
+	if len(records) != 9 || records["helper_started.json"] == "" || activeRollbackPredecessor(proof, len(records)-1) != "helper_started" {
+		return nil, zero, ErrRecoveryRequired
+	}
 	installed, ok := upgradedPlan(proof.Installed, proof.Manifest)
-	if !ok || len(records) != 9 || records["helper_started.json"] == "" || candidate.bootID != proof.Generation.BootID || inode == proof.Generation.CgroupInode || candidate.process.executable.Size != plan.Binding.TargetAgentSize || installed.Agent.SHA256 != plan.Binding.TargetAgentSHA256 {
+	if !ok || candidate.bootID != proof.Generation.BootID || inode == proof.Generation.CgroupInode || candidate.process.executable.Size != plan.Binding.TargetAgentSize || installed.Agent.SHA256 != plan.Binding.TargetAgentSHA256 {
 		return nil, zero, ErrRecoveryRequired
 	}
 	mixed, review, err := files.rollbackSwapReview(ctx, swapped, proof, records, in.initial)

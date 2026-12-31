@@ -214,6 +214,14 @@ var authzTeardownBody = authzJSON(struct {
 // The coordination protocol requires a 32-digit hexadecimal node ID.
 // These synthetic pins exercise decoding without installing issuer evidence.
 const authzHeartbeatPath = "/v1/nodes/{node}/upgrade-heartbeat/"
+const authzUpgradeAuthorizePath = "/v1/nodes/{node}/upgrade-authorize"
+
+var authzUpgradeAuthorize = authzJSON(machines.UpgradeAuthorizationRequest{
+	Key: "authz-upgrade", Class: "ii", UpgradeAuthorizationInput: machines.UpgradeAuthorizationInput{
+		NodeID: hex32a, InstallSHA256: hex64a, GenerationSHA256: hex64a,
+		ManifestSHA256: hex64a, PolicyID: hex32a, ValiditySeconds: 600,
+	},
+})
 
 var authzHeartbeatRegistration = authzJSON(upgradegrant.CoordinationRegistration{
 	Forward: &upgradegrant.HeartbeatRegistration{
@@ -381,6 +389,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: "/v1/node-ca-rotation/stage", Class: authzAdmin, Body: `{"verify_ca_sha256":"` + hex64a + `"}`},
 	{Method: "POST", Path: "/v1/node-ca-rotation/retire", Class: authzAdmin, Body: `{"ca_pem":""}`},
 	{Method: "POST", Path: "/v1/node-ca-rotation/cutover", Class: authzAdmin, Body: authzEmpty},
+	{Method: "POST", Path: authzUpgradeAuthorizePath, Class: authzAdmin, Body: authzUpgradeAuthorize},
 	{Method: "POST", Path: authzHeartbeatPath + "register", Class: authzAdmin, Body: authzHeartbeatRegistration},
 	{Method: "POST", Path: authzHeartbeatPath + "confirm", Class: authzAdmin, Body: authzHeartbeatPoll},
 	{Method: "POST", Path: "/v1/nodes/{node}/maintenance-mode", Class: authzAdmin, Body: `{"from":"active","to":"draining"}`},

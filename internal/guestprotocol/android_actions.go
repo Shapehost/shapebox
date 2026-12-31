@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidorientation"
+	"github.com/shapehost/shapebox/internal/androidtext"
 )
 
 type androidActionBackend interface {
@@ -35,6 +37,16 @@ func (a *androidCoordinator) action(ctx context.Context, q Request) Response {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	result, err := backend.Action(ctx, a.profile, *q.AndroidAction, expected, q.ID)
+	// Only explicit pre-dispatch failures from the pinned incarnation
+	// become terminal refusals. Uncertain actions must stay unknown.
+	req := q.AndroidAction
+	refused := (req.Action == "text" && err == androidtext.ErrNoEditor) ||
+		(req.Action == "orientation" && err == androidorientation.ErrStaleEpoch)
+	if refused && ctx.Err() == nil && req.Binding != nil && result.Binding == *req.Binding &&
+		result.Version == 1 && result.OperationID == q.ID && result.DeviceID == req.DeviceID && result.Action == req.Action {
+		r.Exec = &ExecResult{ExitCode: 1}
+		return r
+	}
 	if err != nil || ctx.Err() != nil || !result.ValidFor(*q.AndroidAction, q.ID) {
 		r.Error = "android_action_unconfirmed"
 		return r
