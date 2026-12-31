@@ -262,7 +262,11 @@ func (first ins01VMFirst) compareEcho(ctx context.Context, lose context.CancelFu
 	order := receiptOrder + ins01ProposalOrder
 	if e.owner != nil {
 		order += "oijjic"
-		if e.RetainIntent {
+		if e.StageTarget {
+			// A second independent challenge surrounds the historical
+			// issuer and inventory refresh, sharing the same nonce set.
+			order += "pijjiq"
+		} else if e.RetainIntent {
 			order += "ijji"
 		}
 	}

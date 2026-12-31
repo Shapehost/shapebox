@@ -65,6 +65,10 @@ func TestINS01StagedReviewPrefix(t *testing.T) {
 func TestINS01StagedReviewCanceled(t *testing.T) {
 	w := new(ins01InstalledWriter)
 	g := &ins01StageGate{writer: w}
+	g.reader.Store(&writerPrefixReadback{stage: "staged", fetch: func(context.Context, writerPrefixChallenge) ([]byte, error) {
+		t.Fatal("canceled or repeated diagnostic reached retained owner")
+		return nil, ErrRecoveryRequired
+	}})
 	g.used.Store(true)
 	w.used.Store(true)
 	r := occupiedUpgradeReview{check: func(context.Context) error {
@@ -75,7 +79,7 @@ func TestINS01StagedReviewCanceled(t *testing.T) {
 	cancel()
 	for _, step := range []context.Context{ctx, t.Context()} {
 		if g.reviewStaged(step, r, writerIntentRequest{}, upgradeIntentArchive{}, upgradeHistoricalProof{}, nil, interruptedReleaseStamps{}) != ErrRecoveryRequired ||
-			!g.reviewed.Load() || !g.used.Load() || !w.used.Load() || !w.failed.Load() || w.confirmed {
+			!g.reviewed.Load() || g.reader.Load() != nil || !g.used.Load() || !w.used.Load() || !w.failed.Load() || w.confirmed {
 			t.Fatal("cancellation or replay left the diagnostic reusable")
 		}
 	}

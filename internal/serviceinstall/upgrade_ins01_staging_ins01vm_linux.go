@@ -24,6 +24,7 @@ type ins01StageGate struct {
 	used     atomic.Bool
 	reviewed atomic.Bool
 	mirror   atomic.Pointer[ins01StageMirror]
+	reader   atomic.Pointer[writerPrefixReadback]
 }
 
 type ins01StageDecisionInput struct {
