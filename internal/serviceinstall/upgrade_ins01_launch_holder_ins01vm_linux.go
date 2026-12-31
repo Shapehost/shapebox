@@ -48,6 +48,10 @@ func (l ins01HeldLock) matches(raw string) bool {
 }
 
 func (l ins01HeldLock) held(ctx context.Context) bool {
+	return l.heldAs(ctx, false)
+}
+
+func (l ins01HeldLock) heldAs(ctx context.Context, agent bool) bool {
 	if upgradeReviewExpired(ctx) || l.pid <= 1 || l.fd < 3 || l.fd >= 65536 || l.ino == 0 ||
 		(l.mode != unix.S_IFREG|0600 && l.mode != unix.S_IFDIR|0700) {
 		return false
@@ -56,10 +60,13 @@ func (l ins01HeldLock) held(ctx context.Context) bool {
 	n := strconv.Itoa(l.fd)
 	exact := func() bool {
 		var st unix.Stat_t
-		if unix.Stat(base+"/fd/"+n, &st) != nil || st.Dev != l.dev || st.Ino != l.ino || st.Uid != 0 || st.Gid != 0 || st.Mode != l.mode || st.Nlink == 0 {
+		if unix.Stat(base+"/fd/"+n, &st) != nil || st.Dev != l.dev || st.Ino != l.ino || st.Mode != l.mode || st.Nlink == 0 {
 			return false
 		}
-		return l.mode&unix.S_IFMT == unix.S_IFDIR || (st.Nlink == 1 && st.Size == 0)
+		if agent {
+			return validUpgradeAgentLock(st)
+		}
+		return st.Uid == 0 && st.Gid == 0 && (l.mode&unix.S_IFMT == unix.S_IFDIR || (st.Nlink == 1 && st.Size == 0))
 	}
 	if !exact() {
 		return false
@@ -69,6 +76,10 @@ func (l ins01HeldLock) held(ctx context.Context) bool {
 }
 
 func ins01FindLock(ctx context.Context, pid int, stamp upgradeJournalStamp, mode uint32) (ins01HeldLock, error) {
+	return ins01FindLockAs(ctx, pid, stamp, mode, false)
+}
+
+func ins01FindLockAs(ctx context.Context, pid int, stamp upgradeJournalStamp, mode uint32, agent bool) (ins01HeldLock, error) {
 	var zero, out ins01HeldLock
 	if upgradeReviewExpired(ctx) || pid <= 1 || stamp.Ino == 0 || (mode != unix.S_IFREG|0600 && mode != unix.S_IFDIR|0700) {
 		return zero, ErrRecoveryRequired
@@ -83,7 +94,7 @@ func ins01FindLock(ctx context.Context, pid int, stamp upgradeJournalStamp, mode
 			return zero, ErrRecoveryRequired
 		}
 		candidate := ins01HeldLock{pid, fd, stamp.Dev, stamp.Ino, mode}
-		if !candidate.held(ctx) {
+		if !candidate.heldAs(ctx, agent) {
 			continue
 		}
 		if out != zero {
@@ -91,7 +102,7 @@ func ins01FindLock(ctx context.Context, pid int, stamp upgradeJournalStamp, mode
 		}
 		out = candidate
 	}
-	if out == zero || !out.held(ctx) {
+	if out == zero || !out.heldAs(ctx, agent) {
 		return zero, ErrRecoveryRequired
 	}
 	return out, nil
