@@ -1,4 +1,4 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01rollback
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && (ins01rollback || ins01fleet)
 
 package main
 
@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"time"
@@ -60,10 +59,10 @@ type ins01FixtureSnapshot struct {
 	Transition    machines.NodeMaintenanceTransitionRecord `json:"last_maintenance_transition"`
 }
 
-// One statement in one short read-only transaction. Bind every phase to
+// Read the fleet in a short read-only transaction. Bind every phase to
 // the reviewed node and enrolled leaf. The launcher owns the DB handle,
 // never the detached audit reader. Read no bearer or profile data.
-const ins01FixtureSQL = `WITH seen AS MATERIALIZED (SELECT clock_timestamp() AS at)
+const ins01FixtureFleetSQL = `WITH seen AS MATERIALIZED (SELECT clock_timestamp() AS at)
  SELECT seen.at,count(*) OVER (),(SELECT count(*) FROM nodes),
  encode(h.key_id,'hex'),encode(h.head_sha256,'hex'),h.canonical_bytes,encode(u.envelope_sha256,'hex'),
  (SELECT count(*) FROM machines),(SELECT count(*) FROM machine_checkpoints),
@@ -92,11 +91,13 @@ const ins01FixtureSQL = `WITH seen AS MATERIALIZED (SELECT clock_timestamp() AS 
  AND c.fingerprint=$3 AND c.status='active' AND c.serial=n.cert_serial AND c.not_after=n.cert_not_after
  AND c.not_before<=n.last_heartbeat_at AND c.not_after>seen.at
  AND n.reported_generation=$4 AND n.capabilities->>'host_generation_sha256'=$4
- AND NOT (n.capabilities ? 'service_upgrade') AND d.maintenance AND NOT d.drain_only
+ AND d.maintenance AND NOT d.drain_only
  AND q.retired_at IS NULL AND q.generation_sha256=n.reported_generation
  AND q.accepted_at BETWEEN q.issued_at AND seen.at AND q.accepted_at<q.expires_at
  AND q.valid_until=n.qualification_valid_until AND q.valid_until>seen.at
- LIMIT 1`
+`
+
+const ins01FixtureSQL = ins01FixtureFleetSQL + ` AND NOT (n.capabilities ? 'service_upgrade') LIMIT 1`
 
 func (q ins01FixtureSnapshot) valid() bool {
 	t := q.Transition
@@ -117,46 +118,36 @@ func (q ins01FixtureSnapshot) valid() bool {
 		!t.At.IsZero() && !t.At.After(q.At)
 }
 
-// The first POST must remain independently verified even if a normal
-// subsequent heartbeat has already omitted its one-shot invocation field.
-func (q ins01FixtureSnapshot) restored(r upgradegrant.RollbackHeartbeatRegistration, first ins01RestartRow) bool {
-	ok, err := first.check(r, nil)
-	if !r.Valid() || !ok || err != nil || q.Phase != "after" || q.Install != r.Binding.FromReceiptSHA256 ||
-		q.Node != r.Node || q.Certificate != hex.EncodeToString(r.Certificate[:]) || !q.Expires.Equal(r.Expires) ||
-		q.Generation != r.Generation || q.Epoch != first.epoch || q.Sequence < r.Sequence || q.Accepted.Before(first.at) ||
-		q.Heartbeat.Before(first.heartbeat) || (q.Invocation != "" && q.Invocation != first.invocation) {
+func ins01HealthActive(ctx context.Context) bool {
+	if ctx == nil || ctx.Err() != nil {
 		return false
 	}
-	if q.Sequence == r.Sequence {
-		return q.Invocation == first.invocation && q.Heartbeat.Equal(first.heartbeat)
-	}
-	return q.Invocation == "" && q.Heartbeat.After(first.heartbeat)
+	d, ok := ctx.Deadline()
+	return ok && time.Now().Before(d)
 }
 
-// Run once immediately before the launcher, and once after successful
-// settlement while both reviewed sessions and the guest guard are live.
-func (w *ins01RestartWitness) fixtureInventory(ctx context.Context, r *upgradegrant.RollbackHeartbeatRegistration) (json.RawMessage, error) {
-	if w == nil || w.peer == nil || w.guard == nil || w.db == nil || w.schema == "" || !ins01HealthActive(ctx) {
+type ins01FixtureReader struct {
+	approval ins01ParentApproval
+	guard    *ins01GuestGuard
+	db       *sql.DB
+	schema   string
+	peer     *ins01Submitter
+}
+
+// A marker is forbidden on the source and after rollback. Only the
+// separate forward witness can bind it to a completed local upgrade.
+type ins01FixtureCheck func(context.Context, *sql.Tx, ins01FixtureSnapshot) bool
+
+func (w ins01FixtureReader) read(ctx context.Context, phase, generation string, check ins01FixtureCheck) (json.RawMessage, error) {
+	if w.guard == nil || w.db == nil || w.peer == nil || w.schema == "" || !ins01HealthActive(ctx) || check == nil ||
+		!ins01ExpectedPin(generation) || (phase != "before" && phase != "after") {
 		return nil, errINS01Peer
 	}
-	p, s := w.approval, w.peer
-	e := s.enrolled
-	if p.Pair != ins01EligibleReview || p.Actor != s.actor || p.Login != s.login || p.Completion != s.completion ||
-		p.Node != e.Node || p.Generation != e.Generation || p.Fingerprint != hex.EncodeToString(e.Fingerprint[:]) {
-		return nil, errINS01Peer
-	}
-	q := ins01FixtureSnapshot{Version: 1, Phase: "before", Install: p.Completion}
-	generation := p.Generation
-	if r == nil {
-		if !w.posted.at.IsZero() || s.claimed.Load() || s.custody.Load() != nil {
-			return nil, errINS01Peer
-		}
-	} else {
-		h := s.confirmedCustody()
-		if !r.Valid() || r.SourceGeneration != p.Generation || h == nil || h.reg != *r || !h.committed.Load() || !s.audited.Load() {
-			return nil, errINS01Peer
-		}
-		q.Phase, generation = "after", r.Generation
+	p, e := w.approval, w.peer.enrolled
+	q := ins01FixtureSnapshot{Version: 1, Phase: phase, Install: p.Completion}
+	query := ins01FixtureSQL
+	if ins01ForwardInventory && phase == "after" {
+		query = ins01FixtureFleetSQL + " LIMIT 1"
 	}
 	step, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -170,7 +161,7 @@ func (w *ins01RestartWitness) fixtureInventory(ctx context.Context, r *upgradegr
 	defer tx.Rollback()
 	var matches int64
 	c, t := &q.Counts, &q.Transition
-	err = tx.QueryRowContext(step, ins01FixtureSQL, w.schema, p.Node, e.Fingerprint[:], generation,
+	err = tx.QueryRowContext(step, query, w.schema, p.Node, e.Fingerprint[:], generation,
 		p.Completion, p.Generation, ins01TargetManifest, p.Actor).Scan(
 		&q.At, &matches, &q.Nodes, &q.IssuerKey, &q.Head, &q.EntryBytes, &q.Authorization,
 		&c.Machines, &c.Checkpoints, &c.MachineReservations, &c.CheckpointHolds,
@@ -180,7 +171,7 @@ func (w *ins01RestartWitness) fixtureInventory(ctx context.Context, r *upgradegr
 		&q.Smoke, &q.Policy, &q.Scope, &q.VCPUs, &q.Memory, &q.Disk,
 		&t.Sequence, &t.From, &t.To, &t.Source, &t.ActorID, &t.At)
 	if err != nil || matches != 1 || !q.valid() || q.Node != p.Node || q.Certificate != p.Fingerprint || q.Generation != generation ||
-		r != nil && !q.restored(*r, w.posted) || tx.Commit() != nil || !p.operatorActive(step, w.db) || w.guard.proof(step) != nil {
+		!check(step, tx, q) || tx.Commit() != nil || !p.operatorActive(step, w.db) || w.guard.proof(step) != nil {
 		return nil, errINS01Peer
 	}
 	q.At, q.Expires, q.Heartbeat = q.At.UTC(), q.Expires.UTC(), q.Heartbeat.UTC()
@@ -232,29 +223,4 @@ func ins01BindFixture(sqlRaw, getRaw []byte) (json.RawMessage, error) {
 		Snapshot ins01FixtureSnapshot         `json:"snapshot"`
 		Plan     machines.NodeMaintenancePlan `json:"maintenance_plan"`
 	}{q, plan})
-}
-
-// Preserve independent phase evidence. An inventory predating the fault
-// and one after restoration must describe the same installation and node.
-func ins01FixturePair(before, after []byte, r upgradegrant.RollbackHeartbeatRegistration) bool {
-	var a, b ins01FixtureSnapshot
-	return r.Valid() && ins01FixtureDecode(before, 4096, &a) && ins01FixtureDecode(after, 4096, &b) &&
-		a.valid() && b.valid() && a.Phase == "before" && b.Phase == "after" &&
-		a.Install == r.Binding.FromReceiptSHA256 && b.Install == a.Install && a.Node == r.Node && b.Node == a.Node &&
-		a.Head == r.IssuerHeadSHA256 && b.Head == a.Head && a.IssuerKey == b.IssuerKey && a.EntryBytes == b.EntryBytes &&
-		a.Authorization == r.Binding.AuthorizationSHA256 && b.Authorization == a.Authorization &&
-		a.Certificate == hex.EncodeToString(r.Certificate[:]) && b.Certificate == a.Certificate &&
-		a.Expires.Equal(r.Expires) && b.Expires.Equal(a.Expires) && a.Generation == r.SourceGeneration && b.Generation == r.Generation &&
-		a.At.Before(r.Intent) && !b.Heartbeat.Before(r.RollbackIntent) && !b.Accepted.Before(r.RollbackIntent) &&
-		a.Sequence < r.Sequence && b.Sequence >= r.Sequence && b.Epoch > a.Epoch && a.Qualification != b.Qualification &&
-		a.Pool == b.Pool && a.Transition == b.Transition && a.VCPUs == b.VCPUs && a.Memory == b.Memory && a.Disk == b.Disk
-}
-
-// The first POST is the independently observed restart. A subsequent
-// ordinary heartbeat cannot supply its service invocation or acceptance
-// time. The after inventory must also postdate the proven receipt.
-func (q ins01FixtureSnapshot) confirmed(r upgradegrant.RollbackHeartbeatRegistration, first ins01RestartRow, c upgradegrant.RollbackHeartbeatConfirmation, verified time.Time) bool {
-	return q.valid() && q.restored(r, first) && c.Matches(r, first.invocation) &&
-		c.AcceptedAt.Equal(first.heartbeat) && !verified.IsZero() &&
-		!verified.Before(first.heartbeat) && !q.At.Before(verified)
 }

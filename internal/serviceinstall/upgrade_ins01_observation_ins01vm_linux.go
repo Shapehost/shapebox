@@ -104,6 +104,11 @@ func INS01ObserveLaunch(ctx context.Context, in INS01ObservationInput, submit fu
 		in.turn.reject("observer-confirm")
 		return ErrRecoveryRequired
 	}
+	// The confirmation check above remeasured both processes and the
+	// generation. Retain the observer's own copy, before qualification.
+	if in.turn != nil && in.turn.recorder != nil && evidence.Forward != nil && evidence.Forward.Generation == o.generation {
+		in.turn.recorder.confirmed(o.units, *evidence.Forward)
+	}
 	return nil
 }
 

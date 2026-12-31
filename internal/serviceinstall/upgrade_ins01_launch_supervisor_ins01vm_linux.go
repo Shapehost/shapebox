@@ -13,11 +13,20 @@ import (
 
 const ins01IntentPath = "/root/ins01vm/launch-intent"
 
+// Only the opt-in forward fixture supplies a recorder. It receives copies
+// of the already verified service pins, never a service or release action.
+type ins01ForwardRecorder interface {
+	source(context.Context, *ins01LaunchDraft) error
+	confirmed(runningUpgradeUnits, upgradegrant.HeartbeatRegistration)
+	target(context.Context, *ins01LaunchDraft, upgradegrant.Terminal) error
+}
+
 // INS01LaunchInput is for the sealed ci.4 to ci.5 rehearsal. Approval is
 // the exact immutable proposal approved outside the guest. The SQL reader,
 // owner watch and operator supervisor remain independent of the installer.
 type INS01LaunchInput struct {
 	waitRollback                     ins01RollbackWait
+	recorder                         ins01ForwardRecorder
 	Pair, Completion, Review, Permit string
 	Approval                         []byte
 	Enrolled                         INS01VMEnrollment
@@ -188,7 +197,11 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	if INS01RollbackPair {
 		s.barrier.rollback.wait = in.waitRollback
 	} else {
+		if in.recorder != nil && in.recorder.source(step, d) != nil {
+			return zero, "launch-fleet-source"
+		}
 		s.barrier.start = newINS01StartTurn()
+		s.barrier.start.recorder = in.recorder
 		s.barrier.qualification = &ins01QualificationTurn{observer: in.ObserveQualification, gate: newINS01StartTurn()}
 	}
 	t.guard = s.guard
@@ -232,6 +245,9 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	if serverErr != nil || observerErr != nil || retired != nil || t.failed.Load() || t.record.Load() == nil || !pin.occupied.Load() || !relay.intact() ||
 		!terminal.Valid() || terminal.Plan != d.reviewed || terminal.Outcome != "completed" || d.in.protected(step) != nil || upgradeReviewExpired(step) {
 		return zero, "launch-terminal"
+	}
+	if in.recorder != nil && in.recorder.target(step, d, terminal) != nil {
+		return zero, "launch-fleet-target"
 	}
 	return terminal, ""
 }

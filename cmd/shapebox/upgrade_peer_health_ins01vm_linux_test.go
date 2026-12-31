@@ -179,14 +179,6 @@ func (l *ins01Link) rollbackCustody(ctx context.Context, bundle serviceinstall.I
 	return h, nil
 }
 
-func ins01HealthActive(ctx context.Context) bool {
-	if ctx == nil || ctx.Err() != nil {
-		return false
-	}
-	d, ok := ctx.Deadline()
-	return ok && time.Now().Before(d)
-}
-
 func (h *ins01RollbackCustody) join() error {
 	var result error
 	for _, c := range h.completion {

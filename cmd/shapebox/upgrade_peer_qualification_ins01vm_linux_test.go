@@ -26,14 +26,15 @@ type ins01QualificationPin struct {
 }
 
 type ins01QualificationWitness struct {
-	peer     *ins01Submitter
-	approval ins01ParentApproval
-	guard    *ins01GuestGuard
-	db       *sql.DB
-	schema   string
-	used     atomic.Bool
-	accepted atomic.Bool
-	failure  atomic.Pointer[string]
+	peer      *ins01Submitter
+	approval  ins01ParentApproval
+	guard     *ins01GuestGuard
+	db        *sql.DB
+	schema    string
+	used      atomic.Bool
+	accepted  atomic.Bool
+	qualified atomic.Pointer[ins01QualificationSample]
+	failure   atomic.Pointer[string]
 }
 
 func (s *ins01Submitter) qualificationMatches(pin ins01QualificationPin, e machines.UpgradeHeartbeatEvidence) bool {
@@ -71,8 +72,11 @@ func (w *ins01QualificationWitness) observe(ctx context.Context, e machines.Upgr
 		json.Unmarshal([]byte(p.Approval), &a) != nil || !ins01ExpectedPin(a.TargetPolicySHA256) || !ins01Actor.MatchString(a.Proposal.PolicyID) {
 		return errINS01Peer
 	}
+	var latest ins01QualificationSample
 	read := func(step context.Context) (ins01QualificationSample, error) {
-		return w.sample(step, *pin, a.Proposal.PolicyID, a.TargetPolicySHA256)
+		q, err := w.sample(step, *pin, a.Proposal.PolicyID, a.TargetPolicySHA256)
+		latest = q
+		return q, err
 	}
 	if w.wait(ctx, *pin, a.TargetPolicySHA256, read, release) != nil {
 		return errINS01Peer
@@ -81,6 +85,9 @@ func (w *ins01QualificationWitness) observe(ctx context.Context, e machines.Upgr
 		w.guard.proof(ctx) != nil || ctx.Err() != nil || !time.Now().Before(pin.deadline) {
 		return w.reject("final")
 	}
+	// Publish the exact sample accepted by wait. Keep only the metadata.
+	latest.receipt = nil
+	w.qualified.Store(&latest)
 	w.accepted.Store(true)
 	return nil
 }

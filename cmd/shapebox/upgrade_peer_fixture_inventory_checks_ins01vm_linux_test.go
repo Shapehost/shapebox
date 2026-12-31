@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -36,15 +35,6 @@ func ins01FixtureSamples(r upgradegrant.RollbackHeartbeatRegistration) (ins01Fix
 	first := ins01RestartRow{at: b.Heartbeat.Add(time.Millisecond), heartbeat: b.Heartbeat, sequence: b.Sequence,
 		epoch: b.Epoch, generation: b.Generation, invocation: b.Invocation, armed: true}
 	return a, b, first
-}
-
-func ins01FixtureJSON(t *testing.T, value any) []byte {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal("fixture encoding")
-	}
-	return raw
 }
 
 func TestINS01FixtureNoSession(t *testing.T) {
@@ -144,14 +134,6 @@ func TestINS01FixtureSnapshots(t *testing.T) {
 	if later.restored(r, first) {
 		t.Error("later heartbeat supplanted unproven first POST")
 	}
-}
-
-func ins01FixtureMaintenance(q ins01FixtureSnapshot, at time.Time) machines.NodeMaintenancePlan {
-	return machines.NodeMaintenancePlan{NodeID: q.Node, Pool: q.Pool, InventoryState: q.State, Cordoned: true,
-		MaintenanceMode: machines.NodeModeCordoned, LastMaintenanceTransition: &q.Transition,
-		LastHeartbeat: &q.Heartbeat, HeartbeatCurrent: true, ReportedGenerationSHA256: q.Generation,
-		Machines: []machines.NodeMaintenanceMachine{}, RuntimeDrained: true,
-		Upgrade: machines.NodeUpgradePreflight{Allowed: true, Blockers: []string{}, Reasons: []string{}}, GeneratedAt: at}
 }
 
 func TestINS01BindFixture(t *testing.T) {

@@ -18,6 +18,7 @@ type ins01StartTurn struct {
 	arrived, measured            chan struct{}
 	requested, reading, finished atomic.Bool
 	refusal                      atomic.Pointer[string]
+	recorder                     ins01ForwardRecorder
 }
 
 func newINS01StartTurn() *ins01StartTurn {

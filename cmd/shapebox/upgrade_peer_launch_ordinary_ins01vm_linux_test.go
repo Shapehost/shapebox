@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"net"
 	"sync/atomic"
 	"time"
 
@@ -28,29 +27,22 @@ func (s *ins01Submitter) retainConfirmation(e machines.UpgradeHeartbeatEvidence,
 	return s.qualification.CompareAndSwap(nil, &ins01QualificationPin{reg: *e.Forward, head: e.Head, review: e.ReviewUntil, deadline: until})
 }
 
-type ins01ParentResult struct {
-	Terminal upgradegrant.Terminal
-	Review   string
-}
-
-func (r ins01ParentResult) returnToParent(_, _ context.Context, control net.Conn) error {
-	return ins01Send(control, r)
-}
-
 func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01LaunchInput, p ins01ParentApproval, g *ins01GuestGuard, db *sql.DB, schema string) (ins01ParentResult, string) {
 	var zero ins01ParentResult
 	w := &ins01QualificationWitness{peer: s, approval: p, guard: g, db: db, schema: schema}
 	in.ObserveQualification = w.observe
-	out, why := serviceinstall.INS01Launch(ctx, in)
+	result, why := w.forwardLaunch(ctx, in)
 	if why != "" {
 		return zero, w.reason(why)
 	}
+	out := result.Terminal
 	held, done := s.scope.Load(), s.confirmed.Load()
 	if !w.accepted.Load() || !out.Valid() || held == nil || held.Plan != out.Plan || done == nil || !ins01ExpectedPin(done.Confirmed) || done.Confirmed == p.Review ||
 		!p.operatorActive(ctx, db) || g.proof(ctx) != nil {
 		return zero, "owner-confirmation"
 	}
-	return ins01ParentResult{out, done.Confirmed}, ""
+	result.Review = done.Confirmed
+	return result, ""
 }
 
 func (s ins01PeerScope) matches(r upgradegrant.CoordinationRegistration, now time.Time) bool {

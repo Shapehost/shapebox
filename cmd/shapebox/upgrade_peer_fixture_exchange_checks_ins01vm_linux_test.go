@@ -4,8 +4,6 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"net"
 	"strings"
 	"testing"
 	"time"
@@ -51,70 +49,5 @@ func TestINS01PeerFixtureExchange(t *testing.T) {
 		bytes.Contains(wire, []byte("qualification")) || len(wire) >= 2048 {
 		t.Fatal("private evidence in launch result")
 	}
-	for _, mode := range []string{"ok", "reverse", "malformed", "absent", "cancel", "disconnected"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			parent, child := net.Pipe()
-			defer parent.Close()
-			defer child.Close()
-			if parent.SetDeadline(time.Now().Add(2*time.Second)) != nil {
-				t.Fatal("deadline")
-			}
-			current := result
-			if mode == "cancel" {
-				cancel()
-			}
-			if mode == "absent" {
-				current.fixture = nil
-			}
-			if mode == "disconnected" {
-				parent.Close()
-			}
-			finished := make(chan error, 1)
-			go func() {
-				err := current.returnToParent(ctx, ctx, child)
-				child.Close()
-				finished <- err
-			}()
-			var sent ins01FixtureReadings
-			err := ins01Receive(parent, &sent)
-			if mode == "absent" || mode == "cancel" || mode == "disconnected" {
-				if err == nil || <-finished == nil {
-					t.Fatal("unreviewed report")
-				}
-				return
-			}
-			if err != nil || sent.Runtime != out.Runtime || !bytes.Equal(sent.Before, before) || !bytes.Equal(sent.After, after) {
-				t.Fatal("reports")
-			}
-			plans := ins01FixturePlans{ins01FixtureJSON(t, ins01FixtureMaintenance(a, a.At)), ins01FixtureJSON(t, ins01FixtureMaintenance(b, b.At))}
-			if mode == "reverse" {
-				plans.Before, plans.After = plans.After, plans.Before
-			}
-			if mode == "malformed" {
-				plans.After = []byte("{}")
-			}
-			if ins01Send(parent, plans) != nil {
-				t.Fatal("plan exchange")
-			}
-			var digests ins01FixtureDigests
-			err = ins01Receive(parent, &digests)
-			if mode != "ok" {
-				if err == nil || <-finished == nil {
-					t.Fatal("bad plan accepted")
-				}
-				return
-			}
-			first, errA := ins01BindFixture(before, plans.Before)
-			last, errB := ins01BindFixture(after, plans.After)
-			if err != nil || errA != nil || errB != nil || digests.Before != ins01Digest(first) || digests.After != ins01Digest(last) {
-				t.Fatal("plan binding")
-			}
-			var delivered ins01ParentResult
-			if ins01Receive(parent, &delivered) != nil || !bytes.Equal(ins01FixtureJSON(t, delivered), wire) || <-finished != nil {
-				t.Fatal("receipt changed")
-			}
-		})
-	}
+	testINS01FixtureExchange(t, a, b, result)
 }
