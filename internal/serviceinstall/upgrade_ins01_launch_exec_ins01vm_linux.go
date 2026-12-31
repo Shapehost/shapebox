@@ -18,7 +18,7 @@ const (
 
 func ins01PrivateDir(path string) (*os.File, error) {
 	switch path {
-	case ins01HealthPath, ins01FreezePath, ins01OwnerPath, ins01LeaseSocketDir:
+	case ins01HealthPath, ins01FreezePath, ins01OwnerPath, ins01LeaseSocketDir, ins01IntentPath:
 	default:
 		return nil, ErrRecoveryRequired
 	}
