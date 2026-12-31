@@ -146,6 +146,11 @@ func TestINS01PeerSetup(t *testing.T) {
 		if err != nil || a == nil || b == nil {
 			t.Fatal("independent peer verification failed")
 		}
+		test := ins01Digest([]byte("stage"))
+		pin = a.loginReview(test)
+		if !ins01ExpectedPin(pin) || b.loginReview(test) != pin || a.loginReview("") != "" || a.loginReview(ins01EligibleCLI) == pin {
+			t.Fatal("login approval does not bind both guests and evidence")
+		}
 		one, e1 := ins01FixturePassword(a.channel, ins01EligibleReview)
 		two, e2 := ins01FixturePassword(b.channel, ins01EligibleReview)
 		if e1 != nil || e2 != nil || one != two || !ins01ExpectedPin(one) {

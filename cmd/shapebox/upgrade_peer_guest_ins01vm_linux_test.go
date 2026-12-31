@@ -175,6 +175,30 @@ func ins01ParentSocket(ctx context.Context, fd int) (*net.UnixConn, error) {
 	return conn, nil
 }
 
+// A login-only review carries neither an UpgradeReview nor an installer
+// reservation. Both parties must derive the same digest, and the trusted
+// host must verify it independently against its original media and CA pins.
+func (l *ins01Link) loginReview(test string) string {
+	if !ins01ExpectedPin(test) {
+		return ""
+	}
+	installed, operator := ins01Digest(l.local.public.Root), ins01Digest(l.peer.root.Raw)
+	if l.local.public.Side == ins01Operator {
+		installed, operator = operator, installed
+	}
+	return ins01Digest([]byte("shapebox/ins01-operator-login-test/v1\x00" + l.local.public.Pair + ins01EligibleCLI + test + installed + operator))
+}
+
+func (l *ins01Link) approveLogin(ctx context.Context) error {
+	step, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	pin := l.loginReview(os.Getenv("SB_INS01_TEST_SHA256"))
+	if _, err := ins01Gate(step, l.local.public.Side, pin, true); err != nil {
+		return errINS01Peer
+	}
+	return nil
+}
+
 type ins01Finished struct{ Complete string }
 type ins01LoggedOut struct{ Logout string }
 
@@ -191,7 +215,7 @@ func TestINS01Operator(t *testing.T) {
 	defer l.close()
 	err = l.withDashboard(ctx, func(step context.Context) error {
 		actor, err := l.login(step)
-		if err != nil {
+		if err != nil || l.approveLogin(step) != nil {
 			return errINS01Peer
 		}
 		var req ins01Finished
@@ -241,7 +265,7 @@ func TestINS01VMCoordinator(t *testing.T) {
 	defer l.close()
 	err = l.withDashboard(ctx, func(step context.Context) error {
 		actor, err := l.bootstrap(step, control)
-		if err != nil || ins01Send(control, struct{ Login string }{actor}) != nil {
+		if err != nil || l.approveLogin(step) != nil || ins01Send(control, struct{ Login string }{actor}) != nil {
 			return errINS01Peer
 		}
 		var done ins01Finished
