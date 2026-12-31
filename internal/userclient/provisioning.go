@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/shapehost/shapebox/internal/auth"
 )
@@ -48,6 +49,10 @@ func decodeMemberSpec(raw []byte, set bool) (auth.ProvisionSpec, error) {
 // Provision accepts a typed bounded JSON object. Only non-secret metadata enters
 // operatorKey's durable record; passwords are sent once and are never cached.
 func (c *Client) Provision(ctx context.Context, name, action, project, user string, raw []byte) (json.RawMessage, error) {
+	lookup := action == "member-set-receipt" || action == "member-remove-receipt"
+	if lookup {
+		action = strings.TrimSuffix(action, "-receipt")
+	}
 	var input struct {
 		Email    string `json:"email,omitempty"`
 		Name     string `json:"name,omitempty"`
@@ -105,6 +110,19 @@ func (c *Client) Provision(ctx context.Context, name, action, project, user stri
 		return nil, errors.New("password is only accepted for user creation")
 	}
 	metadata, _ := json.Marshal(spec)
+	if lookup {
+		key, err := c.boundOperatorKey(name, "provision."+serverAction, path, metadata, false)
+		if err != nil {
+			return nil, err
+		}
+		body, _ := json.Marshal(map[string]any{"key": key, "action": serverAction, "spec": spec})
+		route := "/v1/admin/projects/" + project + "/members/" + user + "/receipt"
+		data, _, err := c.request(ctx, route, "POST", body, true)
+		if err != nil {
+			return nil, err
+		}
+		return membershipReceiptResponse(data, serverAction, project, user, spec.Role)
+	}
 	key, e := c.operatorKey(name, "provision."+serverAction, path, metadata)
 	if e != nil {
 		return nil, e
@@ -112,6 +130,16 @@ func (c *Client) Provision(ctx context.Context, name, action, project, user stri
 	body, _ := json.Marshal(map[string]any{"key": key, "spec": spec, "password": input.Password})
 	result, _, e := c.request(ctx, path, "POST", body, true)
 	return result, e
+}
+
+func membershipReceiptResponse(data []byte, action, project, user, role string) (json.RawMessage, error) {
+	var receipt auth.ProvisionReceipt
+	if !uniqueKeys(data) || decodeOperatorSpec(data, &receipt) != nil || !recoveryNode.MatchString(receipt.ID) ||
+		receipt.CreatedAt.IsZero() || receipt.Action != action || receipt.ProjectID != project ||
+		receipt.UserID != user || receipt.Role != role {
+		return nil, errors.New("invalid membership receipt")
+	}
+	return json.Marshal(receipt)
 }
 
 // ValidProvisionCursor accepts a single user or project ID.

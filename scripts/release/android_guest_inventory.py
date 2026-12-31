@@ -59,6 +59,12 @@ TRANSFERS = {
         'c52d0cac25ce33b66e420cc10e17c9d1622956bafc0446520e8cd0882bcc7642',
         '9ab566b107f2c7cd8cda7dcc2bf4d65fb09d90ee33c7e544ee24adc3877a4f60',
         sorted_payloads=True),
+    '2026-12-31': Transfer(
+        1184120399,
+        'e3e8c31452c98058cebb10f3f9d3f7b1ee0524117316064a78d01f7c0d24e3bc',
+        '00e7e78e0d850e1ccfbe3864fbf29a6b643f3ab02d4db597c6b32df8c095fc5f',
+        '1618d9e583bf3c190787309780628751ae74c5a52548b2e7272b4356db8919da',
+        sorted_payloads=True),
 }
 
 # Keep the original date-only selections above. Each existing UTC date can
@@ -70,6 +76,14 @@ ADDITIONAL_TRANSFERS = {
             '9dea6e412d41b1776c151211e0724aeff57816ddf080031e2d274ba73581cb20',
             'e3300c1c19e4bc551792e6e09969a5a69dedfc68a9d2de2b48c34d5dd0689f96',
             'd3ac27084d04774b1e1227c2c6dc84dfe526a9010c1543fa6498f307839d19df',
+            sorted_payloads=True),
+    ),
+    '2026-12-31': (
+        Transfer(
+            1184119526,
+            '62067b6a8624dd021b52f4d93c0ac0751f13a495da81057caef6a9d4e79cc410',
+            'c48b06cad770723c4371da9501b1c4c55701235f64022aa133abedbb20aee086',
+            '475c9e39b02e153680dec3a871fa631369f6b8af3a23055f4fbc1884f2996450',
             sorted_payloads=True),
     ),
 }

@@ -14,7 +14,7 @@ import (
 
 func provisioningCommand(action string) bool {
 	switch action {
-	case "admin-users", "admin-projects", "project-members", "user-create", "user-disable", "project-create", "member-set", "member-remove":
+	case "admin-users", "admin-projects", "project-members", "user-create", "user-disable", "project-create", "member-set", "member-remove", "member-set-receipt", "member-remove-receipt":
 		return true
 	}
 	return false
@@ -46,9 +46,9 @@ func userProvisioningCommand(args []string, input io.Reader, out io.Writer) erro
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 		return errors.New("invalid provisioning flags")
 	}
-	member := action == "member-set" || action == "member-remove"
+	member := action == "member-set" || action == "member-remove" || action == "member-set-receipt" || action == "member-remove-receipt"
 	if read && (*stdin || *name != "" || *user != "") || !read && (!*stdin || *name == "") {
-		return errors.New("inventory accepts connection flags; mutations require --request and --spec-stdin")
+		return errors.New("inventory accepts connection flags. Changes and receipt lookups require --request and --spec-stdin")
 	}
 	if (member || action == "project-members") != (*project != "") || (member || action == "user-disable") != (*user != "") {
 		return errors.New("project and user flags must match provisioning command")
