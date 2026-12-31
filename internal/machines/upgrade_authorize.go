@@ -38,6 +38,26 @@ func ParseUpgradeAuthorization(node string, raw []byte) (UpgradeAuthorizationReq
 	return r, true
 }
 
+// SignedReply verifies the canonical envelope and every signed request
+// field. The grant does not sign the install receipt, actor or request key.
+// Only the independently witnessed issuer history can prove that association.
+func (r UpgradeAuthorizationRequest) SignedReply(raw []byte, publicKey string, now time.Time) (upgradegrant.Payload, bool) {
+	var zero upgradegrant.Payload
+	var grant upgradegrant.Envelope
+	if !r.valid() || now.IsZero() || len(raw) == 0 || len(raw) > 16<<10 || json.Unmarshal(raw, &grant) != nil {
+		return zero, false
+	}
+	canonical, err := json.Marshal(grant)
+	p := grant.Payload
+	if err != nil || !bytes.Equal(raw, canonical) || !verifyAppendEnvelope(grant, publicKey) ||
+		p.NodeID != r.NodeID || p.GenerationSHA256 != r.GenerationSHA256 || p.ManifestSHA256 != r.ManifestSHA256 ||
+		p.PolicyID != r.PolicyID || p.ExpiresAt.Sub(p.IssuedAt) != time.Duration(r.ValiditySeconds)*time.Second ||
+		now.Before(p.IssuedAt) || !now.Before(p.ExpiresAt) {
+		return zero, false
+	}
+	return p, true
+}
+
 type UpgradeAuthorizationPins = upgradeReleasePins
 
 // Only the independent supervisor supplies these values. It authenticates
@@ -74,8 +94,16 @@ func (s *Store) NewUpgradeAuthorizer(actor string, maxAge time.Duration, source 
 	return &UpgradeAuthorizer{newSessionUpgradeIssuer(s, actor, maxAge), source}, nil
 }
 
+// canReviewUpgrade screens the session before opening an independent
+// review. The issuer still checks the administrator and session in its
+// transaction before appendUpgrade commits the grant and audit event.
+func (a *UpgradeAuthorizer) canReviewUpgrade(ctx context.Context, p auth.Principal) bool {
+	return a != nil && a.source != nil && ctx != nil && a.issuer.accepts(ctx, p) &&
+		p.User.PlatformAdmin && time.Now().Before(p.ExpiresAt)
+}
+
 func (a *UpgradeAuthorizer) Authorize(ctx context.Context, p auth.Principal, r UpgradeAuthorizationRequest) ([]byte, error) {
-	if a == nil || a.source == nil || ctx == nil || !a.issuer.accepts(ctx, p) || !p.User.PlatformAdmin || !time.Now().Before(p.ExpiresAt) {
+	if !a.canReviewUpgrade(ctx, p) {
 		return nil, ErrUnauthorized
 	}
 	if !r.valid() || ctx.Err() != nil {

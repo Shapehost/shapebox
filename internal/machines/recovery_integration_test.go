@@ -266,18 +266,39 @@ func seedRecoverySource(t *testing.T, dir string) recoverySource {
 	return seedRecoveryPublication(t, dir, false)
 }
 
+// recoveryGuest is test data only. The source stop, node qualifications and
+// helper are simulated even when the publication contains formatted disks.
+type recoveryGuest struct {
+	pins    hostruntime.RuntimeArtifacts
+	pin     string
+	clean   [2]hostruntime.FilesystemCleanEvidence
+	disks   [2][]byte
+	command *Command
+	backup  string
+}
+
 func seedRecoveryPublication(t *testing.T, dir string, initrd bool) recoverySource {
 	t.Helper()
-	s, db, ctx, cert, c := snapshotFixture(t, initrd, true)
+	return seedRecoveryPair(t, dir, initrd, nil)
+}
+
+func seedRecoveryPair(t *testing.T, dir string, initrd bool, guest *recoveryGuest) recoverySource {
+	t.Helper()
+	s, db, ctx, cert, c := snapshotFixtureForPair(t, initrd, true, guest)
 	backend, mem, destination := recoveryBackend(t)
 	t.Log("artifact backend is local S3 fixture:", destination != nil)
 
-	// A real two-disk source whose digests the publication engine verifies.
-	// Sizes must equal the stopped machine's reported filesystems (128 MiB);
-	// mostly-zero extents keep the uploaded object set small.
-	root, data := make([]byte, 128<<20), make([]byte, 128<<20)
-	copy(root, bytes.Repeat([]byte("agents-cloud-root"), 1<<16))
-	copy(data[64<<20:], bytes.Repeat([]byte("data"), 1<<18))
+	var root, data []byte
+	if guest == nil {
+		// Mostly-zero extents keep the default upload small.
+		root, data = make([]byte, 128<<20), make([]byte, 128<<20)
+		copy(root, bytes.Repeat([]byte("agents-cloud-root"), 1<<16))
+		copy(data[64<<20:], bytes.Repeat([]byte("data"), 1<<18))
+	} else {
+		root, data = guest.disks[0], guest.disks[1]
+		defer clear(root)
+		defer clear(data)
+	}
 	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 	r, _, err := s.CreateSnapshot(ctx, "operator", "project", c.MachineID, "dr-source")
 	if err != nil {

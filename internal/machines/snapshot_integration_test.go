@@ -20,6 +20,11 @@ import (
 
 func snapshotFixture(t *testing.T, gate, clean bool) (*Store, *sql.DB, context.Context, *x509.Certificate, Command) {
 	t.Helper()
+	return snapshotFixtureForPair(t, gate, clean, nil)
+}
+
+func snapshotFixtureForPair(t *testing.T, gate, clean bool, guest *recoveryGuest) (*Store, *sql.DB, context.Context, *x509.Certificate, Command) {
+	t.Helper()
 	s, db, ctx, policy := admissionFixture(t)
 	// The base qualification profile differs from each fleet owner's profile.
 	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('7',64)))`})
@@ -34,7 +39,18 @@ func snapshotFixture(t *testing.T, gate, clean bool) (*Store, *sql.DB, context.C
 	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); e != nil {
 		t.Fatal(e)
 	}
-	if gate {
+	if guest != nil {
+		raw, err := json.Marshal(guest.pins)
+		if err != nil || !gate || !clean {
+			t.Fatal("invalid recovery fixture")
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE node_artifact_policies SET manifest=$1::jsonb,manifest_sha256=$2 WHERE id=$3`, string(raw), guest.pin, policy); err != nil {
+			t.Fatal(err)
+		}
+		requalify(t, ctx, db, "node-a", qualificationtest.Requalification{
+			Receipt: `jsonb_set(q.receipt,'{host_generation,artifacts}',$2::jsonb)`, Args: []any{string(raw)},
+		})
+	} else if gate {
 		if _, e := db.ExecContext(ctx, `UPDATE node_artifact_policies SET manifest=manifest||jsonb_build_object('initrd',repeat('9',64))`); e != nil {
 			t.Fatal(e)
 		}
@@ -52,10 +68,15 @@ func snapshotFixture(t *testing.T, gate, clean bool) (*Store, *sql.DB, context.C
 	if _, e = s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); e != nil {
 		t.Fatal(e)
 	}
-	snapshotStopFixture(t, s, ctx, cert, c, "operator", "project", clean)
+	snapshotStopForPair(t, s, ctx, cert, c, "operator", "project", clean, guest)
 	return s, db, ctx, cert, *c
 }
 func snapshotStopFixture(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c *Command, actor, project string, clean bool) {
+	t.Helper()
+	snapshotStopForPair(t, s, ctx, cert, c, actor, project, clean, nil)
+}
+
+func snapshotStopForPair(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c *Command, actor, project string, clean bool, guest *recoveryGuest) {
 	t.Helper()
 	var e error
 	running := runtimeReport(*c, "running", true)
@@ -70,10 +91,15 @@ func snapshotStopFixture(t *testing.T, s *Store, ctx context.Context, cert *x509
 	if e != nil {
 		t.Fatal(e)
 	}
-	completeSnapshotStop(t, s, ctx, cert, c, running, stop, clean)
+	completeSnapshotStopForPair(t, s, ctx, cert, c, running, stop, clean, guest)
 }
 
 func completeSnapshotStop(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c *Command, running RuntimeObservation, stop StopRequest, clean bool) StopResult {
+	t.Helper()
+	return completeSnapshotStopForPair(t, s, ctx, cert, c, running, stop, clean, nil)
+}
+
+func completeSnapshotStopForPair(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, c *Command, running RuntimeObservation, stop StopRequest, clean bool, guest *recoveryGuest) StopResult {
 	t.Helper()
 	stopped := running
 	stopped.ReportKey = strings.Repeat("4", 32)
@@ -87,6 +113,9 @@ func completeSnapshotStop(t *testing.T, s *Store, ctx context.Context, cert *x50
 		fs := hostruntime.FilesystemCleanEvidence{Version: 1, Scope: "ext4_superblock_clean_v1", UUID: strings.Repeat("b", 32), FilesystemBytes: 128 << 20, BlockSize: 4096, SuperblockSHA256: strings.Repeat("a", 64), CleanlyUnmounted: true, ChecksumVerified: true, OrphansAbsent: true, ErrorsAbsent: true}
 		other := fs
 		other.UUID = strings.Repeat("c", 32)
+		if guest != nil {
+			fs, other = guest.clean[0], guest.clean[1]
+		}
 		stopped.Status.Shutdown = &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: q.StopOperationID, StartOperationID: q.StartOperationID, StartCommandSHA256: q.StartCommandSHA256, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, RequestSHA256: q.SHA256(), GuestAccepted: true, GuestDrained: true, GuestSynced: true, ProcessExited: true, ExitCode: &exit, Outcome: "guest_shutdown_observed", RootFilesystem: &fs, DataFilesystem: &other}
 	}
 	if _, _, e := s.ObserveRuntime(ctx, cert, stopped); e != nil {

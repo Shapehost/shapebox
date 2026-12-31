@@ -133,9 +133,11 @@ func TestUserProvisioningMembershipReplay(t *testing.T) {
 	project, user := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	path := "/v1/admin/projects/" + project + "/members/" + user
 	type request struct {
-		Path string          `json:"-"`
-		Key  string          `json:"key"`
-		Spec json.RawMessage `json:"spec"`
+		Path     string          `json:"-"`
+		Key      string          `json:"key"`
+		Spec     json.RawMessage `json:"spec"`
+		Action   string          `json:"action"`
+		Password *string         `json:"password"`
 	}
 	var calls []request
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -150,6 +152,17 @@ func TestUserProvisioningMembershipReplay(t *testing.T) {
 		}
 		req.Path = r.RequestURI
 		calls = append(calls, req)
+		if req.Path == path+"/receipt" {
+			var spec auth.ProvisionSpec
+			if req.Password != nil || json.Unmarshal(req.Spec, &spec) != nil {
+				t.Error("unexpected receipt payload")
+			}
+			json.NewEncoder(w).Encode(auth.ProvisionReceipt{
+				ID: strings.Repeat("c", 32), Action: req.Action, ProjectID: project,
+				UserID: user, Role: spec.Role, CreatedAt: time.Unix(1234, 0).UTC(),
+			})
+			return
+		}
 		io.WriteString(w, `{"id":"receipt"}`)
 	}))
 	defer server.Close()
@@ -163,6 +176,14 @@ func TestUserProvisioningMembershipReplay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{tc.action, "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", project, "--user", user, "--request", tc.name, "--spec-stdin"}
 			start := len(calls)
+			lookup := append([]string{tc.action + "-receipt"}, args[1:]...)
+			var out bytes.Buffer
+			if err := userCommandInput(lookup, strings.NewReader(tc.input), &out); err == nil || out.Len() != 0 || len(calls) != start {
+				t.Fatal("unknown request reached the server or returned a receipt")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "request-operator-"+tc.name+".json")); !os.IsNotExist(err) {
+				t.Fatal("lookup reserved a new key", err)
+			}
 			for _, raw := range []string{tc.input, tc.canonical} {
 				if err := userCommandInput(args, strings.NewReader(raw), io.Discard); err != nil {
 					t.Fatal(err)
@@ -183,6 +204,19 @@ func TestUserProvisioningMembershipReplay(t *testing.T) {
 				if req.Path != want || string(req.Spec) != tc.canonical {
 					t.Errorf("unexpected request %s %s", req.Path, req.Spec)
 				}
+			}
+			if err := userCommandInput(lookup, strings.NewReader(tc.changed), &out); err == nil || out.Len() != 0 || len(calls) != start+2 {
+				t.Fatal("changed input reached the receipt service")
+			}
+			if err := userCommandInput(lookup, strings.NewReader(tc.input), &out); err != nil || len(calls) != start+3 {
+				t.Fatal("receipt lookup", err)
+			}
+			req := calls[start+2]
+			action := strings.Replace(tc.action, "-", ".", 1)
+			var receipt auth.ProvisionReceipt
+			if req.Path != path+"/receipt" || req.Action != action || req.Key != got[0].Key || string(req.Spec) != tc.canonical ||
+				json.Unmarshal(out.Bytes(), &receipt) != nil || receipt.Action != action || receipt.UserID != user || receipt.ProjectID != project {
+				t.Fatal("receipt was not bound to the original request")
 			}
 		})
 	}
