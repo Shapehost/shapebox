@@ -10,6 +10,7 @@ import (
 	"github.com/shapehost/shapebox/internal/androidruntime"
 	"image"
 	"image/png"
+	"io"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -34,6 +35,19 @@ func androidTestContainer(q AndroidObserveRequest, p AndroidProfile) androidCont
 }
 
 const androidTestListeners = "LISTEN 0 128 127.0.0.1:5555 0.0.0.0:*\nLISTEN 0 128 127.0.0.1:5037 0.0.0.0:*"
+
+func TestAndroidScreenOutputCopyLimit(t *testing.T) {
+	const limit = 4 << 20
+	var out androidScreenOutput
+	if n, err := out.Write(make([]byte, limit)); n != limit || err != nil || out.overflow {
+		t.Fatal("rejected exact screen capture limit")
+	}
+	// Hide WriterTo so io.Copy can choose a promoted ReaderFrom, if present.
+	n, err := io.Copy(&out, io.LimitReader(strings.NewReader("x"), 1))
+	if err != errAndroid || n != 0 || !out.overflow || len(out.Bytes()) != limit {
+		t.Fatal("screen capture escaped the output limit")
+	}
+}
 
 // Use real stdout and stderr pipes without inspecting guest or host sockets.
 func TestAndroidListenerCapture(t *testing.T) {
