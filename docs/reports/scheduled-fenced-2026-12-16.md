@@ -6,6 +6,9 @@ macOS ARM64 with Go 1.27.3 and two disposable PostgreSQL 16.16 clusters
 on authenticated loopback. The clusters had distinct system identifiers
 on the same computer. OPS-03, OPS-19, D-06 and L12 remain open.
 
+The [29 December Linux follow-up](recovery-linux-2026-12-29.md) covers
+the recovery CLI, target selection, three disk restores and hosted results.
+
 ## Method
 
 The [recovery test](../../internal/cprecovery/scheduled_fenced_integration_test.go)
