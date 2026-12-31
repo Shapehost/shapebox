@@ -74,13 +74,21 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 			why = "source-lease-close"
 		}
 	}()
+	retention := reviewedINS01Retention(ctx)
+	observe := observeRunningUpgrade
+	if retention != nil {
+		if !spend {
+			return "source-permission"
+		}
+		observe = retention.observe
+	}
 	sample := func(step context.Context) (restoredFleetSource, error) {
 		if step != l.forward || upgradeReviewExpired(ctx) || l.intact(ctx) != nil || !lease.Intact() || !in.roots.intact() {
 			return restoredFleetSource{}, ErrRecoveryRequired
 		}
 		// Delegate live I/O to the shorter watched receipt context.
 		source, err := captureRestoredFleetSource(ctx, first.plan, r.approved.journal, first.enrolled.Generation,
-			runningReportReview{observeRunningUpgrade, runningHelperGeneration},
+			runningReportReview{observe, runningHelperGeneration},
 			func(step context.Context, p upgradeHelperProcess) bool {
 				return p == first.live.process && p.holdsFleet(step, lease.HeldBy)
 			}, nodeHealthUsec)
@@ -93,9 +101,13 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 	if err != nil {
 		return "source-sample"
 	}
+	guard := requireNoUpgradeJournal
+	if retention != nil {
+		guard = retention.guard
+	}
 	protected := in.protected
 	in.protected = func(step context.Context) error {
-		if step != l.forward || !lease.Intact() || l.intact(ctx) != nil || protected(ctx) != nil || requireNoUpgradeJournal(data) != nil {
+		if step != l.forward || !lease.Intact() || l.intact(ctx) != nil || protected(ctx) != nil || guard(data) != nil {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -123,8 +135,13 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 		}
 	}
 	after, err := r.files(ctx, data, q.opt, q.catalog, e)
-	if err != nil || !reflect.DeepEqual(before, after) || !res.holds(l.forward, v) || l.started != spend || l.running || !l.waitedAt.IsZero() ||
-		requireNoUpgradeJournal(data) != nil || !in.roots.intact() || in.protected(l.forward) != nil ||
+	same := reflect.DeepEqual(before, after)
+	if retention != nil {
+		same = before.destination == after.destination && reflect.DeepEqual(before.archives, after.archives) &&
+			retention.changed(before.root, before.journal) && retention.guard(data) == nil
+	}
+	if err != nil || !same || !res.holds(l.forward, v) || l.started != spend || l.running || !l.waitedAt.IsZero() ||
+		guard(data) != nil || !in.roots.intact() || in.protected(l.forward) != nil ||
 		!v.matches(l.forward, binding, l.scope.admissionTicket(r.approved.trust)) {
 		return "source-continuity"
 	}

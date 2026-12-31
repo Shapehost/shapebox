@@ -483,3 +483,39 @@ Check the unchanged empty archive, occupied owner slot, original service
 invocations, absent target and absent journal. Verify that the worker
 resumes. A refusal requires a fresh guest and approval. The test makes no
 custody connection and gives no permission to change services or roll back.
+
+## Retain and recheck the first intent on an installed guest
+
+Use a fresh disposable guest and the
+[occupied installation procedure](#compare-journal-permission-on-an-occupied-installation).
+Build the test executable with `-tags 'integration ins01vm ins01cycle ins01writer'`.
+In addition to the owner and archive directories, prepare the separate
+empty directory `/root/ins01vm/intent-custodian` with root ownership and
+mode 0700. Record all three identities before use. The custodian and
+archive must be on persistent storage in the guest.
+
+Use `SHAPEBOX_INS01_VM_OWNER_REVIEW=retain-intent-v1` and the domain
+`shapebox/ins01-retain-intent-test/v1` with the NUL and the original
+[four reviewed digests](#reserve-one-intent-slot-without-launching-a-child).
+This choice permits writing a plan, backing up the two service units
+and preflight file, retaining a reservation and appending the first
+intent. It grants no permission to stage the target or change a service.
+An earlier comparison or claim approval cannot select this mode.
+
+Start the review after a fresh acknowledged heartbeat. Leave the worker
+enabled. Keep the 25-second receipt deadline and both process watches.
+Require the exact message
+`retained first intent verified under new owner and DATA locks, no target or service change`.
+The test uses separate loopback mTLS roles for publication and recovery
+in one disposable process. The recovery role must refuse publication.
+The observer must release its first locks, acquire owner then DATA
+again, and confirm the same reservation through the recovery role.
+
+Verify one attempt containing only `plan.json` and its linked
+`intent.json`, three byte-identical backups, an empty staging directory,
+one retained intent and one custody pin. Compare their identities and
+contents before and after the worker resumes. Require the original
+service invocations with zero restarts and an absent target release.
+Keep the occupied owner slot. On any failure preserve the redacted
+record, retire the guest and start with a fresh review. Never continue
+from a partially written attempt.

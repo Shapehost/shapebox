@@ -159,7 +159,7 @@ func (j *ins01JournalReview) review(ctx context.Context, r writerIntentReservati
 		return "decision-compare"
 	}
 	if spend {
-		return j.spend(ctx, r, v, permit, channels, source)
+		return j.spend(ctx, r, v, permit, channels, source, key)
 	}
 	return ""
 }

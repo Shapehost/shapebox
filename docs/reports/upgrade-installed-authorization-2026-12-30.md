@@ -474,3 +474,48 @@ intent and testing the service transition remain open.
 | Result | `9308a74319d0383106c356b1ca196c28eb39a482bb536c4d1ece97aa2268c485` |
 | Review | `f3f0c38f211933231054bcf82e25af1f671e99b3193ce4df119bf72462dbf95b` |
 | Cleanup | `79f8d1e9011298efbb46d9cc5f011d5b42e1f778704f98e4b7673fdfc3834f1a` |
+
+## Retaining the first installed intent on 31 December
+
+On a fresh Ubuntu guest, observer `71c81561e80fa504f2ab1df4c8a8fd691a407971`
+checked the signed release pair and ran the
+[retained-intent rehearsal](../testing/upgrade-installed-helper.md#retain-and-recheck-the-first-intent-on-an-installed-guest).
+The test published a plan, backed up both service units and the
+preflight file, retained the reservation, and published the linked
+intent. A recovery client could read the reservation and could not
+publish one. After releasing the first locks the observer acquired
+owner then DATA again and matched the original reservation.
+
+The worker resumed and the heartbeat reached sequence 5. Both original
+service invocations had zero restarts. The three backups matched their
+originals byte for byte. The staging directory stayed empty and the
+target release remained absent. All eight database counts were one.
+The guest powered off after 223.79 seconds. Cleanup recovered
+2,498,183,168 bytes.
+
+The command took 28.387 seconds including authorization and replay.
+The separate 25-second receipt deadline remained in force. Over the
+wider measurement interval the helper recorded 59 generation observations,
+5.376 seconds of aggregate validation time, 10,940,417,200 logical bytes
+read and no errors. These counters include concurrent helper activity.
+
+Two earlier attempts lost continuity during the write. The first
+created only the staging and backup roots. The second reached one plan
+record, three backups and a custody pin. Neither attempt was resumed.
+The successful run checked the original processes and named executable
+identities between full signed-source reads and held the worker lock
+through the final comparison.
+
+The publisher and recovery roles used separate loopback mTLS credentials
+inside one test process. This run establishes a two-record prefix on a
+disposable installation. Independent operator custody, target staging,
+the service transition and recovery still require separate evidence.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `0a4d8a3f502c5e5821c7e013631fa2da07760fc6f2af0b2cd8bcf64884ae5670` |
+| Occupied slot | `6d25d781ffd6c79397911c8d2d8fa8cafe8c141a4f24c91a3a5b6527acba4b6e` |
+| Journal, forms and custody inventory | `e4263e8d206b42642c5c5c7fe9ff9f1745ca238997c40086112580894e79f65d` |
+| Result | `6c4efe608ab8f90ecd0eb8678057c10c6f6cb46110e5634547577fb466fe0a9c` |
+| Review | `82d3f8e14638eed7e9009e85f62551f35c78b83b1079ace7228f9b48272e7e41` |
+| Cleanup | `3b86ccea0666e616d34ba74bdd341d19dd2f7fe349594e85134be1c666710429` |
