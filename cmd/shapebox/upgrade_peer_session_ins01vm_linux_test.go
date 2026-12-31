@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -72,6 +74,45 @@ func ins01TestListener(t *testing.T, ctx context.Context) *net.TCPListener {
 		t.Fatal("listener deadline")
 	}
 	return l
+}
+
+func TestINS01PeerLoopbackEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	l := ins01TestListener(t, ctx)
+	c, err := (&net.Dialer{}).DialContext(ctx, "tcp4", l.Addr().String())
+	if err != nil {
+		t.Fatal("dial")
+	}
+	defer c.Close()
+	peer, err := l.Accept()
+	if err != nil {
+		t.Fatal("accept")
+	}
+	defer peer.Close()
+	op := func(name string, errno syscall.Errno) error {
+		return &net.OpError{Net: "tcp", Op: name, Err: os.NewSyscallError(name, errno)}
+	}
+	reset, closed := op("read", syscall.ECONNRESET), op("close", syscall.ENOTCONN)
+	if !ins01LoopbackEnd(c, "read", reset) || !ins01LoopbackEnd(peer, "close", closed) {
+		t.Fatal("loopback end")
+	}
+	for _, tc := range []struct {
+		conn   net.Conn
+		action string
+		err    error
+	}{
+		{c, "read", syscall.ECONNRESET}, {c, "close", syscall.ENOTCONN},
+		{c, "write", op("write", syscall.ECONNRESET)}, {c, "read", op("write", syscall.ECONNRESET)},
+		{c, "read", op("read", syscall.EPIPE)}, {c, "close", op("close", syscall.EPIPE)},
+		{c, "read", closed}, {c, "close", reset},
+		{tls.Client(c, &tls.Config{ServerName: "localhost"}), "read", reset},
+		{tls.Server(peer, &tls.Config{}), "close", closed},
+	} {
+		if ins01LoopbackEnd(tc.conn, tc.action, tc.err) {
+			t.Fatal("accepted a non-loopback or unsuccessful operation")
+		}
+	}
 }
 
 func TestINS01PeerIndependentLogin(t *testing.T) {

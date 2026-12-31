@@ -9,11 +9,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"regexp"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/userclient"
@@ -81,25 +83,50 @@ func (l *ins01Link) forwardDashboard(ctx context.Context, c net.Conn) error {
 	return ins01Duplex(ctx, c, d)
 }
 
+// The ordinary HTTPS client disables keep-alive. Linux can report a
+// reset when one loopback endpoint closes with the peer's final TLS
+// alert still queued. Only the raw loopback read or its later shutdown
+// may report this. Never suppress a failed write or a tunnel TLS error.
+func ins01LoopbackEnd(conn net.Conn, op string, err error) bool {
+	raw, ok := conn.(*net.TCPConn)
+	if !ok {
+		return false
+	}
+	local, ok := raw.LocalAddr().(*net.TCPAddr)
+	if !ok || !local.IP.IsLoopback() {
+		return false
+	}
+	peer, ok := raw.RemoteAddr().(*net.TCPAddr)
+	e, typed := err.(*net.OpError)
+	if !ok || !peer.IP.IsLoopback() || !typed || e.Op != op || e.Net != "tcp" {
+		return false
+	}
+	return (op == "read" && errors.Is(e.Err, syscall.ECONNRESET)) ||
+		(op == "close" && errors.Is(e.Err, syscall.ENOTCONN))
+}
+
 func ins01Duplex(ctx context.Context, c, d net.Conn) error {
 	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Now()); d.SetDeadline(time.Now()) })
 	defer stop()
-	// A TLS close-notify in either direction must not truncate the reply.
+	// Both directions still require nonempty, bounded transfers. Login,
+	// session and logout must independently verify their HTTPS replies.
 	const cap = 2 << 20
 	copyOne := func(dst, src net.Conn) bool {
 		n, e := io.Copy(dst, io.LimitReader(src, cap+1))
 		half, ok := dst.(interface{ CloseWrite() error })
-		if e != nil || n == 0 || n > cap || !ok || half.CloseWrite() != nil {
-			dst.SetDeadline(time.Now())
-			src.SetDeadline(time.Now())
-			return false
+		if ok && n > 0 && n <= cap && (e == nil || ins01LoopbackEnd(src, "read", e)) {
+			if err := half.CloseWrite(); err == nil || ins01LoopbackEnd(dst, "close", err) {
+				return true
+			}
 		}
-		return true
+		dst.SetDeadline(time.Now())
+		src.SetDeadline(time.Now())
+		return false
 	}
 	done := make(chan bool, 1)
 	go func() { done <- copyOne(c, d) }()
 	sent, received := copyOne(d, c), <-done
-	if !sent || !received {
+	if !sent || !received || ctx.Err() != nil {
 		return errINS01Peer
 	}
 	return nil
