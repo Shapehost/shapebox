@@ -75,6 +75,7 @@ type ins01Exchange struct {
 	sequence uint32
 	last     [32]byte
 	lost     atomic.Bool
+	closed   atomic.Bool
 }
 
 func newINS01Exchange(r ins01Relay) *ins01Exchange {
@@ -99,7 +100,7 @@ func (x *ins01Exchange) begin(ctx context.Context, first bool) bool {
 		x.lost.Store(true)
 		return false
 	}
-	if x.lost.Load() || (x.sequence == 0) != first || x.sequence >= 512 || !x.relay.intact(ctx) {
+	if x.closed.Load() || x.lost.Load() || (x.sequence == 0) != first || x.sequence >= 512 || !x.relay.intact(ctx) {
 		x.end(false)
 		return false
 	}
@@ -219,7 +220,4 @@ func (x *ins01Exchange) serveStart(ctx context.Context, d *ins01LaunchDraft, r i
 
 func (x *ins01Exchange) forward(ctx context.Context, q ins01LaunchChallenge) (ins01LaunchAnswer, error) {
 	return ins01Call(ctx, x, false, q, func(a ins01LaunchAnswer) bool { return a.valid(q) })
-}
-func (x *ins01Exchange) serveChallenge(ctx context.Context, d *ins01LaunchDraft) error {
-	return ins01Serve(ctx, x, false, d.answer)
 }
