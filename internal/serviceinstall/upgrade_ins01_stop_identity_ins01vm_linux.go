@@ -46,7 +46,7 @@ func (x *ins01StopBinding) prepare(ctx context.Context, w *ins01StopWatch, t *in
 		!x.first.cycleApproved() || x.first.in.protected(ctx) != nil || !stoppedUpgradeRoot(x.root) || x.fleet == nil || !x.fleet.Intact() {
 		return false
 	}
-	if b.claim.ctx == nil || x.publication != nil {
+	if b.claim.ctx == nil || x.publication != nil || x.refs.check(ctx) != nil {
 		return false
 	}
 	j, _ := b.claim.ctx.Value(ins01JournalKey{}).(*ins01JournalWatch)
@@ -94,7 +94,7 @@ func (x *ins01StopBinding) handoff(ctx context.Context, b ins01StageBoundary) bo
 	echo, cycle := x.echoEnd, x.cycleEnd
 	x.echoEnd, x.cycleEnd = nil, nil
 	a, c := echo(), cycle()
-	if a != "" || c != "" || !x.processes(false) || !x.watch.check(ins01StopWatching) {
+	if a != "" || c != "" || !x.processes(false) || !x.watch.check(ins01StopWatching) || x.refs.check(ctx) != nil {
 		return false
 	}
 	live := x.first.live
@@ -143,7 +143,7 @@ func (x *ins01StopBinding) protected(ctx context.Context) error {
 // The exclusive worker monitor only checks the retained mount and files.
 func (x *ins01StopBinding) verify(ctx context.Context, agent *stoppedAgent) error {
 	w, p, live := x.watch, x.first.plan, x.first.live
-	if !x.handed || w == nil || upgradeReviewExpired(ctx) || ctx.Value(ins01StopWatchKey{}) != w ||
+	if !x.handed || w == nil || upgradeReviewExpired(ctx) || ctx.Value(ins01StopWatchKey{}) != w || x.refs.check(ctx) != nil ||
 		reviewedINS01Stop(ctx) != x || x.writer == nil || x.writer.monitor.worker == nil ||
 		!w.check(ins01StopWatching) || !x.processes(true) || !x.writer.monitor.worker() ||
 		agent == nil || agent.lock == nil || !agent.intact() || agent.identity.fileStamp != x.identity ||

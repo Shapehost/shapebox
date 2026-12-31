@@ -22,7 +22,7 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir, units, config *os
 
 // Only a synchronous continuation can borrow the original service locks
 // and freezer descriptors. A returned snapshot cannot authorize reentry.
-func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config *os.File, reviewed string, authenticated *upgradeJournalSnapshot, evidence upgradePlanEvidence, helper upgradeHelperProcess, publish func(context.Context) error, exclusive func(context.Context) error, handoff *freezeHandoff) error {
+func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config *os.File, reviewed string, authenticated *upgradeJournalSnapshot, evidence upgradePlanEvidence, helper upgradeHelperProcess, publish func(context.Context) error, exclusive func(context.Context) error, handoff *freezeHandoff) (result error) {
 	if handoff != nil {
 		// The stopped stack cannot release a running node. The modern
 		// rollback hold and independent confirmation are still required.
@@ -140,6 +140,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	var advanced *upgradeJournalSnapshot
 	var in upgradeCompletionInput
 	var proof upgradeHistoricalProof
+	var refs *upgradeUnitRefs
 	var plan upgradeJournalPlan
 	if handoff != nil {
 		if !canonicalUpgradeRecord(reviewed, &plan) {
@@ -148,6 +149,18 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 		if _, err := pinTerminalStage(data, handoff.stageDir); err != nil {
 			return ErrRecoveryRequired
 		}
+		// Keep the manager's exit records alive across the synchronous
+		// handoff and any authorized rollback. Never couple this proof to
+		// the independent authority needed to thaw our own freeze.
+		refs, err = holdUpgradeUnits(ctx, openUpgradeBus)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		defer func() {
+			if refs.release() != nil {
+				result = ErrRecoveryRequired
+			}
+		}()
 		closed := &freezePrefix{}
 		observed.closed = closed
 		defer func() {
@@ -159,16 +172,19 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 			timer := upgradeReviewClock{clock: time.Now}
 			var intent *upgradeJournalSnapshot
 			var e error
+			if refs.check(step) != nil {
+				return ErrRecoveryRequired
+			}
 			in, proof, intent, e = handoff.publishIntent(step, services, authenticated, reviewed, evidence, plan, helper, &control, &timer)
-			if e != nil {
+			if e != nil || refs.check(step) != nil {
 				return ErrRecoveryRequired
 			}
 			stage = in.stage
-			if handoff.stageTarget(step, services, authenticated, proof, plan, helper, &in, &control, &timer, intent) != nil {
+			if handoff.stageTarget(step, services, authenticated, proof, plan, helper, &in, &control, &timer, intent) != nil || refs.check(step) != nil {
 				return ErrRecoveryRequired
 			}
 			stopped, e := handoff.closeAdmission(step, services, authenticated, proof, plan, helper, in, &control, &timer, observe, closed, &agent)
-			if e != nil {
+			if e != nil || refs.check(step) != nil {
 				return ErrRecoveryRequired
 			}
 			admission = &stopped
@@ -186,18 +202,18 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 				}
 			}
 			in.prior = append(in.prior, at)
-			if !in.validObservations(proof) {
+			if !in.validObservations(proof) || refs.check(step) != nil {
 				return ErrRecoveryRequired
 			}
 			return nil
 		}
 		finish = func(step context.Context, prefix *freezePrefix, stable func(context.Context) error) error {
 			var e error
-			if !agent.intact() {
+			if !agent.intact() || refs.check(step) != nil {
 				return ErrRecoveryRequired
 			}
 			advanced, e = commitHelperQuiescent(step, prefix, stage, proof, plan, stable, agent.lock.syncAdmission(agent.identity.state, (*os.File).Sync))
-			if e != nil {
+			if e != nil || refs.check(step) != nil {
 				return ErrRecoveryRequired
 			}
 			recorded, e := in.recordedTime(step, "helper_quiescent", advanced, func(current context.Context) error {
@@ -230,11 +246,17 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	if frozen, e := control.observe(ctx, false); e != nil || frozen || !intact() || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	if !in.valid(proof) {
+	if !in.valid(proof) || refs.check(ctx) != nil {
 		return ErrRecoveryRequired
 	}
-	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, handoff.lease, exclusive, handoff.prepare, handoff.rollback, in, &agent)
-	if err != nil {
+	guard := func(step context.Context) error {
+		if refs.check(step) != nil {
+			return ErrRecoveryRequired
+		}
+		return exclusive(step)
+	}
+	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, handoff.lease, guard, handoff.prepare, handoff.rollback, in, &agent)
+	if err != nil || refs.check(ctx) != nil {
 		return ErrRecoveryRequired
 	}
 	handoff.terminal = terminal

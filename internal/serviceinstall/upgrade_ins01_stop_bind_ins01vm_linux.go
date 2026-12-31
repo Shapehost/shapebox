@@ -20,6 +20,7 @@ import (
 type ins01StopBinding struct {
 	self        *ins01StopBinding
 	metrics     *ins01StopTimer
+	refs        *upgradeUnitRefs
 	request     context.Context
 	publication context.Context
 	receipt     INS01VMReceipt
@@ -207,6 +208,10 @@ func (x *ins01StopBinding) cycle(ctx context.Context, first ins01VMFirst, bind u
 		}
 	}()
 	var err error
+	x.refs, err = holdUpgradeUnits(ctx, openUpgradeBus)
+	if err != nil {
+		return nil, nil
+	}
 	x.watch, err = newINS01StopWatch(ctx, first.in.state.agent.Name(), first.live)
 	if err != nil {
 		return nil, nil
@@ -277,6 +282,9 @@ func (x *ins01StopBinding) close() string {
 		ok = false
 	}
 	if x.watch != nil && x.watch.close() != nil {
+		ok = false
+	}
+	if x.refs != nil && x.refs.release() != nil {
 		ok = false
 	}
 	if x.agent.identity != nil {
