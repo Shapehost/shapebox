@@ -114,6 +114,20 @@ func (p *ins01RollbackOwner) launch(ctx, step context.Context, stop context.Canc
 			why = "launch-rollback-close"
 		}
 	}()
+	// The test supervisor retains comparison inputs independently of the
+	// operator archive, DATA and the two live handoff directories.
+	comparison, err := ins01ArchiveSubdir(ins01HealthParent, "comparison")
+	if err != nil {
+		return "launch-rollback-inventory"
+	}
+	defer func() {
+		if comparison.Close() != nil && why == "" {
+			why = "launch-rollback-close"
+		}
+	}()
+	if s.barrier == nil || !s.barrier.rollback.comparison.CompareAndSwap(nil, &ins01Comparison{dir: comparison}) {
+		return "launch-rollback-inventory"
+	}
 	lease, err := acquireUpgradeOwnerLease(ctx, t.root, t.pin, scope, lost, d.in.protected)
 	if err != nil {
 		return "launch-rollback-owner"

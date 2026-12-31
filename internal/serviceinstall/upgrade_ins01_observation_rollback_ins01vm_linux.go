@@ -23,12 +23,12 @@ import (
 // the operator's readiness signal. No callback authorizes a service job.
 func INS01ObserveRollback(ctx context.Context, in INS01ObservationInput, sourceManifestSHA256 string,
 	restart func(context.Context) (time.Time, error), submit func(context.Context, machines.UpgradeHeartbeatEvidence) error) (result error) {
-	return ins01ObserveRollback(ctx, in, sourceManifestSHA256, nil, restart, submit, nil)
+	return ins01ObserveRollback(ctx, in, sourceManifestSHA256, nil, restart, submit, nil, nil)
 }
 
 func ins01ObserveRollback(ctx context.Context, in INS01ObservationInput, sourceManifestSHA256 string,
 	captured func(context.Context, restoredFleetSource) error, restart func(context.Context) (time.Time, error),
-	submit func(context.Context, machines.UpgradeHeartbeatEvidence) error, restored *runningUpgradeUnits) (result error) {
+	submit func(context.Context, machines.UpgradeHeartbeatEvidence) error, restored *runningUpgradeUnits, comparison *ins01Comparison) (result error) {
 	if upgradeReviewExpired(ctx) || restart == nil || submit == nil || in.Protected == nil || in.Issuer == nil || in.Intent == nil ||
 		in.Data == nil || in.Agent == nil || in.Opt == nil || in.Units == nil || in.Config == nil ||
 		len(in.Observation) > 128<<10 || len(in.NodeConfig) > maxJSON || len(in.HelperPreflight) > maxJSON ||
@@ -71,8 +71,9 @@ func ins01ObserveRollback(ctx context.Context, in INS01ObservationInput, sourceM
 		}
 	}()
 	o.lease = lease
+	o.comparison = comparison
 	source, err := captureRestoredFleetSource(ctx, original.Installed, in.PlanSHA256, in.Enrollment.Generation,
-		runningReportReview{observeRunningUpgrade, ins01ObservedGeneration}, o.owns, nodeHealthUsec)
+		runningReportReview{observeRunningUpgrade, comparison.readSource}, o.owns, nodeHealthUsec)
 	// Signal only after a real source capture. capture waits for admission
 	// closure, which cannot occur while the first stage guard is held.
 	if err != nil || captured != nil && (!INS01RollbackPair || !lease.Intact() || captured(ctx, source) != nil) ||
@@ -111,6 +112,7 @@ func ins01ObserveRollback(ctx context.Context, in INS01ObservationInput, sourceM
 
 type ins01RollbackObserver struct {
 	ins01ForwardObserver
+	comparison     *ins01Comparison
 	sourceManifest string
 	lease          *hostruntime.FleetHandoff
 	helper         stoppedUpgradeUnits

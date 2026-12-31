@@ -73,7 +73,7 @@ func (f ins01CustodyFile) unchanged() bool {
 }
 
 func ins01ArchiveSubdir(parent, name string) (*os.File, error) {
-	if !(parent == ins01HealthParent && (name == "launch-confirmation-pins" || name == "settlement") ||
+	if !(parent == ins01HealthParent && (name == "launch-confirmation-pins" || name == "settlement" || name == "comparison") ||
 		parent == ins01SettlementRoot && (name == "archive" || name == "pins") ||
 		parent == ins01ArchiveParent && (name == "health-pins" || name == "confirmation")) {
 		return nil, ErrRecoveryRequired

@@ -17,6 +17,7 @@ import (
 const ins01ConfirmRollbackMeasurement = "verified-rollback-measurement-v1"
 
 type ins01RollbackMeasurement struct {
+	comparison   atomic.Pointer[ins01Comparison]
 	source       atomic.Pointer[string]
 	registration atomic.Pointer[upgradegrant.RollbackHeartbeatRegistration]
 	selector     atomic.Pointer[upgradegrant.RollbackSelector]
@@ -298,6 +299,10 @@ func (s *ins01LaunchSession) observeRollback(ctx context.Context, sample INS01Ob
 	}
 	b := s.barrier
 	m := &b.rollback
+	comparison := m.comparison.Load()
+	if comparison == nil {
+		return s.fail()
+	}
 	confirm := func(step context.Context, e machines.UpgradeHeartbeatEvidence) error {
 		if s.observing(step) != nil || e.Head != head || e.Forward != nil || e.Rollback == nil ||
 			e.Rollback.TargetManifest != sample.ManifestSHA256 || e.Rollback.TargetHelper != sample.TargetSHA256 {
@@ -307,7 +312,8 @@ func (s *ins01LaunchSession) observeRollback(ctx context.Context, sample INS01Ob
 		if !reg.Valid() || reg.Binding.PlanSHA256 != sample.PlanSHA256 || reg.Binding.FromReceiptSHA256 != sample.InstallSHA256 ||
 			reg.Node != sample.Enrollment.Node || reg.Certificate != sample.Enrollment.Fingerprint || reg.SourceGeneration != sample.Enrollment.Generation ||
 			reg.IssuerHeadSHA256 != head.HeadSHA256 || reg.RollbackIntentSHA256 != hash([]byte(e.Rollback.IntentRecord)) ||
-			!time.Now().Before(e.ReviewUntil) || !m.registration.CompareAndSwap(nil, &reg) ||
+			!time.Now().Before(e.ReviewUntil) || comparison.before(step, sample.Enrollment.Node, s.timeline.draft.source.node, head, reg) != nil ||
+			!time.Now().Before(e.ReviewUntil) || s.observing(step) != nil || !m.registration.CompareAndSwap(nil, &reg) ||
 			submit(step, e) != nil || !m.ready.Load() || s.observing(step) != nil {
 			return s.fail()
 		}
@@ -323,7 +329,7 @@ func (s *ins01LaunchSession) observeRollback(ctx context.Context, sample INS01Ob
 		return nil
 	}
 	var restored runningUpgradeUnits
-	if ins01ObserveRollback(ctx, sample, ins01CycleManifest, s.rollbackCaptured, s.timeline.restart, confirm, &restored) != nil ||
+	if ins01ObserveRollback(ctx, sample, ins01CycleManifest, s.rollbackCaptured, s.timeline.restart, confirm, &restored, comparison) != nil ||
 		m.readback.Load() == nil || m.selector.Load() == nil || s.observing(ctx) != nil ||
 		!m.restored.CompareAndSwap(nil, &restored) {
 		return s.fail()

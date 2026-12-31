@@ -171,6 +171,9 @@ func (p *ins01RollbackOwner) settle(ctx context.Context, s *ins01LaunchSession, 
 		hash([]byte(stored.Proofs[0])) != t.record.Load().Historical || !fresh(ctx) {
 		return ErrRecoveryRequired
 	}
+	if m.comparison.Load().after(ctx, reg, d.source.node, units.node, pin.digest, fresh) != nil {
+		return ErrRecoveryRequired
+	}
 	p.result = INS01RollbackResult{Plan: d.reviewed, Receipt: pin.digest, Generation: reg.Generation, Inventory: digest}
 	return nil
 }

@@ -84,7 +84,7 @@ func (o *ins01RollbackObserver) confirmed(ctx context.Context) bool {
 	}
 	// The separate operator and observation service bind the synchronous
 	// restart window. Check both invocations against this supervisor's pins.
-	live := runningReportReview{observeRunningUpgrade, ins01ObservedGeneration}
+	live := runningReportReview{observeRunningUpgrade, o.comparison.readRestored}
 	generation, err := live.compareProcesses(ctx, o.proof.Installed, o.proof.Generation.BootID, o.releases.installed[1],
 		o.generationMatches, func(u runningUpgradeUnits) error {
 			if !o.helper.sameStartHelper(u) || u.nodeProcess.start <= o.helper.process.start ||
