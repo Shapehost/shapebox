@@ -91,10 +91,10 @@ func TestINS01PeerLoopbackEnd(t *testing.T) {
 	}
 	defer peer.Close()
 	op := func(name string, errno syscall.Errno) error {
-		return &net.OpError{Net: "tcp", Op: name, Err: os.NewSyscallError(name, errno)}
+		return &net.OpError{Net: "tcp4", Source: c.LocalAddr(), Addr: c.RemoteAddr(), Op: name, Err: os.NewSyscallError(name, errno)}
 	}
 	reset, closed := op("read", syscall.ECONNRESET), op("close", syscall.ENOTCONN)
-	if !ins01LoopbackEnd(c, "read", reset) || !ins01LoopbackEnd(peer, "close", closed) {
+	if !ins01LoopbackEnd(c, "read", reset) || !ins01LoopbackEnd(c, "close", closed) {
 		t.Fatal("loopback end")
 	}
 	for _, tc := range []struct {
@@ -106,6 +106,9 @@ func TestINS01PeerLoopbackEnd(t *testing.T) {
 		{c, "write", op("write", syscall.ECONNRESET)}, {c, "read", op("write", syscall.ECONNRESET)},
 		{c, "read", op("read", syscall.EPIPE)}, {c, "close", op("close", syscall.EPIPE)},
 		{c, "read", closed}, {c, "close", reset},
+		{peer, "read", reset}, {peer, "close", closed},
+		{c, "read", &net.OpError{Net: "tcp4", Op: "read", Err: syscall.ECONNRESET}},
+		{c, "read", &net.OpError{Net: "udp", Source: c.LocalAddr(), Addr: c.RemoteAddr(), Op: "read", Err: syscall.ECONNRESET}},
 		{tls.Client(c, &tls.Config{ServerName: "localhost"}), "read", reset},
 		{tls.Server(peer, &tls.Config{}), "close", closed},
 	} {

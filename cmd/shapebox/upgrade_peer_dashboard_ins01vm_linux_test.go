@@ -93,12 +93,17 @@ func ins01LoopbackEnd(conn net.Conn, op string, err error) bool {
 		return false
 	}
 	local, ok := raw.LocalAddr().(*net.TCPAddr)
-	if !ok || !local.IP.IsLoopback() {
+	if !ok || local == nil || !local.IP.Equal(net.IPv4(127, 0, 0, 1)) {
 		return false
 	}
 	peer, ok := raw.RemoteAddr().(*net.TCPAddr)
 	e, typed := err.(*net.OpError)
-	if !ok || !peer.IP.IsLoopback() || !typed || e.Op != op || e.Net != "tcp" {
+	if !ok || peer == nil || !peer.IP.Equal(local.IP) || !typed || e == nil || e.Op != op || e.Net != "tcp4" {
+		return false
+	}
+	from, haveLocal := e.Source.(*net.TCPAddr)
+	to, havePeer := e.Addr.(*net.TCPAddr)
+	if !haveLocal || !havePeer || from == nil || to == nil || from.AddrPort() != local.AddrPort() || to.AddrPort() != peer.AddrPort() {
 		return false
 	}
 	return (op == "read" && errors.Is(e.Err, syscall.ECONNRESET)) ||
