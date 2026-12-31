@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -133,6 +134,8 @@ type ins01Link struct {
 	local   *ins01Peer
 	peer    *ins01Remote
 	channel *tls.Conn
+	public  ins01Public
+	issued  atomic.Bool
 }
 
 func (l *ins01Link) close() {
@@ -188,7 +191,7 @@ func ins01SetupLink(ctx context.Context, c net.Conn, local *ins01Peer, pin strin
 	if err != nil {
 		return nil, errINS01Peer
 	}
-	l := &ins01Link{local: local, peer: peer}
+	l := &ins01Link{local: local, peer: peer, public: other}
 	l.channel, err = l.handshake(ctx, c, ins01Setup)
 	if err != nil {
 		return nil, errINS01Peer
