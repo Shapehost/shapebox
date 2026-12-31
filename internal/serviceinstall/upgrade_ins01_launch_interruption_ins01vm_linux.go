@@ -21,17 +21,24 @@ type INS01Interrupted struct {
 type ins01SwappedTrial struct {
 	approved    func(string) bool
 	observation INS01Interrupted
+	refs        *upgradeUnitRefs
+	before      stoppedGroupSample
 }
 
 // INS01InterruptAtSwap is available only in the disposable ci.4 to ci.5
 // rehearsal. Require a second approval bound to this installation before
 // testing what happens when the launch supervisor refuses the start.
-func INS01InterruptAtSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool) (INS01Interrupted, string) {
+func INS01InterruptAtSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool) (out INS01Interrupted, why string) {
 	var zero INS01Interrupted
 	if INS01RollbackPair || in.Pair != ins01LaunchPair || in.interruption != nil || in.recorder != nil || approved == nil {
 		return zero, "interrupt-request"
 	}
 	trial := &ins01SwappedTrial{approved: approved}
+	defer func() {
+		if trial.refs != nil && trial.refs.release() != nil {
+			out, why = zero, "interrupt-unit-release"
+		}
+	}()
 	in.interruption = trial
 	terminal, why := ins01Launch(ctx, in, nil)
 	if why != "" {
@@ -50,7 +57,7 @@ func (r INS01Interrupted) valid() bool {
 // A boundary guard at seven stages can only follow the parent's synced
 // swap comparison. Never poll for a filename or accept a rollback prefix.
 func (trial *ins01SwappedTrial) guarded(ctx context.Context, s *ins01LaunchSession, stopped bool) error {
-	if trial == nil || trial.observation != (INS01Interrupted{}) || ctx == nil || upgradeReviewExpired(ctx) || s == nil || s.timeline == nil || s.timeline.draft == nil || trial.approved == nil {
+	if trial == nil || trial.refs != nil || trial.observation != (INS01Interrupted{}) || ctx == nil || upgradeReviewExpired(ctx) || s == nil || s.timeline == nil || s.timeline.draft == nil || trial.approved == nil {
 		return ErrRecoveryRequired
 	}
 	o, _ := ctx.Value(stageGuardKey{}).(*stageObserver)
@@ -78,11 +85,29 @@ func (trial *ins01SwappedTrial) guarded(ctx context.Context, s *ins01LaunchSessi
 	if !result.valid() || s.guard(ctx, true) != nil || !t.holds(ctx) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
+	// The child releases its own references on the error path. Retain the
+	// same stopped units from before that release through the last readback.
+	// A new connection after Wait cannot prove the original transitions.
+	refs, err := holdUpgradeUnits(ctx, openUpgradeBus)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	trial.refs = refs
+	proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence, IntentTime: o.times[0]}
+	trial.before, err = observeStoppedGroups(ctx, d.in.root, proof)
+	if err != nil || !trial.sameStop(ctx, trial.before) || s.guard(ctx, true) != nil || !t.holds(ctx) || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
 	// Withhold the candidate boundary acknowledgement. The normal installer
 	// and parent must take their existing error paths. A different refusal
 	// will have no observation and must never pass the readback below.
 	trial.observation = result
 	return ErrRecoveryRequired
+}
+
+func (trial *ins01SwappedTrial) sameStop(ctx context.Context, sample stoppedGroupSample) bool {
+	return trial != nil && sample == trial.before && sample.units.nodeChanged != 0 && sample.units.helperChanged != 0 &&
+		sample.groups[0] != 0 && sample.groups[1] != 0 && trial.refs.check(ctx) == nil
 }
 
 func (trial *ins01SwappedTrial) finish(ctx context.Context, s *ins01LaunchSession, lost <-chan struct{}, terminal upgradegrant.Terminal, installErr, serverErr, observerErr error) string {
@@ -97,10 +122,10 @@ func (trial *ins01SwappedTrial) finish(ctx context.Context, s *ins01LaunchSessio
 		s.timeline == nil || s.timeline.stage.Load() == nil || s.timeline.stage.Load().previous != trial.observation.LastStage {
 		return "interrupt-state"
 	}
-	if why := ins01InterruptReadback(ctx, s, lost, terminal); why != "" {
+	if why := trial.readback(ctx, s, lost, terminal); why != "" {
 		return why
 	}
-	if trial.approved == nil || !trial.approved(trial.observation.Plan) || upgradeReviewExpired(ctx) {
+	if trial.approved == nil || !trial.approved(trial.observation.Plan) || trial.refs.check(ctx) != nil || upgradeReviewExpired(ctx) {
 		return "interrupt-approval"
 	}
 	return ""

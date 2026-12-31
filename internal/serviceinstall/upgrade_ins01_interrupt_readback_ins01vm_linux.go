@@ -17,7 +17,7 @@ import (
 // both readers before calling. Retain the outer owner context, original pins
 // and independent custodian. An empty reason is only a stopped diagnosis.
 // Neither this check nor a vacant flock settles the occupied attempt.
-func ins01InterruptReadback(ctx context.Context, s *ins01LaunchSession, lost <-chan struct{}, terminal upgradegrant.Terminal) string {
+func (trial *ins01SwappedTrial) readback(ctx context.Context, s *ins01LaunchSession, lost <-chan struct{}, terminal upgradegrant.Terminal) string {
 	if ctx == nil || lost == nil || upgradeReviewExpired(ctx) || terminal != (upgradegrant.Terminal{}) ||
 		s == nil || !s.started.Load() || !s.announced.Load() || s.ended.Load() || !s.failed.Load() ||
 		s.barrier == nil || s.barrier.used.Load() || s.barrier.start == nil || s.barrier.start.requested.Load() ||
@@ -58,7 +58,7 @@ func ins01InterruptReadback(ctx context.Context, s *ins01LaunchSession, lost <-c
 	if err != nil || disposition != upgradeInspectBackups || !present || !r.pin.occupied.Load() || r.check(ctx) != nil {
 		return "interrupt-reservation"
 	}
-	if why := ins01InterruptFiles(ctx, r, slot, h, o, proof, in); why != "" {
+	if why := trial.interruptFiles(ctx, r, slot, h, o, proof, in); why != "" {
 		return why
 	}
 	if !r.pin.occupied.Load() || t.slot.Load() == nil || *t.slot.Load() != slot || r.check(ctx) != nil || upgradeReviewExpired(ctx) {
@@ -129,7 +129,7 @@ func ins01InterruptPrefix(j *upgradeJournalSnapshot, proof upgradeHistoricalProo
 // The reservation path deliberately excludes file callbacks. Reacquire the
 // original owner and DATA locks in that order, then protect the installed
 // directories and agent. Compare against the pre-exit stamps throughout.
-func ins01InterruptFiles(ctx context.Context, r occupiedUpgradeReview, slot ownerAttempt, h *ins01StageHolders, o *stageObserver, proof upgradeHistoricalProof, in installedObservationInput) (why string) {
+func (trial *ins01SwappedTrial) interruptFiles(ctx context.Context, r occupiedUpgradeReview, slot ownerAttempt, h *ins01StageHolders, o *stageObserver, proof upgradeHistoricalProof, in installedObservationInput) (why string) {
 	fd, err := lockUpgradeServiceOwner(r.root, r.pin)
 	if err != nil {
 		return "interrupt-owner-lock"
@@ -196,7 +196,7 @@ func ins01InterruptFiles(ctx context.Context, r occupiedUpgradeReview, slot owne
 		return "interrupt-journal"
 	}
 	first, err := observeStoppedGroups(ctx, in.root, proof)
-	if err != nil || !stable() {
+	if err != nil || !trial.sameStop(ctx, first) || !stable() {
 		return "interrupt-stopped"
 	}
 	// Reuse the installed candidate-boundary comparison on a private copy
@@ -209,7 +209,7 @@ func ins01InterruptFiles(ctx context.Context, r occupiedUpgradeReview, slot owne
 		return "interrupt-forms"
 	}
 	second, err := observeStoppedGroups(ctx, in.root, proof)
-	if err != nil || second != first || !stable() {
+	if err != nil || second != first || !trial.sameStop(ctx, second) || !stable() {
 		return "interrupt-stopped-changed"
 	}
 	after, err := scanUpgradeJournal(data, nil)

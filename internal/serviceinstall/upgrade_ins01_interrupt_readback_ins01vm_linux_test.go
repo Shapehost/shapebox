@@ -138,22 +138,64 @@ func TestINS01InterruptJournal(t *testing.T) {
 	}
 }
 
+func TestINS01InterruptUnitContinuity(t *testing.T) {
+	ctx := t.Context()
+	bus := &unitRefBusStub{manager: ":1.1"}
+	refs, err := holdUpgradeUnits(ctx, bus.open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample := stoppedGroupSample{units: rollbackUnits{nodeChanged: 111, helperChanged: 120}, groups: [5]uint64{1, 2}}
+	trial := &ins01SwappedTrial{before: sample}
+	if trial.sameStop(ctx, sample) {
+		t.Fatal("unretained units")
+	}
+	trial.refs = refs
+	if !trial.sameStop(ctx, sample) {
+		t.Fatal("original transition lost")
+	}
+	changed := sample
+	changed.units.nodeChanged++
+	if trial.sameStop(ctx, changed) {
+		t.Fatal("changed node stop")
+	}
+	changed = sample
+	changed.units.helperChanged++
+	if trial.sameStop(ctx, changed) {
+		t.Fatal("changed helper stop")
+	}
+	changed = sample
+	changed.groups[3] = 30
+	if trial.sameStop(ctx, changed) {
+		t.Fatal("replaced helper group")
+	}
+	bus.manager = ":1.9"
+	if trial.sameStop(ctx, sample) {
+		t.Fatal("different manager accepted")
+	}
+	bus.manager = ":1.1"
+	if trial.sameStop(ctx, sample) || refs.release() == nil || bus.closes != 1 {
+		t.Fatal("lost reference was repaired")
+	}
+}
+
 func TestINS01InterruptReadbackRefusesTerminal(t *testing.T) {
+	trial := &ins01SwappedTrial{}
 	s := &ins01LaunchSession{barrier: &ins01SupervisorBarrier{start: newINS01StartTurn()}}
 	s.started.Store(true)
 	s.announced.Store(true)
 	s.failed.Store(true)
 	lost := make(chan struct{})
-	if why := ins01InterruptReadback(t.Context(), s, lost, upgradegrant.Terminal{}); why != "interrupt-pins" {
+	if why := trial.readback(t.Context(), s, lost, upgradegrant.Terminal{}); why != "interrupt-pins" {
 		t.Fatal("missing independent pins must refuse", why)
 	}
 	for _, terminal := range []upgradegrant.Terminal{{Receipt: hash(nil)}, {Outcome: "rolled_back"}, {Outcome: "completed", Authorization: hash(nil), Plan: hash(nil), Receipt: hash(nil)}} {
-		if why := ins01InterruptReadback(t.Context(), s, lost, terminal); why != "interrupt-session" {
+		if why := trial.readback(t.Context(), s, lost, terminal); why != "interrupt-session" {
 			t.Fatal("partial or complete terminal reached pin review", why)
 		}
 	}
 	s.barrier.start.requested.Store(true)
-	if why := ins01InterruptReadback(t.Context(), s, lost, upgradegrant.Terminal{}); why != "interrupt-session" {
+	if why := trial.readback(t.Context(), s, lost, upgradegrant.Terminal{}); why != "interrupt-session" {
 		t.Fatal("node start accepted", why)
 	}
 }
