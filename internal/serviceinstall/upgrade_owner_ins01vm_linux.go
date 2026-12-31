@@ -12,6 +12,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// The staged owner contributes a separate pair of nonce checks. Neither
+// a digest nor signing material is carried on this channel.
+type ins01StagedNonceKey struct{}
+
+type ins01StagedNonce func(context.Context, byte, [32]byte) bool
+
 // A third, guest-only test responder models an independent owner's
 // retained approval. Its signing key lives only during this comparison.
 // The same process simulates the roles. There is no production authority.
@@ -112,6 +118,13 @@ func (first ins01VMFirst) compareOwner(ctx context.Context, opt *os.File, s upgr
 		}
 		probes++
 		return observe(step)
+	}
+	if issued.StageTarget {
+		nonce := func(step context.Context, role byte, n [32]byte) bool {
+			return (role == 'p' || role == 'q') && calls == 2 && probes == 1 &&
+				fixture.challenge(step, role, n) && contended() && current(step) == nil
+		}
+		ctx = context.WithValue(ctx, ins01StagedNonceKey{}, ins01StagedNonce(nonce))
 	}
 	return fixture.relock(func() string {
 		if issued.ReserveIntent {

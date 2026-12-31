@@ -566,3 +566,41 @@ on R2, recovery and independent operator custody remain open.
 | Result | `31593187224853143730115bb197afe9fd6693059154991bd26c54be3aa75fcd` |
 | Review | `9af945a6b2f0e27926d7bb23b9115bcc9005f2502ebd2bb6558f72b90d6767e0` |
 | Cleanup | `07eaef716563c7c5ccd295b69bd55ed9558fcca6dbbc24a570c0d010b68d280c` |
+
+## Comparing the staged release with the owner on 31 December
+
+A new Ubuntu installation ran observer
+`7da8883303adc28f9a968bb44ecda106fe036611` and the
+[separate owner comparison](../testing/upgrade-installed-helper.md#compare-the-retained-staged-state-with-the-owner).
+A signed comparison now binds the observations on either side of the
+independent recovery check to the state the writer saw before returning.
+The test owner retained the digest and answered fresh challenges.
+The verifier required the same reservation, three journal records,
+three backups, service identities and two executable digests.
+
+The grant and replay took 26.987 seconds within the 30-second limit.
+The receipt kept its 25-second deadline. Across the wider interval the
+helper reported 62 observations, 5.670 seconds of aggregate generation
+validation, 11,496,709,600 logical bytes read and zero errors. All eight
+database counts were one. The worker resumed and reached sequence 5.
+The final reservation check passed. The VM powered off after 212.26
+seconds and cleanup recovered 2,584,383,488 bytes.
+
+Three earlier guests refused the offline dependency set before applying
+the installation. Ubuntu also needed `libcurl3t64-gnutls` to upgrade the
+packages on the base image. The rebuilt mirror contained 131 packages.
+The guest checked the signed Ubuntu indexes and exact transaction
+before installing. None of the refused attempts had an approved grant.
+
+The owner was a local test fixture. This observation leaves R1 serving
+with R2 staged. It does not authorize an admission stop, replacement
+or restart. Independent custody and installed recovery remain open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `cf5e7c6d490959e23268a30e3b82d9f21ae106e070e406fc7023919068007179` |
+| Occupied slot | `56b84745deda3fdcc2f77755ec463aab08ec88274b31b6e1b6d5f700052b26c4` |
+| Retained inventory | `da440dc4cbf0502540bde4056cda7178ff9c2afbce76ecb4f4ef172c649c21d9` |
+| Result | `6603637374ef2bd392b9239ff0dfc27c2bc315639d37f69dc13cc614f76b879d` |
+| Review | `c1d048f75dc3be730f8eec4fb2820277a99ca88d52c906badfca7dad3a8213ee` |
+| Cleanup | `72c1adf189d19e768895ae64a38cca7af03b31255bb90516560cab176e0e0666` |

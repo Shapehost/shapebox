@@ -47,7 +47,8 @@ func (t *ins01StagedTarget) bind(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ins01StageKey{}, &t.gate)
 }
 func (t *ins01StagedTarget) close(success bool) error {
-	ok := !success || t.gate.reviewed.Load() && t.asset != nil && t.asset.intact(t.ctx) && !t.at.IsZero()
+	pending := t.gate.reader.Swap(nil)
+	ok := !success || pending == nil && t.gate.reviewed.Load() && t.asset != nil && t.asset.intact(t.ctx) && !t.at.IsZero()
 	if t.asset != nil && t.asset.close() != nil || !ok {
 		return ErrRecoveryRequired
 	}
@@ -179,6 +180,9 @@ func (t *ins01StagedTarget) copy(ctx context.Context, b ins01StageBoundary, key 
 		o.times[0] != intent || o.times[1] != at || !reflect.DeepEqual(o.journal, advanced) ||
 		o.files.releases != pins || o.complete || o.failed.Load() || o.admissionClosed.Load() ||
 		!g.active(c) || !c.intact() || !b.originals(ctx) {
+		return "stage-observation"
+	}
+	if !t.rememberStaged(ctx, b, key) {
 		return "stage-observation"
 	}
 	t.at = at

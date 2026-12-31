@@ -111,6 +111,7 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 	if g == nil || g.writer == nil || !g.reviewed.CompareAndSwap(false, true) {
 		return ErrRecoveryRequired
 	}
+	reader := g.reader.Swap(nil)
 	w, m, s := g.writer, g.mirror.Load(), r.scope
 	defer func() {
 		if err != nil {
@@ -118,6 +119,7 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 		}
 	}()
 	if ctx == nil || upgradeReviewExpired(ctx) || !g.used.Load() || !w.used.Load() || w.failed.Load() || w.confirmed ||
+		reader == nil || reader.owner != s.intent.key || reader.stage != "staged" || reader.fetch == nil ||
 		m == nil || m.base == nil || m.base.phase != ins01IntentOnly || m.base.journal == nil ||
 		m.files == nil || m.files.reviewed != s.reviewed || w.result.Load() != m.files || w.view.Load() != m.base ||
 		w.pin == nil || w.pin.closed.Load() || a.dir != w.reader.dir || !a.valid() ||
@@ -149,6 +151,11 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 	// Freeze borrowed public material before the first owner callback.
 	q.issuer.Key, q.catalog, q.rows = slices.Clone(q.issuer.Key), q.catalog.clonePins(), slices.Clone(q.rows)
 	signature = slices.Clone(signature)
+	// Never reuse the retired forward guard or its closed descriptors.
+	// Keep the provisioned CA and enrollment and the fresh receipt guard.
+	in := v.review.input.cloneTrust()
+	in.witness, in.catalog, in.rows = q.issuer, q.catalog, q.rows
+	in.roots, in.protected = w.roots, r.check
 	ctx, cancel := context.WithDeadline(ctx, s.forward)
 	stop := context.AfterFunc(v.owner, cancel)
 	done := make(chan struct{})
@@ -231,14 +238,16 @@ func (g *ins01StageGate) reviewStaged(ctx context.Context, r occupiedUpgradeRevi
 	}
 	opens := 0
 	a.pin.Open = func(step context.Context) (*upgradegrant.CustodyStream, error) {
-		if opens >= 4 || !intact() || r.check(step) != nil || !intact() || upgradeReviewExpired(step) {
+		// The readback wraps each open in intact / in.protected / intact.
+		if opens >= 4 || !intact() || upgradeReviewExpired(step) {
 			return nil, ErrRecoveryRequired
 		}
 		opens++
 		return channels.recovery.OpenCustody(step)
 	}
-	outcome, present, e := q.issuer.reviewReservedReleasesLocked(ctx, data, q.opt, q.catalog, q.prior, q.rows, s.reviewed, q.next.Observation, hash(ticket), a)
-	if e != nil || opens != 4 || outcome != upgradeInspectAdmission || !present || !intact() ||
+	// Same four recovery connections and historical challenge, now
+	// under both service locks and the two owner comparisons as well.
+	if reader.reviewLocked(ctx, data, s, in, q.next, a, intact) != nil || opens != 4 || !intact() ||
 		!g.stagedFiles(ctx, data, m, s, q.next.Plan, releases) || !d.verifies(s, proof, signature) || !intact() {
 		return ErrRecoveryRequired
 	}
