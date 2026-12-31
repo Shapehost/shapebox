@@ -112,5 +112,7 @@ repeating the measurements.
 This comparison covers relative paths, modes, ownership and file bytes
 at the sampled boundaries. It cannot exclude a transient write between
 samples. The [installed forward trial](upgrade-installed-forward-2026-12-31.md)
-subsequently completed one upgrade. Automatic rollback, live tenant recovery
-and production signing require separate evidence.
+subsequently completed one upgrade. A separate
+[installed rollback](upgrade-installed-rollback-2026-12-31.md) restored
+the source on a fresh installation. Live tenant recovery and production
+signing require separate evidence.

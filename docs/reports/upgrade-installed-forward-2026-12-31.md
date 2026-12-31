@@ -67,7 +67,8 @@ An earlier installation using the same signed pair stopped after
 `node_verified`. Its target smoke ended at network configuration during
 teardown. That run produced no completed stage or receipt. The next
 revision added separate failure labels and passed in a fresh guest.
-The reason for the earlier refusal remains unresolved. Repeatability,
-installed automatic rollback before admission reopens, recovery after
-interruption, control-plane settlement and supported operator tooling
-still need separate evidence. See the [open finding](../security/findings-register.md#ins-01).
+The reason for the earlier refusal remains unresolved. A separate
+[installed rollback](upgrade-installed-rollback-2026-12-31.md) restored
+the source before admission reopened. Repeatability, recovery after
+interruption, forward control-plane settlement and supported operator
+tooling still need separate evidence. See the [open finding](../security/findings-register.md#ins-01).
