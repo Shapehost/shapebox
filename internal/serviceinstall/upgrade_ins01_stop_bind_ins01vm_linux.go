@@ -20,6 +20,8 @@ import (
 type ins01StopBinding struct {
 	self        *ins01StopBinding
 	metrics     *ins01StopTimer
+	afterClose  ins01StopProbe
+	probed      bool
 	refs        *upgradeUnitRefs
 	request     context.Context
 	publication context.Context
@@ -55,6 +57,14 @@ const INS01StopEnabled = true
 // CheckINS01VMStopReceipt checks the separately approved decision before
 // creating the owner or writer. Pin all four subjects again at this boundary.
 func CheckINS01VMStopReceipt(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, e INS01VMReceipt, review, permit string) string {
+	return checkINS01VMStopReceipt(ctx, p, path, pair, completion, enrolled, e, review, permit, nil)
+}
+
+// Only the tagged snapshot entry can supply this probe. Attach it to the
+// original one-shot binding before exposing that binding to the writer.
+type ins01StopProbe func(*ins01StopBinding, context.Context, *ins01StagedTarget, ins01StageBoundary, *ins01ClosedAdmission) error
+
+func checkINS01VMStopReceipt(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, e INS01VMReceipt, review, permit string, probe ins01StopProbe) string {
 	metrics := beginINS01StopMetrics(ctx)
 	if metrics != nil {
 		defer metrics.finish()
@@ -64,7 +74,11 @@ func CheckINS01VMStopReceipt(ctx context.Context, p Plan, path, pair, completion
 			return "stop-approval"
 		}
 	}
-	if permit != hash([]byte("shapebox/ins01-stop-admission-test/v1\x00"+pair+completion+enrolled.Generation+review)) {
+	domain := "shapebox/ins01-stop-admission-test/v1"
+	if probe != nil {
+		domain = "shapebox/ins01-thawed-snapshot-test/v1"
+	}
+	if permit != hash([]byte(domain+"\x00"+pair+completion+enrolled.Generation+review)) {
 		return "stop-approval"
 	}
 	bound, err := withINS01StopBinding(ctx, e)
@@ -72,13 +86,13 @@ func CheckINS01VMStopReceipt(ctx context.Context, p Plan, path, pair, completion
 		return "stop-mode"
 	}
 	if x, _ := reviewedINS01Stop(bound).(*ins01StopBinding); x != nil {
-		x.metrics = metrics
+		x.metrics, x.afterClose = metrics, probe
 	}
 	if why := CheckINS01VMReceipt(bound, p, path, pair, completion, enrolled, e); why != "" {
 		return why
 	}
 	x, _ := reviewedINS01Stop(bound).(*ins01StopBinding)
-	if x == nil || !x.finished || !x.matched || !x.handed || !x.echoOK || x.watch == nil ||
+	if x == nil || x.probed != (probe != nil) || !x.finished || !x.matched || !x.handed || !x.echoOK || x.watch == nil ||
 		!validHash(x.watch.dispatchDigest) || upgradeReviewExpired(ctx) {
 		return "stop-incomplete"
 	}

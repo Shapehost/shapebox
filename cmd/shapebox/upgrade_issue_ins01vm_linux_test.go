@@ -43,7 +43,8 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
 	ownerMode := os.Getenv("SHAPEBOX_INS01_VM_OWNER_REVIEW")
-	closeAdmission := ownerMode == "stop-admission-v1"
+	probeThawed := ownerMode == "thawed-snapshot-v1"
+	closeAdmission := ownerMode == "stop-admission-v1" || probeThawed
 	stageTarget := ownerMode == "stage-target-v1" || closeAdmission
 	retain := ownerMode == "retain-intent-v1" || stageTarget
 	spendJournal := ownerMode == "spend-journal-v1" || retain
@@ -209,7 +210,11 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 				}
 			})
 		}
-		why = serviceinstall.CheckINS01VMStopReceipt(receipt, p, path, pair, complete, enrollment, echo, ins01Digest(raw), permit)
+		check := serviceinstall.CheckINS01VMStopReceipt
+		if probeThawed {
+			check = serviceinstall.CheckINS01VMThawedReceipt
+		}
+		why = check(receipt, p, path, pair, complete, enrollment, echo, ins01Digest(raw), permit)
 	} else {
 		why = serviceinstall.CheckINS01VMReceipt(step, p, path, pair, complete, enrollment, echo)
 	}
@@ -221,6 +226,9 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	}
 	if closeAdmission {
 		t.Log("verified admission closure and four owner records, original helper running and original node stopped")
+		if probeThawed {
+			t.Log("verified stopped-node helper snapshot and workspace checks before freeze")
+		}
 		return
 	}
 	if stageTarget {
@@ -260,6 +268,11 @@ func ins01ReservationApproved(mode, permit, pair, complete, generation, review s
 		domain = "shapebox/ins01-reserve-source-test/v1"
 	case "compare-journal-v2":
 		domain = "shapebox/ins01-compare-journal-test/v2"
+	case "thawed-snapshot-v1":
+		if !serviceinstall.INS01SnapshotEnabled {
+			return false
+		}
+		domain = "shapebox/ins01-thawed-snapshot-test/v1"
 	case "stop-admission-v1":
 		if !serviceinstall.INS01StopEnabled {
 			return false
@@ -329,6 +342,36 @@ func TestINS01VMStopPermission(t *testing.T) {
 	for _, changed := range [][4]string{{d, b, c, d}, {a, d, c, d}, {a, b, d, d}, {a, b, c, a}, {a[:63], a[63:] + b, c, d}} {
 		if ins01ReservationApproved(mode, stop, changed[0], changed[1], changed[2], changed[3]) {
 			t.Fatal("accepted a changed stop subject")
+		}
+	}
+}
+
+func TestINS01VMThawedPermission(t *testing.T) {
+	a, b, c, d := ins01Digest([]byte("pair")), ins01Digest([]byte("install")), ins01Digest([]byte("generation")), ins01Digest([]byte("review"))
+	const mode = "thawed-snapshot-v1"
+	snapshot := ins01Digest([]byte("shapebox/ins01-thawed-snapshot-test/v1\x00" + a + b + c + d))
+	if ins01ReservationApproved(mode, snapshot, a, b, c, d) != serviceinstall.INS01SnapshotEnabled ||
+		ins01ReservationApproved(mode, "", a, b, c, d) {
+		t.Fatal("wrong snapshot authority")
+	}
+	for previous, domain := range map[string]string{
+		"reserve-intent-v1":  "reserve-intent-test/v1",
+		"reserve-source-v1":  "reserve-source-test/v1",
+		"compare-journal-v2": "compare-journal-test/v2",
+		"spend-journal-v1":   "spend-journal-test/v1",
+		"retain-intent-v1":   "retain-intent-test/v1",
+		"stage-target-v1":    "stage-target-test/v1",
+		"stop-admission-v1":  "stop-admission-test/v1",
+	} {
+		prior := ins01Digest([]byte("shapebox/ins01-" + domain + "\x00" + a + b + c + d))
+		if ins01ReservationApproved(mode, prior, a, b, c, d) ||
+			ins01ReservationApproved(previous, snapshot, a, b, c, d) {
+			t.Fatal("accepted another review for the snapshot")
+		}
+	}
+	for _, changed := range [][4]string{{d, b, c, d}, {a, d, c, d}, {a, b, d, d}, {a, b, c, a}, {a[:63], a[63:] + b, c, d}} {
+		if ins01ReservationApproved(mode, snapshot, changed[0], changed[1], changed[2], changed[3]) {
+			t.Fatal("accepted a changed snapshot subject")
 		}
 	}
 }

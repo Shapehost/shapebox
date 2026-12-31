@@ -15,7 +15,7 @@ import (
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
-// Both production probes re-exec the current image with a sterile environment.
+// The production probes re-exec the current image with a sterile environment.
 // Dispatch before testing parses flags or writes anything to the response pipe.
 // Never fall through to the test runner or general CLI from an inherited exec.
 func TestMain(m *testing.M) {
@@ -27,6 +27,11 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case serviceinstall.UpgradeSupervisorChildCommand, string(serviceinstall.UpgradeProbeGeneration):
 			if run(os.Args[1:], os.Stdout) == nil {
+				os.Exit(0)
+			}
+		case string(serviceinstall.UpgradeProbeSnapshot):
+			if serviceinstall.INS01SnapshotEnabled && len(os.Args) == 3 &&
+				runUpgradeProbeChild(os.Args[2:], os.Stdout, serviceinstall.UpgradeProbeSnapshot) == nil {
 				os.Exit(0)
 			}
 		}
@@ -49,6 +54,13 @@ func TestINS01VMDispatchRefusals(t *testing.T) {
 		{"-test.list=."},
 		{serviceinstall.UpgradeSupervisorChildCommand},
 		{string(serviceinstall.UpgradeProbeGeneration), "02"},
+		{string(serviceinstall.UpgradeProbeSnapshot)},
+		{string(serviceinstall.UpgradeProbeSnapshot), "1"},
+		{string(serviceinstall.UpgradeProbeSnapshot), "02"},
+		{string(serviceinstall.UpgradeProbeSnapshot), "2", "extra"},
+		{string(serviceinstall.UpgradeProbeSnapshot) + "-other", "2"},
+		{string(serviceinstall.UpgradeProbeStoppedStack), "02"},
+		{string(serviceinstall.UpgradeProbeCandidateLimits), "02"},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		cmd := exec.CommandContext(ctx, "/proc/self/fd/3", args...)

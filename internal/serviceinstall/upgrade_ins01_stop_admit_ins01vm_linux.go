@@ -24,7 +24,16 @@ func (x *ins01StopBinding) finishStage(ctx context.Context, t *ins01StagedTarget
 		return false
 	}
 	x.metrics.enter("owner_pin")
-	return t.rememberClosed(ctx, b, key, closed)
+	if !t.rememberClosed(ctx, b, key, closed) {
+		return false
+	}
+	if x.afterClose != nil {
+		if x.probed || x.afterClose(x, ctx, t, b, closed) != nil {
+			return false
+		}
+		x.probed = true
+	}
+	return true
 }
 
 // Called on both sides of claim retirement. Test the original receipt,
