@@ -238,6 +238,53 @@ outcomes differed under the same issuer head. Both refused a later head.
 This test also requires `SHAPEBOX_TEST_POSTGRES_BIN` and a separate
 `SHAPEBOX_TEST_RESTORE_DATABASE_URL`. Without them the case skips.
 
+### First grant on an installed node
+
+The [installation observer](../../internal/serviceinstall/upgrade_genesis_installed_linux.go)
+can prepare a single-use verifier for an installation that has never
+received a grant. Supply an independently retained install receipt,
+the empty issuer head for that receipt, an explicit empty history, the
+execution key, both signed witnesses and protected directory handles.
+Missing history cannot stand in for an empty inventory.
+
+The owner supplies the authenticated public node certificate and its
+enrollment fingerprint. The verifier checks the active issuer, node URI
+and validity window. While the agent runs, the observer checks the
+identity file's owner, mode and file identity. It leaves the agent's
+private identity with the agent.
+
+The verifier acquires DATA only when the issuer requests first-grant
+evidence. It checks the running service pair and helper generation,
+verifies both witnesses and checks the empty journal again. The owner
+must exclude changes to the observed installation through commit or
+rollback and cancel on any loss of control. The lease retains DATA until
+the caller closes it. Under database locks, evidence checks use the
+lease and cancellation state without another filesystem scan.
+
+The [Linux tests](../../internal/serviceinstall/upgrade_genesis_installed_linux_test.go)
+exercise custody, live enrollment changes, cancellation and competing
+locks using fixture service observations. A production caller must still
+supply the independent owner and verify the running installation.
+
+### Comparing an authorization response
+
+The [Linux receipt check](../../internal/serviceinstall/upgrade_issuer_receipt_linux.go)
+answers one question. Does the response match the administrator's
+original request for this installation, and is it still within its
+validity window and unused in the local journal?
+
+Supply the original request fields, administrator ID, request key
+digest, trust and installation pins independently of the response.
+Keep DATA locked throughout the comparison and cancel on any loss of
+protection. The check verifies the signed bytes, both witnesses, the
+issuer prefix and the exact row for the administrator and key. A retry
+may refer to a row before the latest grant. An expired or consumed
+response fails even when that row matches.
+
+This comparison cannot detect a control-plane void. It grants no
+permission to execute, consume the authorization or advance either
+checkpoint. The caller still needs a current review before use.
+
 ## Restored checkpoint session
 
 At `f6556a533`, the [private adapter](../../internal/serviceinstall/upgrade_issuer_postgres.go)
