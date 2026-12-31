@@ -42,13 +42,17 @@ func (c *Client) upgradeHeartbeatIdentityLocked() upgradeHeartbeatIdentity {
 // acknowledgement publication using the same pre-request identity.
 // Neither the network call nor publication runs under mu.
 func (c *Client) checkUpgradeHeartbeat(ctx context.Context, identity upgradeHeartbeatIdentity, upgrade *upgradeHeartbeat) error {
+	return c.checkHeartbeatIdentity(ctx, identity, upgrade.expected.Node, upgrade.expected.Sequence)
+}
+
+func (c *Client) checkHeartbeatIdentity(ctx context.Context, identity upgradeHeartbeatIdentity, node string, sequence int64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.revoked {
 		return ErrNodeRevoked
 	}
-	if ctx.Err() != nil || c.lock == nil || c.unconfirmed != nil || c.state.NodeID != upgrade.expected.Node ||
-		c.state.Sequence != upgrade.expected.Sequence || c.upgradeHeartbeatIdentityLocked() != identity {
+	if ctx.Err() != nil || c.lock == nil || c.unconfirmed != nil || c.state.NodeID != node ||
+		c.state.Sequence != sequence || c.upgradeHeartbeatIdentityLocked() != identity {
 		return errUpgradeHeartbeat
 	}
 	return nil

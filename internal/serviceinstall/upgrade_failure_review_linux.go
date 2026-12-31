@@ -33,6 +33,10 @@ type retainedReceiptReview struct {
 	receipt          upgradegrant.UnverifiedReceipt
 	restored         bool
 	rollback         *rollbackReview
+
+	// Only for an independently pinned node_unverified receipt under
+	// occupied owner custody. Never substitute this for rollback review.
+	confirmUnverified func(context.Context) error
 }
 
 func (f *retainedReceiptReview) capture(ctx context.Context, tail upgradeInterruptedTail) error {

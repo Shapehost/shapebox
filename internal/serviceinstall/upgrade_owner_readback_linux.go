@@ -106,19 +106,20 @@ func (s upgradeLaunchScope) allowsReadback(d upgradeDisposition, present bool) b
 }
 
 func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback) (occupiedReadback, error) {
-	return r.inspectOutcome(ctx, opt, w, s, prior, rows, observation, a, rollback, nil)
+	return r.inspectOutcome(ctx, opt, w, s, prior, rows, observation, a, rollback, nil, nil)
 }
 
-func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback, completed *occupiedCompletion) (result occupiedReadback, err error) {
+func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback, completed *occupiedCompletion, unverified *occupiedUnverified) (result occupiedReadback, err error) {
 	refuse := func() (occupiedReadback, error) {
 		return occupiedReadback{}, ErrRecoveryRequired
 	}
 	scope := r.scope
-	if scope.intent != (writerIntentPermit{}) && (completed != nil || rollback != nil) {
+	if scope.intent != (writerIntentPermit{}) && (completed != nil || rollback != nil || unverified != nil) {
 		return refuse()
 	}
 	if upgradeReviewExpired(ctx) || r.check == nil || r.lost == nil || r.root == nil ||
 		completed == nil && opt == nil || completed != nil && (opt != nil || rollback != nil) ||
+		unverified != nil && (completed != nil || rollback != nil || !unverified.valid()) ||
 		len(w.Key) != ed25519.PublicKeySize || !s.boundedPins() || rows == nil || len(rows) > 1024 ||
 		s.NodeID != scope.node || len(observation) > 128<<10 || hash([]byte(observation)) != scope.observation ||
 		!scope.until.Equal(scope.forward.Add(upgradeCleanupGrace)) || r.pin.empty.Size != 0 {
@@ -136,8 +137,12 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 	// The first owner callback can change the supplied public inputs.
 	w.Key, s, rows = slices.Clone(w.Key), s.clonePins(), slices.Clone(rows)
 	var stopped occupiedRollback
+	var failure occupiedUnverified
 	if rollback != nil {
 		stopped = *rollback
+	}
+	if unverified != nil {
+		failure = *unverified
 	}
 	go func() {
 		select {
@@ -212,7 +217,7 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 		}
 		return occupiedReadback{}, nil
 	}
-	if rollback == nil {
+	if rollback == nil && unverified == nil {
 		d, present, err := w.reviewReservedReleasesLocked(ctx, data, opt, s, prior, rows, scope.reviewed, observation, admission, a)
 		if err != nil || !scope.allowsReadback(d, present) {
 			return refuse()
@@ -226,12 +231,22 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 	// Derive the only admissible backup directory from the independent
 	// launch scope and locked DATA, never from an interrupted record.
 	roots := observationRoots{opt: opt, units: stopped.units, config: stopped.config}
+	if unverified != nil {
+		roots.units, roots.config = failure.units, failure.config
+	}
 	if !roots.intact() {
 		return refuse()
 	}
 	files, err := roots.openForms(data, scope.reviewed, scope.units[2] != "")
 	if err != nil {
 		return refuse()
+	}
+	if unverified != nil {
+		err := failure.compare(ctx, data, roots, files, w, s, prior, rows, scope, reservation, intact)
+		if files.backups.Close() != nil || err != nil || !roots.intact() || !intact() {
+			return refuse()
+		}
+		return occupiedReadback{}, nil
 	}
 	services := stopped.services
 	services.confirmReservation = reservation.confirm

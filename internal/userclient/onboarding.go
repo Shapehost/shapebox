@@ -30,6 +30,10 @@ type operatorRequest struct {
 }
 
 func (c *Client) operatorKey(name, action, target string, spec json.RawMessage) (string, error) {
+	return c.boundOperatorKey(name, action, target, spec, true)
+}
+
+func (c *Client) boundOperatorKey(name, action, target string, spec json.RawMessage, create bool) (string, error) {
 	if e := c.authenticated(); e != nil {
 		return "", e
 	}
@@ -40,6 +44,9 @@ func (c *Client) operatorKey(name, action, target string, spec json.RawMessage) 
 	var saved operatorRequest
 	e := c.store.read(file, &saved)
 	if errors.Is(e, os.ErrNotExist) {
+		if !create {
+			return "", errors.New("original operator request required")
+		}
 		if e = c.store.requestBudget(); e != nil {
 			return "", e
 		}

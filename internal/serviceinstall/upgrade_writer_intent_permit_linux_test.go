@@ -201,6 +201,7 @@ func TestWriterIntentReservation(t *testing.T) {
 					}
 				} else {
 					journalOK(t, res.Close())
+					checkIntentDiagnostics(t, ctx, r, q, scope)
 				}
 				if res.life.lease.held != nil {
 					t.Fatal("lease remained open")
@@ -311,5 +312,53 @@ func checkIntentOnlyScope(t *testing.T, owner context.Context, r writerIntentIns
 	}
 	if _, err := s.response(q.next.Plan, string(upgradeJSON(t, terminal))); err != ErrRecoveryRequired {
 		t.Fatal("terminal response permitted")
+	}
+}
+
+// Use the actual signed scope and retained slot. A malformed permit or
+// stale boot could otherwise hide a dispatch to the wrong reader.
+func checkIntentDiagnostics(t *testing.T, ctx context.Context, r writerIntentInspection, q writerIntentRequest, s upgradeLaunchScope) {
+	t.Helper()
+	calls := 0
+	review := occupiedUpgradeReview{
+		root: r.root, pin: r.pin, scope: s, trust: r.approved.trust, lost: r.lost,
+		check: func(context.Context) error {
+			calls++
+			return ErrRecoveryRequired
+		},
+	}
+	// The initial intent diagnosis reaches the owner. Stop there, before
+	// any custody, directory or history read.
+	var archive upgradeIntentArchive
+	if _, _, err := review.review(ctx, q.opt, q.issuer, q.catalog, q.prior, q.rows, q.next.Observation, archive); err != ErrRecoveryRequired || calls != 1 {
+		t.Fatal("signed reservation did not reach its owner check", calls, err)
+	}
+	units, err := os.Open(rootFixture(t))
+	journalOK(t, err)
+	defer units.Close()
+	config, err := os.Open(rootFixture(t))
+	journalOK(t, err)
+	defer config.Close()
+	for _, request := range []struct {
+		name       string
+		opt        *os.File
+		rollback   *occupiedRollback
+		completed  *occupiedCompletion
+		unverified *occupiedUnverified
+	}{
+		{"rollback", q.opt, &occupiedRollback{}, nil, nil},
+		{"completion", nil, nil, &occupiedCompletion{}, nil},
+		{"unverified", q.opt, nil, nil, &occupiedUnverified{units, config, q.catalog.Initial.ManifestSHA256, hash(nil)}},
+	} {
+		t.Run(request.name, func(t *testing.T) {
+			if request.unverified != nil && !request.unverified.valid() {
+				t.Fatal("invalid diagnostic fixture")
+			}
+			calls = 0
+			_, err := review.inspectOutcome(ctx, request.opt, q.issuer, q.catalog, q.prior, q.rows, q.next.Observation, archive, request.rollback, request.completed, request.unverified)
+			if err != ErrRecoveryRequired || calls != 0 {
+				t.Fatal("intent-only scope reached a later diagnosis", calls, err)
+			}
+		})
 	}
 }
