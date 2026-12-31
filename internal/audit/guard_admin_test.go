@@ -31,6 +31,7 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
+	"internal/machines/upgrade_authorize.go canReviewUpgrade":                  "read: compares the authenticated principal with the session in memory. Issuance rechecks authority under lock and appendUpgrade records node.upgrade.authorize",
 	"internal/machines/teardown_sessions.go submit":                            "read: verifies one signature in memory, releaseTeardownExportWindow locks both sessions and audits the disclosure",
 	"internal/machines/upgrade_heartbeat_login.go ReviewUpgradeHeartbeatLogin": "read: pairs a reviewed login with the current administrator and locked session before registration",
 	"internal/machines/upgrade_heartbeat_source.go ReviewUpgradeHeartbeat":     "read: validates a snapshot in memory. Registration and confirmation each audit the original session under lock",
@@ -396,6 +397,8 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/httpapi/upgrade_authorize.go":           "refuses non-administrators before buffering. The issuer independently checks the session and administrator under lock",
+	"internal/machines/upgrade_authorize.go":          "canReviewUpgrade screens the session before the independent review, covered by adminSites",
 	"internal/httpapi/teardown_approval.go":           "refuses non-administrators before buffering. The issuer rechecks both administrators at release",
 	"internal/userclient/teardown_approval.go":        "checks the current session before submitting a detached signature. The server independently checks both sessions",
 	"internal/machines/teardown_sessions.go":          "checks administrator status on each detached approval before disclosure",
