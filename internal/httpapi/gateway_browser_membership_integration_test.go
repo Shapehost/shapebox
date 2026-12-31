@@ -15,14 +15,58 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/shapehost/shapebox/internal/a2lab"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/config"
 )
+
+// Both tests create fresh local HTTP fixtures. The operator cannot select a
+// target, a profile or an existing installation.
+func requireA2Database(t *testing.T) {
+	t.Helper()
+	db, err := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
+	if err != nil || !oidcBrowserDatabaseAllowed(db) {
+		t.Fatal("isolated loopback database required")
+	}
+}
+
+type a2BrowserMode int
+
+const (
+	a2Idle a2BrowserMode = iota
+	a2Dashboard
+	a2Interrupted
+	a2Private
+)
+
+// A real dashboard issues terminal reads and polls inventory. Keep its
+// results separate from the idle gateway timing checks.
+func TestA2DashboardBrowser(t *testing.T) {
+	if os.Getenv("SHAPEBOX_A2_DASHBOARD_BROWSER") != "1" {
+		t.Skip("requires disposable loopback PostgreSQL, Chromium and the adjacent test CLI")
+	}
+	requireA2Database(t)
+	for _, tc := range []struct {
+		name string
+		mode a2BrowserMode
+	}{{"terminal", a2Dashboard}, {"interrupted", a2Interrupted}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, machine, ctx, _, _ := terminalGatewayFixture(t)
+			a2BrowserRemoval(t, ctx, f, machine, "terminal", "operator", tc.mode, nil)
+		})
+	}
+	t.Run("desktop", func(t *testing.T) {
+		f, machine, _ := terminalRunningFixture(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		defer cancel()
+		desktopGatewayFixture(t, f, ctx)
+		a2BrowserRemoval(t, ctx, f, machine, "desktop", "viewer", a2Dashboard, nil)
+	})
+}
 
 // Test only the browser transport. The dashboard's inventory polling and
 // terminal read pump could otherwise trigger a close before the idle recheck.
@@ -30,14 +74,11 @@ func TestA2GatewayBrowser(t *testing.T) {
 	if os.Getenv("SHAPEBOX_A2_BROWSER") != "1" {
 		t.Skip("requires the hosted Chromium fixture")
 	}
-	db, err := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
-	if err != nil || !oidcBrowserDatabaseAllowed(db) {
-		t.Fatal("isolated loopback database required")
-	}
+	requireA2Database(t)
 	t.Run("terminal", func(t *testing.T) {
 		f, machine, ctx, exchanges, _ := terminalGatewayFixture(t)
 		var before int64
-		idleBrowserRemoval(t, ctx, f, machine, "terminal", "operator", func() { before = exchanges.Load() })
+		a2BrowserRemoval(t, ctx, f, machine, "terminal", "operator", a2Idle, func() { before = exchanges.Load() })
 		if before < 2 || exchanges.Load() != before {
 			t.Fatal("unexpected terminal dispatch during removal")
 		}
@@ -47,16 +88,20 @@ func TestA2GatewayBrowser(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 		defer cancel()
 		desktopGatewayFixture(t, f, ctx)
-		idleBrowserRemoval(t, ctx, f, machine, "desktop", "viewer", func() {})
+		a2BrowserRemoval(t, ctx, f, machine, "desktop", "viewer", a2Idle, func() {})
 	})
 }
 
-func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machine, surface, role string, ready func()) {
+func a2BrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, machine, surface, role string, mode a2BrowserMode, ready func()) {
 	t.Helper()
+	if (mode != a2Idle && mode != a2Dashboard && mode != a2Interrupted && mode != a2Private) ||
+		!(surface == "terminal" && role == "operator" || surface == "desktop" && role == "viewer") {
+		t.Fatal("unexpected A2 fixture")
+	}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal("A2 fixture operation failed")
 		}
 	}
 	token, _ := gatewayMember(t, f, f.project, role)
@@ -64,7 +109,7 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 	must(err)
 	admin, err := f.service.Authenticate(ctx, f.token)
 	must(err)
-	if member.User.PlatformAdmin || member.User.ID == admin.User.ID {
+	if !admin.User.PlatformAdmin || member.User.PlatformAdmin || member.User.ID == admin.User.ID {
 		t.Fatal("expected separate ordinary user")
 	}
 	server := httptest.NewUnstartedServer(nil)
@@ -78,7 +123,7 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 		must(EnableDesktopRelay(api, f.handler.desktopBroker, ctx))
 	}
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
+		if mode == a2Idle && r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html")
 			w.Write([]byte("<!doctype html><title>A2 idle transport</title><div id=screen></div>"))
 			return
@@ -94,7 +139,7 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 	must(err)
 	private, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
-	ca := filepath.Join(private, "server.pem")
+	ca := filepath.Join(private, "ca.pem")
 	state := filepath.Join(private, "admin")
 	must(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
 	cli := func(parent context.Context, action string, input []byte, args ...string) ([]byte, error) {
@@ -123,7 +168,14 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 	must(err)
 	stdout, err := cmd.StdoutPipe()
 	must(err)
+	var peer *os.File
+	if mode == a2Private {
+		peer = a2Peer(t, cmd)
+	}
 	must(cmd.Start())
+	if peer != nil {
+		must(cmd.ExtraFiles[0].Close())
+	}
 	defer func() {
 		stop()
 		if cmd.ProcessState == nil {
@@ -139,16 +191,43 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 			ClosedMS int64
 		}
 		if !lines.Scan() || json.Unmarshal(lines.Bytes(), &result) != nil || result.Stage != stage {
-			t.Fatal("missing Chromium observation", stage, "last stage", result.Stage)
+			t.Fatal("missing Chromium observation", stage)
 		}
 		return result.ClosedMS
 	}
-	must(send.Encode(map[string]any{
+	clockBound := func() int64 {
+		var dbTime time.Time
+		start := time.Now()
+		must(f.db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&dbTime))
+		bound := max(dbTime.Sub(start), time.Since(start)-dbTime.Sub(start)).Milliseconds() + 2
+		if bound > 1000 {
+			t.Fatal("unbounded database clock difference")
+		}
+		return bound
+	}
+	input := map[string]any{
 		"origin": origin, "pin": base64.StdEncoding.EncodeToString(pin[:]), "token": token,
 		"user": member.User.ID, "project": f.project, "machine": machine, "surface": surface, "role": role,
-	}))
-	expect("ready")
-	ready()
+	}
+	if mode != a2Idle {
+		rows, err := f.handler.machines.List(ctx, member.User.ID, f.project)
+		must(err)
+		if len(rows) != 1 || rows[0].ID != machine || rows[0].ProjectID != f.project || rows[0].Generation <= 0 ||
+			!rows[0].RuntimeCurrent || rows[0].DesiredState != "running" || rows[0].ObservedState != "running" {
+			t.Fatal("expected a single current dashboard machine")
+		}
+		input["dashboard"] = map[string]any{"generation": rows[0].Generation, "receipt_id": authzHex(t), "clock_error_ms": clockBound()}
+	}
+	if mode == a2Private {
+		input["dashboard"].(map[string]any)["private_channel"] = true
+	}
+	must(send.Encode(input))
+	if mode != a2Private {
+		expect("ready")
+	}
+	if mode == a2Idle {
+		ready()
+	}
 
 	checkRole := func(check context.Context, expected string) {
 		t.Helper()
@@ -205,35 +284,30 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 		}
 		return result
 	}
-	change := func(check context.Context, action, name string, spec auth.ProvisionSpec) auth.ProvisionReceipt {
-		t.Helper()
-		input, err := json.Marshal(spec)
-		must(err)
-		out, err := cli(check, strings.Replace(action, ".", "-", 1), input, "--request", name, "--project", f.project, "--user", member.User.ID, "--spec-stdin")
-		readback, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		result := committed(readback, action, name, spec)
-		var receipt auth.ProvisionReceipt
-		if err != nil || json.Unmarshal(out, &receipt) != nil || receipt != result {
-			t.Error("membership CLI response missing or inconsistent with commit")
-		}
-		return result
+	if mode == a2Private {
+		must(stdin.Close())
+		a2PrivateKit(t, ctx, peer, private, filepath.Dir(exe), input, admin.User.ID, committed)
+		expect("verified")
+		must(cmd.Wait())
+		checkRole(ctx, role)
+		return
 	}
-	removeName, restoreName := authzHex(t), authzHex(t)
-	removal := auth.ProvisionSpec{ExpectedRole: auth.ExpectedRole(role)}
-	attempted, restoring := false, false
+	cycle := a2lab.NewFixture(a2lab.Target{
+		Project: f.project, User: member.User.ID, Role: role,
+		RemoveName: authzHex(t), RestoreName: authzHex(t),
+	}, cli, committed)
+	cleanupStarted := false
 	restore := func() {
-		if !attempted || restoring {
+		if !cycle.Removed() || cleanupStarted {
 			return
 		}
-		restoring = true
+		cleanupStarted = true
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		committed(cleanup, "member.remove", removeName, removal)
 		checkRole(cleanup, "absent")
-		receipt := change(cleanup, "member.set", restoreName, auth.ProvisionSpec{Role: role, ExpectedRole: "absent"})
-		if receipt.Action != "member.set" || receipt.Role != role || receipt.ProjectID != f.project || receipt.UserID != member.User.ID {
-			t.Fatal("invalid restoration receipt")
+		acknowledged := cycle.Restore(cleanup)
+		if !cycle.Restored() {
+			t.Fatal("membership restoration proof failed")
 		}
 		checkRole(cleanup, role)
 		projects, err := f.service.Projects(cleanup, token)
@@ -241,26 +315,55 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 		if len(projects) != 1 || projects[0].ID != f.project || projects[0].Role != role {
 			t.Fatal("restoration not visible to original user")
 		}
+		if !acknowledged {
+			t.Fatal("membership restored but CLI confirmation failed")
+		}
+	}
+	if mode == a2Interrupted {
+		// Independently check the failure path, including a forgotten defer.
+		// Register this before restore so it runs after restoration.
+		defer func() {
+			check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if !cycle.Restored() {
+				t.Fatal("interrupted observation did not restore membership")
+			}
+			checkRole(check, role)
+			if !t.Failed() {
+				t.Log("Withheld removal receipt rejected, original role restored")
+			}
+		}()
 	}
 	defer restore()
 
-	var dbTime time.Time
-	start := time.Now()
-	must(f.db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&dbTime))
-	bound := max(dbTime.Sub(start), time.Since(start)-dbTime.Sub(start)).Milliseconds() + 2
-	if bound > 1000 {
-		t.Fatal("unbounded database clock difference")
+	bound := clockBound()
+	receipt, invoked, ok := cycle.Remove(ctx, bound)
+	if !ok {
+		t.Fatal("membership removal or its proof failed")
 	}
-	invoked := time.Now().UnixMilli()
-	attempted = true
-	receipt := change(ctx, "member.remove", removeName, removal)
 	issued := receipt.CreatedAt.UnixMilli()
 	if receipt.Action != "member.remove" || receipt.UserID != member.User.ID || receipt.ProjectID != f.project ||
 		issued < invoked-bound || issued > time.Now().UnixMilli()+bound {
 		t.Fatal("invalid removal receipt")
 	}
 	checkRole(ctx, "absent")
-	must(send.Encode("removed"))
+	switch mode {
+	case a2Idle:
+		must(send.Encode("removed"))
+	case a2Dashboard:
+		// The observer receives only the ordinary target's removal receipt.
+		must(send.Encode(receipt))
+	case a2Interrupted:
+		// Withhold the receipt after a real commit. The observer must refuse
+		// the result. Deferred cleanup must reconcile it and restore the role.
+		must(send.Encode("interrupted"))
+		must(stdin.Close())
+		expect("interrupted")
+		must(cmd.Wait())
+		return
+	default:
+		t.Fatal("unexpected browser mode")
+	}
 	closed := expect("denied")
 	if closed-invoked > 10000 || closed < invoked || closed < issued-bound || closed > time.Now().UnixMilli() {
 		t.Fatal("close not correlated with membership removal")
@@ -270,5 +373,9 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 	must(stdin.Close())
 	expect("verified")
 	must(cmd.Wait())
+	if mode == a2Dashboard {
+		t.Logf("Dashboard removal and restoration receipts verified, 4401 unauthorized, ticket 403, CLI invocation to close %d ms, receipt to close %+d ms, clock bound %d ms", closed-invoked, closed-issued, bound)
+		return
+	}
 	t.Logf("CLI removal and restoration receipts verified, idle 4401 unauthorized, ticket 403; invocation to close %d ms, receipt to close %+d ms, clock bound %d ms", closed-invoked, closed-issued, bound)
 }

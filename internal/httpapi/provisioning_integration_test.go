@@ -142,16 +142,48 @@ func TestProvisioningHTTPNormalLifecycleAndGuards(t *testing.T) {
 	}
 	post("", prefix+`,"spec":{"role":"admin","role":"operator"}}`, 400)
 	post("/remove", prefix+`,"spec":{"expected_role":"admin"}}`, 409)
+	// The lookup would remove a viewer if it accidentally submitted the
+	// missing operation. The conditional promotion below must still succeed.
+	lookup := prefix + `,"action":"member.remove","spec":{"expected_role":"viewer"}}`
+	post("/receipt", lookup, 404)
+	for _, extra := range []string{
+		`,"action":"project.create","spec":{}`,
+		`,"action":"member.remove","action":"member.set","spec":{"role":"admin"}`,
+		`,"action":"member.remove","password":"","spec":{}`,
+		`,"action":"member.remove","spec":{"expected_role":"viewer","expected_role":"operator"}`,
+		`,"action":"member.remove","spec":{"user_id":"x"}`,
+		`,"action":"member.remove"`,
+	} {
+		post("/receipt", prefix+extra+"}", 400)
+	}
+	if w = call("POST", member+"/receipt", json.RawMessage(lookup), ordinary, ordinary.CSRFToken, origin); w.Code != 401 {
+		t.Fatal("ordinary account receipt", w.Code)
+	}
+	if w = call("POST", member+"/receipt", json.RawMessage(lookup), admin, "", origin); w.Code != 403 {
+		t.Fatal("receipt CSRF", w.Code)
+	}
 	// The failed requests left both the viewer role and the key available.
 	grant := prefix + `,"spec":{"role":"operator","expected_role":"viewer"}}`
 	receipt := post("", grant, 200)
-	post("/remove", prefix+`,"spec":{},"password":""}`, 200)
+	removed := post("/remove", prefix+`,"spec":{},"password":""}`, 200)
+	post("/receipt", lookup, 404) // Same key, different precondition.
+	readSet := prefix + `,"action":"member.set","spec":{"role":"operator","expected_role":"viewer"}}`
+	readRemove := prefix + `,"action":"member.remove","spec":{}}`
+	if post("/receipt", readSet, 200) != receipt || post("/receipt", readRemove, 200) != removed {
+		t.Fatal("wrong receipt for shared key and distinct actions")
+	}
 	if post("", grant, 200) != receipt {
 		t.Fatal("historical membership receipt changed")
 	}
+	post("", `{"key":"66666666666666666666666666666666","spec":{"role":"operator","expected_role":"absent"}}`, 200)
+	if post("/receipt", readRemove, 200) != removed {
+		t.Fatal("removal receipt changed after restoration")
+	}
+	post("", `{"key":"77777777777777777777777777777777","spec":{"role":"viewer","expected_role":"operator"}}`, 200)
 	if e = s.Logout(ctx, admin.SessionToken); e != nil {
 		t.Fatal(e)
 	}
+	post("/receipt", readRemove, 401)
 	if w = call("GET", "/v1/admin/users"+cursor, nil, admin, "", origin); w.Code != 401 {
 		t.Fatal("revoked page", w.Code)
 	}
