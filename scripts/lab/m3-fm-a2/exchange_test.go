@@ -41,6 +41,7 @@ func TestExchange(t *testing.T) {
 	}{
 		{"terminal", 2, true, true}, {"desktop", 2, true, true},
 		{"wrong_admin", 0, false, false}, {"expired_session", 0, false, false},
+		{"administrator_target", 0, false, false}, {"disabled_target", 0, false, false},
 		{"duplicate", 0, false, false}, {"old_challenge", 0, false, false}, {"target_override", 0, false, false},
 		{"admin_changed", 0, false, false}, {"lost_removal", 2, true, false}, {"lost_restore", 2, true, false},
 		{"missing_lookup", 1, false, false}, {"conflicting_inventory", 1, false, false},
@@ -76,7 +77,10 @@ func TestExchange(t *testing.T) {
 				case "project-members":
 					list := auth.ProvisionInventory{Entries: []auth.ProvisionEntry{{ID: id("0"), Role: "owner"}}}
 					if current != "" {
-						list.Entries = append(list.Entries, auth.ProvisionEntry{ID: r.User, Role: current})
+						list.Entries = append(list.Entries, auth.ProvisionEntry{
+							ID: r.User, Role: current,
+							PlatformAdmin: test.name == "administrator_target", Disabled: test.name == "disabled_target",
+						})
 					}
 					if test.name == "conflicting_inventory" && writes == 1 {
 						list.Entries[0].Disabled = true
