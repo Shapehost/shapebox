@@ -146,6 +146,10 @@ func (r *corruptRecoveryChunk) Read(p []byte) (int, error) {
 type RecoveryWorker func(snapshotpublication.Backend, string, *nodepki.Issuer, [2]*os.File) RecoveryDelivery
 
 func CheckScheduledFencedDiskRecovery(t *testing.T, worker RecoveryWorker) {
+	checkScheduledFencedDiskRecovery(t, worker, nil)
+}
+
+func checkScheduledFencedDiskRecovery(t *testing.T, worker RecoveryWorker, guest *recoveryGuest) {
 	if os.Getenv("SHAPEBOX_TEST_RECOVERY_DISKS") != "1" {
 		t.Skip("requires disposable loopback S3 bucket and PostgreSQL 16 tools")
 	}
@@ -212,7 +216,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		sourceSocket, sourceSystem = socket, system
 		t.Setenv("SHAPEBOX_TEST_DATABASE_URL", dsn)
 		sourceDir, root = recoveryDir(t), recoveryDir(t)
-		src := seedRecoveryPublication(t, sourceDir, true)
+		src := seedRecoveryPair(t, sourceDir, true, guest)
 		schema, origin = src.schema, src.cfg.ExternalOrigin
 		fingerprint = sha256.Sum256(src.cert.Raw)
 		if err := src.db.QueryRowContext(t.Context(), "SELECT id FROM nodes WHERE cert_fingerprint=$1", fingerprint[:]).Scan(&node); err != nil {
@@ -491,7 +495,17 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 					if deliver == nil {
 						t.Fatal("missing worker delivery")
 					}
-					checkRecoveredAdmission(t, db, signer, issuer, ref, nil, deliver)
+					cmd := checkRecoveredAdmission(t, db, signer, issuer, ref, nil, deliver)
+					if guest != nil {
+						// Only the fenced worker reaches this point, after reopening the
+						// prepared journal and verifying the signed start grant.
+						guest.command, guest.backup = cmd, status.ManifestSHA256
+						for i, disk := range disks {
+							if _, err := disk.ReadAt(guest.disks[i], 0); err != nil {
+								t.Fatal("read recovered guest disk", err)
+							}
+						}
+					}
 					checkRecoveryScratchPair(t, disks, ref)
 				}) {
 					t.FailNow()

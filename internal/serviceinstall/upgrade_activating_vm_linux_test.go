@@ -14,6 +14,7 @@ import (
 // binds a new UUID and nonce to this launch. These checks prevent accidental
 // reuse on an installed system. They cannot attest the hypervisor.
 const activationVMMode = "disposable-ubuntu-24.04-kvm-v1"
+const activationFleetVMMode = "disposable-ubuntu-24.04-kvm-fleet-v2"
 
 // systemd 255 returns a nonzero status when no unit file matches. Require
 // a known unit alongside our pattern so a failed listing never proves absence.
@@ -90,13 +91,16 @@ func TestUpgradeActivatingDisposableVM(t *testing.T) {
 	if !ok {
 		t.Skip("requires a fresh offline Ubuntu 24.04 KVM guest")
 	}
-	if mode != activationVMMode || runtime.GOARCH != "amd64" || os.Getuid() != 0 || os.Geteuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
+	fleet := mode == activationFleetVMMode
+	pin, supplied := os.LookupEnv("SHAPEBOX_TEST_FLEET_PEER_SHA256")
+	if (!fleet && mode != activationVMMode) || fleet != supplied || (fleet && !validHash(pin)) ||
+		runtime.GOARCH != "amd64" || os.Getuid() != 0 || os.Geteuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
 		t.Fatal("expected an opted-in, disposable amd64 guest running as root")
 	}
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
-		case "HOME", "PATH", "LC_ALL", "SHAPEBOX_TEST_ACTIVATING_VM", "SHAPEBOX_TEST_VM_UUID", "SHAPEBOX_TEST_VM_BOOT_ID", "SHAPEBOX_TEST_VM_NONCE":
+		case "HOME", "PATH", "LC_ALL", "SHAPEBOX_TEST_ACTIVATING_VM", "SHAPEBOX_TEST_VM_UUID", "SHAPEBOX_TEST_VM_BOOT_ID", "SHAPEBOX_TEST_VM_NONCE", "SHAPEBOX_TEST_FLEET_PEER_SHA256":
 		default:
 			t.Fatal("run the probe with a clean environment")
 		}
@@ -172,6 +176,9 @@ func TestUpgradeActivatingDisposableVM(t *testing.T) {
 	t.Run("node_policy", func(t *testing.T) { probeServicePolicy(t, nodeUnitName, false) })
 	t.Run("helper_activation", func(t *testing.T) { probeServicePolicy(t, helperUnitName, false) })
 	t.Run("skipped_helper", func(t *testing.T) { probeServicePolicy(t, helperUnitName, true) })
+	if fleet && !t.Failed() {
+		t.Run("gated_notify", probeGatedNotify)
+	}
 }
 
 // Use a real blocking manager job. The stand-in gate has no peer, just
