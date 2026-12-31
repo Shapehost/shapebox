@@ -22,11 +22,74 @@ import (
 // needed here. The test never controls systemd or writes installed paths.
 const ins01DrainedForms = "/root/ins01vm/forms"
 
+// These selectors affect only the stopped-workspace measurement. They do
+// not change the releases accepted by the installed upgrade writer.
+type drainedPair struct {
+	from, to       string
+	source, target string
+}
+
+func drainedSelection(mode string) (drainedPair, bool) {
+	const (
+		ci4 = "40f7d005940b4f5af11bda1d2874cc4837237303"
+		ci5 = "77584f4906fc1dbfe9c9e1eeee1e6cd01f98adf7"
+		ci6 = "a7a317deaa4f16678542f3f1f9b9594decbfbb0c"
+	)
+	switch mode {
+	case "disposable-helper-v1":
+		return drainedPair{from: ins01R1, to: ins01R2}, true
+	case "disposable-helper-ci5-v1":
+		return drainedPair{"v0.0.0-ci.4", "v0.0.0-ci.5", ci4, ci5}, true
+	case "disposable-helper-ci6-v1":
+		return drainedPair{"v0.0.0-ci.5", "v0.0.0-ci.6", ci5, ci6}, true
+	default:
+		return drainedPair{}, false
+	}
+}
+
+func (d drainedPair) matches(r ins01PairReview) bool {
+	return d.from != "" && d.to != "" && r.PreviousRelease == d.from && r.CPRelease == d.to &&
+		(d.target == "" || d.source == r.R1.Source && d.target == r.R2.Source)
+}
+
+func TestDrainedPairSelection(t *testing.T) {
+	legacy, ok := drainedSelection("disposable-helper-v1")
+	if !ok || !legacy.matches(ins01PairReview{PreviousRelease: ins01R1, CPRelease: ins01R2}) {
+		t.Fatal("original selection changed")
+	}
+	for _, mode := range []string{"", "disposable-helper-ci4-v1", "disposable-helper-ci5-v1 "} {
+		if d, ok := drainedSelection(mode); ok || d.matches(ins01PairReview{}) {
+			t.Fatal("accepted invalid selection")
+		}
+	}
+	for _, mode := range []string{"disposable-helper-ci5-v1", "disposable-helper-ci6-v1"} {
+		d, ok := drainedSelection(mode)
+		r := ins01PairReview{PreviousRelease: d.from, CPRelease: d.to}
+		r.R1.Source, r.R2.Source = d.source, d.target
+		if !ok || d.source == d.target || len(d.source) != 40 || len(d.target) != 40 || !d.matches(r) {
+			t.Fatal("unexpected signed pair")
+		}
+		for _, change := range []func(*ins01PairReview){
+			func(r *ins01PairReview) { r.PreviousRelease = d.to },
+			func(r *ins01PairReview) { r.CPRelease = d.from },
+			func(r *ins01PairReview) { r.R1.Source = d.target },
+			func(r *ins01PairReview) { r.R2.Source = d.source },
+		} {
+			bad := r
+			change(&bad)
+			if d.matches(bad) {
+				t.Fatal("accepted a different test release")
+			}
+		}
+	}
+}
+
 func ins01DrainedInputs(t *testing.T, ctx context.Context) (Plan, ins01PairReview, string) {
 	t.Helper()
 	vm := exec.CommandContext(ctx, "/usr/bin/systemd-detect-virt", "--vm", "--quiet")
 	vm.Env = []string{}
-	if os.Geteuid() != 0 || os.Getegid() != 0 || os.Getenv("SHAPEBOX_INS01_DRAINED_VM") != "disposable-helper-v1" || vm.Run() != nil {
+	pair, selected := drainedSelection(os.Getenv("SHAPEBOX_INS01_DRAINED_VM"))
+	if os.Geteuid() != 0 || os.Getegid() != 0 || !selected || vm.Run() != nil {
 		t.Fatal("requires explicit disposable root systemd VM")
 	}
 	p, err := LoadPlan(os.Getenv("SHAPEBOX_INS01_R1_PLAN"))
@@ -43,7 +106,7 @@ func ins01DrainedInputs(t *testing.T, ctx context.Context) (Plan, ins01PairRevie
 	raw, err := readPinned(Pin{ins01PairDir + "/review.json", os.Getenv("SHAPEBOX_INS01_PAIR_SHA256")}, maxJSON)
 	var r ins01PairReview
 	if err != nil || !bytes.HasSuffix(raw, []byte("\n")) || !canonicalUpgradeRecord(strings.TrimSuffix(string(raw), "\n"), &r) ||
-		r.PreviousRelease != ins01R1 || r.CPRelease != ins01R2 || r.CPSchemaVersion != 118 || r.MinSecurityEpoch != 0 ||
+		!pair.matches(r) || r.CPSchemaVersion != 118 || r.MinSecurityEpoch != 0 ||
 		p.Agent.SHA256 != r.R1.Agent || r.R1.Agent == r.R2.Agent || r.R1.Source == r.R2.Source {
 		t.Fatal("unexpected signed pair")
 	}
@@ -53,7 +116,7 @@ func ins01DrainedInputs(t *testing.T, ctx context.Context) (Plan, ins01PairRevie
 func drainedArchive(t *testing.T, r ins01PairReview, version string) upgradeReleaseArchive {
 	t.Helper()
 	key, err := release.ReadTrustedKey(ins01PairDir + "/publisher.pem")
-	if err != nil || release.KeyID(key) != r.Publisher || (version != ins01R1 && version != ins01R2) {
+	if err != nil || release.KeyID(key) != r.Publisher || (version != r.PreviousRelease && version != r.CPRelease) {
 		t.Fatal("wrong test release")
 	}
 	base := ins01PairDir + "/" + ins01PairBase(version)
@@ -74,15 +137,19 @@ func TestINS01VMDrainedForms(t *testing.T) {
 			t.Fatal("fixture path already occupied")
 		}
 	}
-	a := drainedArchive(t, r, ins01R2)
+	a := drainedArchive(t, r, r.CPRelease)
 	m, compat, pins, err := release.VerifyWithDigests(ctx, a.Manifest, a.Signature, a.Archive, a.Key, release.Expectation{
-		Version: ins01R2, OS: "linux", Arch: "amd64", MinSecurityEpoch: r.MinSecurityEpoch,
+		Version: r.CPRelease, OS: "linux", Arch: "amd64", MinSecurityEpoch: r.MinSecurityEpoch,
 		ExpectedArchiveSHA256: r.R2.Archive, ExpectedSourceCommit: r.R2.Source,
 	})
 	entry, ok := release.UpgradeNodeAgent(m, compat, r.CPSchemaVersion)
-	if err != nil || !ok || entry.SHA256 != r.R2.Agent || compat.SHA256 != r.R2.Compat ||
+	if err != nil || !ok || compat == nil || entry.SHA256 != r.R2.Agent || compat.SHA256 != r.R2.Compat ||
 		pins.ManifestSHA256 != r.R2.Manifest || pins.SignatureSHA256 != r.R2.Signature {
 		t.Fatal("candidate verification failed")
+	}
+	if pair, _ := drainedSelection(os.Getenv("SHAPEBOX_INS01_DRAINED_VM")); pair.target != "" &&
+		(compat.Record.HelperStartWritesState || compat.Record.NodeRollbackFloor != r.PreviousRelease) {
+		t.Fatal("unexpected candidate startup declaration or rollback floor")
 	}
 	target, ok := upgradedPlan(p, m)
 	if !ok || !bytes.Equal(helperConfigBytes(p), helperConfigBytes(target)) {
@@ -129,7 +196,7 @@ func TestINS01VMDrainedSample(t *testing.T) {
 	version := os.Getenv("SHAPEBOX_INS01_HELPER_RELEASE")
 	a := drainedArchive(t, r, version)
 	pins := r.R1
-	if version == ins01R2 {
+	if version == r.CPRelease {
 		pins = r.R2
 	}
 	path := releaseRoot + "/releases/" + pins.Agent + "/node-agent"

@@ -83,6 +83,16 @@ func TestProvisioningNormalUsersProjectsAndReplay(t *testing.T) {
 	if _, e = s.Provision(ctx, admin.SessionToken, key(), "member.remove", remove, ""); e != nil {
 		t.Fatal(e)
 	}
+	// A receipt lookup must preserve both later changes and the audit count.
+	if got, err := s.MembershipReceipt(ctx, admin.SessionToken, setKey, "member.set", member); err != nil || got.ID != set.ID || !got.CreatedAt.Equal(set.CreatedAt) {
+		t.Fatal("historical assignment lookup", err)
+	}
+	if _, err := s.MembershipReceipt(ctx, admin.SessionToken, key(), "member.set", member); !errors.Is(err, ErrNotFound) {
+		t.Fatal("missing assignment was submitted", err)
+	}
+	if _, err := s.MembershipReceipt(ctx, admin.SessionToken, createKey, "user.create", spec); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal("non-membership lookup", err)
+	}
 	replay, e = s.Provision(ctx, admin.SessionToken, setKey, "member.set", member, "")
 	if e != nil || replay.ID != set.ID {
 		t.Fatal("membership replay", e)
@@ -149,6 +159,9 @@ func TestProvisioningNormalUsersProjectsAndReplay(t *testing.T) {
 	// deliberately no product API for creating/promoting platform administrators.
 	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=false WHERE id=$1`, admin.User.ID); e != nil {
 		t.Fatal(e)
+	}
+	if _, err := s.MembershipReceipt(ctx, admin.SessionToken, setKey, "member.set", member); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("demoted administrator read a receipt", err)
 	}
 	if _, e = s.Provision(ctx, admin.SessionToken, setKey, "member.set", member, ""); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("demoted admin replay", e)
@@ -310,6 +323,25 @@ func TestProvisioningExpectedRoleConcurrentEdits(t *testing.T) {
 	changed := add
 	changed.ExpectedRole = "viewer"
 	conflict(key, "member.set", changed) // Same key and desired role, different precondition.
+
+	// Even a second platform administrator cannot query the original actor's
+	// receipt. All valid but unmatched bindings have the same outcome.
+	wrongProject, wrongMember := add, add
+	wrongProject.ProjectID, wrongMember.UserID = provisionKey(t), admin.User.ID
+	for _, tc := range []struct {
+		token string
+		spec  ProvisionSpec
+	}{
+		{second.SessionToken, add},
+		{admin.SessionToken, wrongProject},
+		{admin.SessionToken, wrongMember},
+		{admin.SessionToken, changed},
+	} {
+		got, err := s.MembershipReceipt(ctx, tc.token, key, "member.set", tc.spec)
+		if !errors.Is(err, ErrNotFound) || got != (ProvisionReceipt{}) {
+			t.Fatal("receipt escaped its exact binding", err)
+		}
+	}
 
 	// Both administrators reviewed viewer access. Only one edit may commit.
 	edit := changed
