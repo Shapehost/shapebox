@@ -27,7 +27,8 @@ type INS01VMReceipt struct {
 	ReserveIntent    bool            // Separate one-use test permission to occupy the owner slot.
 	BindSource       bool            // Also compare the installed fleet holder before release.
 	CompareJournal   bool            // Also compare a second decision against the occupied slot. No write.
-	SpendJournal     bool            // Separately approved one-use claim only. No child or journal.
+	SpendJournal     bool            // Separately approved one-use claim.
+	RetainIntent     bool            // Disposable writer only. Stop after the linked intent.
 	owner            *ins01OwnerFixture
 }
 
@@ -51,7 +52,8 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 		q.GenerationSHA256 != enrolled.Generation || q.ValiditySeconds != 600 {
 		return "echo-input"
 	}
-	if e.ReserveIntent && e.OwnerReview == nil || e.BindSource && !e.ReserveIntent || e.CompareJournal && !e.BindSource || e.SpendJournal && !e.CompareJournal {
+	if e.ReserveIntent && e.OwnerReview == nil || e.BindSource && !e.ReserveIntent || e.CompareJournal && !e.BindSource || e.SpendJournal && !e.CompareJournal ||
+		e.RetainIntent && (!e.SpendJournal || !INS01WriterEnabled) || reviewedINS01Retention(ctx) != nil {
 		return "owner-mode"
 	}
 	if e.OwnerReview != nil {
@@ -69,6 +71,13 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 			return "owner-pin"
 		}
 		e.owner = &ins01OwnerFixture{root: dir, pin: pin}
+	}
+	if e.RetainIntent {
+		trial := newINS01Retention()
+		if trial == nil {
+			return "writer-disabled"
+		}
+		ctx = context.WithValue(ctx, ins01RetentionKey{}, trial)
 	}
 	ctx, lose := context.WithTimeout(ctx, 25*time.Second)
 	defer lose()
@@ -119,25 +128,30 @@ func (first ins01VMFirst) echoLocked(ctx context.Context, lose context.CancelFun
 	if err != nil || len(before.attempts) != 0 || requireNoUpgradeJournal(data) != nil {
 		return "echo-journal"
 	}
-	stable := func() bool {
+	stable := func(finished bool) bool {
 		start := time.Now().Round(0)
 		o, err := runningGenesis(ctx, p)
 		if err != nil || !o.Helper.Valid() || !o.Helper.RestrictedNetwork || o.Helper.Generation.ResourceEnvelope != nil ||
 			o.Helper.SHA256 != first.enrolled.Generation || o.RuntimeTrustSHA256 != hash([]byte(initial.RuntimeTrust)) ||
 			o.Host.ObservedAt.Before(start) || o.Host.ObservedAt.After(time.Now()) ||
 			checkUpgradeHost(p, o.Host, o.Helper.Generation, first.expiry, o.Host.ObservedAt) != nil ||
-			first.in.protected(ctx) != nil || !state.intactInstallation(p, o.Host, false) || requireNoUpgradeJournal(data) != nil {
+			first.in.protected(ctx) != nil || !state.intactInstallation(p, o.Host, false) {
 			return false
 		}
 		after, scanErr := scanUpgradeJournal(data, nil)
 		id, statErr := upgradeIdentityStamp(state.agent)
 		dir, liveMount, intact := upgradeAgentLockParent(state.agent)
 		end, lockErr := lockedUpgradeDataStamp(data)
-		return scanErr == nil && reflect.DeepEqual(before, after) && statErr == nil && id == identity &&
-			intact && dir == agent && liveMount == mount && lockErr == nil && end == root && rootPath(data.Name(), true) == nil &&
+		same := reflect.DeepEqual(before, after) && end == root && requireNoUpgradeJournal(data) == nil
+		if finished && e.RetainIntent {
+			r := reviewedINS01Retention(ctx)
+			same = r != nil && r.changed(root, before) && r.final(data) == nil
+		}
+		return scanErr == nil && same && statErr == nil && id == identity &&
+			intact && dir == agent && liveMount == mount && lockErr == nil && rootPath(data.Name(), true) == nil &&
 			first.expiry.After(time.Now().Add(30*time.Minute)) && !upgradeReviewExpired(ctx)
 	}
-	if !stable() {
+	if !stable(false) {
 		return "echo-observation"
 	}
 	// The owner must acquire its lock before DATA. End the receipt's
@@ -146,7 +160,7 @@ func (first ins01VMFirst) echoLocked(ctx context.Context, lose context.CancelFun
 	handedOff := false
 	if e.owner != nil {
 		e.owner.relock = func(compare func() string) string {
-			if handedOff || compare == nil || !stable() {
+			if handedOff || compare == nil || !stable(false) {
 				return "owner-handoff"
 			}
 			handedOff = true
@@ -169,7 +183,7 @@ func (first ins01VMFirst) echoLocked(ctx context.Context, lose context.CancelFun
 	if step := first.compareEcho(ctx, lose, data, initial, archive, e); step != "" {
 		return step
 	}
-	if handedOff != (e.owner != nil) || !stable() {
+	if handedOff != (e.owner != nil) || !stable(true) {
 		return "echo-changed"
 	}
 	return ""
@@ -236,6 +250,9 @@ func (first ins01VMFirst) compareEcho(ctx context.Context, lose context.CancelFu
 	order := receiptOrder + ins01ProposalOrder
 	if e.owner != nil {
 		order += "oijjic"
+		if e.RetainIntent {
+			order += "ijji"
+		}
 	}
 	seen := map[[32]byte]bool{}
 	check := func(step context.Context, role byte, node string, nonce [32]byte) bool {

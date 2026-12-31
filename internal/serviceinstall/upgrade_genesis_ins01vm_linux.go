@@ -147,7 +147,7 @@ func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion
 	if step != "" {
 		return step
 	}
-	if err != nil || after != live || !in.state.intactInstallation(p, p.Snapshot, false) || requireNoUpgradeJournal(data) != nil {
+	if err != nil || after != live || !in.state.intactInstallation(p, p.Snapshot, false) || checkINS01Ending(ctx, data) != nil {
 		return "genesis-continuity"
 	}
 	final, err := readINS01PairInputs(p, path)

@@ -23,7 +23,22 @@ func (first ins01VMFirst) compareOwner(ctx context.Context, opt *os.File, s upgr
 		return "owner-input"
 	}
 	var journal *ins01JournalReview
-	if issued.CompareJournal {
+	trial := reviewedINS01Retention(ctx)
+	if trial != nil {
+		if !issued.RetainIntent || !issued.SpendJournal {
+			return "writer-mode"
+		}
+		channels, dir, stamp, err := trial.open(ctx, first.enrolled.Node, a.journal)
+		if err != nil {
+			return "writer-open"
+		}
+		journal = &ins01JournalReview{dir, stamp, channels}
+		defer func() {
+			if trial.close(why == "") != nil && why == "" {
+				why = "writer-close"
+			}
+		}()
+	} else if issued.CompareJournal {
 		var err error
 		journal, err = openINS01Journal()
 		if err != nil {
@@ -183,6 +198,11 @@ func (first ins01VMFirst) reserveINS01Slot(ctx, owner context.Context, r writerI
 	}
 	if why != "" {
 		return why
+	}
+	if trial := reviewedINS01Retention(ctx); trial != nil {
+		if !spend || trial.inspect(ctx, r, q, want) != nil {
+			return "writer-recovery"
+		}
 	}
 	// A second supervisor must refuse the occupied file even with fresh
 	// in-memory state. The original owner cannot use the permission twice.

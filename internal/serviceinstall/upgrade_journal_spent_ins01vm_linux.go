@@ -2,7 +2,10 @@
 
 package serviceinstall
 
-import "context"
+import (
+	"context"
+	"crypto/ed25519"
+)
 
 // The claim creates its own cancelable child. Mark just this invocation,
 // pin the first callback's context and compare it with the returned claim.
@@ -30,16 +33,21 @@ func (w *ins01JournalWatch) accepts(step context.Context) bool {
 	return step == w.bound
 }
 
-// Spend only the transport attempt. The original source guards take the
+// The default rehearsal spends only the transport attempt. The explicit
+// retained-intent mode binds a separate permission. Both paths take the
 // exact lifetime context and still do all I/O under the shorter receipt
 // watch. No executable, issuer challenge or connection is supplied here.
-func (j *ins01JournalReview) spend(ctx context.Context, r writerIntentReservation, v writerIntentTransport, permit writerJournalPermit, channels writerJournalChannels, inputs writerJournalSource) string {
+func (j *ins01JournalReview) spend(ctx context.Context, r writerIntentReservation, v writerIntentTransport, permit writerJournalPermit, channels writerJournalChannels, inputs writerJournalSource, key ed25519.PrivateKey) string {
 	l := r.life
 	if l == nil || v.sample == nil || v.review.input.protected == nil || upgradeReviewExpired(ctx) {
 		return "claim-input"
 	}
 	watch := &ins01JournalWatch{receipt: ctx, forward: l.forward}
 	prepared := context.WithValue(l.forward, ins01JournalKey{}, watch)
+	trial := reviewedINS01Retention(ctx)
+	if trial != nil {
+		prepared = trial.prepare(prepared)
+	}
 	checked := v
 	checked.review.input.protected = func(step context.Context) error {
 		if !watch.accepts(step) || v.review.input.protected(l.forward) != nil || !watch.accepts(step) {
@@ -65,15 +73,25 @@ func (j *ins01JournalReview) spend(ctx context.Context, r writerIntentReservatio
 	}
 	active := sampled && watch.bound == claim.ctx && watch.accepts(claim.ctx) &&
 		claim.held() && r.holds(l.forward, v) && l.waitedAt.IsZero()
-	verified := active && inputs.verify(ctx, claim.ctx, claim.transport, permit, claim.ticket) == nil &&
-		watch.accepts(claim.ctx) && permit.pins.checkedSlot(r, v, j.dir, channels) == claim.slot &&
-		claim.held() && l.intact(ctx) == nil
+	why := "claim-source"
+	if active {
+		if trial != nil {
+			why = trial.publish(ctx, claim, inputs, key)
+		} else if inputs.verify(ctx, claim.ctx, claim.transport, permit, claim.ticket) == nil &&
+			permit.pins.checkedSlot(r, v, j.dir, channels) == claim.slot {
+			why = ""
+		}
+	}
+	verified := why == "" && watch.accepts(claim.ctx) && claim.held() && l.intact(ctx) == nil
 	claim.finish()
 	if !active || claim.ctx.Err() != context.Canceled || !l.started || l.running ||
 		!r.holds(l.forward, v) || l.intact(ctx) != nil || upgradeReviewExpired(ctx) {
 		return "claim-retirement"
 	}
 	if !verified {
+		if why != "" {
+			return why
+		}
 		return "claim-source"
 	}
 
