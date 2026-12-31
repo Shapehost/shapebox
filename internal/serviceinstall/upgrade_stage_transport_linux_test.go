@@ -162,7 +162,7 @@ func TestInstalledStageTransport(t *testing.T) {
 	t.Run("signed_supervisor_exit", func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, "signed_supervisor_exit") })
 	// The separate owner drill requires a private disk-backed /root.
 	if os.Getenv("SHAPEBOX_TEST_STAGE_OWNER") == "1" {
-		for _, mode := range []string{"signed_owner_exit", "signed_owner_rollback"} {
+		for _, mode := range []string{"signed_owner_exit", "signed_owner_rollback", "signed_owner_unverified"} {
 			t.Run(mode, func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, mode) })
 		}
 	}

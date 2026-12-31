@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidruntime"
 )
 
 func TestAndroidPackageListBounds(t *testing.T) {
@@ -85,6 +86,42 @@ func TestAndroidInstalledAPKProof(t *testing.T) {
 				t.Fatal("incomplete proof", resolves, hashes)
 			}
 		})
+	}
+}
+
+func TestAndroidTextRequiresPinnedRuntime(t *testing.T) {
+	if androidruntime.ImageID != "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392" ||
+		androidruntime.ArchiveSHA256 != "caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8" {
+		t.Fatal("recheck the managed IME runtime paths for this image")
+	}
+	for _, pinnedProfile := range []bool{false, true} {
+		p, q := androidFixture()
+		c := androidTestContainer(q, p)
+		if pinnedProfile {
+			p.ImageID = androidruntime.ImageID // live image still differs
+			q.ProfileSHA256 = p.SHA256()
+		}
+		c.State.StartedAt = "2026-11-15T10:00:00Z"
+		epoch, err := androidContainerEpoch(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := androidops.Binding{Version: 2, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, ProfileSHA256: q.ProfileSHA256, ContainerID: c.ID, ContainerEpoch: epoch}
+		request := androidops.Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "text", Binding: &binding, DisplayEpoch: strings.Repeat("d", 32), Text: "hello"}
+		if !request.Valid() {
+			t.Fatal("invalid text fixture")
+		}
+		calls := 0
+		b := &linuxAndroidBackend{run: func(_ context.Context, bin string, args ...string) ([]byte, error) {
+			calls++
+			if calls != 1 || bin != "/usr/bin/docker" || !slices.Equal(args, []string{"inspect", "--type", "container", p.Container}) {
+				t.Fatal("unexpected command on an unreviewed image")
+			}
+			return json.Marshal([]androidContainer{c})
+		}}
+		if _, err := b.Action(t.Context(), p, request, binding, strings.Repeat("b", 32)); err != errAndroid || calls != 1 {
+			t.Fatal("unexpected text attempt on an unreviewed image")
+		}
 	}
 }
 
