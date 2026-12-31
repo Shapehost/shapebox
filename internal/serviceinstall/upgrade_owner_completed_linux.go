@@ -38,7 +38,7 @@ func (r occupiedUpgradeReview) reviewCompleted(ctx context.Context, w upgradeIss
 	// The first owner check runs before opening DATA or the inventory.
 	completed.responder.catalog = completed.responder.catalog.clonePins()
 	completed.responder.issuer = bytes.Clone(completed.responder.issuer)
-	_, err := r.inspectOutcome(ctx, nil, w, s, prior, rows, observation, a, nil, &completed)
+	_, err := r.inspectOutcome(ctx, nil, w, s, prior, rows, observation, a, nil, &completed, nil)
 	return err
 }
 
