@@ -523,3 +523,21 @@ the occupied owner slot and DATA for a fresh read of both releases
 and the retained custody record. Stop with the original services running.
 Check these pins again after worker resumption. Never switch services,
 clear the slot or continue a failed attempt from this fixture.
+
+### Compare the retained staged state with the owner
+
+While the first writer still holds its service locks, have the test
+owner seal the exact three records, backup directory and contents,
+release files, service configuration and custody evidence. The owner
+answers a fresh challenge for this digest under
+`shapebox/upgrade-owner-prefix-readback/v1`. The caller cannot supply a
+replacement digest or reuse a response as permission to write.
+
+After retiring the claim, reopen the occupied slot under the owner
+lock, then acquire DATA and the service locks. Require a fresh owner
+challenge before and after the independent inventory and issuer checks.
+Check contention on the real lock files, the audit row and the original
+invocations throughout. Require four fresh mTLS connections during
+recovery and eight in total. The comparison is single-use. Any changed
+record, failed challenge or expired observation ends the attempt without
+releasing the slot or moving on to a service stop.
