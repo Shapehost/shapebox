@@ -144,11 +144,7 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 	if !live() || r.check(ctx) != nil || !live() || !a.separate(scope, r.root) || rootPath(scope.dataDir, true) != nil {
 		return refuse()
 	}
-	dir, ok := ownerDirectoryStamp(r.root)
-	if !ok || dir != r.pin.dir {
-		return refuse()
-	}
-	fd, openErr := openOwnerFile(r.root, upgradeOwnerLockName, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
+	fd, openErr := lockUpgradeServiceOwner(r.root, r.pin)
 	if openErr != nil {
 		return refuse()
 	}
@@ -157,10 +153,8 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 			result, err = refuse()
 		}
 	}()
-	lock, ok := ownerFileStamp(fd, 0)
 	var fs unix.Statfs_t
-	if !ok || lock != r.pin.file || unix.Fstatfs(fd, &fs) != nil || uint32(fs.Type) == unix.TMPFS_MAGIC ||
-		uint32(fs.Type) == unix.RAMFS_MAGIC || unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+	if !live() || unix.Fstatfs(fd, &fs) != nil || uint32(fs.Type) == unix.TMPFS_MAGIC || uint32(fs.Type) == unix.RAMFS_MAGIC {
 		return refuse()
 	}
 	stamp, matches := readOwnerAttempt(r.root, string(raw))
@@ -169,7 +163,7 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 	}
 	slot := ownerAttempt{stamp: stamp, raw: string(raw)}
 	intact := func() bool {
-		return live() && ownerSlotIntact(r.root, fd, dir, lock, slot) && live()
+		return live() && ownerSlotIntact(r.root, fd, r.pin.dir, r.pin.file, slot) && live()
 	}
 	a.owner = slot.commitment()
 	if a.owner == "" || !intact() {

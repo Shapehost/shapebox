@@ -6,6 +6,10 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/guestprotocol"
 )
 
 // Exercise the Python producer and the Go consumer together using only a
@@ -32,7 +36,7 @@ with tempfile.TemporaryDirectory() as root:
         body = observer.cpu(OP, cgroups=groups, monotonic_ns=lambda: 77)
     else:
         raise ValueError(verb)
-    print(json.dumps(dict(body, version=1, verb=verb, machine_id='m1')))
+    print(json.dumps(dict(version=1, verb=verb, machine_id='m1', **body)))
 PY`)
 	p, err := o.Privilege(t.Context(), ref)
 	if err != nil {
@@ -40,6 +44,13 @@ PY`)
 	}
 	if bad := PrivilegeVerdict(p); len(bad) != 0 {
 		t.Fatal(bad)
+	}
+	profile := guestprotocol.AndroidProfile{Version: 1, ImageID: androidruntime.ImageID, Container: androidruntime.Container,
+		RootDevice: androidruntime.RootDevice, DataDevice: androidruntime.DataDevice}
+	b := androidops.Binding{Version: 2, GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("e", 32),
+		ProfileSHA256: profile.SHA256(), ContainerID: strings.Repeat("c", 64), ContainerEpoch: strings.Repeat("b", 64)}
+	if p.Startup.BeforeBytes != 65536 || p.Startup.AfterBytes != 8192 || p.Startup.BindingSHA256 != p.Startup.binding(ref, b) {
+		t.Fatal("observer and driver disagree on the initial startup")
 	}
 	sample, err := o.CPU(t.Context(), ref)
 	if err != nil || sample.Cgroup != p.VMMCgroup || sample.UsageUSec != 123456 {

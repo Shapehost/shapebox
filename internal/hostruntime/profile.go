@@ -89,14 +89,14 @@ func validateProfile(ctx context.Context, p Profile) error {
 	return validateProfileArtifacts(ctx, p, profileWorkspace, false)
 }
 
-// Manager construction and Start each re-read both disks in parallel.
-// The fleet supplies a descriptor-based workspace check during construction
-// (SEC-90 slice 5g). Start and standalone construction check by path.
+// Initial fleet validation, manager construction and Start each re-read
+// both disks in parallel. The fleet supplies a descriptor-based workspace
+// check for its managers (SEC-90 slice 5g). Other callers check by path.
 func validateProfileWith(ctx context.Context, p Profile, workspace func(Profile) error) error {
 	return validateProfileArtifacts(ctx, p, workspace, true)
 }
 
-// Profile loading, plain Run and initial fleet construction stay serial.
+// Profile loading and plain Run stay serial.
 func validateProfileArtifacts(ctx context.Context, p Profile, workspace func(Profile) error, pairDisks bool) error {
 	if !validAndroidBootProfile(p) {
 		return ErrInvalid

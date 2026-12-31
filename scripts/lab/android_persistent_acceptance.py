@@ -21,7 +21,7 @@ from boot_smoke import BASE, RUNTIME, PINS, run
 from checkpoint_smoke import UID, require, clone
 
 BUSYBOX_SHA = 'dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14'
-TEXT_IME_SHA = '4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de'
+TEXT_IME_SHA = 'c2b9ade73ba122ad427d5f6d8daa78a1b0f71f3af9707590de651e9b2fd00cd1'
 PROFILE_FILES = {'android-text-ime.apk', 'android-profile.json', 'android-startup.service', 'android-adb.service', 'android-file-stream.service', 'android-desktop.service'}
 GIB = 1024**3
 GEOMETRY = {'root.ext4': 4*GIB, 'data.ext4': 8*GIB}
@@ -31,21 +31,32 @@ PROFILE = {'version': 1, 'image_id': IMAGE_ID, 'container': 'agents-cloud-androi
 
 class PersistentRuntime(AndroidRuntime):
     def request(self, request):
+        action_probe = getattr(self, '_cold_input', None) if request.get('op') == 'android_action' else None
         self.alive()
-        deadline = time.monotonic()+20
+        if type(action_probe) is dict:
+            action_probe['status'] = 'transport'
+        # A typed action may run for 30 seconds. Allow the same two seconds
+        # of transport overhead as the managed host, without resending it.
+        deadline = time.monotonic() + (32 if request.get('op') == 'android_action' else 20)
+        deadline = min(deadline, getattr(self, 'deadline', deadline))
+
+        def remaining():
+            budget = deadline - time.monotonic()
+            require(budget > 0, 'Guest transport deadline exceeded')
+            return budget
+
         def receive(stream, size):
             value = b''
             while len(value) < size:
-                remaining = deadline-time.monotonic()
-                require(remaining > 0, 'Guest transport deadline exceeded')
-                stream.settimeout(remaining)
+                stream.settimeout(remaining())
                 part = stream.recv(size-len(value))
                 require(bool(part), 'Incomplete guest frame')
                 value += part
             return value
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
-            stream.settimeout(20)
+            stream.settimeout(remaining())
             stream.connect(f'/proc/{self.proc.pid}/root/vsock.sock')
+            stream.settimeout(remaining())
             stream.sendall(b'CONNECT 1024\n')
             handshake = b''
             while not handshake.endswith(b'\n') and len(handshake) < 64:
@@ -53,14 +64,30 @@ class PersistentRuntime(AndroidRuntime):
             require(handshake.startswith(b'OK ') and handshake.endswith(b'\n'), 'Vsock handshake rejected')
             raw = canonical(request)
             require(len(raw) <= 65536, 'Request frame too large')
+            stream.settimeout(remaining())
             stream.sendall(struct.pack('!I', len(raw))+raw)
             size = struct.unpack('!I', receive(stream, 4))[0]
             require(0 < size <= 65536, 'Response frame too large')
             reply = json.loads(receive(stream, size), object_pairs_hook=unique_object)
+            remaining()
+        if type(action_probe) is dict:
+            action_probe['status'] = 'invalid_reply'
         require(reply.get('version') == 1 and reply.get('id') == request['id'], 'Foreign response envelope')
         error = reply.get('error')
+        if type(action_probe) is dict and type(reply['version']) is int:
+            if set(reply) == {'version', 'id', 'error'} and type(error) is str:
+                action_probe['status'] = {
+                    'android_action_unconfirmed': 'unconfirmed',
+                    'invalid_android_action': 'invalid_action',
+                    'unsupported_android_action': 'unsupported',
+                    'stale_incarnation': 'stale_identity',
+                }.get(error, 'invalid_reply')
+            elif set(reply) == {'version', 'id', 'exec'}:
+                action_probe['status'] = 'execution_reply'
+        if error == 'stale_incarnation' and request.get('op') == 'android_observe':
+            _probe(self, 'observe', 'stale_identity')
         require(not error or (request['op'] == 'android_observe' and error == 'android_observation_unconfirmed'),
-                'Guest operation rejected: '+str(error))
+                'Guest operation rejected')
         return reply
 
 
@@ -187,45 +214,146 @@ def readiness_binding(ready, container):
             'profile_sha256': expected, 'container_id': container}
 
 
-def validate_observation(value, binding):
+def decode_startup_observation(result, first, last):
+    """Validate the bounded guest response between two ready frames from the same agent."""
+    raw = result['stdout']
+    if (type(result['exit_code']) is not int or result['exit_code'] != 0
+            or result['timed_out'] is not False or result['stderr'] != ''
+            or not raw.isascii() or not 1 <= len(raw) <= 512):
+        raise ValueError
+    value = json.loads(raw, object_pairs_hook=unique_object)
+    if (type(value) is not dict or set(value) != {'version', 'guest_boot_id', 'container_id', 'container_epoch',
+                                                'privileged', 'before_bytes', 'after_bytes'}
+            or raw != json.dumps(value, separators=(',', ':')) + '\n'
+            or type(value['version']) is not int or value['version'] != 1
+            or type(value['privileged']) is not bool
+            or not re.fullmatch('[0-9a-f]{64}', value['container_epoch'])
+            or any(type(value[k]) is not int or not 1 <= value[k] <= 65536 for k in ('before_bytes', 'after_bytes'))):
+        raise ValueError
+    container = value['container_id']
+    binding = readiness_binding(first, container)
+    if binding != readiness_binding(last, container) or binding['guest_boot_id'] != value['guest_boot_id']:
+        raise ValueError
+    return binding, value
+
+
+def observation_stage(value, binding):
     require(isinstance(value, dict) and value.get('version') == 1 and value.get('binding') == binding
             and value.get('image_id') == IMAGE_ID, 'Foreign Android observation')
     stage = value.get('stage')
     require(stage in ('container', 'storage', 'android', 'binder', 'adb', 'display', 'ready'),
             'Invalid Android readiness stage')
     require(value.get('ready') is (stage == 'ready'), 'Inconsistent readiness stage')
+    return stage
+
+
+def validate_observation(value, binding):
+    stage = observation_stage(value, binding)
     if stage == 'ready':
         require(value.get('width') == 720 and value.get('height') == 1280, 'Unexpected display geometry')
     return stage == 'ready'
 
 
+def _probe(runtime, phase, status=None):
+    """Only cold failures retain these fixed labels. Never retain guest strings or identifiers."""
+    probe = getattr(runtime, '_cold_probe', None)
+    if type(probe) is dict:
+        # Count attempts before I/O, then outcomes. Interrupted calls remain unconfirmed.
+        probe.update(phase=phase, latest=status or 'unconfirmed')
+        counts, key = probe['counts'], status or phase
+        counts[key] = min(65535, counts.get(key, 0) + 1)
+        if phase == 'identity' and status is None and 'first_id_ms' not in probe:
+            probe['first_id_ms'] = min(1320000, max(0, int((time.monotonic() - probe['started']) * 1000)))
+
+
+def startup_active(runtime):
+    _probe(runtime, 'service')
+    state = runtime.command('/usr/bin/systemctl', 'show', 'agents-cloud-android.service',
+                            '--property=ActiveState', '--property=Result')['stdout'].splitlines()
+    active = 'ActiveState=active' in state
+    valid = len(state) == 2 and 'Result=success' in state and (active or 'ActiveState=activating' in state)
+    if valid:
+        _probe(runtime, 'service', 'service_active' if active else 'service_activating')
+    elif len(state) == 2 and 'ActiveState=failed' in state and any(s.startswith('Result=') for s in state):
+        status = 'service_failed'
+        if 'Result=timeout' in state:
+            status = 'service_timeout'
+        elif 'Result=exit-code' in state:
+            status = 'service_exit_code'
+        _probe(runtime, 'service', status)
+    elif len(state) == 2 and 'ActiveState=inactive' in state and 'Result=success' in state:
+        _probe(runtime, 'service', 'service_inactive')
+    else:
+        _probe(runtime, 'service', 'invalid_command_reply')
+    require(valid, 'Product Android startup not successful')
+    return active
+
+
+def startup_observation(runtime, binding):
+    """Return one polling stage and the guest sample safe to retain, if any."""
+    # The display can be live while the oneshot installs the IME and rotates
+    # the screen. Require a fresh portrait between two successful active reads.
+    active = startup_active(runtime)
+    _probe(runtime, 'observe')
+    reply = runtime.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe',
+                             'android': binding})
+    if reply.get('error') == 'android_observation_unconfirmed':
+        _probe(runtime, 'observe', 'agent_unconfirmed')
+        return 'agent', None
+    value = reply.get('android')
+    if isinstance(value, dict) and 'binding' in value and value['binding'] != binding:
+        _probe(runtime, 'observe', 'stale_identity')
+    if not active and observation_stage(value, binding) == 'ready':
+        require((value.get('width'), value.get('height')) in ((720, 1280), (1280, 720)),
+                'Unexpected display geometry')
+        _probe(runtime, 'observe', 'display_activating')
+        return 'display', None
+    if validate_observation(value, binding):
+        require(startup_active(runtime), 'Product Android startup changed')
+    return value['stage'], value
+
+
 def observe(runtime, ready, deadline, evidence):
     last_stage = None
+    pending = None
     while time.monotonic() < deadline:
+        _probe(runtime, 'runtime')
         runtime.alive()
-        container = runtime.command('/usr/bin/docker', 'inspect', '--format', '{{.Id}}',
+        _probe(runtime, 'inspect')
+        container = runtime.command('/usr/bin/docker', 'inspect', '--type', 'container', '--format', '{{.Id}}',
                                     'agents-cloud-android', allow_failure=True, allow_timeout=True)
         # The guest control service can be ready before Docker's socket-activated
         # daemon. A bounded inspect timeout is startup evidence, not readiness.
-        if not container.get('timed_out') and container['exit_code'] == 0:
+        if container.get('timed_out'):
+            _probe(runtime, 'inspect', 'inspect_timeout')
+        elif container['exit_code'] != 0:
+            error = container.get('stderr')
+            missing = container['exit_code'] == 1 and isinstance(error, str) and error.strip() in (
+                'Error: No such object: agents-cloud-android',
+                'Error: No such container: agents-cloud-android',
+                'Error response from daemon: No such container: agents-cloud-android')
+            _probe(runtime, 'inspect', 'container_missing' if missing else 'inspect_error')
+        else:
+            raw = container.get('stdout')
+            if not isinstance(raw, str) or not re.fullmatch('[0-9a-f]{64}', raw.strip()):
+                _probe(runtime, 'inspect', 'invalid_command_reply')
+            else:
+                _probe(runtime, 'identity')
             binding = readiness_binding(ready, container['stdout'].strip())
-            reply = runtime.request({'version': 1, 'id': uuid.uuid4().hex, 'op': 'android_observe',
-                                     'android': binding})
-            if reply.get('error') == 'android_observation_unconfirmed':
-                time.sleep(2)
-                continue
-            value = reply.get('android')
-            passed = validate_observation(value, binding)
-            if value['stage'] != last_stage:
-                require(len(evidence) < 64, 'Readiness stage transition bound exceeded')
-                evidence.append(value)
-                last_stage = value['stage']
-            if passed:
-                state = runtime.command('/usr/bin/systemctl', 'show', 'agents-cloud-android.service',
-                                        '--property=ActiveState', '--property=Result')['stdout']
-                require(set(state.strip().splitlines()) == {'ActiveState=active', 'Result=success'},
-                        'Product Android startup not successful')
-                return binding
+            if pending is not None and binding != pending:
+                _probe(runtime, 'identity', 'stale_identity')
+            require(pending is None or binding == pending, 'Container changed during startup')
+            pending = binding
+            stage, value = startup_observation(runtime, binding)
+            if value is not None:
+                if stage == 'ready' and time.monotonic() >= deadline:
+                    break
+                if stage != last_stage:
+                    require(len(evidence) < 64, 'Readiness stage transition bound exceeded')
+                    evidence.append(value)
+                    last_stage = stage
+                if stage == 'ready':
+                    return binding
         time.sleep(2)
     raise TimeoutError('Product Android readiness deadline exceeded')
 

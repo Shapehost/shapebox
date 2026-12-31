@@ -75,6 +75,7 @@ func rollbackGroups(root *os.File, device uint64, units rollbackUnits, managed b
 	if !thawed() {
 		return zero, ErrRecoveryRequired
 	}
+	var gids [5]uint32
 	for i, name := range names {
 		fd, err := interruptedOpen(slice, name, unix.O_DIRECTORY)
 		if controls[i] == "" && err == unix.ENOENT {
@@ -84,29 +85,30 @@ func rollbackGroups(root *os.File, device uint64, units rollbackUnits, managed b
 			return zero, ErrRecoveryRequired
 		}
 		defer unix.Close(fd)
-		inode, ok := emptyUpgradeServiceGroup(fd, device)
+		group, ok := emptyUpgradeServiceGroup(fd, device, name == helperUnitName)
 		if controls[i] == "" || !ok {
 			return zero, ErrRecoveryRequired
 		}
-		ids[2+i] = inode
+		ids[2+i], gids[2+i] = group.Ino, group.Gid
 	}
 	// Keep every opened directory pinned through the last name checks.
-	same := func(parent int, name string, inode uint64) bool {
+	same := func(parent int, name string, index int) bool {
+		inode := ids[index]
 		err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if inode == 0 {
 			return err == unix.ENOENT
 		}
-		return err == nil && st.Ino == inode && stoppedGroupDir(st, device) && st.Gid == 0
+		return err == nil && st.Ino == inode && stoppedGroupDir(st, device) && st.Gid == gids[index]
 	}
 	if !thawed() {
 		return zero, ErrRecoveryRequired
 	}
 	for i, name := range names {
-		if !same(slice, name, ids[2+i]) {
+		if !same(slice, name, 2+i) {
 			return zero, ErrRecoveryRequired
 		}
 	}
-	if !same(base, "system.slice", ids[1]) || !same(base, ".", ids[0]) {
+	if !same(base, "system.slice", 1) || !same(base, ".", 0) {
 		return zero, ErrRecoveryRequired
 	}
 	return ids, nil

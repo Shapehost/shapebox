@@ -3,7 +3,8 @@
 **No managed cycle started.** The helper timed out before it reported
 readiness. The node never ran. There is no enrollment, current qualification
 receipt, observed effective initrd, template registration or workload result
-for this attempt. Keep the existing registration pins on hold.
+for this attempt. The [AMD replacement](android-qualification-amd-2026-12-29.md)
+subsequently passed the startup and smoke checks with the same release.
 
 ## Tested inputs
 
