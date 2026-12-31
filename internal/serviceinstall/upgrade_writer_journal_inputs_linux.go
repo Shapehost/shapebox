@@ -84,18 +84,37 @@ func checkWriterJournalInputs(ctx context.Context, v writerIntentTransport, e up
 		return zero, ErrRecoveryRequired
 	}
 	head := plan.Binding.FromReceiptSHA256
-	pins, err := catalog.initialPins(ctx, upgradeSnapshot{1, e.NodeID, hash([]byte(j.install["intent.json"])), head, head})
-	if err != nil || !reflect.DeepEqual(pins, v.review.pins) || pins.sourceWithoutCompat || !pins.sourceHelperStartWritesState {
-		return zero, ErrRecoveryRequired
-	}
-	target := catalog.Releases[plan.Binding.ManifestSHA256]
-	manifest, compat, digests, err := release.VerifyWithDigests(ctx, target.Manifest, target.Signature, target.Archive, target.Key,
-		release.Expectation{Version: a.operator.Release.Version, OS: "linux", Arch: "amd64", MinSecurityEpoch: *e.SecurityFloor})
-	if err != nil || digests.ManifestSHA256 != plan.Binding.ManifestSHA256 || digests.SignatureSHA256 != a.signature ||
-		!reflect.DeepEqual(manifest, e.Manifest) || !reflect.DeepEqual(compat, e.Compat) || upgradeReviewExpired(ctx) {
+	snapshot := upgradeSnapshot{1, e.NodeID, hash([]byte(j.install["intent.json"])), head, head}
+	pins, _, err := catalog.writerArchives(ctx, snapshot, e, a.operator.Release.Version, plan.Binding.ManifestSHA256, a.signature)
+	if err != nil || !reflect.DeepEqual(pins, v.review.pins) || pins.sourceWithoutCompat || !pins.sourceHelperStartWritesState || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	return pins, nil
+}
+
+// Authenticate the installed release and the candidate independently in
+// one bounded observation. The target's exact signed bytes, manifest and
+// compatibility record must all come from the same verifier invocation.
+func (s upgradeCurrentSource) writerArchives(ctx context.Context, snapshot upgradeSnapshot, e upgradePlanEvidence, version, manifestSHA, signatureSHA string) (upgradeHistoryPins, release.Digests, error) {
+	var zero upgradeHistoryPins
+	target, ok := s.Releases[manifestSHA]
+	if !ok || version == "" || e.Manifest.Version != version || e.SecurityFloor == nil || e.Compat == nil ||
+		!validHash(manifestSHA) || !validHash(signatureSHA) || upgradeReviewExpired(ctx) {
+		return zero, release.Digests{}, ErrRecoveryRequired
+	}
+	want := release.Expectation{Version: version, OS: "linux", Arch: "amd64", MinSecurityEpoch: *e.SecurityFloor}
+	return pairedUpgradeReads(ctx,
+		func(step context.Context) (upgradeHistoryPins, error) {
+			return s.initialPins(step, snapshot)
+		},
+		func(step context.Context) (release.Digests, error) {
+			m, c, d, err := release.VerifyWithDigests(step, target.Manifest, target.Signature, target.Archive, target.Key, want)
+			if err != nil || d.ManifestSHA256 != manifestSHA || d.SignatureSHA256 != signatureSHA ||
+				!reflect.DeepEqual(m, e.Manifest) || !reflect.DeepEqual(c, e.Compat) {
+				return release.Digests{}, ErrRecoveryRequired
+			}
+			return d, nil
+		})
 }
 
 // Borrow the caller's existing DATA lock and fleet pin. The caller retains

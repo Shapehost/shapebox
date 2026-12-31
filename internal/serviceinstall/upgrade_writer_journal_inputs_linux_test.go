@@ -74,11 +74,11 @@ func TestWriterJournalInputs(t *testing.T) {
 	src.capacity, src.process.digest, src.process.executable = p.Config.Runtime.Capacity, a.sourceAgent, first.files.destination.installed[1]
 	v := writerIntentTransport{scope: upgradeLaunchScope{intent: writerIntentPermit{approval: a}}, source: src,
 		review: writerIntentReview{input: in, pins: pins, proposal: next}}
-	for _, name := range []string{"exact", "canceled", "generation", "agent inode", "data inode", "history", "source archive", "target archive", "signature"} {
+	for _, name := range []string{"exact", "canceled", "generation", "agent inode", "data inode", "history", "source archive", "target archive", "signature", "compatibility", "manifest", "absent floor", "version", "absent compatibility"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			candidate, files := v, first.files
+			candidate, files, evidence := v, first.files, e
 			candidate.review.input = in.cloneTrust()
 			releases := candidate.review.input.catalog.Releases
 			switch name {
@@ -99,10 +99,22 @@ func TestWriterJournalInputs(t *testing.T) {
 				releases[a.source.ManifestSHA256] = releases[a.operator.Release.ManifestSHA256]
 			case "target archive":
 				releases[a.operator.Release.ManifestSHA256] = releases[a.source.ManifestSHA256]
+			case "compatibility":
+				other := *e.Compat
+				other.SHA256 = hash([]byte("other compatibility"))
+				evidence.Compat = &other
+			case "manifest":
+				evidence.Manifest.SourceCommit = "bad"
+			case "absent floor":
+				evidence.SecurityFloor = nil
+			case "absent compatibility":
+				evidence.Compat = nil
+			case "version":
+				candidate.scope.intent.approval.operator.Release.Version = "v0.0.0-ci.90"
 			case "signature":
 				candidate.scope.intent.approval.signature = hash([]byte("different signature"))
 			}
-			got, err := checkWriterJournalInputs(ctx, candidate, e, plan, files)
+			got, err := checkWriterJournalInputs(ctx, candidate, evidence, plan, files)
 			if name == "exact" {
 				if err != nil || !reflect.DeepEqual(got, pins) {
 					t.Fatal("refused exact signed writer inputs")

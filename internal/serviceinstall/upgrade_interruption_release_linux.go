@@ -130,7 +130,8 @@ func (r *interruptedReleases) scanRecords(ctx context.Context, old, reviewed str
 				return interruptedAgent(step, parent, digest, true)
 			}
 		}
-		pair, err := pairedUpgradeReads(ctx, read(old), read(target))
+		installed, stagedAgent, err := pairedUpgradeReads(ctx, read(old), read(target))
+		pair := [2][2]upgradeJournalStamp{installed, stagedAgent}
 		if err != nil || pair[1][1].Size != plan.Binding.TargetAgentSize {
 			return out, ErrRecoveryRequired
 		}

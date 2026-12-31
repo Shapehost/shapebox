@@ -8,7 +8,6 @@ import (
 	"reflect"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
-	"github.com/shapehost/shapebox/internal/release"
 )
 
 // Reacquire DATA under the original occupied owner lease. The receipt
@@ -52,17 +51,12 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 	if err != nil {
 		return "source-before"
 	}
-	pins, err := q.catalog.initialPins(ctx, upgradeSnapshot{
+	snapshot := upgradeSnapshot{
 		InstallIntentSHA256:  hash(installIntentBytes(first.plan)),
 		InstallReceiptSHA256: hash([]byte(q.catalog.Initial.Completion)),
-	})
-	if err != nil {
-		return "source-install"
 	}
-	target := q.catalog.Releases[first.review.R2.Manifest]
-	_, _, digests, err := release.VerifyWithDigests(ctx, target.Manifest, target.Signature, target.Archive, target.Key,
-		release.Expectation{Version: ins01R2, OS: "linux", Arch: "amd64", MinSecurityEpoch: *e.SecurityFloor})
-	if err != nil || !target.matches(ctx, e) || digests.SignatureSHA256 != first.review.R2.Signature || l.intact(ctx) != nil {
+	pins, digests, err := q.catalog.writerArchives(ctx, snapshot, e, ins01R2, first.review.R2.Manifest, first.review.R2.Signature)
+	if err != nil || l.intact(ctx) != nil {
 		return "source-release"
 	}
 	lease, err := hostruntime.PinFleetHandoff(e.Installed.Config.Runtime.Capacity)

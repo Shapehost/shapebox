@@ -152,13 +152,8 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		cfg.ExpectedNodeID != first.enrolled.Node || validateRuntimeTrustNode(p, cfg) != nil {
 		return "cycle-approval"
 	}
-	old, ok := r.verify(ctx, archive.Key, ins01R1, r.R1)
-	if !ok || old.agent.Size != installedUpgradeAgentSize(p) || old.compat.Record.NodeRollbackFloor != ins01R1 {
-		return "cycle-source"
-	}
-	target, ok := r.verify(ctx, archive.Key, ins01R2, r.R2)
-	if !ok || target.compat.Record.NodeRollbackFloor != ins01R1 {
-		return "cycle-target"
+	if _, _, err := r.verifyBoth(ctx, archive.Key, p); err != nil {
+		return "cycle-releases"
 	}
 	expected := string(installedNodeConfig(p, cfg))
 	config, ok := first.cycleFiles(expected)

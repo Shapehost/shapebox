@@ -37,7 +37,8 @@ func TestPairedUpgradeReads(t *testing.T) {
 					return i + 1, nil
 				}
 			}
-			got, err := pairedUpgradeReads(ctx, read(0, "first", a, b), read(1, "second", b, a))
+			one, two, err := pairedUpgradeReads(ctx, read(0, "first", a, b), read(1, "second", b, a))
+			got := [2]int{one, two}
 			if ended != [2]bool{true, true} || ctx.Err() == context.DeadlineExceeded {
 				t.Fatalf("readers not joined or failed to signal cancellation %v %v", ended, ctx.Err())
 			}
@@ -53,10 +54,10 @@ func TestPairedUpgradeReads(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	unexpected := func(context.Context) (int, error) { t.Error("unexpected read"); return 0, nil }
-	if _, err := pairedUpgradeReads(ctx, unexpected, unexpected); err != ErrRecoveryRequired {
+	if _, _, err := pairedUpgradeReads(ctx, unexpected, unexpected); err != ErrRecoveryRequired {
 		t.Fatal("canceled pair accepted")
 	}
-	if _, err := pairedUpgradeReads(t.Context(), unexpected, nil); err != ErrRecoveryRequired {
+	if _, _, err := pairedUpgradeReads[int, string](t.Context(), unexpected, nil); err != ErrRecoveryRequired {
 		t.Fatal("missing peer accepted")
 	}
 }
