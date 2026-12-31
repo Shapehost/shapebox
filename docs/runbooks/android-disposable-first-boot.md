@@ -7,6 +7,7 @@ shutdown. Even on success the result has `qualified: false` and
 `managed_cycles: 0`. It grants no enrollment, template or promotion credit.
 
 See the [30 December first-boot record](../reports/android-first-boot-2026-12-30.md)
+and the [31 December input result](../reports/android-builder-2026-12-31.md#isolated-input-result)
 for the reviewed input hashes, observed startup stages and teardown checks.
 
 ## Prepare a separate plan

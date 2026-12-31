@@ -11,7 +11,9 @@ failed during readiness. A [fresh boot](../reports/android-first-boot-2026-12-30
 and the [next build](../reports/android-first-boot-2026-12-30.md#third-build-with-the-managed-ime)
 failed at the text check. The [31 December build](../reports/android-first-boot-2026-12-30.md#landscape-check-on-31-december)
 confirmed the no-editor refusal and stopped at landscape rotation.
-Keep these builds out of managed use pending fresh review.
+A [fresh candidate](../reports/android-builder-2026-12-31.md#isolated-input-result)
+passed the full isolated input check. A managed run needs a separate
+review of the installation, authority and candidate digests.
 M6-01–05 and M0-10 remain open pending the applicable reviewed runs below.
 
 Use the following order. Each run needs authorization.
