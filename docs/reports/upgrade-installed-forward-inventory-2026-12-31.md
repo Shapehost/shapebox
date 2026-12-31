@@ -97,5 +97,6 @@ go test -race -count=1 -tags 'integration ins01vm ins01cycle ins01eligible ins01
 
 [INS-01](../security/findings-register.md#ins-01) remains open. This
 rehearsal covers the forward inventory and duplicate-runtime checks on
-one test fixture. It leaves interrupted recovery, the earlier intermittent
-refusals, final reporting and supported operator tooling unresolved.
+one test fixture. A later [interruption after swap](upgrade-installed-interruption-2026-12-31.md)
+confirmed the stopped state. Recovery, the earlier intermittent refusals,
+final reporting and supported operator tooling remain open.
