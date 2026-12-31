@@ -51,6 +51,7 @@ func (h *ins01StageHolders) forwardHeld(ctx context.Context) bool {
 }
 
 type ins01InstallerBarrier struct {
+	window                      atomic.Pointer[ins01ReleaseWindow]
 	guard                       *ins01StageHolders
 	exchange                    *ins01Exchange
 	starting, sampled           atomic.Bool
@@ -72,6 +73,9 @@ func (b *ins01InstallerBarrier) exclusive(ctx context.Context) (err error) {
 	}
 	b.entered.Store(true)
 	if b.passed.Load() {
+		if !INS01RollbackPair {
+			return b.window.Load().after(ctx, b.awaitQualification)
+		}
 		return nil
 	}
 	o := h.stage.Load()
@@ -95,15 +99,22 @@ func (b *ins01InstallerBarrier) exclusive(ctx context.Context) (err error) {
 	if err != nil || !h.forwardHeld(ctx) || b.lost.Load() {
 		return ErrRecoveryRequired
 	}
+	if !INS01RollbackPair {
+		until, ok := ctx.Deadline()
+		if !ok || ctx.Done() == nil || upgradeReviewExpired(ctx) || !b.window.CompareAndSwap(nil, &ins01ReleaseWindow{done: ctx.Done(), until: until}) {
+			return ErrRecoveryRequired
+		}
+	}
 	b.passed.Store(true)
 	return nil
 }
 
 type ins01SupervisorBarrier struct {
-	start    *ins01StartTurn
-	arrived  chan struct{}
-	measured chan struct{}
-	used     atomic.Bool
+	qualification *ins01QualificationTurn
+	start         *ins01StartTurn
+	arrived       chan struct{}
+	measured      chan struct{}
+	used          atomic.Bool
 }
 
 func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge) (ins01LaunchAnswer, error) {
@@ -117,6 +128,9 @@ func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge)
 			s.phase = q.Role
 		}
 		return zero, s.fail()
+	}
+	if q.Role == ins01ConfirmQualification {
+		return s.answerQualification(ctx, q)
 	}
 	if q.Role == ins01ConfirmStart {
 		return s.answerStart(ctx, q)

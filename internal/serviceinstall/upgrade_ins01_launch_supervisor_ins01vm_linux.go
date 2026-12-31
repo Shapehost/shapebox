@@ -25,11 +25,12 @@ type INS01LaunchInput struct {
 	Lost                             <-chan struct{}
 	Open                             func(context.Context, string, string) (INS01OwnerLinks, error)
 	Submit                           func(context.Context, machines.UpgradeHeartbeatEvidence) error
+	ObserveQualification             ins01QualificationObserver
 }
 
 func (in INS01LaunchInput) request(ctx context.Context) (ins01LaunchRequest, error) {
 	var zero ins01LaunchRequest
-	if ctx == nil || upgradeReviewExpired(ctx) || in.Open == nil || in.Protected == nil || in.Lost == nil || in.Submit == nil || len(in.Approval) > 16384 {
+	if ctx == nil || upgradeReviewExpired(ctx) || in.Open == nil || in.Protected == nil || in.Lost == nil || in.Submit == nil || !INS01RollbackPair && in.ObserveQualification == nil || len(in.Approval) > 16384 {
 		return zero, ErrRecoveryRequired
 	}
 	until, ok := ctx.Deadline()
@@ -168,6 +169,7 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	s := &ins01LaunchSession{timeline: t, relay: relay, issue: links.Issue, first: make(chan struct{}), barrier: &ins01SupervisorBarrier{arrived: make(chan struct{}), measured: make(chan struct{})}}
 	if !INS01RollbackPair {
 		s.barrier.start = newINS01StartTurn()
+		s.barrier.qualification = &ins01QualificationTurn{observer: in.ObserveQualification, gate: newINS01StartTurn()}
 	}
 	t.guard = s.guard
 	served, observed := make(chan error, 1), make(chan error, 1)

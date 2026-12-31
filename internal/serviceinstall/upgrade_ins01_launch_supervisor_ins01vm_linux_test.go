@@ -23,7 +23,10 @@ func TestINS01SupervisionDeniesUntrustedInput(t *testing.T) {
 		t.Fatal("submitted evidence")
 		return ErrRecoveryRequired
 	}
-	in := INS01LaunchInput{Pair: ins01LaunchPair, Protected: refuse, Open: open, Submit: submit, Lost: lost}
+	in := INS01LaunchInput{Pair: ins01LaunchPair, Protected: refuse, Open: open, Submit: submit, Lost: lost, ObserveQualification: func(context.Context, machines.UpgradeHeartbeatEvidence, func(context.Context) error) error {
+		t.Fatal("unreviewed observer checked qualification")
+		return ErrRecoveryRequired
+	}}
 	for _, raw := range [][]byte{nil, []byte("{}"), []byte("{}\n"), make([]byte, 16385)} {
 		in.Approval = raw
 		if out, why := INS01Launch(ctx, in); out.Valid() || why != "launch-request" {

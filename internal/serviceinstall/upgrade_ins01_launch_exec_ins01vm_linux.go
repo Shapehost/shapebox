@@ -197,6 +197,15 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 			return "child-lock"
 		case barrier.lost.Load():
 			return "child-exclusive"
+		case !INS01RollbackPair && barrier.passed.Load():
+			w := barrier.window.Load()
+			if w == nil || !w.entered.Load() {
+				return "child-window"
+			}
+			if !w.confirmed.Load() {
+				return "child-qualification"
+			}
+			return "child-publication"
 		case guard.stage.Load() != nil:
 			return "child-stage"
 		case barrier.entered.Load():
@@ -205,7 +214,7 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 			return "child-inherited"
 		}
 	}
-	if !barrier.passed.Load() || barrier.lost.Load() || guard.lost.Load() || guard.stage.Load() == nil || guard.agent.Load() == nil || !worker.intact(ctx) || !source.intact(ctx) || w.check(ctx) != nil {
+	if !barrier.passed.Load() || !INS01RollbackPair && (barrier.window.Load() == nil || !barrier.window.Load().confirmed.Load()) || barrier.lost.Load() || guard.lost.Load() || guard.stage.Load() == nil || guard.agent.Load() == nil || !worker.intact(ctx) || !source.intact(ctx) || w.check(ctx) != nil {
 		return "child-barrier"
 	}
 	return ""

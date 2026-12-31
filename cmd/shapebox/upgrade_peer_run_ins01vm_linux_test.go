@@ -130,13 +130,15 @@ func (l *ins01Link) install(ctx context.Context, cp *net.UnixConn, p ins01Parent
 		}
 		return machines.ReadUpgradeIssuerSnapshot(step, db, "root", schema, node, install, key)
 	}
+	w := &ins01QualificationWitness{peer: s, approval: p, guard: g, db: db, schema: schema}
 	out, why := serviceinstall.INS01Launch(ctx, serviceinstall.INS01LaunchInput{Pair: p.Pair, Completion: p.Completion, Review: p.Review, Permit: p.Permit,
-		Approval: []byte(p.Approval), Enrolled: e, Read: read, Protected: g.proof, Lost: g.lost, Open: s.open, Submit: s.submit})
+		Approval: []byte(p.Approval), Enrolled: e, Read: read, Protected: g.proof, Lost: g.lost, Open: s.open, Submit: s.submit,
+		ObserveQualification: w.observe})
 	if why != "" {
 		return zero, why
 	}
 	held, done := s.scope.Load(), s.confirmed.Load()
-	if !out.Valid() || held == nil || held.Plan != out.Plan || done == nil || !ins01ExpectedPin(done.Confirmed) || done.Confirmed == p.Review ||
+	if !w.accepted.Load() || !out.Valid() || held == nil || held.Plan != out.Plan || done == nil || !ins01ExpectedPin(done.Confirmed) || done.Confirmed == p.Review ||
 		!p.operatorActive(ctx, db) || g.proof(ctx) != nil {
 		return zero, "owner-confirmation"
 	}

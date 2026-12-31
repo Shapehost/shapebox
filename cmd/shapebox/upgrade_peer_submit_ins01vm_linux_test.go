@@ -46,14 +46,15 @@ func (l *ins01Link) exchange(ctx context.Context, f func() error) error {
 // There is only one submitter. The child may supply public role keys but
 // never the scope, observed registration, review digest or login identity.
 type ins01Submitter struct {
-	link         *ins01Link
-	cp           *net.UnixConn
-	actor, login string
-	enrolled     serviceinstall.INS01VMEnrollment
-	scope        atomic.Pointer[ins01ForwardScope]
-	bundle       atomic.Pointer[serviceinstall.INS01ChildChannels]
-	claimed      atomic.Bool
-	confirmed    atomic.Pointer[ins01CoordinateConfirmed]
+	link          *ins01Link
+	cp            *net.UnixConn
+	actor, login  string
+	enrolled      serviceinstall.INS01VMEnrollment
+	scope         atomic.Pointer[ins01ForwardScope]
+	bundle        atomic.Pointer[serviceinstall.INS01ChildChannels]
+	claimed       atomic.Bool
+	confirmed     atomic.Pointer[ins01CoordinateConfirmed]
+	qualification atomic.Pointer[ins01QualificationPin]
 }
 
 func (s *ins01Submitter) open(ctx context.Context, node, plan string) (serviceinstall.INS01OwnerLinks, error) {
@@ -106,6 +107,7 @@ func (s *ins01Submitter) submit(ctx context.Context, e machines.UpgradeHeartbeat
 	if s == nil || ctx == nil || ctx.Err() != nil || !s.claimed.CompareAndSwap(false, true) || s.link == nil || s.cp == nil || e.Forward == nil || e.Rollback != nil {
 		return errINS01Peer
 	}
+	pin := ins01QualificationPin{reg: *e.Forward, head: e.Head, review: e.ReviewUntil}
 	scope, bundle := s.scope.Load(), s.bundle.Load()
 	end, ok := ctx.Deadline()
 	// Shorten the local windows before sending their UTC timestamps to the
@@ -130,7 +132,8 @@ func (s *ins01Submitter) submit(ctx context.Context, e machines.UpgradeHeartbeat
 	if _, err := o.MarshalPacket(); err != nil {
 		return errINS01Peer
 	}
-	return s.link.exchange(ctx, func() error {
+	pin.deadline = offer.ObserveUntil
+	if s.link.exchange(ctx, func() error {
 		step, cancel := context.WithDeadline(ctx, offer.ReviewUntil)
 		defer cancel()
 		var reply ins01CoordinateAccepted
@@ -145,5 +148,8 @@ func (s *ins01Submitter) submit(ctx context.Context, e machines.UpgradeHeartbeat
 			return errINS01Peer
 		}
 		return nil
-	})
+	}) != nil || !s.qualification.CompareAndSwap(nil, &pin) {
+		return errINS01Peer
+	}
+	return nil
 }

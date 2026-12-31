@@ -16,7 +16,8 @@ func ins01ChildFailure(stage string) bool {
 		"child-installation", "child-issuance", "child-grant", "child-source", "child-candidate",
 		"child-pins", "child-trust", "child-continuity", "child-health", "child-freeze",
 		"child-dirs", "child-open", "child-bind", "child-inherited", "child-exclusive",
-		"child-worker", "child-preflight", "child-lock", "child-stage", "child-barrier", "child-close":
+		"child-worker", "child-preflight", "child-lock", "child-stage", "child-barrier", "child-close",
+		"child-window", "child-qualification", "child-publication":
 		return true
 	}
 	return false
@@ -66,6 +67,14 @@ func (s *ins01LaunchSession) refusal() string {
 	}
 	if ins01ChildFailure(s.phase) {
 		return "launch-" + s.phase
+	}
+	if b := s.barrier; b != nil && b.qualification != nil && b.qualification.gate != nil {
+		if reason := b.qualification.gate.refusal.Load(); reason != nil {
+			switch *reason {
+			case "qualification-release", "qualification-window", "qualification-witness":
+				return "launch-" + *reason
+			}
+		}
 	}
 	if t.failed.Load() {
 		return "launch-stage-guard"

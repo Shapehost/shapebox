@@ -100,7 +100,7 @@ func (s *ins01LaunchSession) serve(ctx context.Context, listener *os.File, reque
 		return s.fail()
 	}
 	s.phase = "retirement"
-	if !s.barrier.used.Load() || !x.closed.Load() || x.lost.Load() || s.failed.Load() ||
+	if !s.barrier.used.Load() || !INS01RollbackPair && (s.barrier.qualification == nil || s.barrier.qualification.gate == nil || !s.barrier.qualification.gate.finished.Load()) || !x.closed.Load() || x.lost.Load() || s.failed.Load() ||
 		!s.announced.Load() || h.lost.Load() || h.data.Load() == nil || h.agent.Load() == nil ||
 		h.stage.Load() == nil || h.stage.Load() != s.timeline.stage.Load() || !s.ended.CompareAndSwap(false, true) {
 		return s.fail()

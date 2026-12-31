@@ -32,6 +32,7 @@ func testINS01NodeBarrierWorkflow(t *testing.T, first, fault string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	b := &ins01SupervisorBarrier{start: newINS01StartTurn(), arrived: make(chan struct{}), measured: make(chan struct{})}
+	b.qualification = &ins01QualificationTurn{gate: newINS01StartTurn()}
 	s := &ins01LaunchSession{barrier: b}
 	operator := make(chan struct{})
 	closed := func(ch <-chan struct{}) bool {
@@ -86,6 +87,21 @@ func testINS01NodeBarrierWorkflow(t *testing.T, first, fault string) {
 			return step.Err()
 		}
 	}
+	b.qualification.observer = func(step context.Context, got machines.UpgradeHeartbeatEvidence, release func(context.Context) error) error {
+		if got.Forward == nil || *got.Forward != r || !closed(operator) || !closed(b.arrived) || closed(b.measured) || checks != 1 {
+			return ErrRecoveryRequired
+		}
+		go func() {
+			select {
+			case <-step.Done():
+				return
+			case <-b.measured:
+				b.qualification.gate.requested.Store(true)
+				close(b.qualification.gate.arrived)
+			}
+		}()
+		return release(step)
+	}
 	done := make(chan error, 1)
 	go func() { done <- s.observeHeartbeat(ctx, in, e.Head, submit, observe) }()
 	pending := func(want int) {
@@ -125,7 +141,7 @@ func testINS01NodeBarrierWorkflow(t *testing.T, first, fault string) {
 	select {
 	case err := <-done:
 		ok := fault == "none"
-		if (err == nil) != ok || s.failed.Load() == ok || closed(b.measured) != ok ||
+		if (err == nil) != ok || s.failed.Load() == ok || closed(b.measured) != ok || closed(b.qualification.gate.measured) != ok ||
 			submits > 1 || (submits == 1) != (first != "start") || closed(b.start.measured) != (submits == 1) ||
 			(checks == 1) != (ok || fault == "final-guard") || checks > 1 {
 			t.Fatal("wrong final handoff", err, submits, checks)

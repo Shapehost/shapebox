@@ -4,6 +4,7 @@ package serviceinstall
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/machines"
@@ -88,13 +89,20 @@ type ins01ForwardSubmit = func(context.Context, machines.UpgradeHeartbeatEvidenc
 // registration, and the final observation requires both confirmations.
 func (s *ins01LaunchSession) observeHeartbeat(ctx context.Context, sample INS01ObservationInput, head machines.UpgradeIssuerHead,
 	submit ins01ForwardSubmit, observe func(context.Context, INS01ObservationInput, ins01ForwardSubmit) error) error {
+	type measured struct {
+		evidence machines.UpgradeHeartbeatEvidence
+		until    time.Time
+	}
+	var accepted atomic.Pointer[measured]
 	confirm := func(step context.Context, e machines.UpgradeHeartbeatEvidence) error {
 		if sample.Protected(step) != nil || e.Head != head || e.Forward == nil || e.Rollback != nil || e.Forward.Pending.Plan != sample.PlanSHA256 ||
 			!s.barrier.start.finish(step) {
 			s.barrier.start.reject("observer-ready")
 			return s.fail()
 		}
-		if submit(step, e) != nil || sample.Protected(step) != nil {
+		until, ok := step.Deadline()
+		registered := *e.Forward
+		if !ok || submit(step, e) != nil || *e.Forward != registered || sample.Protected(step) != nil {
 			s.barrier.start.reject("observer-submit")
 			return s.fail()
 		}
@@ -103,11 +111,23 @@ func (s *ins01LaunchSession) observeHeartbeat(ctx context.Context, sample INS01O
 		case <-step.Done():
 			return s.fail()
 		}
+		e.Forward = &registered
+		if !accepted.CompareAndSwap(nil, &measured{e, until}) {
+			return s.fail()
+		}
 		return sample.Protected(step)
 	}
 	if observe(ctx, sample, confirm) != nil || !s.barrier.used.Load() || sample.Protected(ctx) != nil {
 		return s.fail()
 	}
-	close(s.barrier.measured)
+	m := accepted.Load()
+	if m == nil || m.until.IsZero() {
+		return s.fail()
+	}
+	step, cancel := context.WithDeadline(ctx, m.until)
+	defer cancel()
+	if s.barrier.qualify(step, m.evidence, sample.Protected) != nil {
+		return s.fail()
+	}
 	return nil
 }
