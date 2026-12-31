@@ -5,7 +5,10 @@ package androidtext
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -110,6 +113,39 @@ func TestClientReplyLimit(t *testing.T) {
 	}
 }
 
+func TestPinnedAndroidRuntimePaths(t *testing.T) {
+	for _, key := range []string{"ANDROID_DATA", "ANDROID_ART_ROOT", "BOOTCLASSPATH", "DEX2OATBOOTCLASSPATH", "CLASSPATH"} {
+		t.Setenv(key, "untrusted")
+	}
+	// Digests derived independently from the 21 bootclasspath.pb fragments
+	// in the reviewed SDK 34 archive. Order is part of each digest.
+	for _, want := range []struct {
+		value string
+		count int
+		pin   string
+	}{
+		{bootClassPath, 35, "2d9002c565e378b8c87548b569f9c9345c1e07bad4887df4d9e00f62fba1f878"},
+		{bootImageJars, 12, "9eeda76e70d0d299a4408bc0bfce2177d63d1223074fdec241525a7167859acf"},
+	} {
+		if strings.Count(want.value, ":")+1 != want.count || fmt.Sprintf("%x", sha256.Sum256([]byte(want.value))) != want.pin {
+			t.Fatal("boot class path differs from the reviewed image")
+		}
+	}
+	container := strings.Repeat("a", 64)
+	want := []string{
+		"exec", "--user", "0", "-i",
+		"-e", "ANDROID_ROOT=/system", "-e", "ANDROID_DATA=/data", "-e", "ANDROID_STORAGE=/storage",
+		"-e", "ANDROID_ART_ROOT=/apex/com.android.art", "-e", "ANDROID_I18N_ROOT=/apex/com.android.i18n",
+		"-e", "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata",
+		"-e", "BOOTCLASSPATH=" + bootClassPath, "-e", "DEX2OATBOOTCLASSPATH=" + bootImageJars,
+		"-e", "CLASSPATH=/data/agents-cloud-managed/text-ime.apk",
+		container, "/system/bin/app_process", "/system/bin", "com.agentscloud.textime.Client", "10056",
+	}
+	if !slices.Equal(clientArgs(container, "10056"), want) {
+		t.Fatal("unexpected Android Java launch")
+	}
+}
+
 func TestTextTransportStdinBindingAndUnknownOutcome(t *testing.T) {
 	for _, failure := range []string{"", "before", "after", "client", "ack", "replacement", "cancel"} {
 		t.Run(failure, func(t *testing.T) {
@@ -128,8 +164,8 @@ func TestTextTransportStdinBindingAndUnknownOutcome(t *testing.T) {
 			}
 			client := func(c context.Context, args []string, raw []byte) (string, error) {
 				calls++
-				if strings.Contains(strings.Join(args, " "), text) || strings.Join(args, " ") != "exec --user 0 -i -e CLASSPATH="+ContainerAPK+" "+id+" /system/bin/app_process /system/bin com.agentscloud.textime.Client 10123" {
-					t.Fatal("unsafe argv", args)
+				if strings.Contains(strings.Join(args, " "), text) || !slices.Equal(args, clientArgs(id, "10123")) {
+					t.Fatal("unexpected text client arguments")
 				}
 				expected, _ := Frame(op, text)
 				if !bytes.Equal(raw, expected) {
