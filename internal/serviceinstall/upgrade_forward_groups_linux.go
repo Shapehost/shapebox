@@ -9,17 +9,17 @@ import (
 
 // Rollback services and the active, exited forwarding oneshot must
 // have no processes, threads, children or freeze requests.
-func emptyUpgradeServiceGroup(fd int, device uint64) (uint64, bool) {
+func emptyUpgradeServiceGroup(fd int, device uint64, helper bool) (unix.Stat_t, bool) {
 	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || !stoppedGroupDir(st, device) || st.Gid != 0 ||
+	if unix.Fstat(fd, &st) != nil || !upgradeGroupDir(st, device, helper) ||
 		!stoppedGroupValue(fd, "cgroup.type", "domain\n") ||
 		!stoppedGroupValue(fd, "cgroup.freeze", "0\n") ||
 		!stoppedGroupValue(fd, "cgroup.events", "populated 0\nfrozen 0\n") ||
 		!stoppedGroupValue(fd, "cgroup.procs", "") || !stoppedGroupValue(fd, "cgroup.threads", "") ||
 		!stoppedGroupChildren(fd, false) {
-		return 0, false
+		return unix.Stat_t{}, false
 	}
-	return st.Ino, true
+	return st, true
 }
 
 // Forwarding is outside the seven resource envelope groups. Check its
@@ -53,10 +53,11 @@ func readForwardingGroup(root *os.File, device, sliceID uint64, managed bool, co
 			return 0, ErrRecoveryRequired
 		}
 		defer unix.Close(fd)
-		var ok bool
-		if inode, ok = emptyUpgradeServiceGroup(fd, device); !ok {
+		group, ok := emptyUpgradeServiceGroup(fd, device, false)
+		if !ok {
 			return 0, ErrRecoveryRequired
 		}
+		inode = group.Ino
 	}
 	err = unix.Fstatat(slice, networkUnitName, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if inode == 0 && err != unix.ENOENT || inode != 0 && (err != nil || st.Ino != inode || !stoppedGroupDir(st, device) || st.Gid != 0) {

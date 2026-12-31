@@ -9,6 +9,75 @@ import (
 	"time"
 )
 
+func TestUpgradeIssuerRefusesBeforeWitness(t *testing.T) {
+	for _, name := range []string{"noncanonical plan", "noncanonical evidence", "node pin", "trust pin", "wrong signature", "expired", "consumed digest", "consumed ID", "spurious acknowledgement", "missing declaration", "altered declaration"} {
+		t.Run(name, func(t *testing.T) {
+			f, releases := archivedUpgradeFixture(t)
+			key := func() ed25519.PublicKey {
+				pub, _, err := ed25519.GenerateKey(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return pub
+			}
+			s := upgradeCurrentSource{Initial: f.initial, NodeID: f.a.NodeID, Releases: releases, Witness: key()}
+			calls := 0
+			s.Fetch = func(context.Context, string, [32]byte) (upgradeCurrentReply, error) {
+				calls++
+				return upgradeCurrentReply{}, ErrRecoveryRequired
+			}
+			w := upgradeIssuerWitness{Key: key(), Fetch: func(context.Context, string, string, [32]byte) (upgradeIssuerHead, []byte, error) {
+				calls++
+				return upgradeIssuerHead{}, nil, ErrRecoveryRequired
+			}}
+			scan := func(upgradeSnapshot, verifyUpgradeRecords) (upgradeConsumption, error) {
+				calls++
+				return nil, ErrRecoveryRequired
+			}
+			switch name {
+			case "node pin":
+				s.NodeID = strings.Repeat("e", 32)
+				if s.NodeID == f.a.NodeID {
+					t.Fatal("unchanged node")
+				}
+			case "trust pin":
+				other := newUpgradeFixture(t)
+				if string(other.e.RuntimeTrust) == s.Initial.RuntimeTrust || other.a.NodeID != s.NodeID {
+					t.Fatal("need different trust for the same node")
+				}
+				s.Initial.RuntimeTrust = string(other.e.RuntimeTrust)
+			case "wrong signature":
+				f.domain += "changed"
+			case "consumed digest":
+				f.sign(t)
+				f.e.Consumed[f.b.AuthorizationSHA256] = f.a.ID
+			case "consumed ID":
+				f.e.Consumed[hash(nil)] = f.a.ID
+			case "spurious acknowledgement":
+				f.b.AcknowledgeNoAutomaticRollback = true
+			case "missing declaration":
+				f.e.Compat = nil
+			case "altered declaration":
+				f.e.Compat.Record.HelperStartWritesState = true
+			}
+			next := nextUpgradeFixture(t, f)
+			switch name {
+			case "noncanonical plan":
+				next.Plan += " "
+			case "noncanonical evidence":
+				next.Observation += " "
+			case "expired":
+				next.Clock = func() time.Time { return f.a.ExpiresAt }
+			}
+			initial := initialUpgradeIssuerHead(s.NodeID, hash([]byte(s.Initial.Completion)))
+			got, err := w.verifyNext(t.Context(), s, scan, initial, []string{}, next, hash([]byte(next.Plan)))
+			if err != ErrRecoveryRequired || got != (upgradeIssuerHead{}) || calls != 0 {
+				t.Fatal("unusable proposal reached a witness or scanner", got, err, calls)
+			}
+		})
+	}
+}
+
 func TestUpgradeIssuerNext(t *testing.T) {
 	for _, name := range []string{"issued", "later unused", "frozen stable", "frozen grant", "frozen certificate", "frozen historical", "missing", "different envelope", "different ID", "unreviewed", "oversized", "expired", "early rollback", "rollback", "certificate", "cancel", "changed head", "wrong archive", "prior mismatch", "noncanonical"} {
 		t.Run(name, func(t *testing.T) {

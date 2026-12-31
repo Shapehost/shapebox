@@ -38,8 +38,16 @@ func TestRotationInvalidatesBeforeMutationAndRejectsOldLease(t *testing.T) {
 	if e = s.Lease(context.Background(), owner, next, func() error { ran = true; return nil }); e != nil || !ran {
 		t.Fatal(e)
 	}
-	if _, e = s.Rotate(context.Background(), owner, old.Epoch, "portrait", func(int, int) error { t.Fatal("stale mutation"); return nil }); e == nil {
-		t.Fatal("stale rotation accepted")
+	if _, e = s.Rotate(context.Background(), owner, old.Epoch, "portrait", func(int, int) error { t.Fatal("stale mutation"); return nil }); e != ErrStaleEpoch {
+		t.Fatal("stale rotation was not definitely refused", e)
+	}
+	for _, tc := range [][3]string{{owner, "", "portrait"}, {strings.Repeat("b", 64), old.Epoch, "portrait"}, {owner, old.Epoch, "invalid"}} {
+		if _, e := s.Rotate(t.Context(), tc[0], tc[1], tc[2], func(int, int) error { t.Fatal("unexpected mutation"); return nil }); e != ErrInvalid {
+			t.Fatal("misclassified invalid request", e)
+		}
+	}
+	if current, e := s.Current(owner); e != nil || current != next {
+		t.Fatal("refusal changed the display", current, e)
 	}
 }
 func TestUncertainRotationStaysFencedUntilExplicitFreshEpoch(t *testing.T) {

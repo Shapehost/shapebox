@@ -18,8 +18,10 @@ public final class Client {
                 socket.setSoTimeout(5000);
                 if (!Peer.helper(socket.getPeerCredentials().getUid(), expectedUid)) throw new IOException("peer");
                 Protocol.write(socket.getOutputStream(), request);
-                Protocol.readReply(socket.getInputStream(), request.operation);
-                System.out.print("AC_TEXT_COMMITTED\n");
+                Protocol.Outcome reply = Protocol.readReply(socket.getInputStream(), request.operation);
+                if (reply == Protocol.Outcome.COMMITTED) System.out.print("AC_TEXT_COMMITTED\n");
+                else if (reply == Protocol.Outcome.NO_EDITOR) System.out.print("AC_TEXT_NO_EDITOR\n");
+                else throw new IOException("unconfirmed");
             }
         } catch (Exception failure) {
             // Deliberately omit exception details and all payload bytes.
