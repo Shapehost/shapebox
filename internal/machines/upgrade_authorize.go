@@ -74,8 +74,16 @@ func (s *Store) NewUpgradeAuthorizer(actor string, maxAge time.Duration, source 
 	return &UpgradeAuthorizer{newSessionUpgradeIssuer(s, actor, maxAge), source}, nil
 }
 
+// canReviewUpgrade screens the session before opening an independent
+// review. The issuer still checks the administrator and session in its
+// transaction before appendUpgrade commits the grant and audit event.
+func (a *UpgradeAuthorizer) canReviewUpgrade(ctx context.Context, p auth.Principal) bool {
+	return a != nil && a.source != nil && ctx != nil && a.issuer.accepts(ctx, p) &&
+		p.User.PlatformAdmin && time.Now().Before(p.ExpiresAt)
+}
+
 func (a *UpgradeAuthorizer) Authorize(ctx context.Context, p auth.Principal, r UpgradeAuthorizationRequest) ([]byte, error) {
-	if a == nil || a.source == nil || ctx == nil || !a.issuer.accepts(ctx, p) || !p.User.PlatformAdmin || !time.Now().Before(p.ExpiresAt) {
+	if !a.canReviewUpgrade(ctx, p) {
 		return nil, ErrUnauthorized
 	}
 	if !r.valid() || ctx.Err() != nil {
