@@ -2130,6 +2130,26 @@ cover lock contention, changed public pins, different owner and issuer
 answers, and replacement of files during the final response. The
 comparison cannot reserve an attempt, obtain a write continuation, stage
 the target or make a state-writing release eligible for automatic rollback.
+
+A separate [reservation](../../internal/serviceinstall/upgrade_writer_intent_permit_linux.go)
+also requires an explicit signature from the provisioned owner. It binds
+the approved commitment, maximum stage `intent` and the identities of
+the original directory, lock and empty attempt slot. Neither challenge
+response is a valid reservation signature. The reviewer takes the owner
+lease and DATA in that order. Both live challenges, the signed history,
+the running-service check and all local comparisons must succeed before
+the supervisor writes the slot and syncs it and its parent. The reviewer
+checks the installation again while still holding DATA.
+
+The admission digest for this scope uses a distinct domain. Existing
+launch tickets are unchanged. The reservation cannot enter the normal
+child exchange or accept a terminal receipt. Its only persistent change
+is the occupied attempt file. Releasing the lock leaves the file occupied,
+including after a lost reply. The
+[reservation tests](../../internal/serviceinstall/upgrade_writer_intent_permit_linux_test.go)
+use real locks, signed test releases and modeled services. The private
+reservation has no public caller. Writing the journal, staging a release,
+changing services and clearing the slot each require further controls.
 Only the installed preflight's agent self pin changes. Replay starts from the
 original completion's installed preflight digest and verifies the exact old
 bytes on every attempt. Completion advances that digest and rollback preserves

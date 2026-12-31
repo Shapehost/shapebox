@@ -52,7 +52,7 @@ func newInstalledLifetime(owner context.Context, scope upgradeLaunchScope, grant
 		return nil, ErrRecoveryRequired
 	}
 	lost, check, lease := grant.claim(scope)
-	if lost == nil || check == nil {
+	if lost == nil || check == nil || scope.intent != (writerIntentPermit{}) && (lease == nil || lease.grant != grant) {
 		return nil, ErrRecoveryRequired
 	}
 	ctx, cancel := upgradeChildLifetime(owner, scope.forward)

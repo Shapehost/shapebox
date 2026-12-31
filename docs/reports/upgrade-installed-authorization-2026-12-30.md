@@ -283,3 +283,37 @@ The [guest procedure](../testing/upgrade-installed-helper.md#compare-owner-appro
 models the three signing roles in one test process. It leaves independent
 owner provisioning, authorization to persist intent, service transition,
 recovery and settlement open.
+
+## Reserve once and refuse a second attempt
+
+A new Ubuntu 24.04 guest used observer `4b76eb76f5b22f30e07c3a1602eebc0c40f6e004`
+and the worker-enabled pair. The guest ran all five preliminary checks
+and replayed the installation before the reservation. Its heartbeat
+sequence advanced from 1 to 2, 4 and 5. Both services retained their
+invocations and had zero restarts. The isolated issuance and review
+took 17.176 seconds. All eight database checks passed.
+
+The [reservation test](../testing/upgrade-installed-helper.md#reserve-one-intent-slot-without-launching-a-child)
+required separate consent bound to the reviewed pair, completion, current
+generation and grant review. A changed owner signature failed before the
+challenges. For the valid signature the guest confirmed both owner
+challenges, two issuer and two inventory checks, and one live probe.
+The original slot acquired the signed approval's admission digest.
+An independent reader compared the directory, lock and original slot
+stamps, installed plan, node, generation and DATA path. A new supervisor
+refused the occupied file. The original owner could not reuse the permit.
+
+The worker resumed. No child launched, no upgrade journal appeared and
+the target remained absent. The occupied slot survived lease release
+unchanged. The guest powered off after 210.92 seconds. Retiring its
+disposable storage returned 2,487,242,752 bytes. The test modeled all
+three responders in one process. Production owner provisioning, durable
+upgrade intent, service transition, recovery and settlement remain open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `ff63d82d94e94b0d153a0f63a7a33db780a95a4cc3161495badd73cb7d36b1dd` |
+| Occupied slot | `5925488c5e0aeb9d0e3ebab45e78156fffee14267bde6f02527351a6e0e46189` |
+| Result | `0d5f56612cdaf8a4c2b2cec828292daa7c5aa6deab049f030a7c01065d1df1e4` |
+| Review | `0327d359f530518d8b1a1e3319ebfe15649b42c8548b49d54ae293f7dad28345` |
+| Cleanup | `f2cf3523ec7f38c7a43c98f499417a1a0dc6135229082b6f927f4a80d7470f66` |

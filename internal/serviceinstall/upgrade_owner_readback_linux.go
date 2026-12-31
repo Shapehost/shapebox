@@ -90,6 +90,21 @@ type occupiedReadback struct {
 	replacements map[string]bool
 }
 
+// A separately authorized intent can account only for the initial
+// record and an absent target. Later records, an installed target or a
+// rollback require a different authority. Never classify them under a
+// narrower permission even if the historical signatures verify.
+func (s upgradeLaunchScope) allowsReadback(d upgradeDisposition, present bool) bool {
+	if s.intent != (writerIntentPermit{}) {
+		return d == upgradeInspectStaging && !present
+	}
+	switch d {
+	case upgradeInspectStaging, upgradeInspectAdmission, upgradeInspectBackups, upgradeRetainStateRisk, upgradeRetainReopened:
+		return true
+	}
+	return false
+}
+
 func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback) (occupiedReadback, error) {
 	return r.inspectOutcome(ctx, opt, w, s, prior, rows, observation, a, rollback, nil, nil)
 }
@@ -99,6 +114,9 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 		return occupiedReadback{}, ErrRecoveryRequired
 	}
 	scope := r.scope
+	if scope.intent != (writerIntentPermit{}) && (completed != nil || rollback != nil || unverified != nil) {
+		return refuse()
+	}
 	if upgradeReviewExpired(ctx) || r.check == nil || r.lost == nil || r.root == nil ||
 		completed == nil && opt == nil || completed != nil && (opt != nil || rollback != nil) ||
 		unverified != nil && (completed != nil || rollback != nil || !unverified.valid()) ||
@@ -201,7 +219,7 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 	}
 	if rollback == nil && unverified == nil {
 		d, present, err := w.reviewReservedReleasesLocked(ctx, data, opt, s, prior, rows, scope.reviewed, observation, admission, a)
-		if err != nil {
+		if err != nil || !scope.allowsReadback(d, present) {
 			return refuse()
 		}
 		return occupiedReadback{disposition: d, present: present}, nil

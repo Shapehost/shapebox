@@ -24,6 +24,7 @@ type INS01VMReceipt struct {
 	Reply            string
 	Read             func(context.Context) ([]string, error)
 	OwnerReview      context.Context // Optional test lifetime, independent of the observation.
+	ReserveIntent    bool            // Separate one-use test permission to occupy the owner slot.
 	owner            *ins01OwnerFixture
 }
 
@@ -46,6 +47,9 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 		!upgradeID.MatchString(q.PolicyID) || q.InstallSHA256 != completion || q.NodeID != enrolled.Node ||
 		q.GenerationSHA256 != enrolled.Generation || q.ValiditySeconds != 600 {
 		return "echo-input"
+	}
+	if e.ReserveIntent && e.OwnerReview == nil {
+		return "owner-mode"
 	}
 	if e.OwnerReview != nil {
 		const root = "/root/ins01vm/owner-review"
