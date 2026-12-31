@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import android_disposable_cold as d
 import android_persistent_acceptance as cold
@@ -112,9 +112,11 @@ class Admission(unittest.TestCase):
                 self.assertEqual(d.load_plan(d.sha(raw)), plan)
                 with self.assertRaisesRegex(ValueError, 'plan pin'):
                     d.load_plan('f'*64)
-                (root/'lab_identity.py').write_text('different')
-                with self.assertRaisesRegex(ValueError, 'script pin'):
-                    d.load_plan(d.sha(raw))
+                for name in ('lab_identity.py', 'android_disposable_cold.py'):
+                    (root/name).write_text('different')
+                    with self.assertRaisesRegex(ValueError, 'script pin'):
+                        d.load_plan(d.sha(raw))
+                    (root/name).write_text(name)
                 (root/'plan.json').write_bytes(raw + b'\n')
                 with self.assertRaisesRegex(ValueError, 'noncanonical'):
                     d.load_plan(d.sha(raw + b'\n'))
@@ -339,7 +341,12 @@ class Boot(unittest.TestCase):
 
 class InputChecks(unittest.TestCase):
     def test_input_failure_retains_only_a_bound_category_without_retry(self):
+        self.check_input_failure(['describe', 'text'], 'text without editor')
+        self.check_input_failure(['describe', 'text', 'orientation'], 'rotate landscape')
+
+    def check_input_failure(self, actions, phase):
         import struct
+        rotate = actions[-1] == 'orientation'
         binding = dict(version=1, guest_boot_id=uid(4), agent_epoch='b'*32,
                        container_id='c'*64, profile_sha256='d'*64)
         ready = dict(capabilities=['android-actions-v2'])
@@ -355,7 +362,9 @@ class InputChecks(unittest.TestCase):
             rt.alive = lambda: None
             rt.proc = SimpleNamespace(pid=123)
             operations, ids = [], []
-            marks = dict(listener="no_match", client_exit="unknown", marker="unknown")
+            marks = (dict(wm_user_rotation='lock_1', wm_ignore_orientation_request='true',
+                          wm_fixed_rotation='enabled', rotation_observation='portrait') if rotate else
+                     dict(listener='no_match', client_exit='unknown', marker='unknown'))
             replies = bytearray()
 
             def send(data):
@@ -373,6 +382,8 @@ class InputChecks(unittest.TestCase):
                                  action='describe', binding=current, display=display)
                     reply['exec'] = dict(exit_code=0, timed_out=False, canceled=False, truncated=False,
                                          stdout=base64.b64encode(d.encode(value)).decode())
+                elif rotate and len(operations) == 2:
+                    reply['exec'] = dict(exit_code=1, timed_out=False, canceled=False, truncated=False)
                 else:
                     reply.update(error='android_action_unconfirmed')
                     reply.update(changes)
@@ -385,25 +396,92 @@ class InputChecks(unittest.TestCase):
                 return part
 
             result = {}
-            with self.subTest(status=status, changes=changes), patch.object(cold.socket, 'socket') as sock, \
-                    patch.object(d, 'failed_text_probe', return_value=marks) as probe:
+            with self.subTest(phase=phase, status=status, changes=changes), patch.object(cold.socket, 'socket') as sock, \
+                    patch.object(d, 'failed_text_probe', return_value=marks) as text, \
+                    patch.object(d, 'failed_orientation_probe', return_value=marks) as orientation:
                 stream = sock.return_value.__enter__.return_value
                 stream.connect.side_effect = lambda _: replies.extend(b'OK 3\n')
                 stream.sendall.side_effect = send
                 stream.recv.side_effect = receive
                 with self.assertRaises(RuntimeError):
                     d.check_inputs(rt, cold, ready, binding, 'e'*64, result)
-            self.assertEqual(operations, ['describe', 'text'])
+            self.assertEqual(operations, actions)
+            probe, unused = (orientation, text) if rotate else (text, orientation)
+            unused.assert_not_called()
             self.assertFalse(hasattr(rt, '_cold_input'))
             self.assertGreaterEqual(result['input_probe'].pop('elapsed_ms'), 0)
             expected = {'status': status}
             if status == 'unconfirmed':
-                probe.assert_called_once_with(rt, cold, binding, 'e'*64, ids[1])
-                self.assertNotEqual(ids[0], ids[1])
+                probe.assert_called_once_with(rt, cold, binding, 'e'*64, ids[-1])
+                self.assertEqual(len(set(ids)), len(actions))
                 expected.update(marks)
             else:
                 probe.assert_not_called()
-            self.assertEqual(result, {'phase': 'text without editor', 'input_probe': expected})
+            self.assertEqual(result, {'phase': phase, 'input_probe': expected})
+
+    def test_orientation_failure_keeps_only_bound_read_only_samples(self):
+        cid, epoch, op = 'c'*64, 'e'*64, 'a'*32
+        binding = dict(version=1, guest_boot_id=uid(4), agent_epoch='b'*32,
+                       container_id=cid, profile_sha256='d'*64)
+        startup = dict(container_epoch=epoch, observation_sha256='a'*64)
+        base = dict(version=1, binding=binding, image_id=cold.IMAGE_ID)
+        frame = dict(base, stage='ready', ready=True, width=1280, height=720)
+        ok = dict(exit_code=0, timed_out=False, stderr='')
+        lock = dict(ok, stdout='lock 1\n')
+        ignore = dict(ok, stdout='ignoreOrientationRequest true for displayId=0\n')
+        seen = dict(wm_user_rotation='lock_1', wm_ignore_orientation_request='true',
+                    wm_fixed_rotation='enabled', rotation_observation='landscape')
+
+        def sample(first=startup, last=startup, rotation=lock, flag=ignore, finish=3,
+                   deadline=100, fixed='enabled', **reply):
+            rt = SimpleNamespace(deadline=deadline, command=Mock(side_effect=[rotation, flag, dict(ok, stdout=fixed)]))
+            rt.request = Mock(side_effect=lambda q: {'version': 1, 'id': q['id'], **reply})
+            with patch.object(d.time, 'monotonic', side_effect=[2, 2, finish]), \
+                    patch.object(d, 'startup', side_effect=[first, last]) as reads:
+                result = d.failed_orientation_probe(rt, cold, binding, epoch, op)
+            self.assertEqual(rt.deadline, deadline)
+            if first != startup:
+                rt.command.assert_not_called()
+                rt.request.assert_not_called()
+            else:
+                self.assertEqual(rt.command.call_args_list, [
+                    call('/usr/bin/docker', 'exec', '--user', '0', cid, '/system/bin/wm', name,
+                         allow_failure=True) for name in ('user-rotation', 'get-ignore-orientation-request',
+                                                          'fixed-to-user-rotation')])
+                rt.request.assert_called_once()
+                token = rt.request.call_args.args[0]['id']
+                self.assertRegex(token, '^[a-f0-9]{32}$')
+                self.assertNotEqual(token, op)
+                rt.request.assert_called_once_with(dict(version=1, id=token, op='android_observe', android=binding))
+            if result:
+                self.assertEqual(reads.call_args_list, [call(rt, cold, binding, include_epoch=True)]*2)
+            return result
+
+        self.assertEqual(sample(android=frame), seen)
+        for fixed in ('enabled', 'default', 'disabled', 'unexpected', 'enabled\nprivate'):
+            expected = fixed if fixed in ('enabled', 'default', 'disabled') else 'unknown'
+            self.assertEqual(sample(android=frame, fixed=fixed), dict(seen, wm_fixed_rotation=expected))
+        self.assertEqual(sample(android=dict(frame, width=720, height=1280), rotation=dict(ok, stdout='lock 0')),
+                         dict(seen, wm_user_rotation='lock_0', rotation_observation='portrait'))
+        self.assertEqual(sample(android=dict(base, stage='display', ready=False), rotation=dict(ok, stdout='free'),
+                                flag=dict(ok, stdout='ignoreOrientationRequest false for displayId=0\n')),
+                         dict(wm_user_rotation='free', wm_ignore_orientation_request='false',
+                              wm_fixed_rotation='enabled', rotation_observation='display'))
+        self.assertEqual(sample(error='android_observation_unconfirmed'),
+                         dict(seen, rotation_observation='unconfirmed'))
+        for invalid in [dict(lock, stdout='lock 1\nprivate'), dict(lock, stdout='lock 1'+' '*123),
+                        dict(lock, exit_code=False), dict(lock, timed_out=True), dict(lock, stderr='private')]:
+            self.assertEqual(sample(android=frame, rotation=invalid,
+                                    flag=dict(ok, stdout='ignoreOrientationRequest true for displayId=1')),
+                             dict(seen, wm_user_rotation='unknown', wm_ignore_orientation_request='unknown'))
+        for change in (dict(width=720), dict(width=1280.0), dict(version=True), dict(extra='private'),
+                       dict(binding=dict(binding, agent_epoch='0'*32)), dict(image_id='private')):
+            self.assertEqual(sample(android=dict(frame, **change)), {})
+        for changes in (dict(first=dict(startup, container_epoch='f'*64)),
+                        dict(last=dict(startup, observation_sha256='0'*64)), dict(last=RuntimeError('private')),
+                        dict(id='foreign'), dict(error='stale_incarnation'), dict(finish=14),
+                        dict(deadline=3, finish=3)):
+            self.assertEqual(sample(android=frame, **changes), {})
 
     def test_text_listener_filters_in_guest_and_rechecks_incarnation(self):
         import re

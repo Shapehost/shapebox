@@ -7,6 +7,7 @@ shutdown. Even on success the result has `qualified: false` and
 `managed_cycles: 0`. It grants no enrollment, template or promotion credit.
 
 See the [30 December first-boot record](../reports/android-first-boot-2026-12-30.md)
+and the [31 December input result](../reports/android-builder-2026-12-31.md#isolated-input-result)
 for the reviewed input hashes, observed startup stages and teardown checks.
 
 ## Prepare a separate plan
@@ -90,6 +91,16 @@ before and after the checks. On a mismatch discard all observations.
 Missing, malformed or ambiguous evidence remains `unknown`. Discard
 event IDs, command output, the UID and paths. Never connect to the
 listener, repeat an operation or change the failed result.
+
+After a matching unconfirmed orientation reply, the same time and
+identity limits apply. The observer may read the user rotation lock,
+the ignore-orientation flag and the fixed rotation mode once, then
+request one Android readiness observation. `wm_user_rotation`,
+`wm_ignore_orientation_request` and `wm_fixed_rotation` report only
+recognized values or `unknown`. `rotation_observation` reports a readiness
+stage, `portrait`, `landscape` or `unconfirmed`. A changed identity,
+invalid observation or expired budget discards the sample. The original
+request remains failed even if a later frame has the requested geometry.
 
 Require `inputs_checked` in the private result, with
 `no_editor_refused` and `stale_epoch_refused` true, `distinct_display_epochs`
