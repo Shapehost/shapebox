@@ -53,6 +53,31 @@ func anchorDigest(raw []byte) string {
 	return hash(b)
 }
 
+// Validate the complete original stream before decoding any row as a
+// string map. Like anchorDigest, retain every field in sorted key order.
+// Only the two live modern rollback readers use this encoding. Never
+// transform stored evidence or reorder, combine or drop journal rows.
+func (w nodeJournalWindow) verifiedModernJournal(raw []byte) (string, error) {
+	if w.verify(raw) != nil {
+		return "", ErrRecoveryRequired
+	}
+	var out bytes.Buffer
+	for line := range bytes.SplitSeq(raw[:len(raw)-1], []byte{'\n'}) {
+		var fields map[string]string
+		if jsonv2.Unmarshal(line, &fields) != nil {
+			return "", ErrRecoveryRequired
+		}
+		encoded, err := json.Marshal(fields)
+		// Escaping can expand a valid input. Apply both byte limits again.
+		if err != nil || len(encoded) > nodeJournalMaxLine || len(encoded)+1 > nodeJournalMaxBytes-out.Len() {
+			return "", ErrRecoveryRequired
+		}
+		out.Write(encoded)
+		out.WriteByte('\n')
+	}
+	return out.String(), nil
+}
+
 func (r nodeHealthReader) capture(ctx context.Context, bootID, plan string) (nodeHealthBaseline, error) {
 	var zero nodeHealthBaseline
 	if upgradeReviewExpired(ctx) || r.read == nil || r.clock == nil || !fsidentity.ValidUUID(bootID) || !validHash(plan) {

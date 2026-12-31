@@ -75,10 +75,11 @@ func (h *modernRollbackHold) verify(ctx context.Context, proof upgradeHistorical
 	var journal string
 	capture := func(ctx context.Context, b nodeHealthBaseline, w nodeJournalWindow) (uint64, error) {
 		return reader.checkWindow(ctx, b, w, func(checked nodeJournalWindow, raw []byte) error {
-			if checked.verify(raw) != nil {
+			ordered, err := checked.verifiedModernJournal(raw)
+			if err != nil {
 				return ErrRecoveryRequired
 			}
-			window, journal = checked, string(raw)
+			window, journal = checked, ordered
 			return nil
 		})
 	}

@@ -102,7 +102,7 @@ func newModernObserverFixture(t *testing.T, c lockedCatalogFixture, n int) moder
 // Build the writer's exact receipt separately. Neither its journal window
 // nor its confirmation is an input to the observer's live measurements.
 func TestModernRestartObserver(t *testing.T) {
-	for _, fault := range []string{"swap", "helper", "missing_data", "missing_agent", "wrong_root", "dangling_marker", "ack", "source", "missing_operator", "registration", "rollback_intent", "attempt", "clock", "operator_error", "wrong_sequence", "wrong_invocation", "future", "process", "helper_drift", "generation", "journal", "expired", "writer_receipt", "writer_operator", "writer_window", "writer_process", "retain", "late_cancel", "late_clock", "missing_guard", "guard_capture", "guard_start", "guard_operator", "guard_before_retain", "guard_retain"} {
+	for _, fault := range []string{"swap", "helper", "missing_data", "missing_agent", "wrong_root", "dangling_marker", "ack", "source", "missing_operator", "registration", "rollback_intent", "attempt", "clock", "operator_error", "wrong_sequence", "wrong_invocation", "future", "process", "helper_drift", "generation", "journal", "expired", "writer_receipt", "writer_journal", "writer_operator", "writer_window", "writer_process", "retain", "late_cancel", "late_clock", "missing_guard", "guard_capture", "guard_start", "guard_operator", "guard_before_retain", "guard_retain"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
@@ -154,6 +154,9 @@ func TestModernRestartObserver(t *testing.T) {
 							t.Fatal("journal outside process samples")
 						}
 						reads++
+						if fault == "helper" || fault == "writer_journal" {
+							return cursorFirstJournal(t, rows), nil
+						}
 						return encodeHealthJournal(t, rows), nil
 					},
 				},
@@ -283,6 +286,10 @@ func TestModernRestartObserver(t *testing.T) {
 			now = w.until + 1
 			if fault == "journal" {
 				rows[3]["MESSAGE"] = "Main process exited, code=exited"
+			}
+			if fault == "writer_journal" {
+				// Individually valid, but absent from the writer's rows.
+				rows[3]["__REALTIME_TIMESTAMP"] = "123456789"
 			}
 			if fault == "expired" {
 				now = w.from + nodeHealthLimit

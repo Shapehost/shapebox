@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -131,6 +132,11 @@ func TestUpgradeHealthJournalEncoding(t *testing.T) {
 		"duplicate":         change(`"MESSAGE":"panic: lost","MESSAGE":"agent running"`),
 		"escaped_duplicate": change(`"MESS\u0041GE":"panic: lost","MESSAGE":"agent running"`),
 		"binary":            change(`"MESSAGE":[65]`),
+		"metadata_number":   change(`"MESSAGE":"ok","EXTRA":1`),
+		"metadata_bool":     change(`"MESSAGE":"ok","EXTRA":true`),
+		"metadata_null":     change(`"MESSAGE":"ok","EXTRA":null`),
+		"metadata_object":   change(`"MESSAGE":"ok","EXTRA":{}`),
+		"oversize_padding":  append(bytes.Repeat([]byte{' '}, nodeJournalMaxLine), raw...),
 		"null":              change(`"MESSAGE":null`),
 		"invalid_utf8":      change("\"MESSAGE\":\"\xff\""),
 		"truncated_json":    raw[:len(raw)-4],
@@ -141,7 +147,86 @@ func TestUpgradeHealthJournalEncoding(t *testing.T) {
 			if !errors.Is(w.verify(bad), ErrRecoveryRequired) {
 				t.Fatal("accepted malformed journal")
 			}
+			if got, err := w.verifiedModernJournal(bad); err != ErrRecoveryRequired || got != "" {
+				t.Fatal("modern capture retained malformed input")
+			}
 		})
+	}
+}
+
+// Put the cursor first in every fixture row, including the anchor.
+func cursorFirstJournal(t *testing.T, rows []map[string]string) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	for _, row := range rows {
+		rest := maps.Clone(row)
+		delete(rest, "__CURSOR")
+		fmt.Fprintf(&out, `{"__CURSOR":%q,`, row["__CURSOR"])
+		out.Write(encodeHealthJournal(t, []map[string]string{rest})[1:])
+	}
+	return out.Bytes()
+}
+
+func TestModernJournalFields(t *testing.T) {
+	w, rows := healthJournalFixture()
+	// These rows may exchange positions without violating monotonicity.
+	rows[2]["__MONOTONIC_TIMESTAMP"] = rows[3]["__MONOTONIC_TIMESTAMP"]
+	rows[2]["EXTRA"] = "opaque <value> & quote \""
+	ordered := encodeHealthJournal(t, rows)
+	raw := cursorFirstJournal(t, rows)
+	if bytes.Equal(raw, ordered) || anchorDigest(raw) != anchorDigest(ordered) {
+		t.Fatal("expected independently ordered fields for the same anchor")
+	}
+	capture := func(input []byte) string {
+		t.Helper()
+		got, err := w.verifiedModernJournal(input)
+		if err != nil || w.verify([]byte(got)) != nil {
+			t.Fatal("valid modern window refused")
+		}
+		return got
+	}
+	want := string(ordered)
+	if capture(raw) != want || capture(ordered) != want {
+		t.Fatal("journal capture changed field values or depended on field order")
+	}
+	extra := maps.Clone(rows[3])
+	extra["__CURSOR"] = healthJournalCursor(5)
+	changed := maps.Clone(rows[2])
+	changed["EXTRA"] += "!"
+	for name, different := range map[string][]map[string]string{
+		"missing":   rows[:3],
+		"extra":     append(rows, extra),
+		"reordered": {rows[0], rows[1], rows[3], rows[2]},
+		"metadata":  {rows[0], rows[1], changed, rows[3]},
+	} {
+		if capture(cursorFirstJournal(t, different)) == want {
+			t.Errorf("lost %s journal difference", name)
+		}
+	}
+}
+
+func TestModernJournalEncodedLimits(t *testing.T) {
+	// Each '<' fits in one byte in journalctl output and six in the
+	// retained encoding. Exercise the output line and stream bounds.
+	for _, tc := range []struct{ count, size int }{{1, 11000}, {18, 10000}} {
+		w, rows := healthJournalFixture()
+		var raw bytes.Buffer
+		raw.Write(encodeHealthJournal(t, rows[:2]))
+		enc := json.NewEncoder(&raw)
+		enc.SetEscapeHTML(false)
+		rows[2]["MESSAGE"] = strings.Repeat("<", tc.size)
+		for i := range tc.count {
+			rows[2]["__CURSOR"] = healthJournalCursor(3 + i)
+			if err := enc.Encode(rows[2]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if w.verify(raw.Bytes()) != nil {
+			t.Fatal("invalid input fixture")
+		}
+		if got, err := w.verifiedModernJournal(raw.Bytes()); err != ErrRecoveryRequired || got != "" {
+			t.Fatal("retained oversized encoded evidence")
+		}
 	}
 }
 

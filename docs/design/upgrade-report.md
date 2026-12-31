@@ -1295,7 +1295,7 @@ installed recovery drill remain open.
 The [observation store](../../internal/serviceinstall/upgrade_rollback_storage.go)
 uses a private directory outside DATA and the signed inventory archive.
 It creates one 0600 file per plan in a 0700 directory. The bounded record
-preserves the historical proof, receipt and original journal bytes.
+preserves the historical proof, receipt and captured journal bytes.
 Treat the file as sensitive. The byte encoding provides no encryption.
 Keep it out of operator reports and installation journals.
 
@@ -1707,9 +1707,17 @@ revocation during the transition.
 
 The [observer](../../internal/serviceinstall/upgrade_restore_modern_observer_linux.go)
 must independently reconstruct the receipt and compare the same services,
-journal bytes, invocation and operator confirmation. A successful rollback
-still reports failure of the requested upgrade. The caller must reconcile
-the durable outcome with the independent inventory before another apply.
+journal bytes, invocation and operator confirmation. Each modern reader
+validates the original stream before encoding each row with the sorted
+JSON field order used for the anchor digest. The capture preserves all
+field values and the original row order and count. The input and encoded
+output must both fit the journal limits. The resulting bytes must match
+exactly. Legacy capture and replay of previously stored observations
+keep their original bytes.
+
+A successful rollback still reports failure of the requested upgrade.
+The caller must reconcile the durable outcome with the independent
+inventory before another apply.
 No production operator provider is configured. The resource-envelope
 preflight and freeze restrictions remain in force.
 
