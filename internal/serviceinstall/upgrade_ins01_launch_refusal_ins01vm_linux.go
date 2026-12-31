@@ -71,6 +71,11 @@ func (s *ins01LaunchSession) refusal() string {
 		return "launch-stage-guard"
 	}
 	if t.record.Load() != nil {
+		if s.barrier != nil && s.barrier.start != nil {
+			if reason := s.barrier.start.refusal.Load(); reason != nil {
+				return "launch-" + *reason
+			}
+		}
 		return "launch-observed-intent"
 	}
 	if s.announced.Load() {

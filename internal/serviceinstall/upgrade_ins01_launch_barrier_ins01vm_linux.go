@@ -16,10 +16,17 @@ import (
 const ins01ConfirmMeasurement = "verified-node-measurement-v1"
 
 func (h *ins01StageHolders) verifiedNode(ctx context.Context) (bool, error) {
+	return h.verifiedEntry(ctx, nodeVerifiedName)
+}
+
+func (h *ins01StageHolders) verifiedEntry(ctx context.Context, name string) (bool, error) {
+	if name != nodeStartedName && name != nodeVerifiedName {
+		return false, ErrRecoveryRequired
+	}
 	if h == nil || h.lost.Load() || h.state.data == nil || !validHash(h.reviewed) || upgradeReviewExpired(ctx) {
 		return false, ErrRecoveryRequired
 	}
-	path := "service-upgrade/0001-" + h.reviewed + "/" + nodeVerifiedName
+	path := "service-upgrade/0001-" + h.reviewed + "/" + name
 	fd, err := unix.Openat2(int(h.state.data.Fd()), path, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: drainResolve | unix.RESOLVE_NO_XDEV})
 	if err == unix.ENOENT {
 		return false, nil
@@ -46,6 +53,7 @@ func (h *ins01StageHolders) forwardHeld(ctx context.Context) bool {
 type ins01InstallerBarrier struct {
 	guard                       *ins01StageHolders
 	exchange                    *ins01Exchange
+	starting, sampled           atomic.Bool
 	entered, used, passed, lost atomic.Bool
 }
 
@@ -70,6 +78,9 @@ func (b *ins01InstallerBarrier) exclusive(ctx context.Context) (err error) {
 	if o == nil || !o.retired.Load() {
 		return nil
 	}
+	if !INS01RollbackPair && !b.sampled.Load() {
+		return b.start(ctx)
+	}
 	ready, err := h.verifiedNode(ctx)
 	if err != nil || !ready {
 		return err
@@ -89,6 +100,7 @@ func (b *ins01InstallerBarrier) exclusive(ctx context.Context) (err error) {
 }
 
 type ins01SupervisorBarrier struct {
+	start    *ins01StartTurn
 	arrived  chan struct{}
 	measured chan struct{}
 	used     atomic.Bool
@@ -105,6 +117,9 @@ func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge)
 			s.phase = q.Role
 		}
 		return zero, s.fail()
+	}
+	if q.Role == ins01ConfirmStart {
+		return s.answerStart(ctx, q)
 	}
 	if q.Role != ins01ConfirmMeasurement {
 		if q.Role == "issuer" || q.Role == "inventory" {
@@ -123,7 +138,7 @@ func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge)
 	s.phase = "measurement"
 	b := s.barrier
 	h := s.holder.Load()
-	if b == nil || b.arrived == nil || b.measured == nil || q != (ins01LaunchChallenge{Role: ins01ConfirmMeasurement, Reviewed: d.reviewed}) ||
+	if b == nil || !INS01RollbackPair && (b.start == nil || !b.start.finished.Load() || b.start.refusal.Load() != nil) || b.arrived == nil || b.measured == nil || q != (ins01LaunchChallenge{Role: ins01ConfirmMeasurement, Reviewed: d.reviewed}) ||
 		!b.used.CompareAndSwap(false, true) || !h.forwardHeld(ctx) || h.stage.Load() != s.timeline.stage.Load() {
 		return zero, s.fail()
 	}

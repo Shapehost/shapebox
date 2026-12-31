@@ -21,6 +21,7 @@ import (
 // writer's DATA lock and agent lock handoff. The supervisor must cancel ctx
 // on loss of its independent watch, including during a blocking callback.
 type INS01ObservationInput struct {
+	turn                                                                      *ins01StartTurn
 	Data, Agent, Opt, Units, Config                                           *os.File
 	Observation                                                               string
 	PlanSHA256, InstallSHA256, ManifestSHA256, TargetSHA256, IssuerHeadSHA256 string
@@ -79,7 +80,12 @@ func INS01ObserveLaunch(ctx context.Context, in INS01ObservationInput, submit fu
 	defer clear(in.HelperPreflight)
 	in.Enrollment.LeafDER = bytes.Clone(in.Enrollment.LeafDER)
 	o := ins01ForwardObserver{in: in, state: restoredObserverState{in.Data, in.Agent}, roots: observationRoots{in.Opt, in.Units, in.Config}}
-	if !o.capture(ctx) || !o.waitStage(ctx, "node_started") {
+	if !o.capture(ctx) {
+		in.turn.reject("observer-capture")
+		return ErrRecoveryRequired
+	}
+	if !in.turn.wait(ctx, in.Protected) || !o.waitStage(ctx, "node_started") {
+		in.turn.reject("observer-start")
 		return ErrRecoveryRequired
 	}
 	now := time.Now().UTC()
@@ -91,9 +97,14 @@ func INS01ObserveLaunch(ctx context.Context, in INS01ObservationInput, submit fu
 	defer cancel()
 	evidence, err := o.measure(step, review)
 	if err != nil || !time.Now().Before(review) || upgradeReviewExpired(step) {
+		in.turn.reject("observer-measure")
 		return ErrRecoveryRequired
 	}
-	return ins01SubmitObserved(step, evidence, submit, o.check)
+	if err := ins01SubmitObserved(step, evidence, submit, o.check); err != nil {
+		in.turn.reject("observer-confirm")
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 func ins01ObservationTimes(now, approved, deadline, grant time.Time) (time.Time, time.Time, bool) {

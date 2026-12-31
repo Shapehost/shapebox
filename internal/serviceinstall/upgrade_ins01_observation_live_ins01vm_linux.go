@@ -23,10 +23,12 @@ func (o *ins01ForwardObserver) measure(ctx context.Context, review time.Time) (m
 	var err error
 	o.started, err = nodeHealthUsec()
 	if err != nil || o.started < o.closed || !o.guarded(ctx) || !o.readFiles(ctx, true) || !o.beforeGrant() {
+		o.in.turn.reject("observer-before-grant")
 		return zero, ErrRecoveryRequired
 	}
 	if !o.sample(ctx, true) || !o.readFiles(ctx, false) || !o.beforeGrant() || !o.guarded(ctx) ||
 		!time.Now().Before(review) {
+		o.in.turn.reject("observer-after-sample")
 		return zero, ErrRecoveryRequired
 	}
 	r := upgradegrant.HeartbeatRegistration{
@@ -36,6 +38,7 @@ func (o *ins01ForwardObserver) measure(ctx context.Context, review time.Time) (m
 		TargetManifest: o.in.ManifestSHA256, TargetHelper: o.in.TargetSHA256,
 	}
 	if !r.Valid() || !r.Expires.After(time.Now()) {
+		o.in.turn.reject("observer-registration")
 		return zero, ErrRecoveryRequired
 	}
 	return machines.UpgradeHeartbeatEvidence{Head: o.head, ReviewUntil: review, Forward: &r}, nil
@@ -44,11 +47,11 @@ func (o *ins01ForwardObserver) measure(ctx context.Context, review time.Time) (m
 func (o *ins01ForwardObserver) guarded(ctx context.Context) bool {
 	in := o.in
 	if upgradeReviewExpired(ctx) || !o.roots.intact() || in.Protected(ctx) != nil {
-		return false
+		return in.turn.reject("observer-guard")
 	}
 	h, err := in.Issuer(ctx)
 	if err != nil || h != o.head {
-		return false
+		return in.turn.reject("observer-issuer")
 	}
 	now := time.Now()
 	return !now.Before(o.proof.IntentTime) && now.Before(o.plan.Authorization.Payload.ExpiresAt) &&
@@ -94,30 +97,66 @@ func (o *ins01ForwardObserver) sample(ctx context.Context, first bool) bool {
 		return nil
 	})
 	if err != nil || !validHash(generation) || generation == o.in.Enrollment.Generation {
-		return false
+		return o.in.turn.reject("observer-live")
 	}
 	if first {
 		o.generation = generation
 	}
-	return o.generation == generation && !upgradeReviewExpired(ctx)
+	if o.generation != generation || upgradeReviewExpired(ctx) {
+		return o.in.turn.reject("observer-generation")
+	}
+	return true
+}
+
+// Between the two authenticated measurements the installer and node need
+// the helper's sole smoke slot. Compare both services to the first sample
+// twice per watchdog pass, including the cgroups, invocations and pinned
+// executable identities. The final pass always reads the generation too.
+func (o *ins01ForwardObserver) watchProcesses(ctx context.Context, observe func(context.Context, Plan, string) (runningUpgradeUnits, error)) bool {
+	t := o.in.turn
+	if t == nil || !t.requested.Load() || !t.reading.Load() || t.refusal.Load() != nil || observe == nil || upgradeReviewExpired(ctx) || !validHash(o.generation) {
+		return false
+	}
+	installed, ok := upgradedPlan(o.proof.Installed, o.proof.Manifest)
+	digest := o.plan.Binding.TargetAgentSHA256
+	if !ok || !validHash(digest) || digest != o.in.TargetSHA256 || installed.Agent.SHA256 != digest || o.releases.target[1].Size != o.plan.Binding.TargetAgentSize {
+		return false
+	}
+	for range 2 {
+		units, err := observe(ctx, installed, digest)
+		if err != nil || !o.sameProcess(units) || upgradeReviewExpired(ctx) {
+			return false
+		}
+	}
+	return true
 }
 
 // Identity and acknowledgement publication can replace files while the
 // operator is waiting. Read the resulting sequence only after confirmation.
 // The final live sample still has to match the first pair of processes.
 func (o *ins01ForwardObserver) check(ctx context.Context, confirmed bool) bool {
-	if !o.guarded(ctx) || !o.readFiles(ctx, false) || !o.sample(ctx, false) || !o.readFiles(ctx, false) {
+	if !o.guarded(ctx) || !o.readFiles(ctx, false) {
+		return false
+	}
+	if confirmed || o.in.turn == nil {
+		if !o.sample(ctx, false) {
+			return false
+		}
+	} else if !o.watchProcesses(ctx, observeRunningUpgrade) {
+		return o.in.turn.reject("observer-process")
+	}
+	if !o.readFiles(ctx, false) {
 		return false
 	}
 	if confirmed {
 		at, err := o.in.Intent(ctx)
 		if err != nil || !at.Equal(o.proof.IntentTime) {
-			return false
+			return o.in.turn.reject("observer-intent")
 		}
 		id, seq, err := o.identity()
 		if err != nil || seq != o.sequence+1 || id.file.Ino == o.before.file.Ino || id.file.Dev != o.before.file.Dev ||
 			id.state.Dev != o.before.state.Dev || id.state.Ino != o.before.state.Ino {
-			return false
+			return o.in.turn.reject("observer-identity")
 		}
 	}
 	return o.guarded(ctx)
@@ -151,29 +190,32 @@ func ins01ObservationExtends(root string, before, after *upgradeJournalSnapshot)
 
 func (o *ins01ForwardObserver) readFiles(ctx context.Context, first bool) bool {
 	if upgradeReviewExpired(ctx) || !o.roots.intact() || !o.markerMatches(first) {
-		return false
+		return o.in.turn.reject("observer-marker")
 	}
 	j, err := scanUpgradeRecords(o.in.Data)
-	if err != nil || !ins01ObservationExtends(o.in.Data.Name(), o.journal, j) || !o.validateJournal(j, true) {
-		return false
+	if err != nil || !ins01ObservationExtends(o.in.Data.Name(), o.journal, j) {
+		return o.in.turn.reject("observer-prefix")
+	}
+	if !o.validateJournal(j, true) {
+		return o.in.turn.reject("observer-journal")
 	}
 	records := j.records[j.attempts[0]]
 	if o.generation == "" && len(records) != 12 {
-		return false
+		return o.in.turn.reject("observer-count")
 	}
 	p := o.proof.Installed
 	releases, err := o.roots.scanRelease(ctx, p.Agent.SHA256, o.in.PlanSHA256, j, first)
 	if err != nil || releases.installed[1].Size != installedUpgradeAgentSize(p) ||
 		releases.target[1].Size != o.plan.Binding.TargetAgentSize {
-		return false
+		return o.in.turn.reject("observer-release")
 	}
 	files, err := o.roots.openForms(o.in.Data, o.in.PlanSHA256, false)
 	if err != nil {
-		return false
+		return o.in.turn.reject("observer-form-open")
 	}
 	forms, err := files.scan(ctx)
 	if files.backups.Close() != nil || err != nil {
-		return false
+		return o.in.turn.reject("observer-form-scan")
 	}
 	if first {
 		raw, err := PlanFileBytes(p)
@@ -183,16 +225,16 @@ func (o *ins01ForwardObserver) readFiles(ctx context.Context, first bool) bool {
 		initial := upgradeInitialInstall{Plan: string(raw), HelperPreflight: string(o.in.HelperPreflight)}
 		updated, err := compareUpgradeFileRecords(o.proof, records, initial, forms.files[0], forms.files[1], false)
 		if err != nil || len(updated) != 3 {
-			return false
+			return o.in.turn.reject("observer-form-compare")
 		}
 		for _, changed := range updated {
 			if !changed {
-				return false
+				return o.in.turn.reject("observer-form-change")
 			}
 		}
 		o.forms, o.releases = forms, releases
 	} else if releases != o.releases || !reflect.DeepEqual(forms, o.forms) {
-		return false
+		return o.in.turn.reject("observer-drift")
 	}
 	o.journal = j
 	return o.roots.intact() && !upgradeReviewExpired(ctx)

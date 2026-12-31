@@ -166,6 +166,9 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	}
 	t := &ins01LaunchTimeline{draft: d, root: owner, pin: pin, archive: archive, trust: d.in.trustDigest(r.installation.NodeCA.SHA256)}
 	s := &ins01LaunchSession{timeline: t, relay: relay, issue: links.Issue, first: make(chan struct{}), barrier: &ins01SupervisorBarrier{arrived: make(chan struct{}), measured: make(chan struct{})}}
+	if !INS01RollbackPair {
+		s.barrier.start = newINS01StartTurn()
+	}
 	t.guard = s.guard
 	served, observed := make(chan error, 1), make(chan error, 1)
 	go func() {

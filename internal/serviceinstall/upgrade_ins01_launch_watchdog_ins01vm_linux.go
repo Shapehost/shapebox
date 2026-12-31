@@ -73,6 +73,7 @@ func (s *ins01LaunchSession) observe(ctx context.Context, request ins01LaunchReq
 		return s.fail()
 	}
 	sample := INS01ObservationInput{
+		turn: s.barrier.start,
 		Data: in.state.data, Agent: in.state.agent, Opt: in.roots.opt, Units: in.roots.units, Config: in.roots.config,
 		Observation: d.next.Observation, PlanSHA256: d.reviewed, InstallSHA256: request.completion, ManifestSHA256: ins01LaunchTarget, TargetSHA256: ins01LaunchAgent,
 		IssuerHeadSHA256: head.HeadSHA256, NodeConfig: []byte(in.catalog.Initial.NodeConfig), NodeCA: in.ca, HelperPreflight: []byte(in.catalog.Initial.HelperPreflight),
@@ -80,7 +81,12 @@ func (s *ins01LaunchSession) observe(ctx context.Context, request ins01LaunchReq
 	}
 	confirm := func(step context.Context, e machines.UpgradeHeartbeatEvidence) error {
 		if s.observing(step) != nil || e.Head != head || e.Forward == nil || e.Rollback != nil || e.Forward.Pending.Plan != d.reviewed ||
-			submit(step, e) != nil || s.observing(step) != nil {
+			!s.barrier.start.finish(step) {
+			s.barrier.start.reject("observer-ready")
+			return s.fail()
+		}
+		if submit(step, e) != nil || s.observing(step) != nil {
+			s.barrier.start.reject("observer-submit")
 			return s.fail()
 		}
 		select {
