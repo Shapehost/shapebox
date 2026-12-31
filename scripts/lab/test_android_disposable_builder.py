@@ -80,7 +80,7 @@ class DisposableBuilder(unittest.TestCase):
                        linux_go=fixtures.LINUX_GO, bundle=str(self.directory), bundle_sha256=receipt['plan_sha256'],
                        manifest=manifest[1], manifest_sha256=manifest[-1], receipt=args[1],
                        receipt_sha256=smoke.sha(raw.encode()), candidate=args[-1],
-                       initrd_sha256=smoke.sha(archive), data_uuid=str(uuid.uuid4()))
+                       initrd_sha256=smoke.sha(archive), data_uuid=str(uuid.uuid4()), check_inputs=False)
 
         def git(command, **_):
             self.assertEqual(command[:2], ['git', '--no-replace-objects'])
@@ -95,6 +95,11 @@ class DisposableBuilder(unittest.TestCase):
         with patch.object(smoke.subprocess, 'check_output', side_effect=git), \
                 patch.object(tool.release, 'checked_release', return_value=release):
             plan = smoke.coordinator(SimpleNamespace(**options))
+            self.assertEqual(plan['scope'], smoke.SCOPE)
+            checked = smoke.coordinator(SimpleNamespace(**dict(options, check_inputs=True)))
+            self.assertEqual(checked['scope'], smoke.INPUT_SCOPE)
+            self.assertEqual(checked['pins'], plan['pins'])
+            self.assertFalse(checked['qualified'])
             self.assertEqual(plan['builder_uuid'], receipt['smbios_uuid'])
             self.assertNotEqual(plan['smbios_uuid'], receipt['smbios_uuid'])
             self.assertEqual(plan['pins']['manifest'], manifest[-1])

@@ -38,7 +38,7 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 	}
 	ctx, lose := context.WithTimeout(ctx, 25*time.Second)
 	defer lose()
-	return withINS01VMInstallation(ctx, p, path, pair, completion, enrolled, func(first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
+	return withINS01VMInstallation(ctx, p, path, pair, completion, enrolled, func(ctx context.Context, first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
 		pin, r := first.pin, first.review
 		prior := machines.UpgradeIssuerHead{InstallSHA256: completion, HeadSHA256: pin.Head.SHA256,
 			PublicKey: pin.ExecutionPublicKey, KeyID: executiongrant.KeyIDFor(pin.ExecutionPublicKey)}
@@ -172,7 +172,8 @@ func (first ins01VMFirst) compareEcho(ctx context.Context, lose context.CancelFu
 	}
 	// A mismatched expectation fails after both refreshes. A changed
 	// canonical row fails history verification before the issuer refresh.
-	const order = "ijji" + "ijj" + "ijji"
+	const receiptOrder = "ijji" + "ijj" + "ijji"
+	const order = receiptOrder + ins01ProposalOrder
 	seen := map[[32]byte]bool{}
 	check := func(step context.Context, role byte, node string, nonce [32]byte) bool {
 		if upgradeReviewExpired(step) || node != pin.NodeID || len(seen) >= len(order) ||
@@ -218,10 +219,13 @@ func (first ins01VMFirst) compareEcho(ctx context.Context, lose context.CancelFu
 	if err != nil || compare(string(altered), changed) != ErrRecoveryRequired || len(seen) != 7 {
 		return "echo-fork"
 	}
-	if compare(row, want) != nil || len(seen) != len(order) {
+	if compare(row, want) != nil || len(seen) != len(receiptOrder) {
 		return "echo-receipt"
 	}
-	if read(ctx) != row || !time.Now().Before(grant.ExpiresAt) {
+	if step := first.compareProposal(ctx, data, s, w, row, e); step != "" {
+		return step
+	}
+	if len(seen) != len(order) || read(ctx) != row || !time.Now().Before(grant.ExpiresAt) {
 		return "echo-final"
 	}
 	return ""

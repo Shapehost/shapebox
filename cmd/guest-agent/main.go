@@ -64,8 +64,8 @@ func main() {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		if androidruntime.Run(ctx) != nil {
-			fmt.Fprintln(os.Stderr, "Android startup unconfirmed")
+		if err := androidruntime.Run(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, androidruntime.StartupFailureMessage(err))
 			os.Exit(1)
 		}
 		return

@@ -27,15 +27,71 @@ explicitly use `docker exec --user 0`; the Android client independently checks i
 actual UID is zero. Its only executable is the fixed `app_process` client class
 from the pinned APK. Text travels over bounded stdin framing, never argv,
 environment, stdout, stderr or diagnostic messages. The client has an eight-second
-inner deadline within the signed 30-second command deadline.
+limit for one invocation. Verification after a timely reply uses the
+remaining time under the original signed 30-second command deadline.
+Output over 64 bytes, cancellation or any failed check leaves the
+operation unconfirmed. The guest never resends text.
+
+### Java runtime for the pinned image
+
+The reviewed Android 14 image declares no Docker environment entries.
+Android init exports the runtime directories and loads generated class
+paths during boot. A separate `docker exec` process does not inherit
+those exports. [AndroidRuntime](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/core/jni/AndroidRuntime.cpp#1215)
+checks the ART, internationalization and time zone roots before it starts
+the VM. The package and settings probes in this image use the native
+`cmd` utility, so their success cannot establish that Java can start.
+
+The [guest launcher](../internal/androidtext/runtime_linux.go) supplies
+fixed runtime paths and the verified APK to one `app_process` invocation.
+It never sources a file under writable `/data` or imports another process's
+environment. The profile and inspected image must both match the
+[reviewed image](../internal/androidruntime/startup.go).
+
+When reviewing a new image, verify its archive and image ID, inspect
+`init.environ.rc` and derive the two boot paths from the image's
+`etc/classpaths/bootclasspath.pb` fragments. Follow Android's
+[derive_classpath order and SDK filters](https://android.googlesource.com/platform/packages/modules/SdkExtensions/+/refs/tags/android-14.0.0_r1/derive_classpath/derive_classpath.cpp#58).
+Read ART first, then the system fragment and the other APEX fragments
+in pathname order. Include each fragment once. Keep the order of its
+eligible entries for each class path. Check that each jar exists in the
+image, then hash the colon-separated paths without a trailing newline.
+
+For SDK 34 the 21 fragments supply 35 boot jars. The first 12 also form
+the dex compiler boot path. Compare the independent digests with
+`TestPinnedAndroidRuntimePaths` and recheck the [disposable text
+probe](runbooks/android-disposable-first-boot.md#optional-input-checks-on-disposable-clones)
+before the managed pilot.
 
 The IME exposes no text broadcast or receiver. Its service requires Android's
 `BIND_INPUT_METHOD` permission. A single bounded Unix-socket worker accepts only
 UID 0 peers; the client verifies the socket peer matches the freshly verified
 helper UID before sending text. A typed acknowledgment must carry the exact
-operation ID. The main thread commits only when a current input connection exists.
-A timeout before dispatch prevents injection; after dispatch, cancellation can
-leave an unknown outcome and does not prove rollback or application delivery.
+operation ID. On the main thread the helper checks for an active
+[editor and input connection](https://developer.android.com/reference/android/inputmethodservice/InputMethodService#getCurrentInputConnection()).
+It refuses the request before calling `commitText` if there is no editor,
+no connection or only a [key-event input target](https://developer.android.com/reference/android/text/InputType#TYPE_NULL).
+The helper never falls back to generating keys.
+
+The fixed client recognizes two single-frame replies. Code 1 confirms a
+commit and code 2 confirms refusal before dispatch. Both require the
+original operation ID and end of stream. The guest rechecks the helper,
+selected input method and container before reporting either outcome.
+A refused text action or a rotation refused under the display lock for a
+stale epoch produces a completed execution with exit code 1 and empty
+output. A lost reply, deadline, changed identity or unsuccessful commit
+leaves the outcome unconfirmed. The acceptance driver cannot credit an
+unknown outcome as a refusal.
+
+The Android panel matches an input admission to the selected machine,
+project and current start operation. It compares the operation ID and
+command digest again on the final read, including the nested result.
+A verified text refusal lets the user focus a field and submit new text.
+A verified stale rotation invalidates the display. Use **Connect** to
+refresh it before rotating or typing. Neither path retries the action
+or reports delivery. A conflicting admission, a missing runtime pin
+or an uncertain result keeps the operation pending. **Check same
+operation** reads that admitted ID again.
 
 Each operation creates a private marker, syncs the file and containing directories,
 and then attempts input. A repeated operation ID cannot inject again across IME
@@ -61,16 +117,20 @@ actual installed bytes and selected default IME. Every setup command is fenced t
 one running container ID/PID/start-time/configuration. Existing foreign paths,
 symlinks, hardlinks or content are refused rather than overwritten.
 
-The reviewed candidate artifact is built locally at:
-`$HOME/.local/share/agents-cloud-text-ime-v4-20261116/android-text-ime.apk`.
-Its SHA-256 is
-`4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de`
-and its size is 16,849 bytes. The adjacent `build-receipt.json` pins sources,
-SDK/JDK/tools and reports Java contract checks plus APK signature verification.
-The offline builder uses a disposable candidate signing identity, destroys its
-private key and retains the immutable APK. This is not production signing or an
-upgrade-qualified helper; a future differently signed APK must not silently
-replace it on existing app data.
+The [30 December test build](reports/evidence/android-text-ime-build-2026-12-30.json)
+is 16,849 bytes, with SHA-256
+`c2b9ade73ba122ad427d5f6d8daa78a1b0f71f3af9707590de651e9b2fd00cd1`.
+The [offline builder](../scripts/lab/build_android_text_ime_apk.py) used
+the same seven tools and five runtime inputs as the
+[previous build](reports/evidence/android-text-ime-build.json). It generated a
+new disposable signer, verified the package and signature, and removed
+the signing key. Keep the APK matching the reviewed digest. Building
+again creates a different signed artifact.
+
+Use fresh app data with this candidate. Keep older images and their
+matching IME, guest and validator together. Never replace an existing
+IME with this differently signed helper. The artifact has no production
+signing or in-place upgrade approval.
 
 The rootfs builder now requires the pinned helper alongside the offline Android
 archive for persistent Android:
@@ -98,19 +158,17 @@ unknown acknowledgments. PostgreSQL integration source includes text in the
 viewer, foreign-project and foreign-session denial checks; compile-only selection
 is not credited as execution.
 
-Actual Linux and PostgreSQL tests subsequently passed as recorded below.
-Android IME installation/binding, SELinux
-socket behavior, focused-app text entry, browser verification and durable replay
-on a real device remain pending coordinator validation. No guest image was built
-or remote runtime mutated by this change. Earlier failed APK build output is
-retained separately; only the pinned v4 artifact is the current candidate.
+The [Linux and PostgreSQL results](#reviewed-linux-and-postgresql-evidence)
+below cover the earlier implementation. On 31 December the
+[first isolated probe](reports/android-first-boot-2026-12-30.md#landscape-check-on-31-december)
+verified the expected no-editor refusal and stopped at landscape rotation.
+A [fresh build](reports/android-builder-2026-12-31.md#isolated-input-result)
+confirmed the refusal, rotated to landscape, rejected a stale rotation
+and returned to portrait.
 
-Orientation remains open: the signed display policy, RFB stream, native frame
-validation and pointer mapping currently require 720x1280. A rotation toggle must
-follow signed geometry negotiation and stale-frame/input fencing; changing Android
-settings alone would violate the current viewer contract. This change does not
-claim orientation, Android fork, repeated suspend/resume or full M6 completion.
-
+Focused text entry, replay protection, browser input, managed
+orientation, fork and repeated suspend and resume still need live
+evidence. The refusal covers one operation on an isolated guest.
 
 ## Reviewed Linux and PostgreSQL evidence
 

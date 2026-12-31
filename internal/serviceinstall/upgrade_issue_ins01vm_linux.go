@@ -38,7 +38,7 @@ func CheckINS01VMGrant(ctx context.Context, p Plan, path, pair, completion strin
 		q.InstallSHA256 != completion || q.ValiditySeconds != 600 {
 		return "issue-input"
 	}
-	return withINS01VMGenesis(ctx, p, path, pair, completion, enrolled, func(observer context.Context, lose context.CancelFunc, first ins01VMFirst, verify func(context.Context) (upgradegrant.GenesisLease, error)) string {
+	return withINS01VMGenesis(ctx, p, path, pair, completion, enrolled, func(ctx, observer context.Context, lose context.CancelFunc, first ins01VMFirst, verify func(context.Context) (upgradegrant.GenesisLease, error)) string {
 		r, in, pin := first.review, first.in, first.pin
 		if r.CPRelease != ins01R2 || r.CPSchemaVersion != 118 || r.MinSecurityEpoch != 0 ||
 			q.ManifestSHA256 != r.R2.Manifest || r.R1.Agent == r.R2.Agent || r.R1.Source == r.R2.Source {
@@ -211,8 +211,7 @@ func (first ins01VMFirst) monitorGrant(ctx context.Context, lose context.CancelF
 	if err != nil || now != before {
 		return nil, "issue-changed"
 	}
-	lock := int(state.data.Fd())
-	if unix.Flock(lock, unix.LOCK_EX|unix.LOCK_NB) != nil || unix.Flock(lock, unix.LOCK_UN) != nil {
+	if probeINS01VMData(first.in) != nil {
 		return nil, "issue-locked"
 	}
 	if issueErr != nil {

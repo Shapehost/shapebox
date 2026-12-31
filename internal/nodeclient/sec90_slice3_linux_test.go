@@ -200,7 +200,7 @@ func sec90StateOps() []sec90StateOp {
 				t.Fatal(err)
 			}
 			return func() error {
-				raw, err := readStateExecRecord(c.cfg.StateDirectory, execRetirementFile)
+				raw, err := c.readStateExecRecord(execRetirementFile)
 				var r machines.ExecRetirement
 				if err == nil && (json.Unmarshal(raw, &r) != nil || r.Validate() != nil) {
 					return fmt.Errorf("exec retirement read %q", raw)
@@ -214,13 +214,13 @@ func sec90StateOps() []sec90StateOp {
 				if err := c.saveExecRetirement(r); err != nil {
 					return err
 				}
-				return removeStateRecord(c.cfg.StateDirectory, execRetirementFile)
+				return c.removeStateRecord(execRetirementFile)
 			}
 		}, once: func(t *testing.T, c *Client) func() error {
 			if err := c.saveExecRetirement(sec90ExecRetirement(c)); err != nil {
 				t.Fatal(err)
 			}
-			return func() error { return removeStateRecord(c.cfg.StateDirectory, execRetirementFile) }
+			return func() error { return c.removeStateRecord(execRetirementFile) }
 		}},
 	}
 }
@@ -588,7 +588,7 @@ func TestSEC90StateRecordBarriers(t *testing.T) {
 				if err := c.saveExecRetirement(sec90ExecRetirement(c)); err != nil {
 					t.Fatal(err)
 				}
-				run = func() error { return removeStateRecord(state, op.record) }
+				run = func() error { return c.removeStateRecord(op.record) }
 			}
 			fx := hostpathtest.Record{Root: state, Target: filepath.Join(state, op.record)}
 			before := sec90Ino(t, fx.Target)

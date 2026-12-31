@@ -172,6 +172,9 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	if h.calls != 4 || h.review != nil || !h.current(step, enrollment) || step.Err() != nil {
 		t.Fatal("issue failed at echo-continuity")
 	}
+	if enrollment.CycleApproval != "" {
+		t.Log("locked proposal checked, changed journal and document refused, no admission")
+	}
 }
 
 func ins01Digest(raw []byte) string {
@@ -298,6 +301,17 @@ func (h *ins01VMIssuer) submit(r machines.UpgradeAuthorizationReview, lose conte
 	}
 	step, cancel := context.WithTimeout(h.ctx, 15*time.Second)
 	defer cancel()
+	if h.enrollment.CycleApproval != "" {
+		// Cap the SQL probe by the inspection deadline. The audit test must
+		// still join the request after deliberately canceling its observer.
+		end, ok := r.Observer.Deadline()
+		if !ok || !time.Now().Before(end) {
+			return fail("cycle-deadline")
+		}
+		var finish context.CancelFunc
+		step, finish = context.WithDeadline(step, end)
+		defer finish()
+	}
 	if h.calls < 1 || h.calls > 2 || !h.current(step, h.enrollment) || h.review != nil || r.VerifyGenesis == nil || r.Actor != h.actor {
 		return fail("scope")
 	}

@@ -155,7 +155,7 @@ def sampler(*,workspace,state,execute,progress):
         # All execs continue through authorized control-plane execution and retention.
         runtime.command=lambda *argv:dict(exit_code=0,stdout=execute(list(argv)),timed_out=False)
         ready=runtime.request(dict(version=1,id=secrets.token_hex(16),op='ready'))
-        container=execute(['/bin/sh','-c',"value=$(/usr/bin/timeout 8 /usr/bin/docker inspect --format '{{.Id}}' agents-cloud-android); rc=$?; if test $rc -eq 0; then printf '%s' \"$value\"; elif test $rc -eq 1 -o $rc -eq 124; then exit 0; else exit $rc; fi"]).strip()
+        container=execute(['/bin/sh','-c',"value=$(/usr/bin/timeout 8 /usr/bin/docker inspect --type container --format '{{.Id}}' agents-cloud-android); rc=$?; if test $rc -eq 0; then printf '%s' \"$value\"; elif test $rc -eq 1 -o $rc -eq 124; then exit 0; else exit $rc; fi"]).strip()
         if not container:return None
         observed=readiness_binding(ready,container)
         if binding is None:binding=observed;progress['binding']=binding

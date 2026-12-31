@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 )
 
 // Readiness stages in order. "agent" means the guest agent or the Android
@@ -58,6 +59,31 @@ type Readiness struct {
 	ContainerID string `json:"container_id"`
 }
 
+// Each poll starts a new observer. Keep the first known identities within
+// this boot even if the agent or Docker temporarily becomes unobservable.
+type readinessIncarnation struct {
+	boot, container string
+}
+
+func (i *readinessIncarnation) observe(r Readiness) bool {
+	if stageIndex(r.Stage) < 0 || (r.Stage != "agent" && (r.GuestBootID == "" || r.ContainerID == "")) {
+		return false
+	}
+	if r.GuestBootID != "" && (!fsidentity.ValidUUID(r.GuestBootID) || i.boot != "" && r.GuestBootID != i.boot) {
+		return false
+	}
+	if r.ContainerID != "" && (r.GuestBootID == "" || !containerID.MatchString(r.ContainerID) || i.container != "" && r.ContainerID != i.container) {
+		return false
+	}
+	if r.GuestBootID != "" {
+		i.boot = r.GuestBootID
+	}
+	if r.ContainerID != "" {
+		i.container = r.ContainerID
+	}
+	return true
+}
+
 // Exposure is raw, bounded node/guest evidence for the ADB exposure verdict.
 // The verdict is computed here with the product's own parsers.
 type Exposure struct {
@@ -92,17 +118,39 @@ type ClockSample struct {
 // Identity holds SHA-256 digests of guest platform and Android identifiers;
 // raw identifier values never leave the node observer.
 type Identity struct {
-	RuntimeOperations
-	AndroidDataInode uint64 `json:"android_data_inode"`
 	Version          int    `json:"version"`
 	Verb             string `json:"verb"`
 	MachineID        string `json:"machine_id"`
+	AndroidDataInode uint64 `json:"android_data_inode"`
 	OSMachineID      string `json:"os_machine_id_sha256"`
 	Hostname         string `json:"hostname_sha256"`
 	SSHHostKeys      string `json:"ssh_host_keys_sha256"`
 	AndroidID        string `json:"android_id_sha256"`
 	ADBKeys          string `json:"adb_keys_sha256"`
 	ContainerID      string `json:"container_id"`
+	RuntimeOperations
+}
+
+// Match the pinned producer's spelling, shape and field order. An empty
+// digest is only meaningful after the observer checked the directory.
+// Omitted, null or repeated fields cannot establish absence.
+func (i *Identity) UnmarshalJSON(raw []byte) error {
+	type wire Identity
+	var value wire
+	var compact bytes.Buffer
+	if json.Unmarshal(raw, &value) != nil || json.Compact(&compact, raw) != nil ||
+		!evidenceDigest.MatchString(value.OSMachineID) || !evidenceDigest.MatchString(value.Hostname) ||
+		!evidenceDigest.MatchString(value.AndroidID) || !containerID.MatchString(value.ContainerID) ||
+		(value.SSHHostKeys != "" && !evidenceDigest.MatchString(value.SSHHostKeys)) ||
+		(value.ADBKeys != "" && !evidenceDigest.MatchString(value.ADBKeys)) {
+		return errors.New("invalid identity observation")
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil || !bytes.Equal(canonical, compact.Bytes()) {
+		return errors.New("unexpected identity observation")
+	}
+	*i = Identity(value)
+	return nil
 }
 
 // PrivilegeThread is one VMM thread's identity, seccomp mode and capability

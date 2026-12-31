@@ -3,14 +3,20 @@
 package guestprotocol
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/shapehost/shapebox/internal/androidops"
+	"image"
+	"image/png"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/shapehost/shapebox/internal/androidops"
+	"github.com/shapehost/shapebox/internal/androidruntime"
 )
 
 func TestAndroidPackageListBounds(t *testing.T) {
@@ -80,6 +86,42 @@ func TestAndroidInstalledAPKProof(t *testing.T) {
 				t.Fatal("incomplete proof", resolves, hashes)
 			}
 		})
+	}
+}
+
+func TestAndroidTextRequiresPinnedRuntime(t *testing.T) {
+	if androidruntime.ImageID != "sha256:639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392" ||
+		androidruntime.ArchiveSHA256 != "caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8" {
+		t.Fatal("recheck the managed IME runtime paths for this image")
+	}
+	for _, pinnedProfile := range []bool{false, true} {
+		p, q := androidFixture()
+		c := androidTestContainer(q, p)
+		if pinnedProfile {
+			p.ImageID = androidruntime.ImageID // live image still differs
+			q.ProfileSHA256 = p.SHA256()
+		}
+		c.State.StartedAt = "2026-11-15T10:00:00Z"
+		epoch, err := androidContainerEpoch(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := androidops.Binding{Version: 2, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, ProfileSHA256: q.ProfileSHA256, ContainerID: c.ID, ContainerEpoch: epoch}
+		request := androidops.Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "text", Binding: &binding, DisplayEpoch: strings.Repeat("d", 32), Text: "hello"}
+		if !request.Valid() {
+			t.Fatal("invalid text fixture")
+		}
+		calls := 0
+		b := &linuxAndroidBackend{run: func(_ context.Context, bin string, args ...string) ([]byte, error) {
+			calls++
+			if calls != 1 || bin != "/usr/bin/docker" || !slices.Equal(args, []string{"inspect", "--type", "container", p.Container}) {
+				t.Fatal("unexpected command on an unreviewed image")
+			}
+			return json.Marshal([]androidContainer{c})
+		}}
+		if _, err := b.Action(t.Context(), p, request, binding, strings.Repeat("b", 32)); err != errAndroid || calls != 1 {
+			t.Fatal("unexpected text attempt on an unreviewed image")
+		}
 	}
 }
 
@@ -231,6 +273,111 @@ func TestAndroidUninstallProtectsSystemAndVerifiesAbsence(t *testing.T) {
 			}
 			if mutations > 1 || calls > 4 {
 				t.Fatal("retry or unbounded calls")
+			}
+		})
+	}
+}
+
+// Android 14 includes resolver metadata with --brief. Only a single matching
+// component may reach the explicit, user-scoped am start command.
+func TestAndroidLaunchResolvedComponent(t *testing.T) {
+	const pkg = "org.example.app"
+	const component = pkg + "/.MainActivity"
+	const resolved = component + "\n"
+	const success = "Starting: Intent { cmp=" + component + " }\nStatus: ok\nLaunchState: COLD\nActivity: " + resolved + "TotalTime: 342\nWaitTime: 353\nComplete\n"
+
+	p, q := androidFixture()
+	c := androidTestContainer(q, p)
+	c.State.StartedAt = "2026-11-15T10:00:00Z"
+	epoch, err := androidContainerEpoch(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := androidops.Binding{Version: 2, GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, ProfileSHA256: q.ProfileSHA256, ContainerID: c.ID, ContainerEpoch: epoch}
+	request := androidops.Request{Version: 1, DeviceID: strings.Repeat("a", 32), Action: "launch", Binding: &binding, Package: pkg}
+	operation := strings.Repeat("b", 32)
+	var shot bytes.Buffer
+	if err := png.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 720, 1280))); err != nil {
+		t.Fatal(err)
+	}
+
+	resolve := []string{"exec", c.ID, "/system/bin/cmd", "package", "resolve-activity", "--components", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", pkg}
+	start := []string{"exec", c.ID, "/system/bin/am", "start", "-W", "--user", "0", "-n", component}
+	for _, tc := range []struct {
+		name, resolution, confirmation string
+		wantOK                         bool
+	}{
+		{"component", resolved, success, true},
+		{"missing", "No activity found\n", "", false},
+		{"malformed", pkg + "/.MainActivity --user 10\n", "", false},
+		{"metadata", "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n" + resolved, "", false},
+		{"multiple", resolved + resolved, "", false},
+		{"extra-line", resolved + "\n", "", false},
+		{"wrong-package", pkg + ".other/.MainActivity\n", "", false},
+		{"wrong-activity", resolved, "Status: ok\nActivity: " + pkg + "/.Other\n", false},
+		{"failed-status", resolved, "Status: timeout\nActivity: " + resolved, false},
+		{"missing-status", resolved, "Activity: " + resolved + "Complete\n", false},
+		{"partial", resolved, "Status: ok\nActivity: " + resolved, false},
+		{"duplicate-end", resolved, success + "Complete\n", false},
+		{"duplicate-activity", resolved, "Activity: " + pkg + "/.Other\n" + success, false},
+		{"contradictory-status", resolved, "Status: timeout\n" + success, false},
+		{"prefixed-fields", resolved, "OtherStatus: ok\nOtherActivity: " + resolved + "Complete\n", false},
+		{"trailing-output", resolved, success + "Error: failed\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &linuxAndroidBackend{
+				storage: func([]byte) error { return nil },
+				screen:  func(context.Context) ([]byte, error) { return shot.Bytes(), nil },
+				read: func(path string) ([]byte, error) {
+					switch path {
+					case "/proc/self/mountinfo":
+						return []byte(androidTestMounts), nil
+					case "/proc/42/mountinfo":
+						return []byte("1 0 0:1 / / rw - overlay overlay rw,upperdir=/data/runtime/docker/overlay2/a/diff,workdir=/data/runtime/docker/overlay2/a/work\n2 1 8:16 /android /data rw - ext4 /dev/vdb rw\n"), nil
+					default:
+						t.Fatal("unexpected read", path)
+						return nil, errAndroid
+					}
+				},
+			}
+			resolves, starts := 0, 0
+			b.run = func(_ context.Context, bin string, args ...string) ([]byte, error) {
+				switch {
+				case bin == "/usr/bin/docker" && slices.Equal(args, []string{"inspect", "--type", "container", p.Container}):
+					return json.Marshal([]androidContainer{c})
+				case bin == "/usr/bin/docker" && slices.Equal(args, []string{"exec", c.ID, "/system/bin/getprop", "sys.boot_completed"}),
+					bin == "/usr/bin/adb" && slices.Equal(args, []string{"-s", "127.0.0.1:5555", "shell", "getprop", "sys.boot_completed"}):
+					return []byte("1"), nil
+				case bin == "/usr/bin/docker" && slices.Equal(args, []string{"exec", c.ID, "/system/bin/service", "check", "activity"}):
+					return []byte("Service activity: found"), nil
+				case bin == "/usr/bin/ss" && slices.Equal(args, []string{"-H", "-ltn"}):
+					return []byte(androidTestListeners), nil
+				case bin == "/usr/bin/adb" && slices.Equal(args, []string{"-s", "127.0.0.1:5555", "shell", "wm", "size"}):
+					return []byte("Physical size: 720x1280"), nil
+				case bin == "/usr/bin/docker" && slices.Equal(args, resolve):
+					resolves++
+					return []byte(tc.resolution), nil
+				case bin == "/usr/bin/docker" && slices.Equal(args, start):
+					starts++
+					if resolves != 1 || starts != 1 || tc.confirmation == "" {
+						t.Fatal("unexpected launch")
+					}
+					return []byte(tc.confirmation), nil
+				default:
+					t.Fatal("unexpected command", bin, args)
+					return nil, errAndroid
+				}
+			}
+			got, err := b.Action(t.Context(), p, request, binding, operation)
+			if resolves != 1 || (starts == 1) != (tc.confirmation != "") {
+				t.Fatal("unexpected command counts", resolves, starts)
+			}
+			if tc.wantOK {
+				if err != nil || got.Activity != component || !got.ValidFor(request, operation) {
+					t.Fatal("unconfirmed launch", got, err)
+				}
+			} else if err != errAndroid || got.Package != "" || got.Activity != "" {
+				t.Fatal("accepted invalid launch", got, err)
 			}
 		})
 	}
