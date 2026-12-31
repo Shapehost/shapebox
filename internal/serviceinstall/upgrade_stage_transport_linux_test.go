@@ -177,7 +177,7 @@ func TestInstalledStageTransport(t *testing.T) {
 		for _, mode := range []string{"writer_process_ok", "writer_process_drift", "writer_process_loss"} {
 			t.Run(mode, func(t *testing.T) { checkWriterComparison(t, boot, mode) })
 		}
-		for _, mode := range []string{"signed_owner_exit", "signed_owner_rollback"} {
+		for _, mode := range []string{"signed_owner_exit", "signed_owner_rollback", "signed_owner_unverified"} {
 			t.Run(mode, func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, mode) })
 		}
 	}

@@ -46,7 +46,7 @@ func send(ctx context.Context, run Runner, client func(context.Context, []string
 	// Bound the single app_process invocation separately. The checks
 	// after a timely reply still share the original action deadline.
 	clientCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	args := []string{"exec", "--user", "0", "-i", "-e", "CLASSPATH=" + ContainerAPK, container, "/system/bin/app_process", "/system/bin", "com.agentscloud.textime.Client", uid}
+	args := clientArgs(container, uid)
 	out, err := client(clientCtx, args, raw)
 	until, _ := clientCtx.Deadline()
 	timely := clientCtx.Err() == nil && time.Now().Before(until)
