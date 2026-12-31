@@ -1,5 +1,7 @@
 # Node revocation on a disposable systemd guest
 
+See the [two starts on 29 December](../reports/upgrade-systemd-2026-12-29.md#revoked-node).
+
 The [KVM probe](../../cmd/node-agent/revocation_vm_linux_test.go) uses the
 [same service assertions](../../cmd/node-agent/revocation_systemd_linux_test.go)
 as the hosted test. Both runs use a fresh loopback issuer, a temporary
