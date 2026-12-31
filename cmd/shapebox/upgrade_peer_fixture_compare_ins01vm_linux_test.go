@@ -97,13 +97,17 @@ func ins01CompareForward(f ins01ForwardFiles, want ins01ForwardPins) (ins01Forwa
 		a.Authorization != out.Authorization || a.Authorization != b.Authorization {
 		return zero, errINS01Peer
 	}
-	// The target heartbeat cannot precede admission_reopen_intent at index 9.
+	// The first target heartbeat is released after node_started. Its
+	// confirmation precedes node_verified, which releases qualification.
+	// A later snapshot may already carry a subsequent heartbeat.
 	c := r.Completion
 	if want.SourceManifest != ins01ForwardSourceManifest || want.TargetManifest != ins01TargetManifest ||
 		!ins01ExpectedPin(want.SourceHelper) || !strings.HasSuffix(ins01SourceCycle, ","+want.SourceHelper) || want.TargetHelper != ins01TargetHelper ||
 		c.FromManifestSHA256 != want.SourceManifest || c.ToManifestSHA256 != want.TargetManifest ||
 		c.FromGenerationSHA256 != a.Generation || c.ToGenerationSHA256 != b.Generation ||
-		!a.At.Before(c.StageTimes[0]) || b.Heartbeat.Before(c.StageTimes[9]) || b.Accepted.Before(b.Heartbeat) ||
+		!a.At.Before(c.StageTimes[0]) || b.Heartbeat.Before(c.StageTimes[10]) ||
+		b.Sequence == a.Sequence+1 && b.Heartbeat.After(c.StageTimes[11]) ||
+		b.Accepted.Before(c.StageTimes[11]) || b.Accepted.Before(b.Heartbeat) ||
 		c.StageTimes[len(c.StageTimes)-1].After(b.At) || len(c.Files) != 4 || c.Files[3].SHA256 != want.TargetHelper ||
 		!v.matches(a, b, want) {
 		return zero, errINS01Peer

@@ -133,8 +133,14 @@ func TestINS01CompareForward(t *testing.T) {
 		t.Fatal("consistent private observations refused")
 	}
 	for name, change := range map[string]func(*ins01ForwardCase){
-		"heartbeat before reopening": func(v *ins01ForwardCase) { v.b.Heartbeat = v.a.At.Add(5 * time.Second) },
-		"capacity mismatch":          func(v *ins01ForwardCase) { v.a.Disk--; v.b.Disk-- },
+		"heartbeat before node start": func(v *ins01ForwardCase) { v.b.Heartbeat = v.a.At.Add(10500 * time.Millisecond) },
+		"first heartbeat after verification": func(v *ins01ForwardCase) {
+			v.b.Heartbeat = v.a.At.Add(12100 * time.Millisecond)
+			v.b.Accepted = v.a.At.Add(13 * time.Second)
+		},
+		"qualification before verification": func(v *ins01ForwardCase) { v.b.Accepted = v.a.At.Add(11500 * time.Millisecond) },
+		"heartbeat before reopening":        func(v *ins01ForwardCase) { v.b.Heartbeat = v.a.At.Add(5 * time.Second) },
+		"capacity mismatch":                 func(v *ins01ForwardCase) { v.a.Disk--; v.b.Disk-- },
 		"same node process": func(v *ins01ForwardCase) {
 			v.runtime.Runtime.Target.NodePID = v.runtime.Runtime.Source.NodePID
 			v.runtime.Runtime.Target.Groups[6].SolePID = v.runtime.Runtime.Source.NodePID
