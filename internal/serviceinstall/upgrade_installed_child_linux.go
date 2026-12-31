@@ -44,7 +44,7 @@ func (c *installedChild) runInherited(ctx context.Context, args []string) error 
 // The ticket can only corroborate independently supplied inputs. In
 // particular it cannot select a DATA directory or extend the deadline.
 func (c *installedChild) matches(ctx context.Context, ticket []byte, trust string) bool {
-	if c == nil || upgradeReviewExpired(ctx) || len(ticket) == 0 || len(ticket) > 128<<10 || len(c.next.Plan) > maxJSON {
+	if c == nil || c.scope.intent != (writerIntentPermit{}) || upgradeReviewExpired(ctx) || len(ticket) == 0 || len(ticket) > 128<<10 || len(c.next.Plan) > maxJSON {
 		return false
 	}
 	deadline, ok := ctx.Deadline()

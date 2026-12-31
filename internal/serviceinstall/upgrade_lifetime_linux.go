@@ -116,7 +116,7 @@ func (l *installedLifetime) intact(step context.Context) error {
 }
 
 func (l *installedLifetime) acceptsObservation(ctx context.Context, reviewed, plan, observation string) bool {
-	if l == nil || ctx != l.forward || upgradeReviewExpired(ctx) {
+	if l == nil || l.scope.intent != (writerIntentPermit{}) || ctx != l.forward || upgradeReviewExpired(ctx) {
 		return false
 	}
 	scope, err := installedLaunchScope(reviewed, plan, observation, l.scope.forward)

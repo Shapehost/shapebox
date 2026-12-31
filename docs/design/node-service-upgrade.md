@@ -2150,6 +2150,24 @@ including after a lost reply. The
 use real locks, signed test releases and modeled services. The private
 reservation has no public caller. Writing the journal, staging a release,
 changing services and clearing the slot each require further controls.
+
+A [reserved process check](../../internal/serviceinstall/upgrade_writer_intent_transport_linux.go)
+can compare the two independently supplied observations once. The parent
+must still hold the original lease. Both endpoints check the owner's
+signature, release pins, installed state and the observed source. The
+reply binds the probe to this admission and child. The parent checks
+again after reaping the child. Even a failed comparison spends the
+attempt. There is no stage channel or permission to write an intent.
+
+A [separate Linux test](../../internal/serviceinstall/upgrade_writer_journal_peer_fixture_linux_test.go)
+models a second owner decision for the initial plan, backups and one
+intent. It binds the occupied slot, distinct custody directory and
+both endpoint identities. It cannot authorize staging or a second write.
+The [occupied owner reader](../../internal/serviceinstall/upgrade_owner_readback_linux.go)
+limits a writer reservation to the first intent with an absent target.
+A later record, a present target, rollback or completion requires another
+authority. See the [isolated journal rehearsal](upgrade-interruption-review.md#writing-one-intent-in-an-isolated-fixture).
+
 Only the installed preflight's agent self pin changes. Replay starts from the
 original completion's installed preflight digest and verifies the exact old
 bytes on every attempt. Completion advances that digest and rollback preserves
