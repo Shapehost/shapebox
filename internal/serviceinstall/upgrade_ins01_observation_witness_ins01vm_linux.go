@@ -145,7 +145,7 @@ func (a *ins01LaunchAuthorities) prepare(ctx context.Context, actor, keySHA256, 
 		return zero, false
 	}
 	pins, err := s.initialPins(a.life, snap)
-	if err != nil || pins.sourceWithoutCompat || pins.sourceHelperStartWritesState == INS01RollbackPair || !a.protected(a.life) {
+	if err != nil || pins.sourceWithoutCompat || pins.sourceHelperStartWritesState != ins01SourceWritesState || !a.protected(a.life) {
 		return zero, false
 	}
 	target, exists := s.Releases[g.ManifestSHA256]

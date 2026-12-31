@@ -22,7 +22,7 @@ type ins01WitnessFixture struct {
 // archives. These are deliberately ineligible for a real installed launch.
 func newINS01WitnessFixture(t *testing.T) ins01WitnessFixture {
 	t.Helper()
-	return ins01WitnessSourceFixture(t, !INS01RollbackPair)
+	return ins01WitnessSourceFixture(t, ins01SourceWritesState)
 }
 
 func ins01WitnessSourceFixture(t *testing.T, writes bool) ins01WitnessFixture {
@@ -78,7 +78,7 @@ func (f ins01WitnessFixture) start(t *testing.T, ctx context.Context, read func(
 }
 
 func TestINS01WitnessSourcePolicy(t *testing.T) {
-	f := ins01WitnessSourceFixture(t, INS01RollbackPair)
+	f := ins01WitnessSourceFixture(t, !ins01SourceWritesState)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	a := &ins01LaunchAuthorities{in: f.in.cloneTrust(), read: f.read}

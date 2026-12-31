@@ -25,6 +25,8 @@ const ins01PairDir = "/root/ins01vm/pair"
 // The ordinary source and all writer-only fixtures retain their own policy.
 const INS01RollbackPair = ins01RollbackReview != ""
 
+const ins01SourceWritesState = !INS01RollbackPair
+
 type ins01ReleasePins struct {
 	Agent     string `json:"agent_sha256"`
 	Archive   string `json:"archive_sha256"`
@@ -146,7 +148,7 @@ type ins01VerifiedRelease struct {
 func ins01ExpectedRelease(version, floor string, writes bool) bool {
 	switch version {
 	case ins01R1:
-		return floor == ins01SourceFloor && writes == !INS01RollbackPair
+		return floor == ins01SourceFloor && writes == ins01SourceWritesState
 	case ins01R2:
 		return floor == ins01R1 && writes == !INS01EligiblePair
 	}
