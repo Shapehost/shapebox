@@ -45,7 +45,7 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 	write := func(path string, raw []byte, mode os.FileMode) {
 		t.Helper()
 		journalOK(t, exclusive(path, raw, mode))
-		// The interrupted-restore fixture tracks the three new live
+		// The occupied swap fixtures track the three new live
 		// inodes only after checking their contents against both plans.
 		if !replaceForms || path == "/tmp/"+bridgePublicFile {
 			trackBridgePath(t, path)
@@ -63,7 +63,8 @@ func provisionStageBridge(t *testing.T, e upgradePlanEvidence, public bridgePubl
 func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (lockedCatalogFixture, upgradeProposal, upgradeLaunchScope) {
 	t.Helper()
 	var approve fixtureSourceApproval
-	if stagesBridgeRelease(name) || name == "signed_owner_rollback" || name == "signed_source_drift" {
+	replaceForms := name == "signed_owner_rollback" || name == "signed_owner_unverified"
+	if stagesBridgeRelease(name) || replaceForms || name == "signed_source_drift" {
 		// The disposable owner chooses one exact source. The signed
 		// candidate never gains approval as a side effect of verification.
 		approve = func(manifest string) modernNodeSource {
@@ -128,8 +129,8 @@ func prepareSignedBridge(t *testing.T, ctx context.Context, boot, name string) (
 		bad.Binding.AuthorizationSHA256 = hash(upgradeJSON(t, bad.Authorization))
 		public.Plan = string(upgradeJSON(t, bad))
 	}
-	provisionStageBridge(t, c.f.e, public, name == "signed_owner_rollback")
-	if stagesBridgeRelease(name) || name == "signed_owner_rollback" {
+	provisionStageBridge(t, c.f.e, public, replaceForms)
+	if stagesBridgeRelease(name) || replaceForms {
 		provisionBridgeRelease(t, ctx, c)
 	}
 	return c, next, scope

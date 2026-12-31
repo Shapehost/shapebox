@@ -354,7 +354,8 @@ class InputChecks(unittest.TestCase):
             rt = object.__new__(cold.PersistentRuntime)
             rt.alive = lambda: None
             rt.proc = SimpleNamespace(pid=123)
-            operations = []
+            operations, ids = [], []
+            marks = dict(listener="no_match", client_exit="unknown", marker="unknown")
             replies = bytearray()
 
             def send(data):
@@ -364,6 +365,7 @@ class InputChecks(unittest.TestCase):
                 request = json.loads(data[4:])
                 body = request['android_action']
                 operations.append(body['action'])
+                ids.append(request['id'])
                 reply = dict(version=1, id=request['id'])
                 if len(operations) == 1:
                     display = dict(epoch='f'*32, orientation='portrait', width=720, height=1280, ready=True)
@@ -384,7 +386,7 @@ class InputChecks(unittest.TestCase):
 
             result = {}
             with self.subTest(status=status, changes=changes), patch.object(cold.socket, 'socket') as sock, \
-                    patch.object(d, 'failed_text_listener', return_value='no_match') as listener:
+                    patch.object(d, 'failed_text_probe', return_value=marks) as probe:
                 stream = sock.return_value.__enter__.return_value
                 stream.connect.side_effect = lambda _: replies.extend(b'OK 3\n')
                 stream.sendall.side_effect = send
@@ -396,14 +398,18 @@ class InputChecks(unittest.TestCase):
             self.assertGreaterEqual(result['input_probe'].pop('elapsed_ms'), 0)
             expected = {'status': status}
             if status == 'unconfirmed':
-                listener.assert_called_once_with(rt, cold, binding, 'e'*64)
-                expected['listener'] = 'no_match'
+                probe.assert_called_once_with(rt, cold, binding, 'e'*64, ids[1])
+                self.assertNotEqual(ids[0], ids[1])
+                expected.update(marks)
             else:
-                listener.assert_not_called()
+                probe.assert_not_called()
             self.assertEqual(result, {'phase': 'text without editor', 'input_probe': expected})
 
     def test_text_listener_filters_in_guest_and_rechecks_incarnation(self):
         import re
+        trace = patch.object(d, 'text_client_trace')
+        trace.start()
+        self.addCleanup(trace.stop)
         binding = dict(container_id='d'*64)
         sample = dict(container_epoch='e'*64, observation_sha256='a'*64)
         changed = dict(sample, container_epoch='f'*64)
@@ -429,7 +435,7 @@ class InputChecks(unittest.TestCase):
             rt = SimpleNamespace(deadline=100, command=Mock(return_value=reply))
             with patch.object(d.time, 'monotonic', return_value=2), \
                     patch.object(d, 'startup', side_effect=[first, last]) as startup:
-                self.assertEqual(d.failed_text_listener(rt, cold, binding, 'e'*64), status)
+                self.assertEqual(d.failed_text_probe(rt, cold, binding, 'e'*64, 'a'*32)['listener'], status)
             self.assertEqual(rt.deadline, 100)
             if first == changed:
                 rt.command.assert_not_called()
@@ -442,12 +448,83 @@ class InputChecks(unittest.TestCase):
             rt = SimpleNamespace(deadline=deadline, command=Mock(return_value=good))
             with patch.object(d.time, 'monotonic', side_effect=[2, 2, budget]), \
                     patch.object(d, 'startup', return_value=sample):
-                self.assertEqual(d.failed_text_listener(rt, cold, binding, 'e'*64), 'unknown')
+                self.assertEqual(d.failed_text_probe(rt, cold, binding, 'e'*64, 'a'*32)['listener'], 'unknown')
             self.assertEqual(rt.deadline, deadline)
         with patch.object(d, 'startup') as startup:
             for deadline, cid in [(0, 'd'*64), (float('inf'), 'private')]:
                 rt = SimpleNamespace(deadline=deadline)
-                self.assertEqual(d.failed_text_listener(rt, cold, dict(container_id=cid), 'e'*64), 'unknown')
+                self.assertEqual(d.failed_text_probe(rt, cold, dict(container_id=cid), 'e'*64, 'a'*32)['listener'], 'unknown')
+            startup.assert_not_called()
+
+    def test_text_client_exit_needs_one_exact_start_and_matching_later_exit(self):
+        key = 'b'*64
+        start = f'S {key}\n'
+        end = f'D {key} 0\n'
+        other = f'D {"c"*64} 1\n'
+        self.assertEqual(d.client_exit('\n' + other + start + end), 'zero')
+        self.assertEqual(d.client_exit(start + f'D {key} 137\n'), 'nonzero')
+        for events in ('', start, end, end+start, start+other, start+start+end, start+end+end,
+                       start+end[:-1], start+end+'private\n', start+end+'\n'*8192,
+                       start+f'D {key} 256\n', start+f'D {key} 00\n',
+                       (start+end).replace(key, '0'*64), (start+end).replace(key, 'private')):
+            self.assertEqual(d.client_exit(events), 'unknown')
+
+    def test_text_marker_and_client_exit_are_bounded_observations(self):
+        cid, op = 'd'*64, 'a'*32
+        sample = dict(container_epoch='e'*64, observation_sha256='a'*64)
+        ok = dict(exit_code=0, timed_out=False, stderr='')
+        uid = 'package:com.agentscloud.textime uid:10123\n'
+        key = 'b'*64
+        date = '1798676159.012345678\n'
+        rows = [dict(ok, stdout=s) for s in ('1\n', uid, '8180:10123:0:1\n', date, f'S {key}\nD {key} 1\n')]
+        seen = dict(listener='single_match', marker='observed', client_exit='nonzero')
+        no_marker = dict(seen, marker='unknown')
+        missing = dict(listener='single_match', marker='unknown', client_exit='unknown')
+        for i, patch_row, expected in (
+                (0, {}, seen), (1, dict(stdout=uid+'private'), missing),
+                (1, dict(stdout=uid.replace('10123', '200000')), missing),
+                (2, dict(stdout='8180:10124:0:1\n'), no_marker),
+                (2, dict(stdout='a180:10123:0:1\n'), no_marker),
+                (2, dict(stdout='8180:10123:1:1\n'), no_marker),
+                (2, dict(stdout='8180:10123:0:2\n'), no_marker),
+                (2, dict(stderr='private', exit_code=1), no_marker),
+                (3, dict(stdout=date+'private'), dict(seen, client_exit='unknown')),
+                (4, dict(timed_out=True), dict(seen, client_exit='unknown')),
+                (4, dict(exit_code=False), dict(seen, client_exit='unknown'))):
+            replies = rows.copy()
+            replies[i] = dict(rows[i], **patch_row)
+            rt = SimpleNamespace(deadline=100, command=Mock(side_effect=replies))
+            with patch.object(d.time, 'monotonic', return_value=2), \
+                    patch.object(d, 'startup', return_value=sample):
+                value = d.failed_text_probe(rt, cold, dict(container_id=cid), 'e'*64, op)
+            self.assertEqual(value, expected)
+            self.assertEqual(rt.deadline, 100)
+            calls = rt.command.call_args_list
+            self.assertEqual(len(calls), {1: 2, 3: 4}.get(i, 5))
+            self.assertEqual(calls[1].args, ('/usr/bin/docker', 'exec', '--user', '0', cid,
+                                             '/system/bin/pm', 'list', 'packages', '-U', '--user', '0',
+                                             'com.agentscloud.textime'))
+            if len(calls) >= 3:
+                self.assertEqual(calls[2].args, ('/usr/bin/docker', 'exec', '--user', '0', cid,
+                                                 '/system/bin/toybox', 'stat', '-c', '%f:%u:%s:%h',
+                                                 '/data/user/0/com.agentscloud.textime/files/operations/'+op))
+            if len(calls) == 5:
+                self.assertEqual(calls[3].args, ('/usr/bin/date', '+%s.%N'))
+                self.assertEqual(calls[4].args, ('/usr/bin/docker', 'events', '--since', '45s',
+                                                 '--until', date[:-1], '--filter', 'type=container',
+                                                 '--filter', 'container='+cid, '--filter', 'event=exec_start',
+                                                 '--filter', 'event=exec_die', '--format',
+                                                 d.CLIENT_EVENTS.replace('UIDARG', '10123')))
+                self.assertNotIn('{{.Action}}', calls[4].args[-1])
+        unknown = dict.fromkeys(seen, 'unknown')
+        for last in [dict(sample, observation_sha256='f'*64), RuntimeError('private')]:
+            rt = SimpleNamespace(deadline=100, command=Mock(side_effect=rows))
+            with patch.object(d.time, 'monotonic', return_value=2), \
+                    patch.object(d, 'startup', side_effect=[sample, last]):
+                self.assertEqual(d.failed_text_probe(rt, cold, dict(container_id=cid), 'e'*64, op), unknown)
+        with patch.object(d, 'startup') as startup:
+            for bad in (op+'/', 'private', '../'+op, 'a'*31, '0'*32):
+                self.assertEqual(d.failed_text_probe(rt, cold, dict(container_id=cid), 'e'*64, bad), unknown)
             startup.assert_not_called()
 
     def test_explicit_scope_and_confirmation(self):

@@ -130,6 +130,11 @@ func stageOwnerRollback(t *testing.T, ctx context.Context, data *os.File, c lock
 	t.Helper()
 	_, tail := interruptedUpgradeFixture(t, c.f, 7)
 	addRollbackIntent(t, tail, "swapped")
+	return stageOwnerSwap(t, ctx, data, c, reviewed, before, files, tail, "rollback_intent")
+}
+
+func stageOwnerSwap(t *testing.T, ctx context.Context, data *os.File, c lockedCatalogFixture, reviewed string, before *interruptedJournal, files upgradeFormFiles, tail upgradeInterruptedTail, after ...string) upgradeFormScan {
+	t.Helper()
 	if tail.Reviewed != reviewed || len(before.records[tail.Directory]) != 3 {
 		t.Fatal("wrong signed attempt")
 	}
@@ -185,7 +190,7 @@ func stageOwnerRollback(t *testing.T, ctx context.Context, data *os.File, c lock
 	if !maps.Equal(first.stamps[0], switched.stamps[0]) || !maps.Equal(switched.files[1], replacements) {
 		t.Fatal("incomplete swap")
 	}
-	appendStages("swapped", "rollback_intent")
+	appendStages(append([]string{"swapped"}, after...)...)
 	return switched
 }
 
