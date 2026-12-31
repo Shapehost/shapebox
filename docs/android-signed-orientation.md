@@ -40,10 +40,11 @@ PNG no larger than 4 MiB at the requested dimensions, followed by a
 successful check of the same container before the deadline. Failure of
 that final identity check ends the attempt immediately.
 
-The [31 December isolated run](reports/android-first-boot-2026-12-30.md#landscape-check-on-31-december)
+The [first isolated run](reports/android-first-boot-2026-12-30.md#landscape-check-on-31-december)
 used the earlier two-command policy. Its timeout does not identify which
-step failed. Verify the three-command policy on a fresh boot before
-crediting rotation.
+step failed. A [fresh boot on 31 December](reports/android-builder-2026-12-31.md#isolated-input-result)
+with the three-command policy confirmed landscape rotation, rejected
+the old epoch and restored portrait with a third distinct epoch.
 
 Each RFB connection retains immutable geometry and display epoch. A watcher cancels connections whose epoch changes or becomes unavailable. Old pointer input is rejected even before transport closure. A frame captured before rotation remains associated with the old attachment; transport bytes already sent cannot be retracted. The initiating browser clears its canvas/export and closes the prior desktop session before admitting rotation. A failed session close prevents the handoff. Reconnection explicitly creates a session for the selected signed geometry; native screenshot export requires a complete frame and invalidates asynchronous exports on disconnect/rebind.
 
@@ -63,7 +64,11 @@ Static Linux ARM64 test binaries compile from the exact source above. The coordi
 - `guestprotocol`: `TestAndroidDisplayFencesContainerRestartAndFixedInput|TestAndroidRotationFixedCommandsGeometryAndIncarnation`.
 - PostgreSQL: `TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer|TestAndroidQueueSessionBindingAndLateRevocation`, with the `integration` build tag. These include unauthorized rotation, signed landscape session and mismatched replay checks.
 
-Actual cold startup, WM command compatibility, portrait↔landscape native captures, browser pointer mapping, view-only behavior, second-client rotation/revocation, stale frame export, focused IME delivery and restore/fork behavior remain open. No runtime was mutated by this change. Existing lab admission/resource guards and immutable candidate bundles remain unchanged; M6 is not complete.
+The isolated boot covers one guest and its window manager. Managed cold
+startup, native captures in both orientations, browser pointer mapping,
+view-only behavior, second-client rotation and revocation, stale frame
+export, focused IME delivery, restore and fork behavior remain open.
+M6 still requires the managed runs.
 
 ## Coordinator execution receipts
 

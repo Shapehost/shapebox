@@ -13,9 +13,25 @@ import (
 )
 
 func TestBuildCICompatibilityDeclaration(t *testing.T) {
+	for _, tc := range []struct {
+		path, version, floor string
+	}{
+		{"compat.json", "v0.0.0-ci", "v0.0.0-ci"},
+		{"compat-r2.json", "v0.0.0-ci.2", "v0.0.0-ci"},
+		{"compat-r3.json", "v0.0.0-ci.3", "v0.0.0-ci.3"},
+		{"compat-r4.json", "v0.0.0-ci.4", "v0.0.0-ci.3"},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			checkCICompatibilityDeclaration(t, tc.path, tc.version, tc.floor)
+		})
+	}
+}
+
+func checkCICompatibilityDeclaration(t *testing.T, name, version, floor string) {
+	t.Helper()
 	o, run := fixture(t)
-	o.Version = "v0.0.0-ci"
-	o.Compat = "scripts/ci/testdata/compat.json"
+	o.Version = version
+	o.Compat = "scripts/ci/testdata/" + name
 	for _, path := range []string{o.Compat, securityepoch.SourcePath} {
 		raw, err := os.ReadFile("../../" + path)
 		if err != nil {
@@ -45,7 +61,7 @@ func TestBuildCICompatibilityDeclaration(t *testing.T) {
 		Release:                o.Version,
 		SourceCommit:           strings.Repeat("a", 40),
 		CPMinSchemaVersion:     118,
-		NodeRollbackFloor:      o.Version,
+		NodeRollbackFloor:      floor,
 		SecurityEpoch:          &epoch,
 		HelperStartWritesState: true,
 		PreflightDigestVersion: 2,
