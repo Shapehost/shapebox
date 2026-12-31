@@ -64,6 +64,7 @@ type Handler struct {
 	readiness                                   *readinessState
 	service                                     *auth.Service
 	enrollment                                  *enrollment.Store
+	upgradeSettlements                          map[string]*machines.UpgradeSettlementReader
 	origin, host, cookie                        string
 	secure                                      bool
 	mu                                          sync.Mutex

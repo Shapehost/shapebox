@@ -15,7 +15,7 @@ import android_guest_inventory as reader
 
 OLD = '2026-12-14'
 NEW = '2026-12-15'
-SORTED_BUILDS = ('2026-12-26', '2026-12-29', '2026-12-30')
+SORTED_BUILDS = ('2026-12-26', '2026-12-29', '2026-12-30', '2026-12-31')
 BUILDS = (OLD, NEW, '2026-12-16', *SORTED_BUILDS)
 
 
