@@ -29,6 +29,7 @@ type upgradeSystemBus struct {
 	conn *dbus.Conn
 
 	serial sync.Mutex
+	local  string
 	pinned string
 	sender atomic.Value // expected reply sender for the single outstanding call
 	failed atomic.Bool
@@ -96,8 +97,11 @@ func authenticateUpgradeBus(ctx context.Context, wire net.Conn) (upgradeUnitBus,
 	b.conn = conn
 	if b.exchange(ctx, func() bool {
 		b.sender.Store(upgradeBusDaemon)
-		return conn.Auth([]dbus.Auth{dbus.AuthExternal("0")}) == nil && !conn.SupportsUnixFDs() &&
-			conn.Hello() == nil && len(conn.Names()) == 1 && upgradeUniqueName(conn.Names()[0])
+		if conn.Auth([]dbus.Auth{dbus.AuthExternal("0")}) != nil || conn.SupportsUnixFDs() || conn.Hello() != nil {
+			return false
+		}
+		b.local = upgradeConnectionName(conn.Names())
+		return b.local != ""
 	}) != nil {
 		conn.Close()
 		return nil, ErrRecoveryRequired
@@ -156,6 +160,15 @@ func (b *upgradeSystemBus) exchange(ctx context.Context, run func() bool) error 
 	return nil
 }
 
+// The unique name from Hello can also be present in godbus's
+// NameAcquired set. This sender never requests a second name.
+func upgradeConnectionName(names []string) string {
+	if len(names) == 0 || len(names) > 2 || !upgradeUniqueName(names[0]) || (len(names) == 2 && names[1] != names[0]) {
+		return ""
+	}
+	return names[0]
+}
+
 // Restrict this Linux adapter to canonical numeric system-bus unique names.
 func upgradeUniqueName(name string) bool {
 	if len(name) < 4 || name[0] != ':' {
@@ -181,8 +194,7 @@ func (b *upgradeSystemBus) owner(ctx context.Context) (string, error) {
 			return call.Body[0]
 		}
 		name, _ = get("GetNameOwner", upgradeManager).(string)
-		names := b.conn.Names()
-		if !upgradeUniqueName(name) || len(names) != 1 || name == names[0] {
+		if !upgradeUniqueName(name) || name == b.local || b.local == "" || upgradeConnectionName(b.conn.Names()) != b.local {
 			return false
 		}
 		if b.pinned != "" {

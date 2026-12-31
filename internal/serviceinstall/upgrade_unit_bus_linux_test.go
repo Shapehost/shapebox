@@ -87,9 +87,29 @@ func serveUpgradeBus(peer net.Conn, steps []upgradeBusStep) error {
 			return err
 		}
 		// EncodeTo leaves the server's own serial unset.
-		binary.LittleEndian.PutUint32(encoded.Bytes()[8:12], uint32(i+1))
+		binary.LittleEndian.PutUint32(encoded.Bytes()[8:12], uint32(i*2+1))
 		if _, err = encoded.WriteTo(peer); err != nil {
 			return err
+		}
+		// The broker also reports the new unique name in a NameAcquired
+		// signal. It can arrive on either side of the return from Hello.
+		if i == 0 {
+			signal := dbus.Message{Type: dbus.TypeSignal, Headers: map[dbus.HeaderField]dbus.Variant{
+				dbus.FieldSender:      dbus.MakeVariant(upgradeBusDaemon),
+				dbus.FieldDestination: dbus.MakeVariant(client),
+				dbus.FieldPath:        dbus.MakeVariant(dbus.ObjectPath("/org/freedesktop/DBus")),
+				dbus.FieldInterface:   dbus.MakeVariant(upgradeBusDaemon),
+				dbus.FieldMember:      dbus.MakeVariant("NameAcquired"),
+				dbus.FieldSignature:   dbus.MakeVariant(dbus.SignatureOf(client)),
+			}, Body: []any{client}}
+			encoded.Reset()
+			if err := signal.EncodeTo(&encoded, binary.LittleEndian); err != nil {
+				return err
+			}
+			binary.LittleEndian.PutUint32(encoded.Bytes()[8:12], 2)
+			if _, err := encoded.WriteTo(peer); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -137,6 +157,19 @@ func newUpgradeBusFixture(t *testing.T, steps []upgradeBusStep) (context.Context
 	}
 	t.Cleanup(func() { _ = b.close() })
 	return ctx, b, wire
+}
+
+func TestUpgradeSystemBusConnectionIdentity(t *testing.T) {
+	for _, names := range [][]string{{":1.25"}, {":1.25", ":1.25"}} {
+		if upgradeConnectionName(names) != ":1.25" {
+			t.Fatal("missing connection identity")
+		}
+	}
+	for _, names := range [][]string{nil, {""}, {"bad"}, {":1.2", ":1.3"}, {":1.2", upgradeManager}, {":1.2", ":1.2", ":1.2"}} {
+		if upgradeConnectionName(names) != "" {
+			t.Fatal("accepted ambiguous connection identity")
+		}
+	}
 }
 
 func TestUpgradeSystemBusReferences(t *testing.T) {
