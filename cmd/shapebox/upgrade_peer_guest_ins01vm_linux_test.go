@@ -82,7 +82,11 @@ func ins01IsolatedProfile() bool {
 }
 
 func ins01PeerGuest(side string) bool {
-	if os.Geteuid() != 0 || os.Getenv("SB_INS01_ACTION") != "peer-login-v1" ||
+	return ins01PeerProgram(side, "peer-login-v1")
+}
+func ins01PeerProgram(side, action string) bool {
+	if action != "peer-login-v1" && action != "peer-coordinate-v1" || action == "peer-coordinate-v1" && (ins01ApprovalDevice(true) == "" || ins01ApprovalDevice(true) == ins01ReviewDevice()) ||
+		os.Geteuid() != 0 || os.Getenv("SB_INS01_ACTION") != action ||
 		os.Getenv("SB_INS01_PAIR_SHA256") != ins01EligibleReview || os.Getenv("SB_INS01_SHAPEBOX_SHA256") != ins01EligibleCLI {
 		return false
 	}
@@ -203,7 +207,8 @@ type ins01Finished struct{ Complete string }
 type ins01LoggedOut struct{ Logout string }
 
 func TestINS01Operator(t *testing.T) {
-	if !ins01PeerGuest(ins01Operator) {
+	action := os.Getenv("SB_INS01_ACTION")
+	if !ins01PeerProgram(ins01Operator, action) {
 		t.Fatal("operator fixture denied")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 17*time.Minute)
@@ -227,6 +232,12 @@ func TestINS01Operator(t *testing.T) {
 		if l.approveLogin(step) != nil {
 			return ins01SessionRefusal(123)
 		}
+		if action == "peer-coordinate-v1" {
+			if err := l.coordinateOperator(step); err != nil {
+				return err
+			}
+			t.Log("verified authenticated operator coordination")
+		}
 		var req ins01Finished
 		if ins01Receive(l.channel, &req) != nil || req.Complete != actor || step.Err() != nil {
 			return ins01SessionRefusal(124)
@@ -248,7 +259,14 @@ func TestINS01Operator(t *testing.T) {
 }
 
 func TestINS01VMCoordinator(t *testing.T) {
-	if !ins01PeerGuest(ins01Installed) {
+	ins01RunCoordinator(t, "peer-login-v1")
+}
+func TestINS01VMLaunch(t *testing.T) {
+	ins01RunCoordinator(t, "peer-coordinate-v1")
+}
+func ins01RunCoordinator(t *testing.T, action string) {
+	t.Helper()
+	if !ins01PeerProgram(ins01Installed, action) {
 		t.Fatal("coordinator fixture denied")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 17*time.Minute)
@@ -276,6 +294,13 @@ func TestINS01VMCoordinator(t *testing.T) {
 		actor, err := l.bootstrap(step, control)
 		if err != nil || l.approveLogin(step) != nil || ins01Send(control, struct{ Login string }{actor}) != nil {
 			return errINS01Peer
+		}
+		if action == "peer-coordinate-v1" {
+			if why := l.runInstalled(step, control, observer, actor); why != "" {
+				t.Logf("installed launch refused at %s", why)
+				return errINS01Peer
+			}
+			t.Log("verified installed upgrade and independent authenticated confirmation")
 		}
 		var done ins01Finished
 		if ins01Receive(control, &done) != nil || done.Complete != actor || step.Err() != nil || ins01Send(l.channel, done) != nil {

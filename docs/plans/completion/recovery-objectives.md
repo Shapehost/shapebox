@@ -177,3 +177,32 @@ The intervals exclude retrieval, preliminary copy inspection and the
 wrong-key and wrong-manifest unseal probes. Both clusters, copies and
 test keys shared one machine. Independent custody, separate installed
 recovery, a usable workload and owner-approved objectives remain open.
+
+## Linux evidence on 29 December
+
+The [Linux drills](../../reports/recovery-linux-2026-12-29.md) verified
+the CLI custody checks for two scheduled recovery points. Separate
+worker runs restored and checked 256 logical MiB three times. Those runs
+ended before guest startup. Measure a usable workload and the time
+spent on detection, operator decisions, retrieval and independent
+provisioning before comparing a result with an approved objective.
+
+## Installed metadata recovery on 30 December
+
+The [A, B, A drill](../../reports/recovery-installed-metadata-2026-12-30.md)
+used two encrypted snapshots and three fresh Ubuntu installations on
+one host. Each recovered the expected tickets, expired them, revoked
+one session and started a healthy packaged service. Target work after
+transfer took 11.662, 12.331 and 14.342 seconds through first readiness.
+The exercise did not measure a failure declaration or independent
+retrieval. It included no guest publication. Keep the owner objectives
+and the independent workload drill open.
+
+## Installed timer on 31 December
+
+Two [calendar activations](../../reports/recovery-installed-timer-2026-12-31.md)
+produced separate encrypted points on the same UTC date. Recovery of
+the second point took 10.965 seconds from unsealing to first readiness.
+Both clusters shared a guest. The measurement excludes independent
+retrieval, infrastructure replacement and workload recovery. Keep the
+daily retention and end-to-end recovery objectives open.

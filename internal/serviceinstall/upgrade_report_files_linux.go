@@ -128,12 +128,16 @@ func (w upgradeIssuerWitness) reviewFirstReportLocked(ctx context.Context, data,
 		}
 	}
 	var result runningReportEvidence
+	var processes runningUpgradeUnits
 	if liveReview != nil {
 		var plan upgradeJournalPlan
 		if !intact() || !canonicalUpgradeRecord(last["plan.json"], &plan) {
 			return ErrRecoveryRequired
 		}
-		generation, err := liveReview.compare(ctx, proof, plan, pinned.target[1])
+		generation, err := liveReview.compareDuring(ctx, proof, plan, pinned.target[1], func(sample runningUpgradeUnits) error {
+			processes = sample
+			return nil
+		})
 		if err != nil || !intact() {
 			return ErrRecoveryRequired
 		}
@@ -144,21 +148,51 @@ func (w upgradeIssuerWitness) reviewFirstReportLocked(ctx context.Context, data,
 		}
 		result = runningReportEvidence{issuer: issuer, node: reporter, capabilitySHA256: hash(capability), grantID: plan.Authorization.Payload.ID,
 			fromReceipt: plan.Binding.FromReceiptSHA256, sourceGeneration: plan.Binding.GenerationSHA256, generation: generation, intentTime: proof.IntentTime}
-		if _, _, err := files.confirm(ctx, first); err != nil {
-			return ErrRecoveryRequired
+	}
+	// Recheck all names and identities on both sides of the synchronous
+	// inspector. It can block on storage while the service roots are held.
+	unchanged := func() bool {
+		if !intact() {
+			return false
 		}
+		if liveReview != nil {
+			if _, _, err := files.confirm(ctx, first); err != nil {
+				return false
+			}
+		}
+		final, err := releases.scanRecords(ctx, old, report.Plan, last, false)
+		if err != nil || final != pinned || !intact() {
+			return false
+		}
+		current, err := scanUpgradeJournal(data, &report)
+		return err == nil && reflect.DeepEqual(before, current) && intact()
 	}
-	// Hashing both executables and reading the forms can outlast a
-	// replacement. Recheck all release names and the terminal journal.
-	final, err := releases.scanRecords(ctx, old, report.Plan, last, false)
-	if err != nil || final != pinned || !intact() {
+	if !unchanged() {
 		return ErrRecoveryRequired
 	}
-	current, err := scanUpgradeJournal(data, &report)
-	if err != nil || !reflect.DeepEqual(before, current) || !intact() {
+	if inspect == nil {
+		return nil
+	}
+	if inspect(ctx, result) != nil || !intact() {
 		return ErrRecoveryRequired
 	}
-	if inspect != nil && (inspect(ctx, result) != nil || !intact()) {
+	// A receipt may already have committed. Observation loss withholds
+	// confirmation. Keep the marker and all original evidence for retry.
+	installed, ok := upgradedPlan(proof.Installed, proof.Manifest)
+	if !ok {
+		return ErrRecoveryRequired
+	}
+	sameProcesses := func() bool {
+		current, err := liveReview.observe(ctx, installed, installed.Agent.SHA256)
+		return err == nil && current == processes && intact()
+	}
+	if !sameProcesses() {
+		return ErrRecoveryRequired
+	}
+	// A surviving helper can report a different generation. Bracket the
+	// second read and the file scan with the original process identities.
+	current, err := liveReview.generation(ctx, processes.process.pid)
+	if err != nil || !current.Valid() || current.SHA256 != result.generation || !unchanged() || !sameProcesses() {
 		return ErrRecoveryRequired
 	}
 	return nil

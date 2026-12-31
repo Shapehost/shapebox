@@ -86,6 +86,29 @@ historical receipt after checking current administrator and session authority;
 it does **not** reapply access changed/removed by a later command. Inspect current
 membership separately. A receipt proves the transaction, not continuing access.
 
+## Check an uncertain membership change
+
+Use the original administrator profile, request name, target IDs and JSON
+specification, including any `expected_role`. For a conditional operator
+removal named `remove-operator-v1`, use the shared connection flags and run
+
+```sh
+printf '%s\n' '{"expected_role":"operator"}' |
+  shapebox user member-remove-receipt --request remove-operator-v1 \
+    --project PROJECT_ID --user USER_ID --spec-stdin
+```
+
+Use `member-set-receipt` for a role assignment. Both commands require an
+existing local request and check current administrator authority. They
+never submit the change. Repeating the original mutation can apply it
+for the first time if the original submission never arrived.
+
+A successful lookup proves the original transaction committed. Check
+current membership separately. Treat missing state, HTTP 404, timeout
+or any other failure as unresolved. An earlier submission may still be
+in flight. Keep the original request record. Never infer success from
+absence or act on an unresolved lookup.
+
 ## Inventory and dashboard editing
 
 Each inventory page contains at most 256 entries in ascending ID order. When
@@ -126,6 +149,13 @@ but cannot receive a role. Keep at least one enabled owner.
 - GET/POST `/v1/admin/users` and `/v1/admin/projects`.
 - GET `/v1/admin/projects/{project}/members`.
 - POST `/v1/admin/projects/{project}/members/{user}` and the `/remove` suffix.
+- POST `/v1/admin/projects/{project}/members/{user}/receipt` reads a single
+  successful `member.set` or `member.remove` using `{key,action,spec}`.
+  The request key stays in the body. The caller must be the same current
+  platform administrator. The route retains the mutation's Origin, CSRF
+  and step-up gates. Like replay, it reads the existing audited receipt
+  without creating an operation or audit event. A missing or mismatched
+  binding returns HTTP 404.
 - POST `/v1/admin/users/{user}/disable` (spec `{}`; the user ID comes from the route).
 - Mutation envelopes are `{key,spec,password?}`. Only user creation accepts a
   password. Membership requests require an explicit object for `spec` (use
