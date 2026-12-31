@@ -38,6 +38,9 @@ func (first ins01VMFirst) compareOwner(ctx context.Context, opt *os.File, s upgr
 				why = "writer-close"
 			}
 		}()
+		if trial.input(ctx, first, s.Releases[first.review.R2.Manifest], issued.StageTarget) != nil {
+			return "stage-input"
+		}
 	} else if issued.CompareJournal {
 		var err error
 		journal, err = openINS01Journal()

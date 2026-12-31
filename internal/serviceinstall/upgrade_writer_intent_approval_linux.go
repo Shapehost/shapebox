@@ -130,13 +130,13 @@ func (c writerIntentCommitment) matches(owner context.Context, lost <-chan struc
 		}
 		roles.publishers = append(roles.publishers, [32]byte(archive.Key))
 	}
-	if _, _, ok := pins.target(e, s.Initial); !ok || !roles.independent(owner) {
-		return false
-	}
-	// Reconstruct from the approved signature digest, never the document's
-	// own claimed digest. Compare every sealed byte as well as plan_sha256.
-	projection, err := projectUpgradeReview(e, b, grant, release.Digests{ManifestSHA256: target.ManifestSHA256, SignatureSHA256: r.signature}, s.Initial)
-	if err != nil {
+	// Legacy sources were refused above. Apply the same modern history
+	// checks as pins.target to the target and preflight derived here,
+	// never to fields from the supplied review. Rebuild on every guard.
+	digests := release.Digests{ManifestSHA256: target.ManifestSHA256, SignatureSHA256: r.signature}
+	projection, from, err := deriveUpgradeReview(e, b, grant, digests, s.Initial)
+	if err != nil || !pins.permitsAgents(e.Installed.Agent.SHA256, projection.Target.Agent.SHA256) ||
+		from != pins.installedPreflightSHA256 || !roles.independent(owner) {
 		return false
 	}
 	sealed, err := projection.seal(doc.CreatedAt)

@@ -519,3 +519,50 @@ the service transition and recovery still require separate evidence.
 | Result | `6c4efe608ab8f90ecd0eb8678057c10c6f6cb46110e5634547577fb466fe0a9c` |
 | Review | `82d3f8e14638eed7e9009e85f62551f35c78b83b1079ace7228f9b48272e7e41` |
 | Cleanup | `3b86ccea0666e616d34ba74bdd341d19dd2f7fe349594e85134be1c666710429` |
+
+## Staging the signed target on 31 December
+
+On a new Ubuntu guest, observer `0b549482136e800cea6c97675d70b6aac41c6421`
+ran the [signed staging rehearsal](../testing/upgrade-installed-helper.md#verify-one-signed-target-before-closing-admission).
+It checked the signed release pair again under the live installation
+guards. Independent reads ran together. Each observation rebuilt the
+target plan and both preflights from its own inputs.
+
+The writer retained a single reservation, the plan, intent and three
+backups. It copied the signed R2 agent into the new release directory
+and appended `staged.json` with the intent digest as predecessor.
+A new observation acquired the owner and DATA locks and verified the
+three-record chain and both executables. The release agent was a
+single-link file with mode 0555. Its digest matched the 0755 scratch
+agent. The journal staging directory was empty. There was no pending
+upgrade or acknowledgement file.
+
+The command took 26.388 seconds including authorization and replay.
+The receipt still had a separate 25-second deadline. Across the wider
+measurement interval the helper reported 62 generation observations,
+5.621 seconds of aggregate validation time, 11,496,709,600 logical bytes
+read and zero errors. All eight database counts were one. The worker
+resumed and reached heartbeat sequence 5. The same two service
+invocations were running with zero restarts. The observer checked the
+reservation and inventory again before shutdown.
+
+Earlier trials lost continuity during the grant. One reached three
+records, three backups and an occupied slot before the agent event.
+Those writes alone did not establish success. Each failed guest was
+retired without resuming its attempt. The passing guest powered off
+after 501.50 seconds. Cleanup recovered 2,580,000,768 bytes.
+
+This was a test-only grant with loopback credentials. The original
+services stayed on R1. Admission closure, service replacement, startup
+on R2, recovery and independent operator custody remain open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `bd9f530aaf5914d7bb81ed4a8d46307b00ef1e51d27612aed17db96acfd4f2a7` |
+| Signed pair review | `21171bf3e70cfc37c5172d4c2569653ae1c0719168e3dba157d644a05f1d8908` |
+| Staged R2 agent | `d7fc9616897ab15d486a918cf97613af65d29661fc5a65cfc688b80640ebfdad` |
+| Occupied slot | `e0fcc42cb445bb338023da19044a2b6f451304bbda252ac869b78f37ca4a74df` |
+| Journal, forms and custody inventory | `6a4fa52591c6e68f406b74ece0741d7f1e51287fdfb02b3463b6123713f47f5d` |
+| Result | `31593187224853143730115bb197afe9fd6693059154991bd26c54be3aa75fcd` |
+| Review | `9af945a6b2f0e27926d7bb23b9115bcc9005f2502ebd2bb6558f72b90d6767e0` |
+| Cleanup | `07eaef716563c7c5ccd295b69bd55ed9558fcca6dbbc24a570c0d010b68d280c` |

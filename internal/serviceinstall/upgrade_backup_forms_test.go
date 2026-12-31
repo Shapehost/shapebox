@@ -43,6 +43,32 @@ func TestUpgradeBackupForms(t *testing.T) {
 				file.body = strings.ReplaceAll(file.body, p.Agent.SHA256, f.b.TargetAgentSHA256)
 				target[path] = file
 			}
+			t.Run("fresh originals comparison", func(t *testing.T) {
+				got, err := compareUpgradeFileRecords(tail.Proof, nil, f.initial, old, old, false)
+				if err != nil || len(got) != len(old) {
+					t.Fatal("missing original forms", err)
+				}
+				for path := range old {
+					if changed, ok := got[path]; !ok || changed {
+						t.Fatal("misclassified original form")
+					}
+				}
+				reject := func(proof upgradeHistoricalProof, initial upgradeInitialInstall, live map[string]upgradeBackupFile) {
+					t.Helper()
+					if got, err := compareUpgradeFileRecords(proof, nil, initial, old, live, false); err != ErrRecoveryRequired || got != nil {
+						t.Fatal("reused an earlier comparison or returned partial forms", err)
+					}
+				}
+				bad := tail.Proof
+				bad.Manifest.Files = nil
+				reject(bad, f.initial, old)
+				initial := f.initial
+				initial.HelperPreflight += " "
+				reject(tail.Proof, initial, old)
+				mixed := maps.Clone(old)
+				mixed[preflight] = target[preflight]
+				reject(tail.Proof, f.initial, mixed)
+			})
 			for _, n := range []int{4, 5, 6, 7, 8, 9} {
 				prior, tail := interruptedUpgradeFixture(t, f, n)
 				for mask := 0; mask < 1<<len(paths); mask++ {

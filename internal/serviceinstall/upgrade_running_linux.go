@@ -114,11 +114,13 @@ func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		fd := int(releases.Fd())
-		helper, err := observeUpgradeHelper(ctx, fd, first.helper.MainPID, digest)
-		if err != nil {
-			return runningUpgradeUnits{}, ErrRecoveryRequired
-		}
-		node, err := observeUpgradeProcess(ctx, fd, first.node.MainPID, digest, UID)
+		helper, node, err := pairedUpgradeReads(ctx,
+			func(step context.Context) (upgradeHelperProcess, error) {
+				return observeUpgradeHelper(step, fd, first.helper.MainPID, digest)
+			},
+			func(step context.Context) (upgradeHelperProcess, error) {
+				return observeUpgradeProcess(step, fd, first.node.MainPID, digest, UID)
+			})
 		if err != nil {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}

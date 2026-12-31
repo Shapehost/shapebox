@@ -21,6 +21,7 @@ import (
 // timestamp, then reads the reservation back via the recovery endpoint.
 // No stage selector, time, paths or proposed proof cross this interface.
 type ins01WriterPeer struct {
+	stage   func(context.Context, ins01StageBoundary) error
 	monitor ins01WriterMonitor
 	check   func(context.Context) error
 	reserve func(context.Context) (reservedUpgradeIntent, error)
@@ -40,8 +41,8 @@ func ins01WriterMessage(c *writerJournalClaim) []byte {
 		!watch.accepts(c.ctx) || l.lease == nil || l.ctx == nil || !l.waitedAt.IsZero() || os.Getpid() <= 1 ||
 		s.dataDir != "/var/lib/shapebox" || a.source.Version != ins01R1 || a.operator.Release.Version != ins01R2 ||
 		a.sourceAgent != ins01CycleAgent || !c.held() || !c.reservation.holds(l.forward, v) ||
-		len(c.slot) != 64 || c.permit.pins.slot(v) != c.slot || len(c.binding) != 64 || v.binding(c.ctx) != c.binding ||
-		!c.permit.matches(c.ctx, v, c.ticket) {
+		len(c.slot) != 64 || c.permit.pins.slot(v) != c.slot || len(c.binding) != 64 ||
+		c.permit.matchedBinding(c.ctx, v, c.ticket) != c.binding {
 		return nil
 	}
 	until, ok := supervisorDeadline(l.ctx, s.reviewed, s.boot)
@@ -364,9 +365,31 @@ func (p *ins01WriterPrefix) write(window context.Context, c *writerJournalClaim,
 		timer.check(ctx, plan.Authorization.Payload.ExpiresAt, e.CertificateExpires) != nil {
 		return zero, ErrRecoveryRequired
 	}
-	p.result.Store(&ins01WriterResult{first, archive, forms, s.reviewed})
-	if p.guard(data) != nil || !c.held() || upgradeReviewExpired(ctx) {
-		return zero, ErrRecoveryRequired
+	sealed := &ins01WriterResult{first, archive, forms, s.reviewed}
+	if peer.stage != nil {
+		// The separate owner decision and signed input must be verified
+		// inside this claim while all original locks remain held.
+		boundary := ins01StageBoundary{
+			claim: c, source: source, stage: stage, proof: proof, plan: plan, before: before, intent: advanced,
+			files: sealed, signature: signature, timer: &timer,
+			originals: func(step context.Context) bool {
+				if step != ctx || !roots.intact() || !stage.intact() || peer.check(step) != nil {
+					return false
+				}
+				saved, active, err := files.confirm(step, forms)
+				return err == nil && maps.Equal(saved, originals.files[1]) && maps.Equal(active, saved) &&
+					maps.Equal(forms.stamps[1], originals.stamps[1]) && roots.intact() && stage.intact() && !upgradeReviewExpired(step)
+			},
+		}
+		if peer.stage(ctx, boundary) != nil || peer.check(ctx) != nil || !c.held() || upgradeReviewExpired(ctx) {
+			return zero, ErrRecoveryRequired
+		}
+		p.result.Store(sealed)
+	} else {
+		p.result.Store(sealed)
+		if p.guard(data) != nil || !c.held() || upgradeReviewExpired(ctx) {
+			return zero, ErrRecoveryRequired
+		}
 	}
 	return at, nil
 }

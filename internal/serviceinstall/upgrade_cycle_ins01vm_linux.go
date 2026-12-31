@@ -152,13 +152,8 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		cfg.ExpectedNodeID != first.enrolled.Node || validateRuntimeTrustNode(p, cfg) != nil {
 		return "cycle-approval"
 	}
-	old, ok := r.verify(ctx, archive.Key, ins01R1, r.R1)
-	if !ok || old.agent.Size != installedUpgradeAgentSize(p) || old.compat.Record.NodeRollbackFloor != ins01R1 {
-		return "cycle-source"
-	}
-	target, ok := r.verify(ctx, archive.Key, ins01R2, r.R2)
-	if !ok || target.compat.Record.NodeRollbackFloor != ins01R1 {
-		return "cycle-target"
+	if _, _, err := r.verifyBoth(ctx, archive.Key, p); err != nil {
+		return "cycle-releases"
 	}
 	expected := string(installedNodeConfig(p, cfg))
 	config, ok := first.cycleFiles(expected)
@@ -196,8 +191,14 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		return "cycle-watch"
 	}
 	defer func() {
-		if stop() != "" || upgradeReviewExpired(ctx) {
-			why = "cycle-loss"
+		loss := stop()
+		if loss != "" || upgradeReviewExpired(ctx) {
+			trial := reviewedINS01Retention(ctx)
+			if trial == nil || !trial.staged() {
+				why = "cycle-loss"
+				return
+			}
+			why = ins01StageLoss(ctx, loss, why)
 		}
 	}()
 
@@ -222,7 +223,7 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		// interval. Check the original live identities on every guard.
 		prior = func(step context.Context) error {
 			now, err := trial.observe(step, p, p.Agent.SHA256)
-			if err != nil || now != first.live || requireCurrentUnits(step, p, showUpgradeReload) != nil {
+			if err != nil || now != first.live || requireINS01Current(step, p, trial.staged()) != nil {
 				return ErrRecoveryRequired
 			}
 			return nil
@@ -244,4 +245,88 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		return "cycle-changed"
 	}
 	return ""
+}
+
+// Loss always refuses the operation. In a stage-only VM retain a
+// bounded diagnostic even when an outer watch masks the original error.
+// Never include arbitrary error text, service output or caller data.
+func ins01StageLoss(ctx context.Context, loss, why string) string {
+	switch loss {
+	case "issue-agent-event", "issue-helper-exit", "issue-node-exit", "issue-poll":
+		return "cycle-loss " + loss
+	case "":
+	default:
+		return "cycle-loss"
+	}
+	prefix := "cycle-loss"
+	if ctx.Err() == context.DeadlineExceeded {
+		prefix = "cycle-deadline"
+	}
+	switch why {
+	case "stage-copy", "stage-release", "stage-journal", "stage-observation", "stage-readback",
+		"writer-recovery", "writer-close", "reservation-close", "reservation-occupied", "reservation-final",
+		"reservation-continuity", "echo-final", "echo-changed", "echo-loss", "cycle-changed",
+		"genesis-continuity", "genesis-final":
+		return prefix + " " + why
+	}
+	return prefix
+}
+
+// The staged VM keeps each systemctl command and its own output bound.
+// Overlap only the two reads within a single existing parser call. Start
+// after its prechecks, join both before returning any bytes, and never
+// share results across process, generation or manager checks.
+func ins01PairShow(staged bool, p Plan, show func(context.Context, string) ([]byte, error)) func(context.Context, string) ([]byte, error) {
+	if !INS01StageEnabled || !staged || p.Forwarding != nil || show == nil {
+		return show
+	}
+	var next string
+	var pending []byte
+	return func(ctx context.Context, unit string) ([]byte, error) {
+		if next != "" {
+			raw := pending
+			pending = nil
+			if unit != next || len(raw) == 0 || upgradeReviewExpired(ctx) {
+				return nil, ErrRecoveryRequired
+			}
+			return raw, nil
+		}
+		switch unit {
+		case helperUnitName:
+			next = nodeUnitName
+		case nodeUnitName:
+			next = helperUnitName
+		default:
+			return nil, ErrRecoveryRequired
+		}
+		pair, cancel := context.WithCancel(ctx)
+		defer cancel()
+		read := func(name string) []byte {
+			if !upgradeReviewExpired(pair) {
+				raw, err := show(pair, name)
+				if err == nil && len(raw) != 0 && !upgradeReviewExpired(pair) {
+					return raw
+				}
+			}
+			cancel()
+			return nil
+		}
+		var second []byte
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			second = read(next)
+		}()
+		first := read(unit)
+		<-done
+		if first == nil || second == nil || upgradeReviewExpired(pair) {
+			return nil, ErrRecoveryRequired
+		}
+		pending = second
+		return first, nil
+	}
+}
+
+func requireINS01Current(ctx context.Context, p Plan, staged bool) error {
+	return requireCurrentUnits(ctx, p, ins01PairShow(staged, p, showUpgradeReload))
 }

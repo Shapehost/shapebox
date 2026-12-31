@@ -519,3 +519,22 @@ service invocations with zero restarts and an absent target release.
 Keep the occupied owner slot. On any failure preserve the redacted
 record, retire the guest and start with a fresh review. Never continue
 from a partially written attempt.
+
+### Verify one signed target before closing admission
+
+Use a fresh disposable installation, the verified R1/R2 pair and the
+separate stage mode. Build with the additional `ins01stage` tag alongside
+`integration ins01vm ins01cycle ins01writer`. Select `stage-target-v1`
+in the reviewed grant. The reservation must bind the pair, completion,
+generation and approved review under `shapebox/ins01-stage-target-test/v1`.
+The intent-only decision cannot authorize staging.
+
+Confirm one owner slot, a signed plan and intent, three unchanged
+backups and separate publication and recovery credentials. Require the
+second, one-use decision under the writer's locks. Verify the approved
+target with the release copier, observe all three syncs, then check the
+linked `staged.json` and an empty journal staging directory. Reopen
+the occupied owner slot and DATA for a fresh read of both releases
+and the retained custody record. Stop with the original services running.
+Check these pins again after worker resumption. Never switch services,
+clear the slot or continue a failed attempt from this fixture.

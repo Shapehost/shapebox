@@ -67,8 +67,17 @@ func compareUpgradeFileRecords(proof upgradeHistoricalProof, records map[string]
 		return nil, ErrRecoveryRequired
 	}
 	oldPreflight, newPreflight, ok := upgradedPreflights(from, to, initial)
+	if !ok {
+		return nil, ErrRecoveryRequired
+	}
+	return compareDerivedUpgradeFiles(from, to, oldPreflight, newPreflight, records, backups, live, rollingBack)
+}
+
+// Use only the plans and preflights derived for this observation. A live
+// originals scan needs the same pair before opening the files it compares.
+func compareDerivedUpgradeFiles(from, to Plan, oldPreflight, newPreflight []byte, records map[string]string, backups, live map[string]upgradeBackupFile, rollingBack bool) (map[string]bool, error) {
 	units := installationUnits(from)
-	if !ok || len(backups) != len(units)+1 || len(live) != len(backups) {
+	if len(backups) != len(units)+1 || len(live) != len(backups) {
 		return nil, ErrRecoveryRequired
 	}
 	_, intent := records["swap_intent.json"]

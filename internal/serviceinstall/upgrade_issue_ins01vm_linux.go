@@ -28,6 +28,26 @@ type INS01VMGrant struct {
 	Submit           func(machines.UpgradeAuthorizationReview, context.CancelFunc) ([]byte, error)
 }
 
+// verifyBoth authenticates two disjoint signed archives inside one live
+// observation. Every new observation verifies both again from disk.
+func (r ins01PairReview) verifyBoth(ctx context.Context, key ed25519.PublicKey, p Plan) (ins01VerifiedRelease, ins01VerifiedRelease, error) {
+	if len(key) != ed25519.PublicKeySize {
+		return ins01VerifiedRelease{}, ins01VerifiedRelease{}, ErrRecoveryRequired
+	}
+	verify := func(version string, pins ins01ReleasePins) func(context.Context) (ins01VerifiedRelease, error) {
+		pub := bytes.Clone(key)
+		return func(step context.Context) (ins01VerifiedRelease, error) {
+			x, ok := r.verify(step, pub, version, pins)
+			if !ok || x.compat.Record.NodeRollbackFloor != ins01R1 ||
+				(version == ins01R1 && x.agent.Size != installedUpgradeAgentSize(p)) {
+				return ins01VerifiedRelease{}, ErrRecoveryRequired
+			}
+			return x, nil
+		}
+	}
+	return pairedUpgradeReads(ctx, verify(ins01R1, r.R1), verify(ins01R2, r.R2))
+}
+
 // CheckINS01VMGrant lends a new installed verifier for one local transaction.
 // The only successful return values are a confirmed cancellation with no
 // grant and a fully verified, forward-only proposal. Neither starts a writer.
@@ -45,13 +65,9 @@ func CheckINS01VMGrant(ctx context.Context, p Plan, path, pair, completion strin
 			return "issue-pair"
 		}
 		source := in.catalog.Releases[r.R1.Manifest]
-		old, ok := r.verify(observer, source.Key, ins01R1, r.R1)
-		if !ok || old.agent.Size != installedUpgradeAgentSize(p) || old.compat.Record.NodeRollbackFloor != ins01R1 {
-			return "issue-original"
-		}
-		candidate, ok := r.verify(observer, source.Key, ins01R2, r.R2)
-		if !ok || candidate.compat.Record.NodeRollbackFloor != ins01R1 {
-			return "issue-target"
+		old, candidate, err := r.verifyBoth(observer, source.Key, p)
+		if err != nil {
+			return "issue-releases"
 		}
 		key, err := base64.RawURLEncoding.DecodeString(pin.ExecutionPublicKey)
 		if err != nil || len(key) != ed25519.PublicKeySize {

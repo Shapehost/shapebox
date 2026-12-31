@@ -8,7 +8,6 @@ import (
 	"reflect"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
-	"github.com/shapehost/shapebox/internal/release"
 )
 
 // Reacquire DATA under the original occupied owner lease. The receipt
@@ -52,17 +51,12 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 	if err != nil {
 		return "source-before"
 	}
-	pins, err := q.catalog.initialPins(ctx, upgradeSnapshot{
+	snapshot := upgradeSnapshot{
 		InstallIntentSHA256:  hash(installIntentBytes(first.plan)),
 		InstallReceiptSHA256: hash([]byte(q.catalog.Initial.Completion)),
-	})
-	if err != nil {
-		return "source-install"
 	}
-	target := q.catalog.Releases[first.review.R2.Manifest]
-	_, _, digests, err := release.VerifyWithDigests(ctx, target.Manifest, target.Signature, target.Archive, target.Key,
-		release.Expectation{Version: ins01R2, OS: "linux", Arch: "amd64", MinSecurityEpoch: *e.SecurityFloor})
-	if err != nil || !target.matches(ctx, e) || digests.SignatureSHA256 != first.review.R2.Signature || l.intact(ctx) != nil {
+	pins, digests, err := q.catalog.writerArchives(ctx, snapshot, e, ins01R2, first.review.R2.Manifest, first.review.R2.Signature)
+	if err != nil || l.intact(ctx) != nil {
 		return "source-release"
 	}
 	lease, err := hostruntime.PinFleetHandoff(e.Installed.Config.Runtime.Capacity)
@@ -134,13 +128,20 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 			return step
 		}
 	}
-	after, err := r.files(ctx, data, q.opt, q.catalog, e)
-	same := reflect.DeepEqual(before, after)
-	if retention != nil {
-		same = before.destination == after.destination && reflect.DeepEqual(before.archives, after.archives) &&
-			retention.changed(before.root, before.journal) && retention.guard(data) == nil
+	same := false
+	if retention != nil && retention.staged() {
+		same = retention.sourceAfter(ctx, data, q.opt, before)
+	} else {
+		after, err := r.files(ctx, data, q.opt, q.catalog, e)
+		if err == nil {
+			same = reflect.DeepEqual(before, after)
+			if retention != nil {
+				same = before.destination == after.destination && reflect.DeepEqual(before.archives, after.archives) &&
+					retention.changed(before.root, before.journal) && retention.guard(data) == nil
+			}
+		}
 	}
-	if err != nil || !same || !res.holds(l.forward, v) || l.started != spend || l.running || !l.waitedAt.IsZero() ||
+	if !same || !res.holds(l.forward, v) || l.started != spend || l.running || !l.waitedAt.IsZero() ||
 		guard(data) != nil || !in.roots.intact() || in.protected(l.forward) != nil ||
 		!v.matches(l.forward, binding, l.scope.admissionTicket(r.approved.trust)) {
 		return "source-continuity"

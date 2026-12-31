@@ -72,40 +72,65 @@ func (p writerJournalPins) slot(v writerIntentTransport) string {
 // both signed writers, owner key separation, exact review, service identity,
 // forward deadline and cleanup grace. No stage, retry or rollback selector.
 func (p writerJournalPins) message(ctx context.Context, v writerIntentTransport) []byte {
+	msg, _ := p.boundMessage(ctx, v)
+	return msg
+}
+
+// Return the exact binding embedded in these bytes. Never accept a binding
+// from the caller or reuse it across two observations.
+func (p writerJournalPins) boundMessage(ctx context.Context, v writerIntentTransport) ([]byte, string) {
 	in, a := v.review.input, v.scope.intent.approval
 	if a.prior.Count != 0 || a.head.Count != 1 || len(in.rows) != 1 || len(in.catalog.Releases) != 2 ||
 		len(in.catalog.modernSources) != 0 {
-		return nil
+		return nil, ""
 	}
 	binding := v.binding(ctx)
 	if binding == "" {
-		return nil
+		return nil, ""
 	}
 	slot := p.slot(v)
 	if slot == "" {
-		return nil
+		return nil, ""
 	}
 	raw, err := json.Marshal([]any{v.key, v.expected.digest, binding, slot, p.archive, p.client, p.custodian, p.reader, p.readCustodian})
 	if err != nil || upgradeReviewExpired(ctx) {
-		return nil
+		return nil, ""
 	}
 	const domain = "shapebox/upgrade-owner-journal-only/v2\x00first-plan-backups-intent-stop\x00"
-	return append([]byte(domain), raw...)
+	return append([]byte(domain), raw...), binding
 }
 
 // Public comparison only. Never read a signature, key, time or mode from
 // the peer. Neither the installed ticket nor the probe ticket matches.
 func (p writerJournalPermit) ticket(ctx context.Context, v writerIntentTransport) []byte {
-	msg := p.pins.message(ctx, v)
+	ticket, _ := p.boundTicket(ctx, v)
+	return ticket
+}
+
+func (p writerJournalPermit) boundTicket(ctx context.Context, v writerIntentTransport) ([]byte, string) {
+	msg, binding := p.pins.boundMessage(ctx, v)
 	if len(msg) == 0 || !ed25519.Verify(v.key[:], msg, p.signature[:]) || upgradeReviewExpired(ctx) {
-		return nil
+		return nil, ""
 	}
 	const domain = "shapebox/installed-journal-only/v2"
-	return []byte(domain + "\n" + hash([]byte(domain+"\x00"+hash(msg)+hash(p.signature[:]))) + "\n")
+	return []byte(domain + "\n" + hash([]byte(domain+"\x00"+hash(msg)+hash(p.signature[:]))) + "\n"), binding
 }
 
 func (p writerJournalPermit) matches(ctx context.Context, v writerIntentTransport, ticket []byte) bool {
-	return len(ticket) > 0 && len(ticket) <= 128 && bytes.Equal(ticket, p.ticket(ctx, v))
+	return p.matchedBinding(ctx, v, ticket) != ""
+}
+
+// The journal decision signs a fresh transport binding. Only return it
+// after both the signature and the bounded comparison ticket match.
+func (p writerJournalPermit) matchedBinding(ctx context.Context, v writerIntentTransport, ticket []byte) string {
+	if len(ticket) == 0 || len(ticket) > 128 {
+		return ""
+	}
+	want, binding := p.boundTicket(ctx, v)
+	if !bytes.Equal(ticket, want) {
+		return ""
+	}
+	return binding
 }
 
 // Check the pre-publication files and local endpoint identities without
