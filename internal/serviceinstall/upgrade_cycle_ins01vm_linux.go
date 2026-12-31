@@ -16,6 +16,7 @@ import (
 func (first ins01VMFirst) cycleApproved() bool {
 	r := first.review
 	return len(ins01CycleSource) == 40 && validHash(ins01CycleAgent) &&
+		(!INS01RollbackPair || r.rollbackReviewMatches()) &&
 		first.enrolled.CycleApproval == "inspect-v1,"+ins01CycleSource+","+ins01CycleAgent &&
 		r.PreviousRelease == ins01R1 && r.CPRelease == ins01R2 && r.CPSchemaVersion == 118 && r.MinSecurityEpoch == 0 &&
 		r.R1.Source == ins01CycleSource && r.R1.Agent == ins01CycleAgent && r.R2.Source != r.R1.Source && r.R2.Agent != r.R1.Agent &&

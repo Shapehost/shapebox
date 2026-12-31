@@ -4,10 +4,11 @@ package serviceinstall
 
 const (
 	// INS01EligiblePair is false for the original state-writing pair.
-	INS01EligiblePair = false
-	ins01SourceFloor  = ins01R1
-	ins01R1           = "v0.0.0-ci.3"
-	ins01R2           = "v0.0.0-ci.4"
+	INS01EligiblePair   = false
+	ins01RollbackReview = ""
+	ins01SourceFloor    = ins01R1
+	ins01R1             = "v0.0.0-ci.3"
+	ins01R2             = "v0.0.0-ci.4"
 
 	// Independently reviewed reproducible source and executable. Still
 	// require the operator to identify this pair on each invocation.

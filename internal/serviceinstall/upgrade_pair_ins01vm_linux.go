@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +20,10 @@ import (
 )
 
 const ins01PairDir = "/root/ins01vm/pair"
+
+// INS01RollbackPair selects the fixed ci.5 to ci.6 health-failure drill.
+// The ordinary source and all writer-only fixtures retain their own policy.
+const INS01RollbackPair = ins01RollbackReview != ""
 
 type ins01ReleasePins struct {
 	Agent     string `json:"agent_sha256"`
@@ -42,6 +47,16 @@ type ins01PairReview struct {
 type ins01PairInput struct {
 	stamp upgradeJournalStamp
 	body  string
+}
+
+// Pin the complete canonical review, including the publisher, signatures,
+// archives and both manifests. No runtime input can opt into this pair.
+func (r ins01PairReview) rollbackReviewMatches() bool {
+	if !INS01RollbackPair {
+		return false
+	}
+	raw, err := json.Marshal(r)
+	return err == nil && hash(append(raw, '\n')) == ins01RollbackReview
 }
 
 func ins01PairBase(version string) string { return "shapebox-" + version + "-linux-amd64" }
@@ -93,7 +108,9 @@ func readINS01PairInputs(p Plan, planPath string) (map[string]ins01PairInput, er
 		inputs[path] = ins01PairInput{stamp, file.body}
 		return true
 	}
-	if !read(ins01PairDir+"/review.json", 0600) || !read(planPath, 0600) ||
+	if !read(ins01PairDir+"/review.json", 0600) ||
+		INS01RollbackPair && hash([]byte(inputs[ins01PairDir+"/review.json"].body)) != ins01RollbackReview ||
+		!read(planPath, 0600) ||
 		!read(p.HelperPreflight.Path, 0600) || !read(configRoot+"/preflight.json", 0600) {
 		return nil, ErrRecoveryRequired
 	}
@@ -129,7 +146,7 @@ type ins01VerifiedRelease struct {
 func ins01ExpectedRelease(version, floor string, writes bool) bool {
 	switch version {
 	case ins01R1:
-		return floor == ins01SourceFloor && writes
+		return floor == ins01SourceFloor && writes == !INS01RollbackPair
 	case ins01R2:
 		return floor == ins01R1 && writes == !INS01EligiblePair
 	}

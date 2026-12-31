@@ -40,7 +40,8 @@ type ins01LaunchAuthorities struct {
 func ins01LaunchWitness(ctx context.Context, in installedObservationInput, actor, keySHA256, reply string,
 	read func(context.Context) ([]string, error)) (*ins01LaunchAuthorities, error) {
 	if upgradeReviewExpired(ctx) || read == nil || !INS01EligiblePair || !ins01WitnessInputs(in) ||
-		in.catalog.Initial.Version != ins01R1 || in.catalog.modernSources[in.catalog.Initial.ManifestSHA256] != ins01CycleAgent {
+		in.catalog.Initial.Version != ins01R1 || in.catalog.Initial.ManifestSHA256 != ins01CycleManifest ||
+		in.catalog.modernSources[ins01CycleManifest] != ins01CycleAgent {
 		return nil, ErrRecoveryRequired
 	}
 	if _, ok := ctx.Deadline(); !ok {
@@ -144,7 +145,7 @@ func (a *ins01LaunchAuthorities) prepare(ctx context.Context, actor, keySHA256, 
 		return zero, false
 	}
 	pins, err := s.initialPins(a.life, snap)
-	if err != nil || pins.sourceWithoutCompat || !pins.sourceHelperStartWritesState || !a.protected(a.life) {
+	if err != nil || pins.sourceWithoutCompat || pins.sourceHelperStartWritesState == INS01RollbackPair || !a.protected(a.life) {
 		return zero, false
 	}
 	target, exists := s.Releases[g.ManifestSHA256]
@@ -158,7 +159,8 @@ func (a *ins01LaunchAuthorities) prepare(ctx context.Context, actor, keySHA256, 
 		return zero, false
 	}
 	if i.Version == ins01R1 && (pins.dataFloor != ins01SourceFloor || pins.securityFloor != 0 ||
-		c.Record.Version != 2 || c.Record.CPMinSchemaVersion != 118 || c.Epoch() != 0 || m.SourceCommit == ins01CycleSource) {
+		i.ManifestSHA256 != ins01CycleManifest || g.ManifestSHA256 != ins01LaunchTarget || g.Artifacts.Helper != ins01LaunchAgent ||
+		c.Record.Version != 2 || c.Record.CPMinSchemaVersion != 118 || c.Epoch() != 0 || m.SourceCommit != ins01LaunchSource) {
 		return zero, false
 	}
 	canonical, err := release.Canonical(m)

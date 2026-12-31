@@ -22,6 +22,11 @@ type ins01WitnessFixture struct {
 // archives. These are deliberately ineligible for a real installed launch.
 func newINS01WitnessFixture(t *testing.T) ins01WitnessFixture {
 	t.Helper()
+	return ins01WitnessSourceFixture(t, !INS01RollbackPair)
+}
+
+func ins01WitnessSourceFixture(t *testing.T, writes bool) ins01WitnessFixture {
+	t.Helper()
 	f := newUpgradeFixture(t)
 	defer clear(f.key)
 	ca := []byte("fixture CA")
@@ -39,7 +44,7 @@ func newINS01WitnessFixture(t *testing.T) ins01WitnessFixture {
 	}
 	defer clear(key)
 	_, catalog := archiveUpgradeWithKey(t, f, "new", key)
-	initialUpgradeFixtureWithDeclaration(t, f, catalog, key, upgradeNodeSource(t, f.e.Installed, f.e.NodeID), true)
+	initialUpgradeFixtureWithDeclaration(t, f, catalog, key, upgradeNodeSource(t, f.e.Installed, f.e.NodeID), writes)
 	reply := f.sign(t)
 	prior := initialUpgradeIssuerHead(f.a.NodeID, hash([]byte(f.initial.Completion)))
 	actor, request := strings.Repeat("6", 32), hash([]byte("retained request"))
@@ -70,6 +75,17 @@ func (f ins01WitnessFixture) start(t *testing.T, ctx context.Context, read func(
 		t.Fatal("witness binding refused")
 	}
 	return a, in
+}
+
+func TestINS01WitnessSourcePolicy(t *testing.T) {
+	f := ins01WitnessSourceFixture(t, INS01RollbackPair)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	a := &ins01LaunchAuthorities{in: f.in.cloneTrust(), read: f.read}
+	defer a.close()
+	if _, ok := a.prepare(ctx, f.actor, f.key, f.reply); ok {
+		t.Fatal("accepted a signed source for the other launch mode")
+	}
 }
 
 func TestINS01ObservationWitnessChallenges(t *testing.T) {
