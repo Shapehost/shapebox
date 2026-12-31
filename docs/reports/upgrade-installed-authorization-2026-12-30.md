@@ -646,3 +646,47 @@ open.
 | Result | `f8e12dd53ba34f2900907fb21b0045c553133792f2aa608174799c54bf7e5d20` |
 | Review | `0eedd0d02f65cb36344b440eec3042f5c3c201625036c26deb0132ec40eecf56` |
 | Cleanup | `21c8ef8b4999abe56341ddfc29a3ce90e1b4baed1c09061666a65b3cb0bc481b` |
+
+### Checking unit history under the installer's own references
+
+The disposable verifier at
+`47c49895c1fc218bcd299b83fee5398589e44ac2` used the installer's own
+system bus connection. The first guest refused the live service check
+before writing any grant or journal. A fresh guest stopped the node,
+kept the original helper running and retained all four records. The
+receipt passed in 23.068 seconds. Total grant and replay time reached
+30.117 seconds, 117 milliseconds over the fixture limit. That run
+failed the independent timing check. The guest powered off after
+249.27 seconds and returned 1,582,792,704 bytes. The redacted timing
+receipt has SHA-256
+`098781c1c1938b51f3476200bddcaa03a216a2df0a791c762ce415ea7575dc1d`.
+
+### Observing the thawed helper on 31 December
+
+A new guest ran
+`5bc4c3d7273d28970ef1c68c20af72312eecdf62` with
+[separate authority for a single helper snapshot](../testing/upgrade-installed-helper.md#check-the-original-helper-before-freezing).
+The node exited. Both service restart counts stayed at zero. The
+original helper returned a fresh, redacted `PreflightPassed` snapshot
+to the node account between two workspace checks. The installer kept
+the systemd references itself. Both the writer and the independent
+reviewer found four records ending at `admission_closed`.
+
+Grant and replay took 29.677 seconds of 30. The original 25-second
+receipt window covered 23.057 seconds of work. All eight database
+counts were one. The helper reported 65 observations, 12,053,002,000
+logical bytes and zero read errors. The last heartbeat stayed at
+sequence 5 for 36.575 seconds. The guest powered off after
+251.93 seconds. Disposal recovered 1,582,850,048 bytes.
+
+This run ended before any freeze, service file change, startup of
+the new helper or rollback. The tested pair declares startup state
+writes and cannot authorize automatic rollback.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `1fe825bed1b4ec81dc00fe70a33e2d2b09cd7787bc744007e05c612550e5eca6` |
+| Result | `810446300444324cb758531e791f7325c4f9b66d4d949b673717b1b04b29be08` |
+| Review | `3c31921a8e1b1ba8c38516729d7f60ed45624c9007a4df982b98e6cec69e368c` |
+| Cleanup | `271cc6682d5dfe6ede316e92ff68ea460ab7256471a3f8ad68ee589377fabb86` |
+| Redacted timing receipt | `3df14e8d735f490b6e8f4267aaa2c2da5a7000af5c1160e34996f36644799af8` |

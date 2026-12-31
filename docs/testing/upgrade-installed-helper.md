@@ -559,11 +559,11 @@ fixed phase names and elapsed milliseconds. Never use these timings to
 extend the deadline or grant a retry.
 
 Pin both original processes and keep the original service locks and
-worker exclusion. Ensure the manager retains the disabled unit through
-the final check. The December 31 comparison used a separate system bus
-sender that held a node reference from before dispatch until after
-observation. Releasing it must happen on failure too. A missing exit
-timestamp ends the attempt. Independently confirm the original node
+worker exclusion. The installer holds both service units on one private
+system bus connection through the final observation. Leave the reviewer
+outside that connection and give it no extra unit references. Require
+the same manager throughout and release the references on every exit.
+A missing timestamp ends the attempt. Independently confirm the original node
 exited, the original helper stayed running, both restart counts are
 zero and the unchanged enrollment matches the final heartbeat. Verify
 the same occupied reservation, release files, three backups and four
@@ -571,3 +571,27 @@ records ending at `admission_closed` throughout at least 36 seconds
 with no new heartbeat. End the trial here, retain the redacted
 receipts and retire the guest. Never resume this stopped guest to test
 a later transition.
+
+### Check the original helper before freezing
+
+Reserve another empty, disposable guest. Add `ins01quiesce` to the six
+[stop fixture tags](#witness-a-stopped-node-and-retained-helper).
+Before the first grant, independently approve
+`SHAPEBOX_INS01_VM_OWNER_REVIEW=thawed-snapshot-v1`. Compute
+`SHAPEBOX_INS01_VM_RESERVE_SHA256` over the domain
+`shapebox/ins01-thawed-snapshot-test/v1`, one NUL byte and the same four
+reviewed digests in order. A stop-only permit cannot authorize this check.
+
+Keep the installed service locks, the adopted agent lock and the original
+worker and process watches. Require the exact signed four-record history
+and both releases before and after the probe. The node account requests
+one live helper snapshot between two workspace drain checks. Require
+`PreflightPassed`, a fresh timestamp, the same boot ID and DATA path.
+Reject extra host details. The probe must finish within the original
+receipt window. Never print the reply or retry the request.
+
+Require both the admission confirmation and
+`verified stopped-node helper snapshot and workspace checks before freeze`.
+Repeat the independent 36-second check and retire the guest. The
+permission ends here. It cannot authorize a freezer write, a fifth record,
+a service change or rollback.
