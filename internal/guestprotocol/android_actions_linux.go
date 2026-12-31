@@ -41,6 +41,10 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 	if !binding.Valid() || (q.Binding != nil && *q.Binding != binding) {
 		return result, errAndroid
 	}
+	// The app_process runtime paths are specific to the reviewed image.
+	if q.Action == "text" && (p.ImageID != androidruntime.ImageID || containers[0].Image != p.ImageID) {
+		return result, errAndroid
+	}
 	observation := AndroidObserveRequest{Version: 1, GuestBootID: binding.GuestBootID, AgentEpoch: binding.AgentEpoch, ProfileSHA256: binding.ProfileSHA256, ContainerID: binding.ContainerID}
 	ready, err := b.Observe(ctx, p, observation)
 	if err != nil || ready.ValidateFor(observation, p) != nil || !ready.Ready {
