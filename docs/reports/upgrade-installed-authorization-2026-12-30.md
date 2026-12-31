@@ -447,3 +447,30 @@ journal publication and a controlled service transition still need proof.
 | Result | `74bcac2ed913a6f91becc6e0e15966711a3d103a0937a6332362b40d516574f1` |
 | Review | `636e61928353834a67abde6c64e31fb674dc2bfc752a7068f2b7f643bf77e529` |
 | Cleanup | `b14ddf562150392bbe5a0f7bf1fd225ef876a833aed2e278a1e8b43f97449e26` |
+
+## Checking the installed writer inputs on 31 December
+
+A new Ubuntu guest ran observer `4b160a918dfb7086229ef209e269125ad5cc3dd7`
+against the same signed release pair. While the claim was active the
+observer read both release archives, checked the original service files
+and compared the running processes and helper generation with the pinned
+fleet owner. The first attempt required an empty journal and no staging
+or backup root. A second scan matched the original files and directories.
+
+The grant and review took 21.321 seconds. All eight database counts were
+one. The worker resumed and the heartbeat reached sequence five. The
+guest powered off after 214.37 seconds. Cleanup recovered 2,497,695,744
+bytes. No intent was published and no service changed during the check.
+
+Separate Linux race tests refused altered release pins, a changed
+generation or inode, a byte-identical replacement unit, a new backup
+root and a canceled observation. Writing and recovering an installed
+intent and testing the service transition remain open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `da17aea2662ccc04440eb061ef01a1172a65e503a3bcbc37cfa8e7b0bcab0eaf` |
+| Occupied slot | `6d75d8a55eda86d58ecb32679d96f013378667a4340f16f33d3a661a122ef154` |
+| Result | `9308a74319d0383106c356b1ca196c28eb39a482bb536c4d1ece97aa2268c485` |
+| Review | `f3f0c38f211933231054bcf82e25af1f671e99b3193ce4df119bf72462dbf95b` |
+| Cleanup | `79f8d1e9011298efbb46d9cc5f011d5b42e1f778704f98e4b7673fdfc3834f1a` |
