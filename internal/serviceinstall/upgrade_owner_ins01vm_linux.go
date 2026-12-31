@@ -170,9 +170,11 @@ func (first ins01VMFirst) reserveINS01Slot(ctx, owner context.Context, r writerI
 		l.lease.intact() && !l.started && !l.running
 	var why string
 	if confirmed && bind {
-		var decision func(writerIntentTransport) string
+		var decision func(writerIntentTransport, writerJournalSource) string
 		if journal != nil {
-			decision = func(v writerIntentTransport) string { return journal.review(ctx, res, v, stamp, key, spend) }
+			decision = func(v writerIntentTransport, source writerJournalSource) string {
+				return journal.review(ctx, res, v, stamp, key, spend, source)
+			}
 		}
 		why = first.checkReservedSource(ctx, owner, r, q, res, spend, decision)
 	}

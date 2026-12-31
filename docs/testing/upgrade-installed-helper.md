@@ -459,6 +459,11 @@ An approval for comparison alone cannot spend the attempt.
 Require the exact message
 `journal claim spent once, replay and probe refused, no custody request or journal write`.
 The original 25-second observation must cover the claim and its release.
+While the claim is held, the test verifies both signed archives, the
+installed agent, the original units and the preflight file. It checks
+both running services across a fresh generation read and verifies that
+the same helper holds the fleet lease. The journal, staging and backup
+directories must all be absent before and after the check.
 Check the unchanged empty archive, occupied owner slot, original service
 invocations, absent target and absent journal. Verify that the worker
 resumes. A refusal requires a fresh guest and approval. The test makes no

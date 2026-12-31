@@ -121,7 +121,7 @@ func ins01JournalEndpoint() (UpgradeEndpoint, error) {
 
 // Comparison always leaves the original reservation alive and unspent.
 // Only a separate test approval can request the final one-use claim.
-func (j *ins01JournalReview) review(ctx context.Context, r writerIntentReservation, v writerIntentTransport, occupied upgradeJournalStamp, key ed25519.PrivateKey, spend bool) string {
+func (j *ins01JournalReview) review(ctx context.Context, r writerIntentReservation, v writerIntentTransport, occupied upgradeJournalStamp, key ed25519.PrivateKey, spend bool, source writerJournalSource) string {
 	l := r.life
 	if l == nil || upgradeReviewExpired(ctx) || l.intact(l.forward) != nil {
 		return "decision-life"
@@ -159,7 +159,7 @@ func (j *ins01JournalReview) review(ctx context.Context, r writerIntentReservati
 		return "decision-compare"
 	}
 	if spend {
-		return j.spend(ctx, r, v, permit, channels)
+		return j.spend(ctx, r, v, permit, channels, source)
 	}
 	return ""
 }

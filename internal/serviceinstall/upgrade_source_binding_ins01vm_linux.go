@@ -15,7 +15,7 @@ import (
 // context and its process and directory watches remain live even though
 // the transport commits to the (longer) forward deadline. No child
 // executable, packet endpoint or journal writer is available here.
-func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, res writerIntentReservation, spend bool, decision func(writerIntentTransport) string) (why string) {
+func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writerIntentInspection, q writerIntentRequest, res writerIntentReservation, spend bool, decision func(writerIntentTransport, writerJournalSource) string) (why string) {
 	l := res.life
 	e, err := r.evidence(q.path, q.next, q.forward)
 	if err != nil || l == nil || l.lease == nil || l.intact(ctx) != nil || l.started || l.running || spend && decision == nil ||
@@ -118,7 +118,7 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 		return "source-negative"
 	}
 	if decision != nil {
-		if step := decision(v); step != "" {
+		if step := decision(v, writerJournalSource{data: data, fleet: lease}); step != "" {
 			return step
 		}
 	}

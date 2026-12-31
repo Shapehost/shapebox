@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/release"
 	"golang.org/x/sys/unix"
 )
 
@@ -38,41 +37,6 @@ func writerJournalSandbox(s upgradeLaunchScope) bool {
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	var st unix.Stat_t
 	return err == nil && boot == s.boot && unix.Lstat("/run/systemd/system", &st) == unix.ENOENT
-}
-
-// The signed release archives, proposal, installed files and service forms
-// are real fixture inputs. The running service observation is deliberately
-// synthetic, with the executable stamp taken from the installed fixture.
-// Issuer and inventory challenges belong to the supervisor under its lease.
-func checkWriterJournalInputs(ctx context.Context, v writerIntentTransport, e upgradePlanEvidence, plan upgradeJournalPlan, first writerIntentFiles) (upgradeHistoryPins, error) {
-	var zero upgradeHistoryPins
-	a, catalog := v.scope.intent.approval, v.review.input.catalog
-	j := first.journal
-	if j == nil || len(j.attempts) != 0 || len(e.Consumed) != 0 || e.SecurityFloor == nil || e.Installed.Config.Runtime == nil ||
-		e.Installed.Forwarding != nil || len(first.archives) != 6 || !j.readyForFreeze(e, plan.Binding) ||
-		j.install["intent.json"] != string(installIntentBytes(e.Installed)) || j.install["complete.json"] != catalog.Initial.Completion ||
-		a.prior != initialUpgradeIssuerHead(e.NodeID, plan.Binding.FromReceiptSHA256) {
-		return zero, ErrRecoveryRequired
-	}
-	src := testStageSource()
-	src.installation, src.reviewed, src.generation, src.boot = e.Installed.Digest, a.journal, e.Generation.SHA256(), e.Host.BootID
-	src.capacity, src.process.digest, src.process.executable = e.Installed.Config.Runtime.Capacity, a.sourceAgent, first.destination.installed[1]
-	if !reflect.DeepEqual(src, v.source) {
-		return zero, ErrRecoveryRequired
-	}
-	head := plan.Binding.FromReceiptSHA256
-	pins, err := catalog.initialPins(ctx, upgradeSnapshot{1, e.NodeID, hash([]byte(j.install["intent.json"])), head, head})
-	if err != nil || !reflect.DeepEqual(pins, v.review.pins) || pins.sourceWithoutCompat || !pins.sourceHelperStartWritesState {
-		return zero, ErrRecoveryRequired
-	}
-	target := catalog.Releases[plan.Binding.ManifestSHA256]
-	_, _, digests, err := release.VerifyWithDigests(ctx, target.Manifest, target.Signature, target.Archive, target.Key,
-		release.Expectation{Version: a.operator.Release.Version, OS: "linux", Arch: "amd64", MinSecurityEpoch: *e.SecurityFloor})
-	if err != nil || digests.ManifestSHA256 != plan.Binding.ManifestSHA256 || digests.SignatureSHA256 != a.signature ||
-		!target.matches(ctx, e) || upgradeReviewExpired(ctx) {
-		return zero, ErrRecoveryRequired
-	}
-	return pins, nil
 }
 
 // One fresh DATA tree only. Return the observed instant solely as a test
@@ -116,15 +80,9 @@ func writeWriterJournalChild(ctx context.Context, v writerIntentTransport, permi
 		return zero, ErrRecoveryRequired
 	}
 	defer closeFile(data)
-	root, err := lockedUpgradeDataStamp(data)
+	root, err := freshWriterJournalRoot(data)
 	if err != nil {
 		return zero, ErrRecoveryRequired
-	}
-	var st unix.Stat_t
-	for _, name := range []string{"service-upgrade", terminalStageName, upgradeBackupRootName} {
-		if unix.Fstatat(int(data.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
-			return zero, ErrRecoveryRequired
-		}
 	}
 	// The writer must not borrow the observer's service locks or pins.
 	units, err := os.Open(TeardownUnitDir)
@@ -138,20 +96,25 @@ func writeWriterJournalChild(ctx context.Context, v writerIntentTransport, permi
 	}
 	defer closeFile(config)
 	initial := in.catalog.Initial
-	inspect := writerIntentInspection{approved: s.intent.approval}
-	first, err := inspect.files(ctx, data, in.roots.opt, in.catalog, e)
-	if err != nil || first.root != root {
+	sample, err := scanWriterJournalInputs(ctx, data, observationRoots{in.roots.opt, units, config}, in.catalog, s.intent.approval, proof)
+	if err != nil || sample.files.root != root {
 		return zero, ErrRecoveryRequired
 	}
+	first, originals := sample.files, sample.forms
 	pins, err := checkWriterJournalInputs(ctx, v, e, plan, first)
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	v.review.pins = pins
-	var originals upgradeFormScan
-	if _, err := scanUpgradeOriginals(ctx, units, config, proof, initial, &originals); err != nil {
+	// Only this isolated child models the running process. Keep the exact
+	// fixture comparison in addition to the signed file checks above.
+	src := testStageSource()
+	src.installation, src.reviewed, src.generation, src.boot = e.Installed.Digest, s.reviewed, e.Generation.SHA256(), e.Host.BootID
+	src.capacity, src.process.digest, src.process.executable = e.Installed.Config.Runtime.Capacity, s.intent.approval.sourceAgent, first.destination.installed[1]
+	if !reflect.DeepEqual(src, v.source) {
 		return zero, ErrRecoveryRequired
 	}
+	v.review.pins = pins
+	inspect := writerIntentInspection{approved: s.intent.approval}
 	// Keep every original stamp, including the fixture's quiet agent.
 	// prepareUpgradeRoots controls its own two DATA metadata changes.
 	// publishUpgradePlan owns the only subsequent journal-root creation.

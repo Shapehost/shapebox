@@ -33,7 +33,7 @@ func (w *ins01JournalWatch) accepts(step context.Context) bool {
 // Spend only the transport attempt. The original source guards take the
 // exact lifetime context and still do all I/O under the shorter receipt
 // watch. No executable, issuer challenge or connection is supplied here.
-func (j *ins01JournalReview) spend(ctx context.Context, r writerIntentReservation, v writerIntentTransport, permit writerJournalPermit, channels writerJournalChannels) string {
+func (j *ins01JournalReview) spend(ctx context.Context, r writerIntentReservation, v writerIntentTransport, permit writerJournalPermit, channels writerJournalChannels, inputs writerJournalSource) string {
 	l := r.life
 	if l == nil || v.sample == nil || v.review.input.protected == nil || upgradeReviewExpired(ctx) {
 		return "claim-input"
@@ -65,10 +65,16 @@ func (j *ins01JournalReview) spend(ctx context.Context, r writerIntentReservatio
 	}
 	active := sampled && watch.bound == claim.ctx && watch.accepts(claim.ctx) &&
 		claim.held() && r.holds(l.forward, v) && l.waitedAt.IsZero()
+	verified := active && inputs.verify(ctx, claim.ctx, claim.transport, permit, claim.ticket) == nil &&
+		watch.accepts(claim.ctx) && permit.pins.checkedSlot(r, v, j.dir, channels) == claim.slot &&
+		claim.held() && l.intact(ctx) == nil
 	claim.finish()
 	if !active || claim.ctx.Err() != context.Canceled || !l.started || l.running ||
 		!r.holds(l.forward, v) || l.intact(ctx) != nil || upgradeReviewExpired(ctx) {
 		return "claim-retirement"
+	}
+	if !verified {
+		return "claim-source"
 	}
 
 	// All contenders must stop before a source callback. The probe also
