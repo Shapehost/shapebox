@@ -17,6 +17,7 @@ import (
 // Keep the launcher independent of that client's session credentials.
 type ins01FixtureReadings struct {
 	Before, After json.RawMessage
+	Runtime       serviceinstall.INS01RollbackRuntimeReport
 }
 
 type ins01FixturePlans struct {
@@ -30,12 +31,16 @@ type ins01FixtureDigests struct {
 func ins01CheckedReadings(before, after []byte, out serviceinstall.INS01RollbackResult,
 	r upgradegrant.RollbackHeartbeatRegistration, first ins01RestartRow) (*ins01FixtureReadings, error) {
 	var b ins01FixtureSnapshot
-	if !ins01FixturePair(before, after, r) || !ins01FixtureDecode(after, 4096, &b) ||
+	report := out.Runtime
+	if report.Version != 1 || report.ReceiptSHA256 != out.Receipt || report.PlanSHA256 != out.Plan ||
+		report.InventorySHA256 != out.Inventory || report.Source.GenerationSHA256 != r.SourceGeneration ||
+		report.Restored.GenerationSHA256 != r.Generation || report.Restored.NodeInvocation != first.invocation ||
+		!ins01FixturePair(before, after, r) || !ins01FixtureDecode(after, 4096, &b) ||
 		!b.confirmed(r, first, out.Confirmation, out.VerifiedAt) || out.Plan != r.Binding.PlanSHA256 ||
 		out.Generation != r.Generation || !ins01ExpectedPin(out.Receipt) || !ins01ExpectedPin(out.Inventory) {
 		return nil, errINS01Peer
 	}
-	return &ins01FixtureReadings{Before: before, After: after}, nil
+	return &ins01FixtureReadings{Before: before, After: after, Runtime: report}, nil
 }
 
 // Only after the installed launch and its guest guard have both closed

@@ -20,12 +20,19 @@ func TestINS01PeerFixtureExchange(t *testing.T) {
 	out := serviceinstall.INS01RollbackResult{Plan: reg.Binding.PlanSHA256, Receipt: strings.Repeat("a", 64),
 		Generation: reg.Generation, Inventory: strings.Repeat("c", 64), VerifiedAt: b.At.Add(-time.Millisecond),
 		Confirmation: upgradegrant.RollbackHeartbeatConfirmation{Registration: reg, Invocation: w.invocation, AcceptedAt: w.heartbeat}}
+	out.Runtime = serviceinstall.INS01RollbackRuntimeReport{Version: 1, PlanSHA256: out.Plan, ReceiptSHA256: out.Receipt, InventorySHA256: out.Inventory,
+		Source:   serviceinstall.INS01RollbackRuntimeSample{GenerationSHA256: reg.SourceGeneration},
+		Restored: serviceinstall.INS01RollbackRuntimeSample{GenerationSHA256: reg.Generation, NodeInvocation: w.invocation}}
 	before, after := ins01FixtureJSON(t, a), ins01FixtureJSON(t, b)
 	sample, err := ins01CheckedReadings(before, after, out, reg, w)
 	if err != nil || sample == nil {
 		t.Fatal("checked inventory")
 	}
 	for name, change := range map[string]func(*serviceinstall.INS01RollbackResult){
+		"unbound runtime": func(v *serviceinstall.INS01RollbackResult) { v.Runtime.ReceiptSHA256 = v.Plan },
+		"other service": func(v *serviceinstall.INS01RollbackResult) {
+			v.Runtime.Restored.NodeInvocation = strings.Repeat("3", 32)
+		},
 		"generation":            func(v *serviceinstall.INS01RollbackResult) { v.Generation = reg.SourceGeneration },
 		"plan":                  func(v *serviceinstall.INS01RollbackResult) { v.Plan = v.Inventory },
 		"verified after sample": func(v *serviceinstall.INS01RollbackResult) { v.VerifiedAt = b.At.Add(time.Nanosecond) },
@@ -78,7 +85,7 @@ func TestINS01PeerFixtureExchange(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !bytes.Equal(sent.Before, before) || !bytes.Equal(sent.After, after) {
+			if err != nil || sent.Runtime != out.Runtime || !bytes.Equal(sent.Before, before) || !bytes.Equal(sent.After, after) {
 				t.Fatal("reports")
 			}
 			plans := ins01FixturePlans{ins01FixtureJSON(t, ins01FixtureMaintenance(a, a.At)), ins01FixtureJSON(t, ins01FixtureMaintenance(b, b.At))}

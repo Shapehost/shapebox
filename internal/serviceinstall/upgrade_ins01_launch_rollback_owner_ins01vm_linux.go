@@ -27,6 +27,7 @@ type INS01RollbackPost struct {
 // reporting a forward completion, clearing the owner slot or retrying.
 type INS01RollbackResult struct {
 	Plan, Receipt, Generation, Inventory string
+	Runtime                              INS01RollbackRuntimeReport `json:"-"`
 	// These are local inputs to the two independent inventory reads.
 	// The operator and the public result do not receive them.
 	Confirmation upgradegrant.RollbackHeartbeatConfirmation `json:"-"`
@@ -112,6 +113,10 @@ func (p *ins01RollbackOwner) launch(ctx, step context.Context, stop context.Canc
 		upgradeReviewExpired(step) || d.in.protected(step) != nil {
 		return "launch-rollback-scope"
 	}
+	runtimeBefore, err := d.rollbackRuntimeBefore(step)
+	if err != nil {
+		return "launch-rollback-runtime-before"
+	}
 	reserved, err := d.authorities.reserveRollback(step)
 	if err != nil {
 		return "launch-rollback-inventory"
@@ -186,6 +191,11 @@ func (p *ins01RollbackOwner) launch(ctx, step context.Context, stop context.Canc
 	if p.settle(review, s, l, reserved, actor) != nil || l.intact(step) != nil || !t.holds(step) || upgradeReviewExpired(review) {
 		return "launch-rollback-settlement"
 	}
+	runtimeReport, err := s.rollbackRuntimeAfter(review, runtimeBefore, p.result)
+	if err != nil || l.intact(step) != nil || !t.holds(step) || upgradeReviewExpired(review) {
+		return "launch-rollback-runtime-after"
+	}
+	p.result.Runtime = runtimeReport
 	return ""
 }
 
