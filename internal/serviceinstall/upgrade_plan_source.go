@@ -138,6 +138,9 @@ func (s upgradeCurrentSource) current(ctx context.Context) (upgradeCurrentReply,
 // Neither runtime trust rotation nor a security floor override is encoded.
 type upgradeHistoryPins struct {
 	sourceWithoutCompat bool
+	// Only meaningful with signed compatibility metadata. A missing
+	// declaration cannot establish that the source starts without writes.
+	sourceHelperStartWritesState bool
 	// A verified source restart pins the resulting generation and health
 	// time. Older compact receipts only establish an intent time floor.
 	restoredGeneration       string
@@ -339,6 +342,7 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 	}
 	if a.Outcome == "completed" {
 		next.sourceWithoutCompat = false
+		next.sourceHelperStartWritesState = c.HelperStartWritesState
 		next.release = proof.Manifest.Version
 		next.manifestSHA256 = targetManifestSHA256
 		next.securityFloor = c.Epoch()
