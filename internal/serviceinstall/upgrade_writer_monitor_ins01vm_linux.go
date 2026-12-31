@@ -1,0 +1,98 @@
+//go:build linux && integration && ins01vm && ins01cycle && ins01writer
+
+package serviceinstall
+
+import (
+	"context"
+	"strconv"
+
+	"golang.org/x/sys/unix"
+)
+
+// Recheck the exact invocation between full release reads. Each sample
+// uses the two original PID watches, the same exclusive worker lock and
+// the independent directory watch. There is no timer-based cache.
+type ins01WriterMonitor struct {
+	live   runningUpgradeUnits
+	worker func() bool
+}
+
+func (w *ins01InstalledWriter) watch(live runningUpgradeUnits, worker func() bool) bool {
+	if w == nil || w.monitor.worker != nil || worker == nil || !worker() || !live.nodeProcess.pinned() || !live.process.pinned() ||
+		live.nodeProcess.pid == live.process.pid || live.nodeProcess.pid != live.node.MainPID || live.process.pid != live.helper.MainPID ||
+		live.process.digest != ins01CycleAgent || live.nodeProcess.digest != ins01CycleAgent || live.nodeInode == 0 || live.supervisorInode == 0 ||
+		live.cgroupDevice == 0 || live.cgroupInode == 0 || !bootPattern.MatchString(live.bootID) ||
+		live.nodeProcess.executable != live.process.executable || !live.node.validInvocation() || !live.helper.validInvocation() {
+		return false
+	}
+	w.monitor = ins01WriterMonitor{live, worker}
+	return true
+}
+
+func ins01WriterProcess(ctx context.Context, p upgradeHelperProcess, uid uint32, group string) bool {
+	if !p.pinned() || upgradeReviewExpired(ctx) {
+		return false
+	}
+	proc := "/proc/" + strconv.Itoa(p.pid)
+	var fs unix.Statfs_t
+	var st unix.Stat_t
+	if unix.Statfs(proc, &fs) != nil || fs.Type != unix.PROC_SUPER_MAGIC {
+		return false
+	}
+	stat, e1 := boundedMemoryRead(proc + "/stat")
+	status, e2 := boundedMemoryRead(proc + "/status")
+	membership, e3 := boundedMemoryRead(proc + "/cgroup")
+	start, e4 := upgradeProcessStart(p.pid, stat, status, uid)
+	return e1 == nil && e2 == nil && e3 == nil && e4 == nil && start == p.start && string(membership) == "0::"+group+"\n" &&
+		unix.Stat(proc+"/exe", &st) == nil && interruptedStamp(st) == p.executable && !upgradeReviewExpired(ctx)
+}
+
+// The writer separately checks the installed file by name and stamp at
+// each boundary. Never derive new process pins from a changed live unit.
+func (m ins01WriterMonitor) observe(ctx context.Context, p Plan, digest string) (runningUpgradeUnits, error) {
+	var zero runningUpgradeUnits
+	pin := m.live
+	if m.worker == nil || upgradeReviewExpired(ctx) || !m.worker() || digest != pin.process.digest || digest != pin.nodeProcess.digest ||
+		digest != p.Agent.SHA256 || p.Forwarding != nil {
+		return zero, ErrRecoveryRequired
+	}
+	boot, err := smallText("/proc/sys/kernel/random/boot_id")
+	if err != nil || boot != pin.bootID {
+		return zero, ErrRecoveryRequired
+	}
+	obs, err := readRunningUpgradeUnits(ctx, p, boot, showRunningUpgradeUnit)
+	if err != nil || obs.helper != pin.helper || obs.node != pin.node || obs.pinRunningGroups() != nil ||
+		!ins01WriterProcess(ctx, pin.process, 0, helperMemoryCgroup+"/supervisor") ||
+		!ins01WriterProcess(ctx, pin.nodeProcess, UID, nodeMemoryCgroup) {
+		return zero, ErrRecoveryRequired
+	}
+	obs.process, obs.nodeProcess = pin.process, pin.nodeProcess
+	if obs != pin || !m.worker() || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
+	}
+	return obs, nil
+}
+
+// Around each low-level create, write and sync, bracket a real node-UID
+// generation read with fresh systemd, credentials, cgroup and fleet checks.
+// The outer claim and the custody handoff still verify the complete source.
+func (m ins01WriterMonitor) sample(step context.Context, c *writerJournalClaim, source writerJournalSource, installed Plan) bool {
+	if step == nil || c == nil || c.ctx == nil || source.fleet == nil || c.reservation.life == nil || m.worker == nil || m.live.process != c.transport.source.process {
+		return false
+	}
+	v := c.transport
+	l := c.reservation.life
+	live := func() bool {
+		return !upgradeReviewExpired(step) && c.held() && c.reservation.holds(l.forward, v) && l.intact(step) == nil &&
+			v.binding(c.ctx) == c.binding && c.permit.matches(c.ctx, v, c.ticket) && m.worker != nil && m.worker()
+	}
+	if !live() || requireCurrentUnits(step, installed, showUpgradeReload) != nil {
+		return false
+	}
+	got, err := captureRestoredFleetSource(step, installed, v.scope.reviewed, v.scope.generation,
+		runningReportReview{m.observe, runningHelperGeneration},
+		func(ctx context.Context, p upgradeHelperProcess) bool {
+			return p == v.source.process && p.holdsFleet(ctx, source.fleet.HeldBy)
+		}, nodeHealthUsec)
+	return err == nil && got.captured >= v.source.captured && got.stageDigest() == v.source.stageDigest() && live()
+}

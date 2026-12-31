@@ -21,6 +21,7 @@ import (
 // timestamp, then reads the reservation back via the recovery endpoint.
 // No stage selector, time, paths or proposed proof cross this interface.
 type ins01WriterPeer struct {
+	monitor ins01WriterMonitor
 	check   func(context.Context) error
 	reserve func(context.Context) (reservedUpgradeIntent, error)
 }
@@ -97,7 +98,7 @@ func (p *ins01WriterPrefix) write(window context.Context, c *writerJournalClaim,
 	message := ins01WriterMessage(c)
 	if window == nil || upgradeReviewExpired(window) || len(message) == 0 || len(signature) != ed25519.SignatureSize ||
 		c.ctx.Value(ins01WriterPrefixKey{}) != p || c.ctx.Value(ins01JournalKey{}).(*ins01JournalWatch).receipt != window ||
-		peer.check == nil || peer.reserve == nil || source.data == nil || source.fleet == nil ||
+		peer.monitor.worker == nil || peer.check == nil || peer.reserve == nil || source.data == nil || source.fleet == nil ||
 		!ed25519.Verify(c.transport.key[:], message, signature) {
 		return zero, ErrRecoveryRequired
 	}
@@ -123,7 +124,7 @@ func (p *ins01WriterPrefix) write(window context.Context, c *writerJournalClaim,
 	live := func(step context.Context) bool {
 		return step == ctx && !upgradeReviewExpired(step) && !upgradeReviewExpired(c.ctx) &&
 			source.fleet.Intact() && p.guard(data) == nil && peer.check(step) == nil &&
-			c.intact() && peer.check(step) == nil && source.fleet.Intact() &&
+			peer.monitor.sample(step, c, source, e.Installed) && peer.check(step) == nil && source.fleet.Intact() &&
 			v.source.process.holdsFleet(step, source.fleet.HeldBy) && in.roots.intact() && in.state.intact(proof) &&
 			reflect.DeepEqual(in.catalog.Releases, c.transport.review.input.catalog.Releases) &&
 			reflect.DeepEqual(v.review.pins, c.transport.review.pins) && bytes.Equal(message, ins01WriterMessage(c)) &&

@@ -213,6 +213,9 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 			interruptedStamp(named) == interruptedStamp(lock) && fsidentity.ExclusiveFlockHeld(fd, parent.Ino) &&
 			!upgradeReviewExpired(ctx)
 	}
+	if trial := reviewedINS01Retention(ctx); trial != nil && !trial.watch(first.live, intact) {
+		return "writer-watch"
+	}
 	prior := first.in.protected
 	first.in.protected = func(step context.Context) error {
 		if !intact() || prior(step) != nil || !intact() {

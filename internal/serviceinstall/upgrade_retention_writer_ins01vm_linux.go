@@ -20,6 +20,7 @@ const INS01WriterEnabled = true
 // independent read of the occupied owner slot completes.
 type ins01InstalledWriter struct {
 	ins01WriterPrefix
+	monitor            ins01WriterMonitor
 	pin                *ins01Pin
 	writer, reader     upgradeIntentArchive
 	original, retained upgradeJournalStamp
@@ -127,6 +128,7 @@ func (w *ins01InstalledWriter) publish(window context.Context, c *writerJournalC
 	// observation while the same process performs the approved writes.
 	check := func(step context.Context) error {
 		if upgradeReviewExpired(step) || upgradeReviewExpired(window) || !c.held() || l.intact(step) != nil ||
+			w.monitor.worker == nil || !w.monitor.worker() ||
 			!w.roots.intact() || w.guard(in.state.data) != nil || !source.fleet.Intact() || upgradeReviewExpired(step) {
 			return ErrRecoveryRequired
 		}
@@ -162,7 +164,7 @@ func (w *ins01InstalledWriter) publish(window context.Context, c *writerJournalC
 	if ed25519.Verify(v.key[:], message, bad) || ed25519.Verify(v.key[:], message, c.permit.signature[:]) {
 		return "writer-decision"
 	}
-	at, err := w.write(window, c, source, sig, ins01WriterPeer{check: check, reserve: reserve})
+	at, err := w.write(window, c, source, sig, ins01WriterPeer{check: check, reserve: reserve, monitor: w.monitor})
 	if err != nil || at.IsZero() || w.record.At != at || at != o.last || o.journal == nil || len(o.times) != 0 || !c.intact() {
 		return reason
 	}
