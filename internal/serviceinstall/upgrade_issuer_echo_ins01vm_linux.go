@@ -28,7 +28,8 @@ type INS01VMReceipt struct {
 	BindSource       bool            // Also compare the installed fleet holder before release.
 	CompareJournal   bool            // Also compare a second decision against the occupied slot. No write.
 	SpendJournal     bool            // Separately approved one-use claim.
-	RetainIntent     bool            // Disposable writer only. Stop after the linked intent.
+	RetainIntent     bool            // Disposable writer only. Stop after intent unless separately approved below.
+	StageTarget      bool            // Separate one-use approval, ending before admission closure.
 	owner            *ins01OwnerFixture
 }
 
@@ -53,7 +54,8 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 		return "echo-input"
 	}
 	if e.ReserveIntent && e.OwnerReview == nil || e.BindSource && !e.ReserveIntent || e.CompareJournal && !e.BindSource || e.SpendJournal && !e.CompareJournal ||
-		e.RetainIntent && (!e.SpendJournal || !INS01WriterEnabled) || reviewedINS01Retention(ctx) != nil {
+		e.RetainIntent && (!e.SpendJournal || !INS01WriterEnabled) ||
+		e.StageTarget && (!e.RetainIntent || !INS01StageEnabled) || reviewedINS01Retention(ctx) != nil {
 		return "owner-mode"
 	}
 	if e.OwnerReview != nil {
@@ -73,7 +75,12 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 		e.owner = &ins01OwnerFixture{root: dir, pin: pin}
 	}
 	if e.RetainIntent {
-		trial := newINS01Retention()
+		var trial ins01Retention
+		if e.StageTarget {
+			trial = newINS01StageRetention()
+		} else {
+			trial = newINS01Retention()
+		}
 		if trial == nil {
 			return "writer-disabled"
 		}

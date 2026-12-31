@@ -14,6 +14,9 @@ type ins01Retention interface {
 	open(context.Context, string, string) (writerJournalChannels, *os.File, upgradeJournalStamp, error)
 	watch(runningUpgradeUnits, func() bool) bool
 	observe(context.Context, Plan, string) (runningUpgradeUnits, error)
+	input(context.Context, ins01VMFirst, upgradeReleaseArchive, bool) error
+	staged() bool
+	sourceAfter(context.Context, *os.File, *os.File, writerIntentFiles) bool
 	prepare(context.Context) context.Context
 	publish(context.Context, *writerJournalClaim, writerJournalSource, ed25519.PrivateKey) string
 	inspect(context.Context, writerIntentInspection, writerIntentRequest, upgradeLaunchScope) error

@@ -21,6 +21,7 @@ import (
 // timestamp, then reads the reservation back via the recovery endpoint.
 // No stage selector, time, paths or proposed proof cross this interface.
 type ins01WriterPeer struct {
+	stage   func(context.Context, ins01StageBoundary) error
 	monitor ins01WriterMonitor
 	check   func(context.Context) error
 	reserve func(context.Context) (reservedUpgradeIntent, error)
@@ -364,9 +365,31 @@ func (p *ins01WriterPrefix) write(window context.Context, c *writerJournalClaim,
 		timer.check(ctx, plan.Authorization.Payload.ExpiresAt, e.CertificateExpires) != nil {
 		return zero, ErrRecoveryRequired
 	}
-	p.result.Store(&ins01WriterResult{first, archive, forms, s.reviewed})
-	if p.guard(data) != nil || !c.held() || upgradeReviewExpired(ctx) {
-		return zero, ErrRecoveryRequired
+	sealed := &ins01WriterResult{first, archive, forms, s.reviewed}
+	if peer.stage != nil {
+		// The separate owner decision and signed input must be verified
+		// inside this claim while all original locks remain held.
+		boundary := ins01StageBoundary{
+			claim: c, source: source, stage: stage, proof: proof, plan: plan, before: before, intent: advanced,
+			files: sealed, signature: signature, timer: &timer,
+			originals: func(step context.Context) bool {
+				if step != ctx || !roots.intact() || !stage.intact() || peer.check(step) != nil {
+					return false
+				}
+				saved, active, err := files.confirm(step, forms)
+				return err == nil && maps.Equal(saved, originals.files[1]) && maps.Equal(active, saved) &&
+					maps.Equal(forms.stamps[1], originals.stamps[1]) && roots.intact() && stage.intact() && !upgradeReviewExpired(step)
+			},
+		}
+		if peer.stage(ctx, boundary) != nil || peer.check(ctx) != nil || !c.held() || upgradeReviewExpired(ctx) {
+			return zero, ErrRecoveryRequired
+		}
+		p.result.Store(sealed)
+	} else {
+		p.result.Store(sealed)
+		if p.guard(data) != nil || !c.held() || upgradeReviewExpired(ctx) {
+			return zero, ErrRecoveryRequired
+		}
 	}
 	return at, nil
 }

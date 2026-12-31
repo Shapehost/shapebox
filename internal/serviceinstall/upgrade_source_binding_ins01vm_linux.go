@@ -134,13 +134,20 @@ func (first ins01VMFirst) checkReservedSource(ctx, owner context.Context, r writ
 			return step
 		}
 	}
-	after, err := r.files(ctx, data, q.opt, q.catalog, e)
-	same := reflect.DeepEqual(before, after)
-	if retention != nil {
-		same = before.destination == after.destination && reflect.DeepEqual(before.archives, after.archives) &&
-			retention.changed(before.root, before.journal) && retention.guard(data) == nil
+	same := false
+	if retention != nil && retention.staged() {
+		same = retention.sourceAfter(ctx, data, q.opt, before)
+	} else {
+		after, err := r.files(ctx, data, q.opt, q.catalog, e)
+		if err == nil {
+			same = reflect.DeepEqual(before, after)
+			if retention != nil {
+				same = before.destination == after.destination && reflect.DeepEqual(before.archives, after.archives) &&
+					retention.changed(before.root, before.journal) && retention.guard(data) == nil
+			}
+		}
 	}
-	if err != nil || !same || !res.holds(l.forward, v) || l.started != spend || l.running || !l.waitedAt.IsZero() ||
+	if !same || !res.holds(l.forward, v) || l.started != spend || l.running || !l.waitedAt.IsZero() ||
 		guard(data) != nil || !in.roots.intact() || in.protected(l.forward) != nil ||
 		!v.matches(l.forward, binding, l.scope.admissionTicket(r.approved.trust)) {
 		return "source-continuity"

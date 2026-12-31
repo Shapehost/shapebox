@@ -43,7 +43,8 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
 	ownerMode := os.Getenv("SHAPEBOX_INS01_VM_OWNER_REVIEW")
-	retain := ownerMode == "retain-intent-v1"
+	stageTarget := ownerMode == "stage-target-v1"
+	retain := ownerMode == "retain-intent-v1" || stageTarget
 	spendJournal := ownerMode == "spend-journal-v1" || retain
 	compareJournal := ownerMode == "compare-journal-v2" || spendJournal
 	bindSource := ownerMode == "reserve-source-v1" || compareJournal
@@ -187,6 +188,7 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 		echo.CompareJournal = compareJournal
 		echo.SpendJournal = spendJournal
 		echo.RetainIntent = retain
+		echo.StageTarget = stageTarget
 		// Simulate an independent owner lifetime beyond the 25s review.
 		var end context.CancelFunc
 		until := time.Now().Add(2 * time.Minute)
@@ -201,6 +203,10 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	}
 	if h.calls != 4 || h.review != nil || !h.current(step, enrollment) || step.Err() != nil {
 		t.Fatal("issue failed at echo-continuity")
+	}
+	if stageTarget {
+		t.Log("signed target staged and independently read back, original services running and admission unchanged")
+		return
 	}
 	if retain {
 		t.Log("retained first intent verified under new owner and DATA locks, no target or service change")
@@ -235,6 +241,11 @@ func ins01ReservationApproved(mode, permit, pair, complete, generation, review s
 		domain = "shapebox/ins01-reserve-source-test/v1"
 	case "compare-journal-v2":
 		domain = "shapebox/ins01-compare-journal-test/v2"
+	case "stage-target-v1":
+		if !serviceinstall.INS01StageEnabled {
+			return false
+		}
+		domain = "shapebox/ins01-stage-target-test/v1"
 	case "retain-intent-v1":
 		if !serviceinstall.INS01WriterEnabled {
 			return false
@@ -262,7 +273,9 @@ func TestINS01VMSourcePermission(t *testing.T) {
 	journal := ins01Digest([]byte("shapebox/ins01-compare-journal-test/v2\x00" + a + b + c + d))
 	spent := ins01Digest([]byte("shapebox/ins01-spend-journal-test/v1\x00" + a + b + c + d))
 	retained := ins01Digest([]byte("shapebox/ins01-retain-intent-test/v1\x00" + a + b + c + d))
-	if ins01ReservationApproved("retain-intent-v1", retained, a, b, c, d) != serviceinstall.INS01WriterEnabled ||
+	staged := ins01Digest([]byte("shapebox/ins01-stage-target-test/v1\x00" + a + b + c + d))
+	if ins01ReservationApproved("stage-target-v1", staged, a, b, c, d) != serviceinstall.INS01StageEnabled ||
+		ins01ReservationApproved("retain-intent-v1", retained, a, b, c, d) != serviceinstall.INS01WriterEnabled ||
 		!ins01ReservationApproved("reserve-intent-v1", prior, a, b, c, d) || !ins01ReservationApproved("reserve-source-v1", source, a, b, c, d) ||
 		!ins01ReservationApproved("compare-journal-v2", journal, a, b, c, d) ||
 		!ins01ReservationApproved("spend-journal-v1", spent, a, b, c, d) ||
@@ -273,6 +286,8 @@ func TestINS01VMSourcePermission(t *testing.T) {
 		{"reserve-intent-v1", source}, {"reserve-source-v1", prior}, {"inspect-v1", source}, {"", source}, {"reserve-source-v1", ""}, {"other", source},
 		{"compare-journal-v1", single}, {"compare-journal-v1", journal}, {"compare-journal-v2", single},
 		{"reserve-intent-v1", journal}, {"reserve-source-v1", journal}, {"compare-journal-v2", source}, {"compare-journal-v2", prior}, {"inspect-v1", journal}, {"", journal}, {"compare-journal-v2", ""},
+		{"stage-target-v1", ""}, {"stage-target-v1", retained}, {"stage-target-v1", spent}, {"stage-target-v1", journal}, {"stage-target-v1", prior}, {"stage-target-v1", source}, {"stage-target-v1", single},
+		{"retain-intent-v1", staged}, {"spend-journal-v1", staged}, {"compare-journal-v2", staged}, {"reserve-source-v1", staged}, {"reserve-intent-v1", staged}, {"inspect-v1", staged}, {"", staged},
 		{"retain-intent-v1", ""}, {"retain-intent-v1", prior}, {"retain-intent-v1", source}, {"retain-intent-v1", single}, {"retain-intent-v1", journal}, {"retain-intent-v1", spent},
 		{"spend-journal-v1", retained}, {"compare-journal-v2", retained}, {"reserve-source-v1", retained}, {"reserve-intent-v1", retained}, {"inspect-v1", retained}, {"", retained},
 		{"spend-journal-v1", ""}, {"spend-journal-v1", prior}, {"spend-journal-v1", source}, {"spend-journal-v1", single}, {"spend-journal-v1", journal},
@@ -283,7 +298,8 @@ func TestINS01VMSourcePermission(t *testing.T) {
 		}
 	}
 	for _, altered := range [][4]string{{d, b, c, d}, {a, d, c, d}, {a, b, d, d}, {a, b, c, a}, {a[:63], a[63:] + b, c, d}} {
-		if ins01ReservationApproved("reserve-source-v1", source, altered[0], altered[1], altered[2], altered[3]) ||
+		if ins01ReservationApproved("stage-target-v1", staged, altered[0], altered[1], altered[2], altered[3]) ||
+			ins01ReservationApproved("reserve-source-v1", source, altered[0], altered[1], altered[2], altered[3]) ||
 			ins01ReservationApproved("compare-journal-v2", journal, altered[0], altered[1], altered[2], altered[3]) ||
 			ins01ReservationApproved("retain-intent-v1", retained, altered[0], altered[1], altered[2], altered[3]) ||
 			ins01ReservationApproved("spend-journal-v1", spent, altered[0], altered[1], altered[2], altered[3]) {

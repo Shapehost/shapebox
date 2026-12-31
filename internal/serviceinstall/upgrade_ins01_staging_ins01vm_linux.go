@@ -20,9 +20,10 @@ import (
 type ins01StageKey struct{}
 
 type ins01StageGate struct {
-	writer *ins01InstalledWriter
-	used   atomic.Bool
-	mirror atomic.Pointer[ins01StageMirror]
+	writer   *ins01InstalledWriter
+	used     atomic.Bool
+	reviewed atomic.Bool
+	mirror   atomic.Pointer[ins01StageMirror]
 }
 
 type ins01StageDecisionInput struct {

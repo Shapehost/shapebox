@@ -15,11 +15,64 @@ import (
 // The caller must separately approve this particular installation.
 const INS01WriterEnabled = true
 
-// This synchronous rehearsal has no child, service controller, installation
-// target or continuation. Keep the supervisor's descriptors open until the
-// independent read of the occupied owner slot completes.
+// The only implementation requires the additional ins01stage build tag.
+// An intent-only claim neither constructs a stage nor invokes these methods.
+type ins01WriterStage interface {
+	input(context.Context, ins01VMFirst, upgradeReleaseArchive) error
+	bind(context.Context) context.Context
+	close(bool) error
+	guard(*os.File) error
+	copy(context.Context, ins01StageBoundary, ed25519.PrivateKey, upgradeStageClock) string
+	confirmed(context.Context, *writerJournalClaim) bool
+	sourceAfter(context.Context, *os.File, *os.File, writerIntentFiles) bool
+	compare(context.Context) bool
+	readback(context.Context, occupiedUpgradeReview, writerIntentRequest, upgradeIntentArchive) error
+	final(*os.File) error
+}
+
+// All these descriptors and snapshots belong to the still-running writer.
+// It closes them as soon as the single synchronous staging call returns.
+type ins01StageBoundary struct {
+	claim          *writerJournalClaim
+	source         writerJournalSource
+	stage          *terminalStage
+	proof          upgradeHistoricalProof
+	plan           upgradeJournalPlan
+	before, intent *upgradeJournalSnapshot
+	files          *ins01WriterResult
+	signature      []byte
+	timer          *upgradeReviewClock
+	originals      func(context.Context) bool
+}
+
+func (w *ins01InstalledWriter) staged() bool { return w.target != nil }
+
+func (w *ins01InstalledWriter) input(ctx context.Context, first ins01VMFirst, a upgradeReleaseArchive, requested bool) error {
+	if w.staged() != requested || w.pin == nil || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	if w.staged() {
+		return w.target.input(ctx, first, a)
+	}
+	return nil
+}
+
+func (w *ins01InstalledWriter) sourceAfter(ctx context.Context, data, opt *os.File, before writerIntentFiles) bool {
+	return w.staged() && w.target.sourceAfter(ctx, data, opt, before)
+}
+
+func (w *ins01InstalledWriter) guard(data *os.File) error {
+	if w.staged() {
+		return w.target.guard(data)
+	}
+	return w.ins01WriterPrefix.guard(data)
+}
+
+// Neither rehearsal spawns a child or controls services. Keep the supervisor's
+// descriptors open until the independent read of the occupied slot completes.
 type ins01InstalledWriter struct {
 	ins01WriterPrefix
+	target             ins01WriterStage
 	monitor            ins01WriterMonitor
 	pin                *ins01Pin
 	writer, reader     upgradeIntentArchive
@@ -79,6 +132,9 @@ func (w *ins01InstalledWriter) close(success bool) error {
 	if success && (!w.confirmed || !w.archive(w.retained)) {
 		err = ErrRecoveryRequired
 	}
+	if w.staged() && w.target.close(success && err == nil) != nil {
+		err = ErrRecoveryRequired
+	}
 	if w.pin != nil && w.pin.close(success && err == nil) != nil {
 		err = ErrRecoveryRequired
 	}
@@ -91,12 +147,19 @@ func (w *ins01InstalledWriter) close(success bool) error {
 }
 
 func (w *ins01InstalledWriter) prepare(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ins01WriterPrefixKey{}, &w.ins01WriterPrefix)
+	ctx = context.WithValue(ctx, ins01WriterPrefixKey{}, &w.ins01WriterPrefix)
+	if w.staged() {
+		return w.target.bind(ctx)
+	}
+	return ctx
 }
 
 func (w *ins01InstalledWriter) final(data *os.File) error {
 	if !w.confirmed || w.failed.Load() || w.result.Load() == nil {
 		return ErrRecoveryRequired
+	}
+	if w.staged() {
+		return w.target.final(data)
 	}
 	return w.guard(data)
 }
@@ -164,7 +227,30 @@ func (w *ins01InstalledWriter) publish(window context.Context, c *writerJournalC
 	if ed25519.Verify(v.key[:], message, bad) || ed25519.Verify(v.key[:], message, c.permit.signature[:]) {
 		return "writer-decision"
 	}
-	at, err := w.write(window, c, source, sig, ins01WriterPeer{check: check, reserve: reserve, monitor: w.monitor})
+	owner := ins01WriterPeer{check: check, reserve: reserve, monitor: w.monitor}
+	if w.staged() {
+		owner.stage = func(step context.Context, b ins01StageBoundary) error {
+			why := w.target.copy(step, b, key, func(inner context.Context, name string) (time.Time, error) {
+				if inner != step || check(inner) != nil {
+					return time.Time{}, ErrRecoveryRequired
+				}
+				return o.sample(peer(inner), name)
+			})
+			if why != "" {
+				reason = why
+				return ErrRecoveryRequired
+			}
+			reason = "stage-readback"
+			return nil
+		}
+	}
+	at, err := w.write(window, c, source, sig, owner)
+	if w.staged() {
+		if err != nil || at.IsZero() || w.record.At != at || !c.intact() || !w.target.confirmed(window, c) {
+			return reason
+		}
+		return ""
+	}
 	if err != nil || at.IsZero() || w.record.At != at || at != o.last || o.journal == nil || len(o.times) != 0 || !c.intact() {
 		return reason
 	}
@@ -227,16 +313,22 @@ func (w *ins01InstalledWriter) reserve(ctx context.Context, c *writerJournalClai
 
 // The forward context has ended. Reacquire owner then DATA under the
 // original observation window, keeping the worker, PID and service pins.
-// Only a matching two-record prefix with no target is acceptable.
+// Each explicit mode has a distinct terminal journal and target check.
 func (w *ins01InstalledWriter) inspect(ctx context.Context, r writerIntentInspection, q writerIntentRequest, s upgradeLaunchScope) error {
 	o := w.observer
 	if o == nil || o.journal == nil || w.confirmed || w.record.At.IsZero() || w.slot == "" || w.result.Load() == nil || r.input.protected == nil || r.check == nil || w.roots.opt != q.opt || r.approved != s.intent.approval {
 		return ErrRecoveryRequired
 	}
+	currentFiles := func(step context.Context) bool {
+		if w.staged() {
+			return w.target.compare(step)
+		}
+		return o.observeFiles(step, "intent", o.journal)
+	}
 	check := func(step context.Context) error {
 		if upgradeReviewExpired(ctx) || upgradeReviewExpired(step) || r.check(step) != nil || !w.roots.intact() ||
 			!w.archive(w.retained) || w.guard(o.state.data) != nil || r.input.protected(step) != nil ||
-			!o.observeFiles(step, "intent", o.journal) || !w.archive(w.retained) || w.guard(o.state.data) != nil ||
+			!currentFiles(step) || !w.archive(w.retained) || w.guard(o.state.data) != nil ||
 			upgradeReviewExpired(ctx) || upgradeReviewExpired(step) {
 			return ErrRecoveryRequired
 		}
@@ -246,9 +338,15 @@ func (w *ins01InstalledWriter) inspect(ctx context.Context, r writerIntentInspec
 	if check(ctx) != nil {
 		return ErrRecoveryRequired
 	}
-	d, present, err := occupied.review(ctx, q.opt, q.issuer, q.catalog, q.prior, q.rows, q.next.Observation, w.reader)
-	if err != nil || d != upgradeInspectStaging || present || check(ctx) != nil {
-		return ErrRecoveryRequired
+	if w.staged() {
+		if w.target.readback(ctx, occupied, q, w.reader) != nil || check(ctx) != nil {
+			return ErrRecoveryRequired
+		}
+	} else {
+		d, present, err := occupied.review(ctx, q.opt, q.issuer, q.catalog, q.prior, q.rows, q.next.Observation, w.reader)
+		if err != nil || d != upgradeInspectStaging || present || check(ctx) != nil {
+			return ErrRecoveryRequired
+		}
 	}
 	a := w.reader
 	a.owner = w.slot
