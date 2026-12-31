@@ -2078,6 +2078,41 @@ does not authorize an installed launch, a rollback, or a retry. The
 [launch check](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
 continues to reject state writers.
 
+The [source history](../../internal/serviceinstall/upgrade_plan_source.go)
+retains the signed helper startup declaration from the initial release.
+Only a verified completion replaces it. A rollback or a rejected transition
+preserves the prior declaration. Missing compatibility metadata cannot
+establish that a helper starts without writing state.
+
+A separate [intent-only comparison](../../internal/serviceinstall/upgrade_writer_intent_approval_linux.go)
+checks two declared state writers and a drained class (ii) upgrade. The
+owner must identify the exact source, target, sealed document, signed
+manifest, journal, live observation, trust, prior and current issuer heads
+and deadline. The comparison rebuilds the sealed document and checks the
+grant against both the review time and the protected comparison time.
+It requires an owner lifetime through cleanup. A matching sample grants
+no service control and cannot publish an intent, add a rollback source
+or substitute for an independent owner. The [fixture](../../internal/serviceinstall/upgrade_writer_intent_approval_linux_test.go)
+uses signed archives and modeled custody.
+
+The private [owner witness](../../internal/serviceinstall/upgrade_writer_intent_witness_linux.go)
+checks a separately provisioned approval before and after a read-only
+inspection. The first challenge uses a fresh nonce. The closing response
+binds that nonce and a second fresh one in order. The owner chooses its
+retained commitment independently. Neither request supplies a digest
+for the owner to sign. Both answers must cover the exact approved
+commitment under a key distinct from the inventory, issuer, publisher
+and current or retired execution keys.
+
+The owner lifetime must cover the forward deadline and cleanup grace.
+Inspection has a separate limit of 30 seconds or the earlier caller or
+forward deadline. Loss of ownership cancels the inspection. A failed
+closing response invalidates any intermediate match. The caller must
+still recheck local files and custody after the last callback.
+[Tests](../../internal/serviceinstall/upgrade_writer_intent_witness_linux_test.go)
+use in-memory responders. There is no provisioned owner service or
+production launch path for this comparison.
+
 Only the installed preflight's agent self pin changes. Replay starts from the
 original completion's installed preflight digest and verifies the exact old
 bytes on every attempt. Completion advances that digest and rollback preserves
