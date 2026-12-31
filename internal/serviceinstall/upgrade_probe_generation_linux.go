@@ -16,3 +16,7 @@ func runningHelperGeneration(ctx context.Context, pid int) (hostruntime.Generati
 func withUpgradeSample(_ context.Context, sample func() error) error {
 	return sample()
 }
+
+func (l installedRollbackListener) Accept(ctx context.Context) (modernPeer, int, error) {
+	return l.RollbackChannel.Accept(ctx)
+}

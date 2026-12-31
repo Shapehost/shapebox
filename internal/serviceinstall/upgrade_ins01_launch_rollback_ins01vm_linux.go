@@ -17,6 +17,8 @@ import (
 const ins01ConfirmRollbackMeasurement = "verified-rollback-measurement-v1"
 
 type ins01RollbackMeasurement struct {
+	progress     ins01RollbackProgress
+	wait         ins01RollbackWait
 	comparison   atomic.Pointer[ins01Comparison]
 	source       atomic.Pointer[string]
 	registration atomic.Pointer[upgradegrant.RollbackHeartbeatRegistration]
@@ -184,7 +186,7 @@ func (b *ins01InstallerBarrier) rollbackExclusive(ctx context.Context) error {
 		return err
 	}
 	before, err := h.rollbackRead(ctx)
-	if err != nil || !b.used.CompareAndSwap(false, true) {
+	if err != nil || b.progress.phase.Load() != 4 || !b.used.CompareAndSwap(false, true) {
 		return ErrRecoveryRequired
 	}
 	q := ins01LaunchChallenge{Role: ins01ConfirmRollbackMeasurement, Reviewed: h.reviewed}
@@ -270,7 +272,7 @@ func (s *ins01LaunchSession) rollbackAnswer(ctx context.Context, q ins01LaunchCh
 	b := s.barrier
 	m := &b.rollback
 	reg := m.registration.Load()
-	if reg == nil || !m.ready.Load() || !b.used.CompareAndSwap(false, true) {
+	if reg == nil || !m.ready.Load() || m.progress.phase.Load() != 4 || !b.used.CompareAndSwap(false, true) {
 		return zero, s.fail()
 	}
 	before, err := s.holder.Load().rollbackRead(ctx)

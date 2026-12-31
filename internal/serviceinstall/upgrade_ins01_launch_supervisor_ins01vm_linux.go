@@ -17,6 +17,7 @@ const ins01IntentPath = "/root/ins01vm/launch-intent"
 // the exact immutable proposal approved outside the guest. The SQL reader,
 // owner watch and operator supervisor remain independent of the installer.
 type INS01LaunchInput struct {
+	waitRollback                     ins01RollbackWait
 	Pair, Completion, Review, Permit string
 	Approval                         []byte
 	Enrolled                         INS01VMEnrollment
@@ -184,7 +185,9 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	}
 	t := &ins01LaunchTimeline{draft: d, root: owner, pin: pin, archive: archive, trust: d.in.trustDigest(r.installation.NodeCA.SHA256)}
 	s := &ins01LaunchSession{timeline: t, relay: relay, issue: links.Issue, first: make(chan struct{}), barrier: &ins01SupervisorBarrier{arrived: make(chan struct{}), measured: make(chan struct{})}}
-	if !INS01RollbackPair {
+	if INS01RollbackPair {
+		s.barrier.rollback.wait = in.waitRollback
+	} else {
 		s.barrier.start = newINS01StartTurn()
 		s.barrier.qualification = &ins01QualificationTurn{observer: in.ObserveQualification, gate: newINS01StartTurn()}
 	}

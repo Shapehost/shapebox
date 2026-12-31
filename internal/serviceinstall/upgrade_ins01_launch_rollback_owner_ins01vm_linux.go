@@ -15,6 +15,9 @@ import (
 // DB is a separately provisioned audit reader. The caller retains its
 // independently selected login event, actor, signing identity and channels.
 type INS01RollbackPost struct {
+	// Observe schedules the harness's next sample after the live node's
+	// own operation. It cannot confirm, authorize or release a heartbeat.
+	Observe   func(context.Context, upgradegrant.RollbackHeartbeatRegistration, bool) error
 	DB        *sql.DB
 	Audit     func(context.Context, upgradegrant.RollbackHeartbeatRegistration) (audit.RollbackAuditPins, error)
 	WithReads func(context.Context, func(context.Context, INS01RollbackReads) error) error
@@ -34,13 +37,14 @@ type ins01RollbackOwner struct {
 func INS01LaunchRollback(ctx context.Context, in INS01LaunchInput, post INS01RollbackPost) (INS01RollbackResult, string) {
 	var zero INS01RollbackResult
 	if !INS01RollbackPair || os.Getenv("SB_INS01_ACTION") != "peer-rollback-v1" || in.Pair != ins01RollbackReview ||
-		post.DB == nil || post.Audit == nil || post.WithReads == nil || upgradeReviewExpired(ctx) {
+		post.DB == nil || post.Observe == nil || post.Audit == nil || post.WithReads == nil || upgradeReviewExpired(ctx) {
 		return zero, "launch-request"
 	}
 	ctx, err := ins01GenerationContext(ctx)
 	if err != nil {
 		return zero, "launch-rollback-reader"
 	}
+	in.waitRollback = post.Observe
 	owner := ins01RollbackOwner{INS01RollbackPost: post}
 	terminal, why := ins01Launch(ctx, in, owner.launch)
 	if why != "" {

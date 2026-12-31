@@ -101,6 +101,10 @@ func TestINS01RollbackSettlementRejectsRefusals(t *testing.T) {
 	}
 	in := INS01LaunchInput{Pair: ins01RollbackReview}
 	post := INS01RollbackPost{
+		Observe: func(context.Context, upgradegrant.RollbackHeartbeatRegistration, bool) error {
+			t.Fatal("unreviewed attempt reached observer")
+			return ErrRecoveryRequired
+		},
 		DB: &sql.DB{},
 		Audit: func(context.Context, upgradegrant.RollbackHeartbeatRegistration) (audit.RollbackAuditPins, error) {
 			t.Fatal("unreviewed attempt reached audit")

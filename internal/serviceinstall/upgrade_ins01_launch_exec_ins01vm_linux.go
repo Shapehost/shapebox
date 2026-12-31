@@ -189,6 +189,9 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 	in := child.attempt.observation.input
 	guard := &ins01StageHolders{pid: os.Getpid(), state: in.state, reviewed: v.Instruction.Reviewed, live: in.protected}
 	barrier := &ins01InstallerBarrier{guard: guard, exchange: x}
+	if INS01RollbackPair {
+		ctx = context.WithValue(ctx, ins01RollbackInstallerKey{}, barrier)
+	}
 	child.attempt.exclusive = barrier.exclusive
 	child.attempt.freezeDir = freeze
 	child.attempt.observation.channels = channels

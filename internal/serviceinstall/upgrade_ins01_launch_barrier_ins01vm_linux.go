@@ -51,6 +51,7 @@ func (h *ins01StageHolders) forwardHeld(ctx context.Context) bool {
 }
 
 type ins01InstallerBarrier struct {
+	progress                    ins01RollbackProgress
 	window                      atomic.Pointer[ins01ReleaseWindow]
 	guard                       *ins01StageHolders
 	exchange                    *ins01Exchange
@@ -133,6 +134,9 @@ func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge)
 			s.phase = q.Role
 		}
 		return zero, s.fail()
+	}
+	if q.Role == ins01RollbackPosted || q.Role == ins01RollbackQualified {
+		return s.answerRollbackProgress(ctx, q)
 	}
 	if q.Role == ins01ConfirmRollbackMeasurement {
 		s.phase = "measurement"

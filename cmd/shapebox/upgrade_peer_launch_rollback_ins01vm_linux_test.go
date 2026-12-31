@@ -86,7 +86,7 @@ func (s *ins01Submitter) confirmedCustody() *ins01RollbackCustody {
 	return h
 }
 
-func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01LaunchInput, p ins01ParentApproval, g *ins01GuestGuard, db *sql.DB, _ string) (result ins01ParentResult, why string) {
+func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01LaunchInput, p ins01ParentApproval, g *ins01GuestGuard, db *sql.DB, schema string) (result ins01ParentResult, why string) {
 	var zero ins01ParentResult
 	if !serviceinstall.INS01RollbackPair || os.Getenv("SB_INS01_ACTION") != ins01LaunchAction || s.parent != nil ||
 		p.Pair != ins01EligibleReview || p.Completion != in.Completion || !ins01HealthActive(ctx) {
@@ -105,7 +105,8 @@ func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01Laun
 			result, why = zero, "owner-audit-close"
 		}
 	}()
-	post := serviceinstall.INS01RollbackPost{DB: a.db}
+	w := &ins01RestartWitness{peer: s, approval: p, guard: g, db: db, schema: schema}
+	post := serviceinstall.INS01RollbackPost{DB: a.db, Observe: w.observe}
 	post.Audit = func(step context.Context, reg upgradegrant.RollbackHeartbeatRegistration) (audit.RollbackAuditPins, error) {
 		h := s.confirmedCustody()
 		if !s.auditAttempted.CompareAndSwap(false, true) || h == nil || h.reg != reg || h.opened.Load() || !p.operatorActive(step, db) {
