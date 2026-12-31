@@ -41,13 +41,17 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 	if !binding.Valid() || (q.Binding != nil && *q.Binding != binding) {
 		return result, errAndroid
 	}
+	// The app_process runtime paths are specific to the reviewed image.
+	if q.Action == "text" && (p.ImageID != androidruntime.ImageID || containers[0].Image != p.ImageID) {
+		return result, errAndroid
+	}
 	observation := AndroidObserveRequest{Version: 1, GuestBootID: binding.GuestBootID, AgentEpoch: binding.AgentEpoch, ProfileSHA256: binding.ProfileSHA256, ContainerID: binding.ContainerID}
 	ready, err := b.Observe(ctx, p, observation)
 	if err != nil || ready.ValidateFor(observation, p) != nil || !ready.Ready {
 		return result, errAndroid
 	}
-	checkIncarnation := func() error {
-		c, e := b.container(ctx, p, observation)
+	checkAt := func(step context.Context) error {
+		c, e := b.container(step, p, observation)
 		if e != nil {
 			return e
 		}
@@ -57,6 +61,7 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		}
 		return nil
 	}
+	checkIncarnation := func() error { return checkAt(ctx) }
 	if err := checkIncarnation(); err != nil {
 		return result, err
 	}
@@ -108,7 +113,7 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		}
 		if q.Action == "orientation" {
 			current, e = store.Rotate(ctx, owner, q.DisplayEpoch, q.Orientation, func(w, h int) error {
-				return b.rotateDisplay(ctx, binding.ContainerID, q.Orientation, w, h, checkIncarnation)
+				return b.rotateDisplay(ctx, binding.ContainerID, q.Orientation, w, h, checkAt)
 			})
 			if e != nil {
 				// A dispatched rotation returns the newly written snapshot,

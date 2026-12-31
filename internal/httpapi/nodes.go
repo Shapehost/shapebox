@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -14,7 +15,34 @@ import (
 	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
+
+// EnableUpgradeSettlementReadback pins one installation before serving on
+// the final TLS handler. The caller must independently verify the node,
+// installation receipt and execution public key. An HTTP request cannot
+// select or replace these pins. This never arms a first report reviewer.
+func EnableUpgradeSettlementReadback(handler http.Handler, node, install, publicKey string) error {
+	h, ok := handler.(*Handler)
+	if !ok || h == nil || !h.secure || h.service == nil || !h.machines.SharesDatabase(h.service.Database()) ||
+		!h.enrollment.SharesDatabase(h.service.Database()) {
+		return machines.ErrInvalid
+	}
+	reader, err := h.machines.NewUpgradeSettlementReader(node, install, publicKey)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.upgradeSettlements[node] != nil {
+		return machines.ErrConflict
+	}
+	if h.upgradeSettlements == nil {
+		h.upgradeSettlements = make(map[string]*machines.UpgradeSettlementReader)
+	}
+	h.upgradeSettlements[node] = reader
+	return nil
+}
 
 // Machine endpoints accept no browser session identity. Redemption uses a one-use
 // ticket; heartbeats require a verified TLS client certificate and current DB state.
@@ -353,11 +381,30 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		failure(w, 400, "invalid_request")
 		return
 	}
+	// Budget only the optional comparison. A slow heartbeat still gets its
+	// full request lifetime and never waits an extra second for readback.
+	until := time.Now().Add(time.Second)
 	node, err := h.enrollment.Heartbeat(r.Context(), r.TLS.PeerCertificates[0], input.Sequence, input.Capabilities)
 	if err != nil {
 		nodeError(w, err)
 		return
 	}
+	h.mu.Lock()
+	reader := h.upgradeSettlements[node.ID]
+	h.mu.Unlock()
+	if reader != nil && r.URL.Path == "/v1/nodes/heartbeat" && r.URL.RawPath == "" && time.Now().Before(until) {
+		step, cancel := context.WithDeadline(r.Context(), until)
+		defer cancel()
+		ack, err := reader.Confirm(step, r.TLS.PeerCertificates[0], node, input.Sequence, input.Capabilities)
+		if err == nil && step.Err() == nil && time.Now().Before(until) && ack.Node == node.ID {
+			writeJSON(w, 200, struct {
+				enrollment.Node
+				Settlement upgradegrant.Terminal `json:"service_upgrade_settlement"`
+			}{node, ack.Report})
+			return
+		}
+	}
+	// The accepted inventory is still the ordinary liveness response.
 	writeJSON(w, 200, node)
 }
 func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor string) bool {

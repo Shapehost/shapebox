@@ -9,6 +9,10 @@ import (
 // Callers bound the request or inventory echo. Check the entire document
 // for duplicates, including members inside unrelated capabilities.
 func upgradeCapabilityFields(raw []byte) (map[string]jsontext.Value, bool) {
+	return upgradeFields(raw, "service_upgrade", "host_generation_sha256")
+}
+
+func upgradeFields(raw []byte, exact ...string) (map[string]jsontext.Value, bool) {
 	var fields map[string]jsontext.Value
 	if !jsontext.Value(raw).IsValid() || jsonv2.Unmarshal(raw, &fields) != nil || fields == nil {
 		return nil, false
@@ -16,9 +20,10 @@ func upgradeCapabilityFields(raw []byte) (map[string]jsontext.Value, bool) {
 	normalize := strings.NewReplacer("_", "", "-", "")
 	for key := range fields {
 		name := normalize.Replace(key)
-		if (key != "service_upgrade" && strings.EqualFold(name, "serviceupgrade")) ||
-			(key != "host_generation_sha256" && strings.EqualFold(name, "hostgenerationsha256")) {
-			return nil, false
+		for _, required := range exact {
+			if key != required && strings.EqualFold(name, normalize.Replace(required)) {
+				return nil, false
+			}
 		}
 	}
 	return fields, true
