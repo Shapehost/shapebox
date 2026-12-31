@@ -112,7 +112,17 @@ func TestINS01PeerIntentCustody(t *testing.T) {
 				}
 				return
 			}
-			for range 6 {
+			// Each protected read challenges the independent intent pin
+			// before and after the read. The interrupted trial performs two
+			// occupied-owner reads instead of one confirmation read.
+			challenges := 6
+			if ins01InterruptMode {
+				challenges = 8
+			}
+			if ins01IntentRequests != 1+challenges {
+				t.Fatal("intent request count")
+			}
+			for range challenges {
 				current, err := pin.Current(ctx)
 				if err != nil || current != digest {
 					t.Fatal("intent challenge")
