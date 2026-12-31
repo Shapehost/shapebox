@@ -414,3 +414,36 @@ and service transitions open.
 | Result | `a8e6dff6454b3b8df613dd807c39f92f66c8290b7780dbadc6b9408db3181616` |
 | Review | `30d2477f1576a379372f8e63994b6e54ffca27c94189d5942f71aaf04ff71c2e` |
 | Cleanup | `f32023b14f93fa949cc562560f8405fd6cc11b267d2e6cf96a9e373454c3e5a3` |
+
+## Spending the attempt on 31 December
+
+A fresh installation used observer `7100e84a4aee8923f37feec9bb18372570d224af`
+and the [one-use journal check](../testing/upgrade-installed-helper.md#spend-the-journal-claim-without-running-a-writer).
+The reservation required a separate digest over this mode and the four
+reviewed inputs. The original owner, DATA lock and fleet handoff remained
+in place during the live source comparison. The check consumed one
+attempt and canceled its context. Another claim, a new comparison and
+a probe against the same reservation all failed. The owner slot stayed
+occupied. The journal and target were absent, the local archive stayed
+empty and the worker resumed.
+
+The grant and review took 19.989 seconds under a 25-second observation.
+All eight database counts were one. The final heartbeat reached sequence
+5. The disposable guest stopped both services during teardown and powered
+off after 211.17 seconds. Releasing its private inputs and disks recovered
+2,487,099,392 bytes.
+
+In a separate Linux container, seven signed journal cases passed under
+the race detector. These covered one successful fixture write, a canceled
+write, and claim refusal after cancellation, owner loss, a changed recovery
+peer, a bad signature or a previous probe. The installed test did not
+start a writer, send a custody request or publish an intent. Installed
+journal publication and a controlled service transition still need proof.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `7226db1aae3b1a204281150149babdd3157958e2f5bb6d5e358d6f911d86e191` |
+| Occupied slot | `3c301002a6dce7a2a0cd7aa54d427f3356b554912e51b29c515e7344be8314f8` |
+| Result | `74bcac2ed913a6f91becc6e0e15966711a3d103a0937a6332362b40d516574f1` |
+| Review | `636e61928353834a67abde6c64e31fb674dc2bfc752a7068f2b7f643bf77e529` |
+| Cleanup | `b14ddf562150392bbe5a0f7bf1fd225ef876a833aed2e278a1e8b43f97449e26` |
