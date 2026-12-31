@@ -15,7 +15,7 @@ import android_guest_inventory as reader
 
 OLD = '2026-12-14'
 NEW = '2026-12-15'
-SORTED_BUILDS = ('2026-12-26', '2026-12-29')
+SORTED_BUILDS = ('2026-12-26', '2026-12-29', '2026-12-30')
 BUILDS = (OLD, NEW, '2026-12-16', *SORTED_BUILDS)
 
 
@@ -91,6 +91,59 @@ class AndroidInventory(unittest.TestCase):
                         with self.subTest(other=other), self.assertRaises(ValueError):
                             reader.inventory(self.path, other)
 
+    def test_same_day_transfer_requires_date_and_digest(self):
+        date, root = '2026-12-30', 'e' * 64
+        with self.fixture(date=date, root=root):
+            extra = reader.TRANSFERS[date]._replace(root=root)
+        original = reader.TRANSFERS[date]
+        selected = ['--build-date', date, '--transfer-sha256', extra.digest]
+
+        def reject(args):
+            output = io.StringIO()
+            with redirect_stdout(output), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                reader.main([*args, str(self.path)])
+            self.assertEqual(exc.exception.code, 2)
+            self.assertEqual(output.getvalue(), '')
+
+        # Knowing the file's actual digest cannot authorize an unpublished row.
+        with patch.dict(reader.ADDITIONAL_TRANSFERS, {}, clear=True):
+            reject(selected)
+        with patch.dict(reader.ADDITIONAL_TRANSFERS, {date: (extra,)}):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                reader.main([*selected, str(self.path)])
+            doc = json.loads(output.getvalue())
+            self.assertTrue(doc['documentNamespace'].endswith(extra.digest))
+            self.assertEqual(doc['packages'][0]['checksums'][0]['checksumValue'], root)
+            self.assertIn(extra.manifest, doc['packages'][0]['sourceInfo'])
+
+            with patch.object(reader.os, 'open') as opened:
+                reject(['--transfer-sha256', extra.digest])
+                reject([*selected, '--transfer-sha256', extra.digest])
+                reject(['--build-date', '2026-12-29', '--transfer-sha256', extra.digest])
+                for digest in ('', '*', extra.digest[:12], extra.digest + '0', 'A' * 64, 'z' * 64, '0' * 64):
+                    reject(['--build-date', date, '--transfer-sha256', digest])
+                with patch.dict(reader.ADDITIONAL_TRANSFERS, {date: (extra, extra._replace(root=original.root))}):
+                    reject(selected)
+                opened.assert_not_called()
+
+            for changed in (extra._replace(root=original.root), extra._replace(manifest=original.manifest)):
+                with patch.dict(reader.ADDITIONAL_TRANSFERS, {date: (changed,)}):
+                    reject(selected)
+            with patch.object(reader, 'table') as parse:
+                reject(['--build-date', date])
+                reject(['--build-date', date, '--transfer-sha256', original.digest])
+                self.path.write_bytes(b'x' + self.path.read_bytes()[1:])
+                reject(selected)
+                parse.assert_not_called()
+
+            # An additional row must never change the original date-only selection.
+            with self.fixture(date=date):
+                first = reader.TRANSFERS[date]
+                self.assertEqual(reader.inventory(self.path, date),
+                                 reader.inventory(self.path, date, transfer_sha256=first.digest))
+                reject(selected)
+
     def test_cli_unknown_or_ambiguous_build(self):
         with patch.object(reader, 'inventory') as read, redirect_stderr(io.StringIO()):
             for args in (['--build-date', '2026-12-17'], ['--build-date', OLD, '--build-date', NEW]):
@@ -102,11 +155,15 @@ class AndroidInventory(unittest.TestCase):
     def test_pins_match_published_inputs(self):
         repo = Path(__file__).resolve().parents[2]
         self.assertCountEqual(BUILDS, reader.TRANSFERS)
-        for date, transfer in reader.TRANSFERS.items():
-            self.assertEqual(transfer.sorted_payloads, date in SORTED_BUILDS, date)
+        self.assertLessEqual(reader.ADDITIONAL_TRANSFERS.keys(), reader.TRANSFERS.keys())
+        for date, original in reader.TRANSFERS.items():
             report = (repo / f'docs/reports/android-builder-{date}.md').read_text()
-            for pin in (transfer.digest, transfer.root, transfer.manifest, f'{transfer.size:,}'):
-                self.assertIn(pin, report)
+            transfers = (original, *reader.ADDITIONAL_TRANSFERS.get(date, ()))
+            self.assertEqual(len(transfers), len({item.digest for item in transfers}), date)
+            for transfer in transfers:
+                self.assertEqual(transfer.sorted_payloads, date in SORTED_BUILDS, date)
+                for pin in (transfer.digest, transfer.root, transfer.manifest, f'{transfer.size:,}'):
+                    self.assertIn(pin, report)
         builder = (repo / 'scripts/lab/build-android-rootfs.sh').read_text()
         for field, name in [('docker_version', 'docker-ce'), ('containerd_version', 'containerd.io')]:
             self.assertIn(f"{field}='{reader.PINS[name]}'", builder)

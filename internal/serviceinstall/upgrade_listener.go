@@ -123,6 +123,12 @@ func (l UpgradeListener) ServeWitnessPin(ctx context.Context, dir *os.File, node
 	return l.servePin(ctx, dir, node, plan, allowPublish, witnessPin)
 }
 
+// ServeIntentPin handles one reservation request. The custodian selects
+// the role, directory and access mode before accepting a connection.
+func (l UpgradeListener) ServeIntentPin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool) error {
+	return l.servePin(ctx, dir, node, plan, allowPublish, intentPin)
+}
+
 func (l UpgradeListener) servePin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool, role pinRole) error {
 	if dir == nil || !upgradeID.MatchString(node) || !validHash(plan) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired

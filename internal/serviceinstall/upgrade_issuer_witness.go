@@ -62,10 +62,34 @@ func (w upgradeIssuerWitness) verify(ctx context.Context, s upgradeCurrentSource
 // verifyNext requires a separately reviewed digest of the exact proposal.
 // This offline projection neither consumes a grant nor writes an intent.
 func (w upgradeIssuerWitness) verifyNext(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string) (upgradeIssuerHead, error) {
-	if upgradeReviewExpired(ctx) || next.Clock == nil || !next.matchesReview(reviewed) {
+	if upgradeReviewExpired(ctx) || !next.matchesReview(reviewed) || !next.journalOnly() {
 		return upgradeIssuerHead{}, ErrRecoveryRequired
 	}
 	return w.review(ctx, s, scan, prior, rows, &next, time.Time{})
+}
+
+// A state writer requires a separate, authenticated operator review.
+// A journal-only reader cannot infer that review from an acknowledgement
+// in the plan, even when both the plan and the release are genuine.
+func (next upgradeProposal) journalOnly() bool {
+	var e upgradePlanEvidence
+	return next.Clock != nil && next.Review == "" && len(next.Plan) <= maxJSON && len(next.Observation) <= 128<<10 &&
+		decode([]byte(next.Observation), &e) == nil && e.Compat != nil && !e.Compat.Record.HelperStartWritesState
+}
+
+// Check the proposal against the pinned node and trust before any witness
+// or live observation. Only authenticated history can confirm the reported
+// consumption and predecessor. Repeat the authority check after the reads.
+func (next upgradeProposal) validAt(s upgradeCurrentSource, now time.Time) bool {
+	var plan upgradeJournalPlan
+	var e upgradePlanEvidence
+	if now.IsZero() || !next.canonicalRecords(&plan, &e) || e.NodeID != s.NodeID ||
+		string(e.RuntimeTrust) != s.Initial.RuntimeTrust || e.Compat == nil ||
+		plan.Binding.AcknowledgeNoAutomaticRollback != e.Compat.Record.HelperStartWritesState {
+		return false
+	}
+	auth, err := json.Marshal(plan.Authorization)
+	return err == nil && validateUpgradePlanAuthority(plan.Binding, auth, e, now) == nil
 }
 
 func (next upgradeProposal) matchesReview(reviewed string) bool {
@@ -130,7 +154,7 @@ func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource
 		next.Clock = func() time.Time { return intent }
 	} else if next != nil {
 		timer.clock = next.Clock
-		if timer.sample().IsZero() || upgradeReviewExpired(ctx) {
+		if timer.clock == nil || !next.validAt(s, timer.sample()) || upgradeReviewExpired(ctx) {
 			return zero, ErrRecoveryRequired
 		}
 		next.Clock = timer.sample

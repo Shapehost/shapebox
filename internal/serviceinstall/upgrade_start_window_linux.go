@@ -620,9 +620,13 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 // Observe metadata only outside the agent lock. The identity contents are
 // reviewed by capture under the lock. A rename also changes the parent stamp.
 func startIdentityStamp(m *upgradeReportMarker) (upgradeJournalStamp, error) {
-	defer runtime.KeepAlive(m.state)
+	return upgradeIdentityStamp(m.state)
+}
+
+func upgradeIdentityStamp(state *os.File) (upgradeJournalStamp, error) {
+	defer runtime.KeepAlive(state)
 	var st unix.Stat_t
-	if unix.Fstatat(int(m.state.Fd()), upgradeIdentityName, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode != unix.S_IFREG|0600 || st.Uid != UID || st.Gid != GID || st.Nlink != 1 || st.Size <= 0 || st.Size > 16<<10 {
+	if unix.Fstatat(int(state.Fd()), upgradeIdentityName, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode != unix.S_IFREG|0600 || st.Uid != UID || st.Gid != GID || st.Nlink != 1 || st.Size <= 0 || st.Size > 16<<10 {
 		return upgradeJournalStamp{}, ErrRecoveryRequired
 	}
 	return interruptedStamp(st), nil

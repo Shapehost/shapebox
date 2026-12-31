@@ -116,6 +116,9 @@ func TestUpgradeListener(t *testing.T) {
 				if err := endpoint.ServeWitnessPin(step, dir, node, plan, true); err == nil {
 					t.Fatal("invalid witness scope")
 				}
+				if err := endpoint.ServeIntentPin(step, dir, node, plan, true); err == nil {
+					t.Fatal("invalid intent scope")
+				}
 			default:
 				if stream, err := endpoint.AcceptInstaller(step); err == nil || stream != nil {
 					t.Fatal("invalid installer scope")
@@ -256,13 +259,24 @@ func TestUpgradeListenerWitnessPin(t *testing.T) {
 		return upgradegrant.OpenCustodyStream(step, tls.Client(conn, client), pin)
 	}
 	node, plan := strings.Repeat("a", 32), hash([]byte("plan"))
-	witness := WitnessPinClient{Node: node, Plan: plan, Open: open}
 	operator := OperatorPinClient{Node: node, Plan: plan, Open: open}
-	health, confirmation := hash([]byte("health")), hash([]byte("confirmation"))
+	type pinClient interface {
+		Publish(context.Context, string) error
+		Current(context.Context) (string, error)
+	}
+	roles := []struct {
+		name   string
+		serve  func(context.Context, *os.File, string, string, bool) error
+		client pinClient
+	}{
+		{"witness", endpoint.ServeWitnessPin, WitnessPinClient(operator)},
+		{"operator", endpoint.ServePin, operator},
+		{"intent", endpoint.ServeIntentPin, IntentPinClient(operator)},
+	}
 	// Use the same authenticated peer and plan so only the supervisor's
-	// chosen role distinguishes the two kinds of request.
-	for _, role := range []string{"witness", "operator"} {
-		t.Run(role, func(t *testing.T) {
+	// chosen role distinguishes the three kinds of request.
+	for _, role := range roles {
+		t.Run(role.name, func(t *testing.T) {
 			path := t.TempDir()
 			if err := os.Chmod(path, 0700); err != nil {
 				t.Fatal(err)
@@ -272,38 +286,47 @@ func TestUpgradeListenerWitnessPin(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer dir.Close()
-			serve := endpoint.ServeWitnessPin
-			publish, current, digest := witness.Publish, witness.Current, health
-			otherPublish, otherCurrent, otherDigest := operator.Publish, operator.Current, confirmation
-			if role == "operator" {
-				serve = endpoint.ServePin
-				publish, current, digest = operator.Publish, operator.Current, confirmation
-				otherPublish, otherCurrent, otherDigest = witness.Publish, witness.Current, health
-			}
+			digest := hash([]byte(role.name))
 			exchange := func(allowPublish, wantOK bool, request func() error) {
 				t.Helper()
 				done := make(chan error, 1)
-				go func() { done <- serve(ctx, dir, node, plan, allowPublish) }()
+				go func() { done <- role.serve(ctx, dir, node, plan, allowPublish) }()
 				clientErr := request()
 				serverErr := <-done
 				if ctx.Err() != nil || (clientErr == nil) != wantOK || (serverErr == nil) != wantOK {
 					t.Fatalf("want success=%t, client=%v, server=%v", wantOK, clientErr, serverErr)
 				}
 			}
-			exchange(true, false, func() error { return otherPublish(ctx, otherDigest) })
-			exchange(false, false, func() error { return publish(ctx, digest) })
-			exchange(true, true, func() error { return publish(ctx, digest) })
-			exchange(false, false, func() error {
-				got, err := otherCurrent(ctx)
-				if got != "" {
-					t.Errorf("returned a digest to the wrong role")
+			var refused []pinClient
+			for _, other := range roles {
+				if other.name != role.name {
+					refused = append(refused, other.client)
 				}
-				return err
-			})
+			}
+			if role.name == "intent" {
+				otherNode, otherPlan := IntentPinClient(operator), IntentPinClient(operator)
+				otherNode.Node = strings.Repeat("b", 32)
+				otherPlan.Plan = hash([]byte("another plan"))
+				refused = append(refused, otherNode, otherPlan)
+			}
+			for _, c := range refused {
+				exchange(true, false, func() error { return c.Publish(ctx, digest) })
+			}
+			exchange(false, false, func() error { return role.client.Publish(ctx, digest) })
+			exchange(true, true, func() error { return role.client.Publish(ctx, digest) })
+			for _, c := range refused {
+				exchange(false, false, func() error {
+					got, err := c.Current(ctx)
+					if got != "" {
+						t.Error("returned a digest outside the provisioned scope")
+					}
+					return err
+				})
+			}
 			exchange(false, true, func() error {
-				got, err := current(ctx)
+				got, err := role.client.Current(ctx)
 				if got != digest {
-					t.Errorf("wrong digest for %s", role)
+					t.Errorf("wrong digest for %s", role.name)
 				}
 				return err
 			})

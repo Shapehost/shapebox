@@ -99,8 +99,8 @@ func TestInstalledStageTransport(t *testing.T) {
 		return
 	}
 	for _, name := range []string{
-		"signed_intent", "signed_invalid", "signed_trust", "signed_parent_loss", "signed_mirror_loss", "signed_replaced_plan", "signed_replaced_backup",
-		"signed_staged", "signed_stage_sync_failure", "signed_stage_parent_loss",
+		"signed_intent", "signed_invalid", "signed_trust", "signed_source_drift", "signed_parent_loss", "signed_mirror_loss", "signed_replaced_plan", "signed_replaced_backup",
+		"signed_staged", "signed_stage_sync_failure", "signed_stage_parent_loss", "signed_reservation_reply_loss",
 	} {
 		t.Run(name, func(t *testing.T) {
 			checkStageBridge(t, boot, name, checked+name+"\nPASS\n")
@@ -139,7 +139,7 @@ func TestInstalledStageTransport(t *testing.T) {
 			defer life.Close()
 			serve := func(step context.Context, child installedStagePeer) error {
 				defer child.socket.Close()
-				return peer.serveStages(step, child.socket, child.pid, image)
+				return peer.serveStages(step, child.socket, child.pid, image, nil)
 			}
 			args := []string{"-test.run=^TestInstalledStageTransport$", "--", "stage-transport-child", name}
 			confirmed, err := life.runChild(binary, args, raw, serve, checked+name+"\nPASS\n")
@@ -158,6 +158,13 @@ func TestInstalledStageTransport(t *testing.T) {
 				t.Fatal("interrupted transport released rollback evidence")
 			}
 		})
+	}
+	t.Run("signed_supervisor_exit", func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, "signed_supervisor_exit") })
+	// The separate owner drill requires a private disk-backed /root.
+	if os.Getenv("SHAPEBOX_TEST_STAGE_OWNER") == "1" {
+		for _, mode := range []string{"signed_owner_exit", "signed_owner_rollback", "signed_owner_unverified"} {
+			t.Run(mode, func(t *testing.T) { checkStagedSupervisorExit(t, boot, checked, mode) })
+		}
 	}
 }
 

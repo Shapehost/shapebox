@@ -237,6 +237,14 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 }
 
 func (o *stageObserver) sampleAt(ctx context.Context, stage string, remote time.Time) (time.Time, error) {
+	return o.sampleRetained(ctx, stage, remote, nil)
+}
+
+// Only the supervisor can retain a reservation. The installer observes the
+// returned timestamp independently and never receives a custody handle.
+type retainUpgradeIntent func(context.Context, time.Time, string) error
+
+func (o *stageObserver) sampleRetained(ctx context.Context, stage string, remote time.Time, retain retainUpgradeIntent) (time.Time, error) {
 	if o == nil {
 		return time.Time{}, ErrRecoveryRequired
 	}
@@ -249,13 +257,14 @@ func (o *stageObserver) sampleAt(ctx context.Context, stage string, remote time.
 		return refuse()
 	}
 	n := len(o.times)
+	proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
 	rollback := stage == "rollback_intent"
 	if o.journal == nil {
 		if stage != "plan" {
 			return refuse()
 		}
 	} else if rollback {
-		if n != 6 && n != 8 {
+		if (n != 6 && n != 8) || activeRollbackPredecessor(proof, n) == "" {
 			return refuse()
 		}
 	} else if n >= 8 || stage != upgradegrant.CompletedStages()[n] || (stage == "helper_started" && o.candidateFrom == 0) {
@@ -265,7 +274,6 @@ func (o *stageObserver) sampleAt(ctx context.Context, stage string, remote time.
 	if stopped {
 		o.admissionClosed.Store(true)
 	}
-	proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
 	intact := func() bool {
 		if upgradeReviewExpired(ctx) || o.guard(ctx, stopped) != nil || !o.state.intact(proof) || upgradeReviewExpired(ctx) {
 			return false
@@ -331,9 +339,20 @@ func (o *stageObserver) sampleAt(ctx context.Context, stage string, remote time.
 	if !o.observeFiles(ctx, stage, current) || !intact() {
 		return refuse()
 	}
-	confirm, err := scanUpgradeRecords(o.state.data)
-	if err != nil || !reflect.DeepEqual(current, confirm) || !intact() || upgradeReviewExpired(ctx) || o.failed.Load() {
+	confirmed := func() bool {
+		confirm, err := scanUpgradeRecords(o.state.data)
+		return err == nil && reflect.DeepEqual(current, confirm) && intact() && !upgradeReviewExpired(ctx) && !o.failed.Load()
+	}
+	if !confirmed() {
 		return refuse()
+	}
+	if stage == "plan" && retain != nil {
+		// Custody can block. Repeat the original-file continuity check used
+		// at intent and confirm the same plan-only journal before replying.
+		if !remote.IsZero() || retain(ctx, at, o.historical) != nil || !intact() ||
+			!o.observeFiles(ctx, "intent", current) || !confirmed() {
+			return refuse()
+		}
 	}
 	if stage == "helper_started" && !o.dispatchTick(ctx, o.candidateFrom) {
 		return refuse()
@@ -584,7 +603,7 @@ func (o *stageObserver) verifyForwardAppend(ctx context.Context) bool {
 // One packet stream owns the observer. The caller retains the socket.
 // Release publishes before replying, so a lost acknowledgement must never
 // invalidate observations already delivered to independent consumers.
-func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp) error {
+func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp, retain retainUpgradeIntent) error {
 	if o == nil || !o.pending(o.reviewed) || !o.serving.CompareAndSwap(false, true) {
 		return ErrRecoveryRequired
 	}
@@ -619,7 +638,10 @@ func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid in
 			forward = true
 			terminal = true
 		default:
-			at, err := o.sample(step, op)
+			if op == "plan" && retain == nil {
+				return "", ErrRecoveryRequired
+			}
+			at, err := o.sampleRetained(step, op, time.Time{}, retain)
 			if err != nil {
 				return "", ErrRecoveryRequired
 			}

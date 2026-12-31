@@ -4,8 +4,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class Dispatch {
     public interface Target { boolean commit(String text); }
     private final AtomicInteger state = new AtomicInteger();
-    public boolean commit(Target target, String text) {
-        return target != null && state.compareAndSet(0, 1) && target.commit(text);
+    public Protocol.Outcome commit(boolean editor, Target target, String text) {
+        if (!state.compareAndSet(0, 1)) return Protocol.Outcome.UNKNOWN;
+        if (!editor || target == null) return Protocol.Outcome.NO_EDITOR;
+        // A failed call may already have reached the application.
+        return target.commit(text) ? Protocol.Outcome.COMMITTED : Protocol.Outcome.UNKNOWN;
     }
     public void cancel() { state.compareAndSet(0, 2); }
 }

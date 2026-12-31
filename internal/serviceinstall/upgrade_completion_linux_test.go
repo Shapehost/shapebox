@@ -30,7 +30,11 @@ func completionFixtureWithWitness(t *testing.T, stages int, witness *forwardWitn
 	if stages != 10 && stages != 11 && stages != 13 {
 		t.Fatal("unsupported fixture stage count", stages)
 	}
-	c := newLockedCatalogFixture(t, "initial")
+	return completionFromCatalog(t, newLockedCatalogFixture(t, "initial"), stages, witness)
+}
+
+func completionFromCatalog(t *testing.T, c lockedCatalogFixture, stages int, witness *forwardWitness) (*nodeStartRecord, upgradeCompletionEvidence) {
+	t.Helper()
 	f, data := c.f, c.j.data
 	proof := upgradeHistoricalProof{f.e, f.now}
 	pins, err := c.s.initialPins(t.Context(), upgradeSnapshot{

@@ -261,7 +261,10 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		// The locked proposal review has authenticated every row through the
 		// challenged issuer head. Never substitute the journal receipt digest.
 		if !pins.sourceWithoutCompat {
-			if client == nil || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
+			// Reject an unapproved predecessor before beginning the stage
+			// exchange. Check the complete handoff again after readiness.
+			source := s.modernSource(pins.manifestSHA256)
+			if client == nil || !source.eligible(pins, verified, plan) || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
 				return ErrRecoveryRequired
 			}
 			client.local = a.operator.localStages
@@ -273,7 +276,6 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 				clockErr != nil || original.captured > now || original.captured < live.helper.changed || client.begin(ctx, original.boundDigest(next.Observation, a.operator.trust)) != nil {
 				return ErrRecoveryRequired
 			}
-			source := s.modernSource(pins.manifestSHA256)
 			if len(rows) == 0 || !a.operator.rollbackReady(ctx, verified.NodeID, reviewed, h.certificate) {
 				return ErrRecoveryRequired
 			}

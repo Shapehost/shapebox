@@ -398,6 +398,37 @@ func TestUpgradePlanJournalElapsed(t *testing.T) {
 	}
 }
 
+func TestUpgradePlanJournalRequiresReview(t *testing.T) {
+	for _, name := range []string{"stripped", "legacy writer", "missing declaration", "altered declaration", "extra acknowledgement", "expired"} {
+		t.Run(name, func(t *testing.T) {
+			writer := name == "stripped" || name == "legacy writer"
+			c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+				f.e.Compat.Record.HelperStartWritesState = writer
+			})
+			c.f.b.AcknowledgeNoAutomaticRollback = name == "stripped" || name == "extra acknowledgement"
+			switch name {
+			case "missing declaration":
+				c.f.e.Compat = nil
+			case "altered declaration":
+				c.f.e.Compat.Record.HelperStartWritesState = true
+			}
+			next := nextUpgradeFixture(t, c.f)
+			if name == "expired" {
+				next.Clock = func() time.Time { return c.f.a.ExpiresAt }
+			}
+			reads := 0
+			fetch := c.s.Fetch
+			c.s.Fetch = func(ctx context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+				reads++
+				return fetch(ctx, node, nonce)
+			}
+			if err := c.s.checkNext(t.Context(), c.j.data, next); err != ErrRecoveryRequired || reads != 0 {
+				t.Fatalf("journal-only proposal reached inventory, err=%v reads=%d", err, reads)
+			}
+		})
+	}
+}
+
 func TestUpgradePlanJournalInitialClock(t *testing.T) {
 	for _, name := range []string{"pins", "unlock", "rollback"} {
 		t.Run(name, func(t *testing.T) {

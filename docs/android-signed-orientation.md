@@ -16,7 +16,34 @@ The guest uses a root-owned private `/run/agents-cloud-android-display` store, a
 
 An interrupted or failed rotation leaves the new epoch not ready. It does not return to the prior epoch or automatically repeat the action. A fresh describe and explicit new rotation operation can recover using the new epoch. Unknown outcomes retain the existing operation identity in the UI.
 
-Cold startup sets portrait, locks user rotation and disables application orientation requests after the managed IME is ready. The fixed commands are `wm set-ignore-orientation-request true` and `wm user-rotation lock 0|1`; query responses are checked exactly. Capture verifies the window policy, and pointer injection additionally verifies actual PNG dimensions before dispatch. The supported command/query semantics are documented in the [AOSP window-manager shell implementation](https://android.googlesource.com/platform/frameworks/base/+/a42e14ce6379/services/core/java/com/android/server/wm/WindowManagerShellCommand.java). The pinned Android image still requires actual-device validation of these commands.
+After the managed IME starts, the guest selects portrait. Startup and
+rotation use the same three commands on the default display.
+
+1. `wm set-ignore-orientation-request true` prevents an app from selecting
+   another orientation.
+2. `wm fixed-to-user-rotation enabled` makes the display follow the
+   user's rotation preference.
+3. `wm user-rotation lock 0` selects portrait. Landscape uses
+   `wm user-rotation lock 1`.
+
+Android 14 can ignore a locked preference on a display without automatic
+rotation support. Its [display rotation logic](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/services/core/java/com/android/server/wm/DisplayRotation.java#1217)
+checks fixed mode before considering sensors. The [window manager shell](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/services/core/java/com/android/server/wm/WindowManagerShellCommand.java#476)
+can report the mode independently. Require all three query responses,
+including `enabled` for fixed mode. Capture and pointer dispatch also
+verify this policy. Pointer dispatch checks native PNG dimensions.
+
+The ten-second rotation budget covers the commands, identity checks and
+frame confirmation. While the display settles, the guest can inspect
+new frames. It never repeats a setter. Confirmation requires a complete
+PNG no larger than 4 MiB at the requested dimensions, followed by a
+successful check of the same container before the deadline. Failure of
+that final identity check ends the attempt immediately.
+
+The [31 December isolated run](reports/android-first-boot-2026-12-30.md#landscape-check-on-31-december)
+used the earlier two-command policy. Its timeout does not identify which
+step failed. Verify the three-command policy on a fresh boot before
+crediting rotation.
 
 Each RFB connection retains immutable geometry and display epoch. A watcher cancels connections whose epoch changes or becomes unavailable. Old pointer input is rejected even before transport closure. A frame captured before rotation remains associated with the old attachment; transport bytes already sent cannot be retracted. The initiating browser clears its canvas/export and closes the prior desktop session before admitting rotation. A failed session close prevents the handoff. Reconnection explicitly creates a session for the selected signed geometry; native screenshot export requires a complete frame and invalidates asynchronous exports on disconnect/rebind.
 
