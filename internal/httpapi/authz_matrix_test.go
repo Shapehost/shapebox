@@ -356,6 +356,7 @@ var authzRoutes = []authzRoute{
 	{Method: "GET", Path: "/v1/admin/projects/{project}/members", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/admin/projects/{project}/members/{user}", Class: authzAdmin, Body: `{"key":"33333333333333333333333333333333","spec":{"role":"viewer"}}`},
 	{Method: "POST", Path: "/v1/admin/projects/{project}/members/{user}/remove", Class: authzAdmin, Body: `{"key":"44444444444444444444444444444444","spec":{}}`},
+	{Method: "POST", Path: "/v1/admin/projects/{project}/members/{user}/receipt", Class: authzAdmin, Body: `{"key":"44444444444444444444444444444444","action":"member.remove","spec":{}}`},
 	// Platform administration (checkpoint_transition.go, publications.go, machines.go, artifact_policies.go, nodes.go).
 	{Method: "POST", Path: "/v1/checkpoint-transition-policies", Class: authzAdmin, Body: authzTransitionPolicyBody},
 	{Method: "POST", Path: "/v1/checkpoint-transition-policies/{policy}/revoke", Class: authzAdmin, Body: authzEmpty},

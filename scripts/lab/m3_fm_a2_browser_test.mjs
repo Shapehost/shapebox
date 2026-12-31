@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runInNewContext} from 'node:vm';
 import {observeMembershipRemoval} from './m3_fm_a2_browser.mjs';
+import {observeA2Exchange} from './m3_fm_a2_exchange.mjs';
 
 function fixture(surface = 'terminal', changes = {}) {
   const origin = 'https://dashboard.invalid';
@@ -15,7 +16,7 @@ function fixture(surface = 'terminal', changes = {}) {
   const session = terminal ? {id, user_id, ...binding} :
     {id, user_id, discovery: {...binding, session_id: id, mode: changes.mode ?? 'view'}};
   const protocol = 'shapebox-' + surface + '-v1';
-  const trace = {targets: [], tickets: [], disposed: false};
+  const trace = {targets: [], tickets: [], disposed: false, releases: 0, polls: 0, refreshes: 0};
   const socket = {
     protocol, readyState: 1,
     addEventListener(type, fn) { if (type === 'close') trace.listener = fn; },
@@ -44,12 +45,14 @@ function fixture(surface = 'terminal', changes = {}) {
         }
       });
       if (url === origin + '/v1/session') return response({
-        user: {id: user_id, platform_admin: !!changes.admin},
-        csrf: removed && changes.relogin ? 'different' : 'private-csrf'
+        user: {id: changes.user ?? user_id, platform_admin: !!changes.admin},
+        csrf: changes.login ?? (removed && changes.relogin ? 'different' : 'private-csrf')
       });
-      if (url === origin + '/v1/projects') return response({
-        projects: removed && !changes.retained ? [] : [{id: project_id, role: changes.role ?? role}]
-      });
+      if (url === origin + '/v1/projects') {
+        const membership = {id: project_id, role: changes.role ?? role};
+        return response({projects: removed && !changes.retained ? [] :
+          changes.duplicate ? [membership, membership] : [membership]});
+      }
       if (url === origin + path + '/tickets' && removed) {
         trace.tickets.push(options);
         const raw = changes.raw ?? JSON.stringify(changes.body ?? {error: 'unauthorized'}) + (terminal ? '\n' : '');
@@ -71,10 +74,22 @@ function fixture(surface = 'terminal', changes = {}) {
     async evaluate(fn) { return runInNewContext('(' + fn.toString() + ')', sandbox)(); },
     mainFrame: () => window,
     locator(selector) {
+      if (!terminal && selector === '#refresh-machines') return {async click() { trace.refreshes++; }};
       assert.equal(selector, terminal ? '#terminal-new' : '#desktop-connect');
       return {async click() { trace.clicked = true; }};
     },
     async waitForResponse(match) {
+      const inventory = {
+        url: () => origin + '/v1/projects/' + project_id + '/machines?view=current', frame: () => window,
+        fromServiceWorker: () => !!changes.workerPoll, request: () => ({method: () => 'GET'}), status: () => 200,
+        json: async () => ({machines: [{id: machine_id, project_id, generation: changes.pollGeneration ?? 7,
+          runtime_current: !changes.offline}]})
+      };
+      if (!terminal && match(inventory)) {
+        trace.polls++;
+        changes.onPoll?.(trace.polls);
+        return inventory;
+      }
       const response = {
         url: () => origin + path.slice(0, -33), frame: () => window,
         fromServiceWorker: () => !!changes.workerAdmission,
@@ -91,7 +106,7 @@ function fixture(surface = 'terminal', changes = {}) {
       const observer = await runInNewContext('(' + fn.toString() + ')', sandbox)(args);
       return {
         async evaluate(call, arg) { return call(observer, arg); },
-        async dispose() { trace.disposed = true; }
+        async dispose() { trace.disposed = true; trace.releases++; }
       };
     }
   };
@@ -110,7 +125,8 @@ function fixture(surface = 'terminal', changes = {}) {
       user_id: changes.foreign ? machine_id : user_id, created_at: new Date(changes.stale ? 0 : Date.now()).toISOString()
     };
   }
-  return {scope, trace, run: () => observeMembershipRemoval(page, scope, remove)};
+  return {scope, trace, page, remove, sandbox, restore() { removed = false; },
+    run: () => observeMembershipRemoval(page, scope, remove)};
 }
 
 for (const surface of ['desktop', 'terminal']) {
@@ -191,5 +207,132 @@ test('A2 includes time waiting for the administrator in the close bound', async 
     else await assert.rejects(run(), {message: 'A2 verification failed'});
     assert.equal(trace.targets.length, 1);
     assert.ok(trace.disposed && !trace.listener);
+  }
+});
+
+function exchangeFixture(surface = 'terminal', changes = {}) {
+  const f = fixture(surface, changes);
+  const peer = {
+    ready: {stage: 'ready', request: {...f.scope}, challenge: '1'.repeat(32)},
+    restored: {stage: 'restored', challenge: '2'.repeat(32)},
+    sent: [], reads: 0,
+    async receive() {
+      switch (++this.reads) {
+      case 1: return this.ready;
+      case 2: {
+        const receipt = await f.remove();
+        if (changes.lostRemoval) throw Error('private receipt');
+        return {stage: 'removed', receipt: {...receipt, ...changes.receipt}};
+      }
+      case 3:
+        if (!changes.missing) f.restore();
+        changes.onRestore?.(f, changes);
+        return this.restored;
+      default: throw Error('unexpected receive');
+      }
+    },
+    async send(message) {
+      this.sent.push(message);
+      if (message.stage === changes.failSend || message.stage === 'failed' && changes.failedWrite) {
+        throw Error('private transport');
+      }
+    }
+  };
+  return {...f, peer, run: () => observeA2Exchange(f.page, f.scope, peer)};
+}
+
+async function refusedExchange(f, expected) {
+  await assert.rejects(f.run(), {message: 'A2 exchange failed'});
+  assert.deepEqual(f.peer.sent.map(m => m.stage), [...expected, 'failed']);
+  assert.deepEqual(f.peer.sent.at(-1), {stage: 'failed'});
+  assert.ok(f.trace.targets.length <= 1);
+  assert.ok(!JSON.stringify(f.peer.sent).includes('private'));
+}
+
+for (const surface of ['desktop', 'terminal']) {
+  test('A2 ' + surface + ' exchanges only challenges and redacted evidence', async t => {
+    t.mock.method(Date, 'now', () => 1800000000000);
+    const f = exchangeFixture(surface);
+    const result = await f.run();
+    assert.deepEqual(f.peer.sent, [
+      {stage: 'remove', challenge: f.peer.ready.challenge},
+      {stage: 'observed', evidence: result},
+      {stage: 'verified', challenge: f.peer.restored.challenge}
+    ]);
+    assert.equal(result.surface, surface);
+    assert.equal(result.ticket_status, 403);
+    assert.equal(result.close_code, 4401);
+    assert.equal(f.peer.reads, 3);
+    assert.equal(f.trace.targets.length, 1);
+    assert.equal(f.trace.releases, 2);
+    assert.equal(f.trace.refreshes, surface === 'desktop' ? 1 : 0);
+    assert.equal(f.trace.polls, surface === 'desktop' ? 2 : 0);
+    const wire = JSON.stringify(f.peer.sent);
+    for (const value of [f.scope.origin, f.scope.user_id, f.scope.project_id, f.scope.machine_id,
+      f.scope.receipt_id, 'private-csrf']) assert.ok(!wire.includes(value));
+  });
+}
+
+test('A2 refuses any changed ready scope or challenge before admission', async () => {
+  for (const key of Object.keys(exchangeFixture().scope)) {
+    const f = exchangeFixture();
+    f.peer.ready.request[key] = null;
+    await refusedExchange(f, []);
+    assert.ok(!f.trace.clicked);
+  }
+  for (const change of [
+    f => { f.scope.unexpected = true; }, f => { f.peer.ready.request.extra = 'private'; },
+    f => { f.peer.ready.stage = 'restored'; }, f => { f.peer.ready.extra = 'private'; },
+    f => { f.peer.ready.challenge = '0'.repeat(32); }, f => { f.peer.ready.challenge = 'F'.repeat(32); },
+    f => { delete f.peer.ready.challenge; }, f => { f.page.url = () => 'https://other.invalid'; }
+  ]) {
+    const f = exchangeFixture();
+    change(f);
+    await refusedExchange(f, []);
+    assert.ok(!f.trace.clicked);
+  }
+});
+
+test('A2 refuses a stale or unsafe panel before the removal command', async t => {
+  let now = 1800000000000;
+  t.mock.method(Date, 'now', () => now);
+  for (const changes of [{admin: true}, {role: 'operator'}, {pollGeneration: 8}, {offline: true}, {workerPoll: true},
+    {onPoll(count) { if (count === 2) now += 10000; }}]) {
+    const f = exchangeFixture('desktop', changes);
+    await refusedExchange(f, []);
+    assert.equal(f.trace.targets.length, 0);
+  }
+});
+
+test('A2 never retries an uncertain command or a failed notification', async () => {
+  for (const changes of [{failSend: 'remove'}, {lostRemoval: true, failedWrite: true},
+    {receipt: {extra: 'private'}}, {foreign: true}, {relogin: true}, {code: 4403}]) {
+    const f = exchangeFixture('terminal', changes);
+    await refusedExchange(f, ['remove']);
+    assert.equal(f.trace.releases, 2);
+    assert.ok(!f.trace.listener);
+  }
+  await refusedExchange(exchangeFixture('terminal', {failSend: 'observed'}), ['remove', 'observed']);
+  await refusedExchange(exchangeFixture('terminal', {failSend: 'verified'}), ['remove', 'observed', 'verified']);
+});
+
+test('A2 verifies the original page, login, restored membership and fresh challenge', async () => {
+  for (const onRestore of [
+    (_, c) => { c.login = 'private-replacement'; }, (_, c) => { c.user = 'f'.repeat(32); },
+    (_, c) => { c.admin = true; }, (_, c) => { c.role = 'viewer'; }, (_, c) => { c.duplicate = true; },
+    f => { f.sandbox.navigator.serviceWorker.controller = {}; },
+    f => { f.sandbox.document = {...f.sandbox.document}; },
+    f => { f.page.mainFrame = () => ({}); }, f => { f.sandbox.window.__workflowSockets.length = 0; }
+  ]) {
+    const f = exchangeFixture('terminal', {onRestore});
+    await refusedExchange(f, ['remove', 'observed']);
+    assert.equal(f.trace.releases, 2);
+  }
+  await refusedExchange(exchangeFixture('desktop', {missing: true}), ['remove', 'observed']);
+  for (const restored of [{stage: 'removed'}, {extra: true}, {challenge: '1'.repeat(32)},
+    {challenge: '0'.repeat(32)}, {challenge: 'private'}]) {
+    const f = exchangeFixture();
+    Object.assign(f.peer.restored, restored);
+    await refusedExchange(f, ['remove', 'observed']);
   }
 });

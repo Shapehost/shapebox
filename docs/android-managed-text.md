@@ -159,16 +159,16 @@ viewer, foreign-project and foreign-session denial checks; compile-only selectio
 is not credited as execution.
 
 The [Linux and PostgreSQL results](#reviewed-linux-and-postgresql-evidence)
-below cover the earlier implementation. The current v5 test helper was
-installed and selected on a [fresh isolated boot](reports/android-first-boot-2026-12-30.md#fresh-input-recheck).
-The no-editor probe failed before the observer could verify a refusal.
-Selection alone cannot establish that the IME has a listening socket.
-Service binding, peer checks, focused text entry, browser verification
-and replay protection still need live evidence.
+below cover the earlier implementation. On 31 December the
+[first isolated probe](reports/android-first-boot-2026-12-30.md#landscape-check-on-31-december)
+verified the expected no-editor refusal and stopped at landscape rotation.
+A [fresh build](reports/android-builder-2026-12-31.md#isolated-input-result)
+confirmed the refusal, rotated to landscape, rejected a stale rotation
+and returned to portrait.
 
-The isolated probe also checks rotation and stale display epochs after
-a verified refusal. It has yet to reach those checks. Managed orientation,
-fork and repeated suspend and resume need their own evidence.
+Focused text entry, replay protection, browser input, managed
+orientation, fork and repeated suspend and resume still need live
+evidence. The refusal covers one operation on an isolated guest.
 
 ## Reviewed Linux and PostgreSQL evidence
 

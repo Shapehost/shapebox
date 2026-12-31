@@ -8,7 +8,12 @@ timed out during cold readiness and completed zero cycles. The
 [first isolated boot](../reports/android-first-boot-2026-12-30.md#observations)
 passed. A [second build](../reports/android-first-boot-2026-12-30.md#second-build-and-input-checks)
 failed during readiness. A [fresh boot](../reports/android-first-boot-2026-12-30.md#fresh-input-recheck)
-failed at the text check. Keep both builds out of managed use pending fresh review.
+and the [next build](../reports/android-first-boot-2026-12-30.md#third-build-with-the-managed-ime)
+failed at the text check. The [31 December build](../reports/android-first-boot-2026-12-30.md#landscape-check-on-31-december)
+confirmed the no-editor refusal and stopped at landscape rotation.
+A [fresh candidate](../reports/android-builder-2026-12-31.md#isolated-input-result)
+passed the full isolated input check. A managed run needs a separate
+review of the installation, authority and candidate digests.
 M6-01–05 and M0-10 remain open pending the applicable reviewed runs below.
 
 Use the following order. Each run needs authorization.
