@@ -106,73 +106,75 @@ func INS01RunInstaller(args []string, keys INS01ChildKeys, open INS01OpenInstall
 	}
 	owner, err := ins01PrivateDir(ins01OwnerPath)
 	if err != nil {
-		return ErrRecoveryRequired
+		return x.refuse(ctx, init.Instruction.Reviewed, "child-owner")
 	}
 	defer release(owner)
 	guard, err := init.watch(ctx, relay, owner)
 	if err != nil {
-		return ErrRecoveryRequired
+		return x.refuse(ctx, init.Instruction.Reviewed, "child-watch")
 	}
 	launch, cancel := context.WithDeadline(ctx, init.Instruction.Forward)
 	defer cancel()
-	attempt := init.invoke(launch, guard, x, open, args)
-	if x.closeWitnesses(launch, init.Instruction.Reviewed) != nil || attempt != nil || guard.check(launch) != nil {
+	if why := init.invoke(launch, guard, x, open, args); why != "" {
+		return x.refuse(launch, init.Instruction.Reviewed, why)
+	}
+	if x.closeWitnesses(launch, init.Instruction.Reviewed) != nil || guard.check(launch) != nil {
 		return ErrRecoveryRequired
 	}
 	return nil
 }
 
-func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Exchange, open INS01OpenInstaller, args []string) (result error) {
+func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Exchange, open INS01OpenInstaller, args []string) (result string) {
 	plan, err := LoadPlan(ins01PlanFile)
 	if err != nil || w.check(ctx) != nil {
-		return ErrRecoveryRequired
+		return "child-plan"
 	}
 	dirs, err := openINS01LaunchRoots(ctx, plan)
 	if err != nil {
-		return ErrRecoveryRequired
+		return "child-directories"
 	}
 	defer func() {
-		if dirs.close() != nil {
-			result = ErrRecoveryRequired
+		if dirs.close() != nil && result == "" {
+			result = "child-close"
 		}
 	}()
-	child, source, err := v.Instruction.reconstruct(ctx, dirs, w.check, x.forward)
-	if err != nil {
-		return ErrRecoveryRequired
+	child, source, why := v.Instruction.reconstruct(ctx, dirs, w.check, x.forward)
+	if why != "" {
+		return why
 	}
 	defer func() {
-		if source.close() != nil {
-			result = ErrRecoveryRequired
+		if source.close() != nil && result == "" {
+			result = "child-close"
 		}
 	}()
 	release := func(f *os.File) {
-		if f.Close() != nil {
-			result = ErrRecoveryRequired
+		if f.Close() != nil && result == "" {
+			result = "child-close"
 		}
 	}
 	health, err := ins01PrivateDir(ins01HealthPath)
 	if err != nil {
-		return ErrRecoveryRequired
+		return "child-health"
 	}
 	defer release(health)
 	freeze, err := ins01PrivateDir(ins01FreezePath)
 	if err != nil {
-		return ErrRecoveryRequired
+		return "child-freeze"
 	}
 	defer release(freeze)
 	a, e := freezeDirectoryStamp(freeze, false)
 	b, f := freezeDirectoryStamp(health, false)
 	if e != nil || f != nil || a.Dev == b.Dev && a.Ino == b.Ino || w.check(ctx) != nil {
-		return ErrRecoveryRequired
+		return "child-dirs"
 	}
 	links, err := open(ctx, v.Channels, v.Instruction.Pair)
 	if err != nil || links.Installer.Listener == nil {
-		return ErrRecoveryRequired
+		return "child-open"
 	}
 	defer links.Installer.Listener.Close()
 	channels, err := links.bind(ctx, v.Instruction, health)
 	if err != nil || w.check(ctx) != nil || child.attempt.observation == nil {
-		return ErrRecoveryRequired
+		return "child-bind"
 	}
 	in := child.attempt.observation.input
 	guard := &ins01StageHolders{pid: os.Getpid(), state: in.state, reviewed: v.Instruction.Reviewed, live: in.protected}
@@ -181,8 +183,20 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 	child.attempt.freezeDir = freeze
 	child.attempt.observation.channels = channels
 	child.attempt.observation.protect = guard.check
-	if child.runInherited(ctx, args) != nil || !barrier.passed.Load() || barrier.lost.Load() || guard.lost.Load() || guard.stage.Load() == nil || guard.agent.Load() == nil || !source.intact(ctx) || w.check(ctx) != nil {
-		return ErrRecoveryRequired
+	if child.runInherited(ctx, args) != nil {
+		switch {
+		case guard.lost.Load():
+			return "child-lock"
+		case barrier.lost.Load():
+			return "child-exclusive"
+		case guard.stage.Load() != nil:
+			return "child-stage"
+		default:
+			return "child-inherited"
+		}
 	}
-	return nil
+	if !barrier.passed.Load() || barrier.lost.Load() || guard.lost.Load() || guard.stage.Load() == nil || guard.agent.Load() == nil || !source.intact(ctx) || w.check(ctx) != nil {
+		return "child-barrier"
+	}
+	return ""
 }

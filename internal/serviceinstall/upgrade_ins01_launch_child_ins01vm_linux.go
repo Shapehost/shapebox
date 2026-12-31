@@ -79,15 +79,15 @@ func (v ins01Instruction) authority() (upgradeLaunchScope, error) {
 // Reopening the exact installation here keeps the issuer row, observed
 // source generation, two signed packages, original plan and authority on
 // the correct side of the process boundary.
-func (v ins01Instruction) reconstruct(ctx context.Context, dirs ins01LaunchRoots, exclusive func(context.Context) error, send ins01LaunchForward) (*installedChild, *ins01StageInput, error) {
+func (v ins01Instruction) reconstruct(ctx context.Context, dirs ins01LaunchRoots, exclusive func(context.Context) error, send ins01LaunchForward) (*installedChild, *ins01StageInput, string) {
 	scope, err := v.authority()
 	until, ok := ctx.Deadline()
 	if err != nil || !ok || !until.Equal(v.Forward) || upgradeReviewExpired(ctx) || exclusive == nil || send == nil || exclusive(ctx) != nil {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, "child-scope"
 	}
 	p, err := LoadPlan(ins01PlanFile)
 	if err != nil || p.Digest != scope.installation || p.Snapshot.BootID != scope.boot || !dirs.holds(p) {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, "child-installation"
 	}
 	in := dirs.input(p, exclusive)
 	next := upgradeProposal{Plan: v.Plan, Review: v.Review, Observation: v.Observation, Clock: func() time.Time { return time.Now().UTC() }}
@@ -149,9 +149,12 @@ func (v ins01Instruction) reconstruct(ctx context.Context, dirs ins01LaunchRoots
 		if source != nil {
 			source.close()
 		}
-		return nil, nil, ErrRecoveryRequired
+		if ins01ChildFailure(why) {
+			return nil, nil, why
+		}
+		return nil, nil, "child-continuity"
 	}
 	a := installedUpgradeAttempt{source: source.source, opt: dirs.forms.opt, units: dirs.forms.units, config: dirs.forms.config, exclusive: in.protected,
 		observation: &installerObservation{input: in.cloneTrust()}}
-	return &installedChild{scope: scope, attempt: a, path: scope.dataDir, witness: in.witness, source: in.catalog, prior: in.prior, rows: in.rows, next: next, approval: v.Approval}, source, nil
+	return &installedChild{scope: scope, attempt: a, path: scope.dataDir, witness: in.witness, source: in.catalog, prior: in.prior, rows: in.rows, next: next, approval: v.Approval}, source, ""
 }

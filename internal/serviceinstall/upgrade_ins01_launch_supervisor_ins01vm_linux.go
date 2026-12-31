@@ -190,7 +190,7 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	serverErr, observerErr := <-served, <-observed
 	retired := s.retire()
 	if err != nil {
-		return zero, "launch-installed"
+		return zero, s.refusal()
 	}
 	if serverErr != nil || observerErr != nil || retired != nil || t.failed.Load() || t.record.Load() == nil || !pin.occupied.Load() || !relay.intact() ||
 		!terminal.Valid() || terminal.Plan != d.reviewed || terminal.Outcome != "completed" || d.in.protected(step) != nil || upgradeReviewExpired(step) {

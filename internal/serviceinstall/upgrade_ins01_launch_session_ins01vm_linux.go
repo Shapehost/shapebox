@@ -14,6 +14,7 @@ import (
 // authenticated child. Publish the exact PID with its pidfd retained through
 // Wait. Closing the auxiliary channel does not release the service lease.
 type ins01LaunchSession struct {
+	phase                             string // written only by serve, read after joining it
 	barrier                           *ins01SupervisorBarrier
 	timeline                          *ins01LaunchTimeline
 	relay                             ins01RelayPin
@@ -61,6 +62,7 @@ func (s *ins01LaunchSession) serve(ctx context.Context, listener *os.File, reque
 	if d.in.protected == nil || d.in.protected(ctx) != nil || !validHash(d.reviewed) {
 		return s.fail()
 	}
+	s.phase = "accept"
 	peer, err := s.relay.accept(ctx, listener)
 	if err != nil {
 		return s.fail()
@@ -70,10 +72,12 @@ func (s *ins01LaunchSession) serve(ctx context.Context, listener *os.File, reque
 			err = s.fail()
 		}
 	}()
+	s.phase = "peer"
 	child, pid, err := s.relay.authorize(ctx, peer, false)
 	if err != nil {
 		return s.fail()
 	}
+	s.phase = "process"
 	s.process = pid
 	live := func(step context.Context) error {
 		if !s.ended.Load() && !s.failed.Load() && child.intact(step) && s.timeline.holds(step) && d.in.protected(step) == nil &&
@@ -87,8 +91,16 @@ func (s *ins01LaunchSession) serve(ctx context.Context, listener *os.File, reque
 		return s.fail()
 	}
 	x := newINS01Exchange(child)
-	if x.serveStart(ctx, d, request, s.timeline, s.issue) != nil ||
-		x.serveWitnesses(ctx, d.reviewed, s.answer) != nil || !s.barrier.used.Load() || !x.closed.Load() || x.lost.Load() || s.failed.Load() ||
+	s.phase = "begin"
+	if x.serveStart(ctx, d, request, s.timeline, s.issue, &s.phase) != nil {
+		return s.fail()
+	}
+	s.phase = "requests"
+	if x.serveWitnesses(ctx, d.reviewed, s.answer) != nil {
+		return s.fail()
+	}
+	s.phase = "retirement"
+	if !s.barrier.used.Load() || !x.closed.Load() || x.lost.Load() || s.failed.Load() ||
 		!s.announced.Load() || h.lost.Load() || h.data.Load() == nil || h.agent.Load() == nil ||
 		h.stage.Load() == nil || h.stage.Load() != s.timeline.stage.Load() || !s.ended.CompareAndSwap(false, true) {
 		return s.fail()

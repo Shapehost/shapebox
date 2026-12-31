@@ -1,0 +1,70 @@
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch
+
+package serviceinstall
+
+import (
+	"context"
+	"time"
+)
+
+// The private test relay never returns a launch decision from diagnostics.
+// Only a child already provisioned with the reviewed plan may identify one
+// of these failure points. There is no raw error text, path or signature.
+func ins01ChildFailure(stage string) bool {
+	switch stage {
+	case "child-owner", "child-watch", "child-plan", "child-directories", "child-scope",
+		"child-installation", "child-issuance", "child-grant", "child-source", "child-candidate",
+		"child-pins", "child-trust", "child-continuity", "child-health", "child-freeze",
+		"child-dirs", "child-open", "child-bind", "child-inherited", "child-exclusive",
+		"child-lock", "child-stage", "child-barrier", "child-close":
+		return true
+	}
+	return false
+}
+
+// A failure consumes the existing turn on both sides, even if a peer
+// incorrectly sends a positive response. No retry or retirement follows it.
+func (x *ins01Exchange) refuse(ctx context.Context, reviewed, stage string) error {
+	if x == nil {
+		return ErrRecoveryRequired
+	}
+	defer x.lost.Store(true)
+	if ctx == nil || !validHash(reviewed) || !ins01ChildFailure(stage) || x.lost.Load() || x.closed.Load() {
+		return ErrRecoveryRequired
+	}
+	step, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	q := ins01LaunchChallenge{Role: stage, Reviewed: reviewed}
+	_, _ = ins01Call(step, x, false, q, func(ins01LaunchAnswer) bool { return false })
+	return ErrRecoveryRequired
+}
+
+// Call only after both session goroutines have joined. The serving
+// goroutine owns phase. Other evidence is observed directly by the owner.
+// A service failure is never upgraded to a positive terminal here.
+func (s *ins01LaunchSession) refusal() string {
+	if s == nil || s.timeline == nil {
+		return "launch-installed"
+	}
+	t := s.timeline
+	if ins01ChildFailure(s.phase) {
+		return "launch-" + s.phase
+	}
+	if t.failed.Load() {
+		return "launch-stage-guard"
+	}
+	if t.record.Load() != nil {
+		return "launch-observed-intent"
+	}
+	if s.announced.Load() {
+		return "launch-data-held"
+	}
+	if s.phase == "accept" && (t.pin.occupied == nil || !t.pin.occupied.Load()) {
+		return "launch-unreserved"
+	}
+	switch s.phase {
+	case "accept", "peer", "process", "begin", "instruction", "owner-pins", "issue", "delivery", "requests", "inventory", "issuer", "measurement", "retirement":
+		return "launch-" + s.phase
+	}
+	return "launch-installed"
+}

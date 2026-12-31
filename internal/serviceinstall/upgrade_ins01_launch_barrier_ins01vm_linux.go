@@ -99,9 +99,19 @@ func (s *ins01LaunchSession) answer(ctx context.Context, q ins01LaunchChallenge)
 		return zero, s.fail()
 	}
 	d := s.timeline.draft
+	if ins01ChildFailure(q.Role) {
+		if validHash(d.reviewed) && q == (ins01LaunchChallenge{Role: q.Role, Reviewed: d.reviewed}) {
+			s.phase = q.Role
+		}
+		return zero, s.fail()
+	}
 	if q.Role != ins01ConfirmMeasurement {
+		if q.Role == "issuer" || q.Role == "inventory" {
+			s.phase = q.Role
+		}
 		return d.answer(ctx, q)
 	}
+	s.phase = "measurement"
 	b := s.barrier
 	h := s.holder.Load()
 	if b == nil || b.arrived == nil || b.measured == nil || q != (ins01LaunchChallenge{Role: ins01ConfirmMeasurement, Reviewed: d.reviewed}) ||
