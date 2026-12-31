@@ -16,6 +16,7 @@ import (
 type ins01WriterMonitor struct {
 	live   runningUpgradeUnits
 	worker func() bool
+	staged bool
 }
 
 func (w *ins01InstalledWriter) watch(live runningUpgradeUnits, worker func() bool) bool {
@@ -26,7 +27,7 @@ func (w *ins01InstalledWriter) watch(live runningUpgradeUnits, worker func() boo
 		live.nodeProcess.executable != live.process.executable || !live.node.validInvocation() || !live.helper.validInvocation() {
 		return false
 	}
-	w.monitor = ins01WriterMonitor{live, worker}
+	w.monitor = ins01WriterMonitor{live: live, worker: worker, staged: w.staged()}
 	return true
 }
 
@@ -79,7 +80,7 @@ func (m ins01WriterMonitor) observe(ctx context.Context, p Plan, digest string) 
 	if err != nil || boot != pin.bootID {
 		return zero, ErrRecoveryRequired
 	}
-	obs, err := readRunningUpgradeUnits(ctx, p, boot, showRunningUpgradeUnit)
+	obs, err := readRunningUpgradeUnits(ctx, p, boot, ins01PairShow(m.staged, p, showRunningUpgradeUnit))
 	if err != nil || obs.helper != pin.helper || obs.node != pin.node || obs.pinRunningGroups() != nil ||
 		!ins01WriterProcess(ctx, pin.process, 0, helperMemoryCgroup+"/supervisor") ||
 		!ins01WriterProcess(ctx, pin.nodeProcess, UID, nodeMemoryCgroup) {
@@ -104,9 +105,9 @@ func (m ins01WriterMonitor) sample(step context.Context, c *writerJournalClaim, 
 	l := c.reservation.life
 	live := func() bool {
 		return !upgradeReviewExpired(step) && c.held() && c.reservation.holds(l.forward, v) && l.intact(step) == nil &&
-			v.binding(c.ctx) == c.binding && c.permit.matches(c.ctx, v, c.ticket) && m.worker != nil && m.worker()
+			len(c.binding) == 64 && c.permit.matchedBinding(c.ctx, v, c.ticket) == c.binding && m.worker != nil && m.worker()
 	}
-	if !live() || requireCurrentUnits(step, installed, showUpgradeReload) != nil {
+	if !live() || requireINS01Current(step, installed, m.staged) != nil {
 		return false
 	}
 	got, err := captureRestoredFleetSource(step, installed, v.scope.reviewed, v.scope.generation,

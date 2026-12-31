@@ -10,6 +10,18 @@ import (
 	"time"
 )
 
+// Measure just the synchronous owner lifetime checks made by one binding.
+// The forward deadline is a separate context and is never substituted.
+type journalOwnerReads struct {
+	context.Context
+	reads int
+}
+
+func (o *journalOwnerReads) Deadline() (time.Time, bool) {
+	o.reads++
+	return o.Context.Deadline()
+}
+
 // Reuse the two signed writer releases and the independent reservation
 // fixture. The second decision belongs only to this subtest.
 func checkWriterJournalPermission(t *testing.T, step context.Context, v writerIntentTransport, signer ed25519.PrivateKey) {
@@ -39,6 +51,26 @@ func checkWriterJournalPermission(t *testing.T, step context.Context, v writerIn
 		p.matches(v.owner, v, ticket) || v.matches(step, binding, ticket) {
 		t.Fatal("journal and installed comparisons were interchangeable")
 	}
+	t.Run("one binding per comparison", func(t *testing.T) {
+		owner := &journalOwnerReads{Context: v.owner}
+		fresh := v
+		fresh.owner = owner
+		if fresh.binding(step) != binding || owner.reads == 0 {
+			t.Fatal("missing approval check")
+		}
+		cost := owner.reads
+		for range 2 {
+			owner.reads = 0
+			if p.matchedBinding(step, fresh, ticket) != binding || owner.reads != cost {
+				t.Fatal("reused or repeated a transport binding")
+			}
+		}
+		fresh.source.process.start++
+		if p.matchedBinding(step, fresh, ticket) != "" || p.matchedBinding(step, v, original) != "" ||
+			p.matchedBinding(step, v, append(bytes.Clone(ticket), 0)) != "" {
+			t.Fatal("returned a binding after drift or a ticket mismatch")
+		}
+	})
 	bad := s
 	bad.intent.signature = p.signature
 	if bad.admissionTicket(trust) != nil {
@@ -142,7 +174,7 @@ func checkWriterJournalPermission(t *testing.T, step context.Context, v writerIn
 					t.Fatal("invalid pins were signable")
 				}
 			}
-			if q.ticket(ctx, changed) != nil || q.matches(ctx, changed, ticket) {
+			if q.ticket(ctx, changed) != nil || q.matches(ctx, changed, ticket) || q.matchedBinding(ctx, changed, ticket) != "" {
 				t.Fatal("accepted invalid journal permission")
 			}
 		})

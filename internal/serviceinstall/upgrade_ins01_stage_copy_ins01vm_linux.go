@@ -107,7 +107,7 @@ func (t *ins01StagedTarget) copy(ctx context.Context, b ins01StageBoundary, key 
 			return ErrRecoveryRequired
 		}
 		live, err := w.observe(step, proof.Installed, proof.Installed.Agent.SHA256)
-		if err != nil || live != w.monitor.live || requireCurrentUnits(step, proof.Installed, showUpgradeReload) != nil ||
+		if err != nil || live != w.monitor.live || requireINS01Current(step, proof.Installed, w.staged()) != nil ||
 			!b.originals(step) || !g.active(c) || !w.roots.intact() || !b.stage.intact() {
 			return ErrRecoveryRequired
 		}

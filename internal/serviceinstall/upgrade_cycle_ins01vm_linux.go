@@ -197,6 +197,17 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 	}
 	defer func() {
 		if stop() != "" || upgradeReviewExpired(ctx) {
+			// Failure always takes precedence. Preserve only a fixed
+			// stage label when the deadline interrupts a reviewed VM.
+			trial := reviewedINS01Retention(ctx)
+			if trial != nil && trial.staged() {
+				switch why {
+				case "stage-copy", "stage-release", "stage-journal", "stage-observation", "stage-readback",
+					"writer-recovery", "reservation-occupied", "reservation-final", "echo-changed", "cycle-changed":
+					why = "cycle-loss " + why
+					return
+				}
+			}
 			why = "cycle-loss"
 		}
 	}()
@@ -222,7 +233,7 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		// interval. Check the original live identities on every guard.
 		prior = func(step context.Context) error {
 			now, err := trial.observe(step, p, p.Agent.SHA256)
-			if err != nil || now != first.live || requireCurrentUnits(step, p, showUpgradeReload) != nil {
+			if err != nil || now != first.live || requireINS01Current(step, p, trial.staged()) != nil {
 				return ErrRecoveryRequired
 			}
 			return nil
@@ -244,4 +255,63 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 		return "cycle-changed"
 	}
 	return ""
+}
+
+// The staged VM keeps each systemctl command and its own output bound.
+// Overlap only the two reads within a single existing parser call. Start
+// after its prechecks, join both before returning any bytes, and never
+// share results across process, generation or manager checks.
+func ins01PairShow(staged bool, p Plan, show func(context.Context, string) ([]byte, error)) func(context.Context, string) ([]byte, error) {
+	if !INS01StageEnabled || !staged || p.Forwarding != nil || show == nil {
+		return show
+	}
+	var next string
+	var pending []byte
+	return func(ctx context.Context, unit string) ([]byte, error) {
+		if next != "" {
+			raw := pending
+			pending = nil
+			if unit != next || len(raw) == 0 || upgradeReviewExpired(ctx) {
+				return nil, ErrRecoveryRequired
+			}
+			return raw, nil
+		}
+		switch unit {
+		case helperUnitName:
+			next = nodeUnitName
+		case nodeUnitName:
+			next = helperUnitName
+		default:
+			return nil, ErrRecoveryRequired
+		}
+		pair, cancel := context.WithCancel(ctx)
+		defer cancel()
+		read := func(name string) []byte {
+			if !upgradeReviewExpired(pair) {
+				raw, err := show(pair, name)
+				if err == nil && len(raw) != 0 && !upgradeReviewExpired(pair) {
+					return raw
+				}
+			}
+			cancel()
+			return nil
+		}
+		var second []byte
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			second = read(next)
+		}()
+		first := read(unit)
+		<-done
+		if first == nil || second == nil || upgradeReviewExpired(pair) {
+			return nil, ErrRecoveryRequired
+		}
+		pending = second
+		return first, nil
+	}
+}
+
+func requireINS01Current(ctx context.Context, p Plan, staged bool) error {
+	return requireCurrentUnits(ctx, p, ins01PairShow(staged, p, showUpgradeReload))
 }

@@ -41,8 +41,8 @@ func ins01WriterMessage(c *writerJournalClaim) []byte {
 		!watch.accepts(c.ctx) || l.lease == nil || l.ctx == nil || !l.waitedAt.IsZero() || os.Getpid() <= 1 ||
 		s.dataDir != "/var/lib/shapebox" || a.source.Version != ins01R1 || a.operator.Release.Version != ins01R2 ||
 		a.sourceAgent != ins01CycleAgent || !c.held() || !c.reservation.holds(l.forward, v) ||
-		len(c.slot) != 64 || c.permit.pins.slot(v) != c.slot || len(c.binding) != 64 || v.binding(c.ctx) != c.binding ||
-		!c.permit.matches(c.ctx, v, c.ticket) {
+		len(c.slot) != 64 || c.permit.pins.slot(v) != c.slot || len(c.binding) != 64 ||
+		c.permit.matchedBinding(c.ctx, v, c.ticket) != c.binding {
 		return nil
 	}
 	until, ok := supervisorDeadline(l.ctx, s.reviewed, s.boot)
