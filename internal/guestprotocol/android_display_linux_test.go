@@ -31,6 +31,9 @@ func TestAndroidDisplayFencesContainerRestartAndFixedInput(t *testing.T) {
 		if args[0] == "inspect" {
 			return json.Marshal([]androidDisplayIdentity{current})
 		}
+		if args[len(args)-1] == "fixed-to-user-rotation" {
+			return []byte("enabled"), nil
+		}
 		if args[len(args)-1] == "user-rotation" {
 			if !locked {
 				return []byte("free"), nil
