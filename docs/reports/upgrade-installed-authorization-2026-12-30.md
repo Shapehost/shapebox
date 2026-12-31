@@ -604,3 +604,45 @@ or restart. Independent custody and installed recovery remain open.
 | Result | `6603637374ef2bd392b9239ff0dfc27c2bc315639d37f69dc13cc614f76b879d` |
 | Review | `c1d048f75dc3be730f8eec4fb2820277a99ca88d52c906badfca7dad3a8213ee` |
 | Cleanup | `72c1adf189d19e768895ae64a38cca7af03b31255bb90516560cab176e0e0666` |
+
+## Closing node admission on 31 December
+
+A fresh installation ran
+`620c483bb9c8567c312670e6a9d0db05abff96d8` with the
+[separate permission to stop the node](../testing/upgrade-installed-helper.md#witness-a-stopped-node-and-retained-helper).
+All eight database counts were one. The owner and independent inventory
+agreed on four records including `admission_closed`, the retained
+reservation and the staged release. The original node exited, the
+original helper stayed running and neither service restarted.
+The verifier repeated its checks six times over 36.553 seconds.
+Heartbeat sequence 5 and its timestamp stayed unchanged in the API
+and database. The grant and replay took 29.727 seconds of 30, including
+23.133 seconds for the receipt with a 25-second deadline. The helper
+reported 65 observations, 5.926 seconds of aggregate generation checks,
+12,053,002,000 logical bytes and zero read errors. The VM powered off
+after 247.83 seconds. Disposal recovered 1,588,420,608 bytes.
+
+Two earlier stops failed before the fourth record. A second observation
+found all three systemd exit and state timestamps at zero for the
+inactive, disabled node. Holding a reference from the test reviewer
+preserved the observation. That first comparison then failed the
+verifier, which still required a live heartbeat after the deliberate
+stop. The final verifier kept freshness checks through issuance and
+checked the exact prior heartbeat after stopping. An intervening trial
+refused continuity before writing any upgrade records. The successful
+run waited for the worker's next retention update before issuing the
+grant. Each attempt used a new installation.
+
+The reviewer held the reference outside the command. The experiment
+ends before freezing the helper, changing service files, starting
+the replacement or recovering an interrupted upgrade. INS-01 remains
+open.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `28c571d73f4dc2b466b8c2baef2c9e56dc521a9981684adaab7d232f2c56c619` |
+| Occupied slot | `56358d3df69c29c894f52fb3dfff47a655387af3a61571dacb700dcf2cc71136` |
+| Retained inventory | `467f7d2dec829b363ada41f12f0ed79b6dd2cb9c0e4f60b37f7c5ff750afcc1f` |
+| Result | `f8e12dd53ba34f2900907fb21b0045c553133792f2aa608174799c54bf7e5d20` |
+| Review | `0eedd0d02f65cb36344b440eec3042f5c3c201625036c26deb0132ec40eecf56` |
+| Cleanup | `21c8ef8b4999abe56341ddfc29a3ce90e1b4baed1c09061666a65b3cb0bc481b` |
