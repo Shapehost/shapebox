@@ -63,17 +63,23 @@ func ins01Receive(r io.Reader, dst any) error {
 	return nil
 }
 
-func ins01ReviewDevice() string {
-	const name = "/dev/virtio-ports/sb.review"
-	if os.Getenv("SB_INS01_REVIEW_SERIAL") != name {
+func ins01ReviewDevice() string { return ins01ApprovalDevice(false) }
+
+func ins01ApprovalDevice(coordinate bool) string {
+	name, variable := "sb.review", "SB_INS01_REVIEW_SERIAL"
+	if coordinate {
+		name, variable = "sb.coordinate", "SB_INS01_COORDINATE_SERIAL"
+	}
+	path := "/dev/virtio-ports/" + name
+	if os.Getenv(variable) != path {
 		return ""
 	}
-	target, err := filepath.EvalSymlinks(name)
+	target, err := filepath.EvalSymlinks(path)
 	if err != nil || !regexp.MustCompile("^/dev/vport[0-9]+p[0-9]+$").MatchString(target) {
 		return ""
 	}
 	raw, err := os.ReadFile("/sys/class/virtio-ports/" + filepath.Base(target) + "/name")
-	if err != nil || string(raw) != "sb.review\n" {
+	if err != nil || string(raw) != name+"\n" {
 		return ""
 	}
 	return target
@@ -93,6 +99,29 @@ func ins01Gate(ctx context.Context, side, local string, review bool) (string, er
 	if review {
 		path = ins01ReviewDevice()
 	} else if path != want {
+		return "", errINS01Peer
+	}
+	return ins01ExchangePin(ctx, side, local, path, review)
+}
+
+// The second approval is independent of the login channel. Neither party
+// may authorize the live registration with its earlier login digest.
+func (l *ins01Link) approveReview(ctx context.Context, digest string) error {
+	if l == nil || !l.issued.Load() || l.local == nil || l.local.root == nil || l.peer == nil || l.peer.root == nil ||
+		!ins01ExpectedPin(digest) || digest == l.local.public.Pair || digest == l.loginReview(os.Getenv("SB_INS01_TEST_SHA256")) ||
+		os.Getenv("SB_INS01_ACTION") != "peer-coordinate-v1" {
+		return errINS01Peer
+	}
+	path, login := ins01ApprovalDevice(true), ins01ReviewDevice()
+	if path == "" || login == "" || login == path {
+		return errINS01Peer
+	}
+	_, err := ins01ExchangePin(ctx, l.local.public.Side, digest, path, true)
+	return err
+}
+
+func ins01ExchangePin(ctx context.Context, side, local, path string, review bool) (string, error) {
+	if ctx == nil || side != ins01Installed && side != ins01Operator || !ins01ExpectedPin(local) {
 		return "", errINS01Peer
 	}
 	until, ok := ctx.Deadline()
