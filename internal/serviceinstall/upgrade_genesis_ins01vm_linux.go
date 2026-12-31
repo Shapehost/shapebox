@@ -39,17 +39,24 @@ type ins01VMFirst struct {
 	expiry   time.Time
 }
 
-type ins01VMConsumer func(context.Context, context.CancelFunc, ins01VMFirst, func(context.Context) (upgradegrant.GenesisLease, error)) string
+type ins01VMCheck func(context.Context, ins01VMFirst, upgradeInitialInstall, upgradeReleaseArchive) string
+
+type ins01VMConsumer func(context.Context, context.Context, context.CancelFunc, ins01VMFirst, func(context.Context) (upgradegrant.GenesisLease, error)) string
 
 func withINS01VMGenesis(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, use ins01VMConsumer) string {
-	return withINS01VMInstallation(ctx, p, path, pair, completion, enrolled, func(first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
+	return withINS01VMInstallation(ctx, p, path, pair, completion, enrolled, func(ctx context.Context, first ins01VMFirst, initial upgradeInitialInstall, archive upgradeReleaseArchive) string {
+		if use == nil {
+			if why := first.proveCycle(ctx); why != "" {
+				return why
+			}
+		}
 		return first.exercise(ctx, initial, archive, use)
 	})
 }
 
 // Share the pinned installation, enrollment and process checks. Each
 // observation supplies its own witnesses and has no access to earlier keys.
-func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, check func(ins01VMFirst, upgradeInitialInstall, upgradeReleaseArchive) string) string {
+func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion string, enrolled INS01VMEnrollment, check ins01VMCheck) string {
 	plan, err := PlanFileBytes(p)
 	if err != nil || upgradeReviewExpired(ctx) || ValidatePlan(p) != nil || os.Geteuid() != 0 ||
 		p.Snapshot.Architecture != "amd64" || p.Forwarding != nil || p.RuntimeTrust == nil ||
@@ -131,7 +138,7 @@ func withINS01VMInstallation(ctx context.Context, p Plan, path, pair, completion
 	var step string
 	after, err := withRunningProcesses(ctx, live.node.MainPID, live.helper.MainPID, func() (runningUpgradeUnits, error) {
 		first := ins01VMFirst{p, review, live, in, pin, enrolled, expiry}
-		step = check(first, initial, archive)
+		step = first.inspectCycle(ctx, initial, archive, check)
 		if step != "" {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
@@ -219,7 +226,7 @@ func (first ins01VMFirst) exercise(ctx context.Context, initial upgradeInitialIn
 	}
 	if use != nil {
 		first.in = in
-		if why := use(observer, cancel, first, verify); why != "" {
+		if why := use(ctx, observer, cancel, first, verify); why != "" {
 			return why
 		}
 		if len(seen) != len(order) {

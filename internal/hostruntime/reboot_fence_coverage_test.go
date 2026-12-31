@@ -20,6 +20,7 @@ import (
 var nonOwnerLockSites = map[string]string{
 	"internal/serviceinstall/upgrade_owner_lease_linux.go:lockUpgradeServiceOwner":                 "supervisor and diagnostic exclusion on the same pre-existing service-owner.lock, no owner workspace writes",
 	"internal/serviceinstall/upgrade_genesis_ins01vm_linux.go:probeINS01VMData":                    "disposable installation DATA contention and release probe, no owner workspace writes",
+	"internal/serviceinstall/upgrade_cycle_ins01vm_linux.go:ins01VMFirst.inspectCycle":             "disposable VM inspection of the pinned service-agent directory across one exec cycle, no owner workspace writes",
 	"internal/hostruntime/fleet_handoff_linux.go:FleetHandoff.ClaimFleet":                          "installer handoff of the existing host-global fleet identity lease, no workspace access",
 	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":                        "independent rollback confirmation digest directory outside installation DATA and owner workspaces",
 	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":                         "independent inventory custodian digest directory outside installation DATA and owner workspaces",
@@ -84,16 +85,17 @@ var nonOwnerLockSites = map[string]string{
 // These sites are classified for exactly one acquisition on the reviewed
 // descriptor. Additional acquisitions or different modes need fresh review.
 var singleLockCalls = map[string]string{
-	"internal/serviceinstall/upgrade_owner_lease_linux.go:lockUpgradeServiceOwner":   "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/serviceinstall/upgrade_genesis_ins01vm_linux.go:probeINS01VMData":      "unix.Flock(int(in.state.data.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/hostruntime/fleet_handoff_linux.go:FleetHandoff.ClaimFleet":            "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":          "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":           "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/serviceinstall/upgrade_agent_lock_linux.go:pinUpgradeAgentLock":        "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                 "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/machines/preview_customer_operator_config_linux.go:openCustomerReview": "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)",
-	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                     "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/nodeclient/guest_exec.go:Client.ReconcileExec":                         "syscall.Flock(int(root.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)",
+	"internal/serviceinstall/upgrade_owner_lease_linux.go:lockUpgradeServiceOwner":     "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/serviceinstall/upgrade_genesis_ins01vm_linux.go:probeINS01VMData":        "unix.Flock(int(in.state.data.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/serviceinstall/upgrade_cycle_ins01vm_linux.go:ins01VMFirst.inspectCycle": "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/hostruntime/fleet_handoff_linux.go:FleetHandoff.ClaimFleet":              "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":            "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":             "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/serviceinstall/upgrade_agent_lock_linux.go:pinUpgradeAgentLock":          "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                   "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/machines/preview_customer_operator_config_linux.go:openCustomerReview":   "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)",
+	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                       "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/nodeclient/guest_exec.go:Client.ReconcileExec":                           "syscall.Flock(int(root.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)",
 }
 
 // persistentLockArgs are the only arguments a direct persistentLock caller may
@@ -376,6 +378,7 @@ func TestOwnerLockGuardPinsClassifiedCalls(t *testing.T) {
 		{"internal/serviceinstall/upgrade_agent_lock_linux.go", "pinUpgradeAgentLock", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/serviceinstall/upgrade_owner_lease_linux.go", "lockUpgradeServiceOwner", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/serviceinstall/upgrade_genesis_ins01vm_linux.go", "probeINS01VMData", "unix.Flock(int(in.state.data.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
+		{"internal/serviceinstall/upgrade_cycle_ins01vm_linux.go", "(ins01VMFirst) inspectCycle", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/nodeteardown/apply_linux.go", "(*applier) lockConfiguration", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/machines/preview_customer_operator_config_linux.go", "openCustomerReview", "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)"},
 		{"internal/nodeclient/trust_stage.go", "lockTrustStageDirectory", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
