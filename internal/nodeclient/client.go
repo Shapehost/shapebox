@@ -855,11 +855,18 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 }
 
 func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error {
+	return c.sendHeartbeat(ctx, upgrade, nil)
+}
+
+func (c *Client) sendHeartbeat(ctx context.Context, upgrade *upgradeHeartbeat, settlement *upgradeSettlementRead) error {
 	c.heartbeatMu.Lock()
 	defer c.heartbeatMu.Unlock()
 	start := time.Now()
 	previous := c.lastHeartbeat
 	hold := c.rollbackHold
+	if settlement != nil && (ctx == nil || upgrade != nil || hold != nil) {
+		return errUpgradeHeartbeat
+	}
 	if hold != nil {
 		if hold.attempted {
 			return errUpgradeHeartbeat
@@ -902,7 +909,7 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 		c.mu.Unlock()
 		return errors.New("heartbeat sequence exhausted")
 	}
-	if hold != nil && !hold.matchesLocked(c) {
+	if hold != nil && !hold.matchesLocked(c) || settlement != nil && c.serviceUpgradePending {
 		c.mu.Unlock()
 		return errUpgradeHeartbeat
 	}
@@ -916,6 +923,8 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 			c.mu.Unlock()
 			return errUpgradeHeartbeat
 		}
+	}
+	if upgrade != nil || settlement != nil {
 		identity = c.upgradeHeartbeatIdentityLocked()
 	}
 	c.state.Sequence++
@@ -1005,6 +1014,10 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 	} else {
 		if hold == nil {
 			c.addTerminalReport(ctx, node, sequence, caps)
+			if settlement != nil && generation != "" && settlement.capture(caps) &&
+				c.checkHeartbeatIdentity(ctx, identity, node, sequence) == nil {
+				reply = &raw
+			}
 		}
 		c.addRestartObservation(ctx, node, sequence, generation, caps)
 		if hold != nil {
@@ -1022,6 +1035,9 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 			return errUpgradeHeartbeat
 		}
 		return oversizedRetry("heartbeat", err)
+	}
+	if settlement != nil && raw != nil && json.Unmarshal(raw, &result) != nil {
+		return errInvalidControlPlaneResponse
 	}
 	if upgrade != nil && !upgrade.decode(raw, &result) || hold != nil && !hold.decode(raw, &result) {
 		return errUpgradeHeartbeat
@@ -1063,13 +1079,17 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 		}
 		c.rollbackHold = nil
 	}
+	var qualificationErr error
 	if c.cfg.AutoQualification {
 		if generationErr != nil {
 			return qualificationHeartbeatError(&RequestError{Retryable: true})
 		}
-		return qualificationHeartbeatError(c.qualify(ctx, generation, result.LinuxSmokeCurrent))
+		qualificationErr = qualificationHeartbeatError(c.qualify(ctx, generation, result.LinuxSmokeCurrent))
 	}
-	return nil
+	if settlement != nil && raw != nil && (qualificationErr == nil || HeartbeatAccepted(qualificationErr)) {
+		settlement.confirm(ctx, c, identity, node, sequence, generation, raw)
+	}
+	return qualificationErr
 }
 
 // EnsureEnrolled creates an identity only when none has been installed. Existing

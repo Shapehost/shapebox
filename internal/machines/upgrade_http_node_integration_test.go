@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // NewUpgradeProcessFixture prepares a real client identity before issuance.
@@ -95,4 +96,22 @@ func enrollProcessIdentity(t *testing.T, db *sql.DB, ctx context.Context, node s
 		t.Fatal(err)
 	}
 	return processIdentity{ca, caKey, pair}
+}
+
+// Seed an enrolled node and, optionally, the real receipt transaction
+// before starting the HTTP server. The handler never sees a reviewer.
+func NewUpgradeReadbackFixture(t *testing.T, reported bool) (UpgradeHTTPFixture, upgradegrant.Terminal) {
+	t.Helper()
+	var fixture UpgradeHTTPFixture
+	f := upgradeSettlementWithCert(t, 20*time.Minute, fixture.enrollProcessNode)
+	fixture.DB = f.db
+	fixture.Evidence, fixture.Request, _, _ = heartbeatSourceFixture(t, f, "forward")
+	f.heartbeat(t, f.review.Generation)
+	if reported {
+		if err := f.settle(); err != nil {
+			t.Fatal("seed retained settlement", err)
+		}
+	}
+	fixture.Sequence = f.review.LastSequence + 1
+	return fixture, upgradegrant.Terminal(f.review.Report)
 }

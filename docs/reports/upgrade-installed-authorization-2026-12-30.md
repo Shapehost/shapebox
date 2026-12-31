@@ -740,3 +740,45 @@ The fresh run explicitly stopped and checked both units.
 | Review | `d904246f7e6dcb6abeec9dd52c08bf102614df16d9810b2fe687f4514b340140` |
 | Cleanup | `313d2b5d9324e8d074f03f92f9c576282bfefad528a87c0d6a76738d5dd9a821` |
 | Redacted launch input receipt | `1fe680e4b4995e791ab897ac3cd46c51701846faa6b9987a292660132988ce4d` |
+
+## Verify eligibility with a separate operator on 31 December
+
+A fresh installation of `v0.0.0-ci.4` accepted the signed
+`v0.0.0-ci.5` proposal with automatic rollback available. The installation
+and operator ran in separate disposable guests. The
+[operator session tests](../../cmd/shapebox/upgrade_peer_session_ins01vm_linux_test.go)
+and [eligibility procedure](../testing/upgrade-installed-helper.md#verify-a-rollback-eligible-proposal)
+cover different parts of this run. The procedure stopped before claiming
+the owner slot. Both original service invocations remained unchanged.
+The target was never staged.
+
+An earlier attempt sent its DNS requests before the restricted test
+gateway was ready. The successful run checked the peer login and
+authenticated apply approval before enabling the same bounded network
+tests. The Linux smoke test passed DNS, HTTP and TCP port 443. The
+artifact policy was current. No DNS request preceded authorization.
+The gateway recorded no rejected traffic.
+
+The operator and installer used two distinct sessions. The grant and
+review took 11.877 seconds. Each of the eight database checks returned
+exactly one row. All 11 helper observations completed without errors.
+The heartbeat advanced from 5 to 6. The operator session was revoked,
+both guests shut down and the controller verified 20 evidence records.
+Retiring disposable storage returned 1,419,689,984 bytes.
+
+The observer used source `7064840d075f3dd3009ac52b191b036b9856f25a`
+on Linux amd64 with Go 1.27.3. Build the disposable executable with
+`CGO_ENABLED=0 go test -buildvcs=false -c -tags 'integration ins01vm ins01cycle ins01eligible ins01launch' ./cmd/shapebox`.
+This evidence establishes eligibility only. The installed service change,
+rollback and final settlement require separate runs.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Source archive | `fdc6bda9ea7dde068213c1e3c661a2f4cd5681ffd38e4aee474b2a4c3523210e` |
+| Candidate archive | `e1612ab4deca0d3b206bced178d3cd92d9ffa55341189f665969ca38d7d3c567` |
+| Candidate CLI | `7d88f9b4ec4e4e45640c7e56bba91fac81d205f49e3ad8ba2048b0fe6905e314` |
+| Pair review | `099ca84127880aac59255fe06de4771c565e32c721a48314aef197e99f6e55d7` |
+| Test executable | `129d1a3610cd812d47a8bcda27c5f3b522b10753991b30fc3818d0c83af8b055` |
+| Review | `cfd3cc9b1f8e6ab1aed8944238cd39b83a9aba309c1cabc88d03e0ce62bcdbf8` |
+| Cleanup | `68ec98b19e59da0affbf10d0c56b62613d190921715f2e0b01bbeefccda00d4d` |
+| Redacted verification | `16f54f6af2fd184453be2cce04d015173edd04d299c28a413fc19d28a02be27f` |
