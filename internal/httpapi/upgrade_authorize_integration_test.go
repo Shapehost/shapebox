@@ -46,6 +46,10 @@ func (l *httpGenesisLease) Evidence() (upgradegrant.GenesisEvidence, bool) {
 }
 
 func TestUpgradeAuthorizationHTTP(t *testing.T) {
+	testUpgradeAuthorizationHTTP(t, nil)
+}
+
+func testUpgradeAuthorizationHTTP(t *testing.T, replay func(*Handler, *machines.UpgradeAuthorizationReview, hostruntime.RuntimeArtifacts, string, string)) {
 	f := newPolicyFixture(t, nil)
 	db, ctx := f.svc.Database(), t.Context()
 	check := func(err error) {
@@ -272,6 +276,16 @@ func TestUpgradeAuthorizationHTTP(t *testing.T) {
 	}
 	cancel()
 	post(other, body, 409)
+	if replay != nil {
+		before := reads
+		replay(f.h, &review, target, requestKey, raw)
+		check(db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_service_upgrades)=1
+ AND (SELECT count(*) FROM node_upgrade_outcomes)=1
+ AND (SELECT count(*) FROM audit_events WHERE action='node.upgrade.authorize' AND outcome='succeeded')=1`).Scan(&ok))
+		if !ok || reads != before+1 {
+			t.Fatal("expected a single reviewed retry and no new authorization")
+		}
+	}
 }
 
 // A tiny real signed Linux release. The publisher and execution key are

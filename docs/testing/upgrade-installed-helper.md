@@ -13,11 +13,21 @@ configuration of existing installations unchanged.
 Run this separate [journal exercise](../design/upgrade-interruption-review.md#writing-one-intent-in-an-isolated-fixture)
 only in an empty Linux test container. Use a read-only root filesystem,
 an init process, no external network, no systemd and no host service
-mounts. Run as UID and GID zero. Use fresh private tmpfs mounts at
-`/tmp` (executable, mode 0700), `/opt`, `/etc/systemd/system` and
-`/etc/shapebox-services`. Provide a fresh empty disk-backed volume
-at `/root`, mode 0700. Never mount an existing installation or home
-directory there.
+mounts. Run as UID and GID zero. Match the root-owned tmpfs mounts
+in the [stage transport harness](../../scripts/ci/stage-transport.sh).
+
+| Mount | Mode |
+| --- | --- |
+| `/tmp` | `0700`, executable |
+| `/opt` | `0755` |
+| `/etc/systemd/system` | `0755` |
+| `/etc/shapebox-services` | `0700` |
+
+The [original file check](../../internal/serviceinstall/upgrade_check_originals_linux.go)
+requires the unit and configuration directories to have these exact
+modes. Also provide a fresh empty disk-backed volume at `/root`, owned
+by UID and GID zero with mode `0700`. Never mount an existing
+installation or home directory there.
 
 Compile `go test -buildvcs=false -race -c -o serviceinstall.test ./internal/serviceinstall`
 on Linux. Mount the verified executable read-only at `/probe` and run
@@ -332,6 +342,11 @@ installed services. The [test observer](../../internal/serviceinstall/helper_sta
 renders fixture files and checks individual observations. The VM owner
 controls service starts, sampling order, stop, cleanup and evidence
 retention. Exclude all other writers during the test.
+
+For the initialized-workspace candidates, use the
+[ci.5 and ci.6 procedure](../reports/upgrade-rollback-candidates-2026-12-31.md#repeat-the-measurements).
+It specifies the required initial state and expected generation response
+for each signed pair.
 
 1. Prepare the same verified release pair and a protected R1 service
    plan **without applying it**. Use an empty, root-owned mode 0700 XFS

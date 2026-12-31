@@ -116,6 +116,24 @@ func TestReviewUnverifiedLocked(t *testing.T) {
 				if err != nil || got != "node_unverified" || *c.reads != 4 {
 					t.Fatal("missing verified failure", got, err, *c.reads)
 				}
+				retained := retainedReceiptReview{files: files, manifest: manifest, digest: digest}
+				confirmed := false
+				retained.confirmUnverified = func(context.Context) error {
+					if confirmed || *c.reads != 8 {
+						t.Fatal("confirmation must follow both signed history checks")
+					}
+					confirmed = true
+					if fault == "health" {
+						return ErrRecoveryRequired
+					}
+					return nil
+				}
+				releases := &interruptedReleases{opt: opt, retained: &retained}
+				d, _, err := c.w.reviewInterruption(ctx, data, c.s, c.prior, c.rows, tail.Reviewed, historical, nil, releases, false)
+				if !confirmed || fault == "dispatch" && (err != nil || d != upgradeRetainReopened || !releases.present) ||
+					fault == "health" && (err != ErrRecoveryRequired || d != upgradeRetainUnknown || releases.present) {
+					t.Fatal("incorrect retained failure diagnosis", d, err)
+				}
 				if disposition, err := c.w.reviewInterruptedLocked(ctx, data, c.s, c.prior, c.rows, tail.Reviewed, historical); err != ErrRecoveryRequired || disposition != upgradeRetainUnknown {
 					t.Fatal("failure receipt entered ordinary interruption review")
 				}
