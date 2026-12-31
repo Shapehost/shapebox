@@ -247,3 +247,39 @@ absent and no upgrade journal appeared. The guest powered off after
 The [test procedure](../testing/upgrade-installed-helper.md#check-the-sealed-proposal-before-admission)
 uses guest-local test witnesses. Independent owner approval, upgrade
 execution, recovery and settlement remain open.
+
+## Compare owner approval before any reservation
+
+A fresh Ubuntu 24.04 guest used observer `1a2c1ab5be196209878ce643f1c6b8dccf51b5b4`
+and the same signed worker-enabled pair. Its two installed services
+kept their original invocations with zero restarts. The observer checked
+the original completion, five preliminary probes, the sole grant,
+its exact replay and the sealed proposal. The issuance and review
+together took 16.974 seconds. All eight database checks passed.
+
+After checking the receipt under DATA, the fixture released that lock,
+then acquired the owner lock followed by DATA. Worker exclusion and
+service watches continued during this change. A third ephemeral
+responder signed an opening and a closing challenge for an independently
+computed approval. Fresh issuer and inventory challenges surrounded
+one running-service probe between these signatures. All three checks
+attempted to obtain both locks from other file descriptions and
+verified contention.
+
+The original owner directory and its two empty files kept their
+identities and change times. The worker resumed, installation replay
+passed, and the guest shut down after 214.17 seconds. Removing its
+disposable storage returned 2,487,091,200 bytes. No upgrade journal,
+staged binary or occupied attempt remained.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `dd35cefecb6959366dbb5d27476bae92391b026b8ee89cc7a8dda1e9357b2ed6` |
+| Result | `d30a4532c17d564aafdda3f01157ef8997a7951e7e2a237e8dfd01b933804be7` |
+| Review | `62150d9e94f25d7c77bc341dcebe2c695c29c252f2325848b9542ae32e145843` |
+| Cleanup | `27894b9fc466aaa7f679f35b56d3a85d6a5645dc9916a730f5b3bd7fe8871dca` |
+
+The [guest procedure](../testing/upgrade-installed-helper.md#compare-owner-approval-without-reserving-the-slot)
+models the three signing roles in one test process. It leaves independent
+owner provisioning, authorization to persist intent, service transition,
+recovery and settlement open.

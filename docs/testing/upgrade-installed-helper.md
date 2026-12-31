@@ -261,6 +261,36 @@ Any missing message, changed service, new journal or staged target
 invalidates the rehearsal. The observer supplies no continuation.
 This fixture cannot grant the separate owner's approval.
 
+## Compare owner approval without reserving the slot
+
+Use a fresh guest and the worker-enabled pair from the preceding check.
+Before the isolated issuer test, provision a separate root-owned 0700
+directory `/root/ins01vm/owner-review` on persistent storage in the
+guest. Create two new, empty, single-link root-owned 0600 files there,
+`service-owner.lock` and `service-attempt.pending`. Record all three
+device numbers, inodes and change times. Set
+`SHAPEBOX_INS01_VM_OWNER_REVIEW=inspect-v1` for the one invocation of
+`TestINS01VMFirstAuthorization`. Keep the explicit cycle approval and
+all earlier review inputs. Generate the owner witness key only in guest memory.
+
+The original 25-second observation deadline still applies. The test
+releases DATA after the receipt comparison, then takes the owner lock
+before DATA. The worker exclusion, process watches and state directory
+monitoring continue through the handoff. A separate test responder
+signs fresh opening and closing challenges over the independently
+reconstructed commitment. Both challenges and the intervening live
+probe must observe contention on both locks. The issuer and inventory
+each answer twice more, with fresh nonces. The same SQL row must
+remain visible throughout.
+
+Require the preceding proposal message and exactly one
+`owner challenges checked, slot vacant, no admission`. Compare the
+three original identities and confirm both files are still empty,
+the services have no restarts, the journal remains absent and the
+target has not been installed. The fixture models all three responder
+roles within the guest. It tests a read-only comparison. An independently
+operated owner and a separately authorized write remain necessary.
+
 ## Measure helper startup
 
 Use separate disposable VMs for this part. Never use a machine with
