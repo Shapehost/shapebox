@@ -70,9 +70,12 @@ func upgradeDirectory(path string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), path), nil
 }
 
-// Only fixed role filenames are passed here. Check the named entry before
-// opening, and compare the descriptor again after the bounded read.
+// Require a single directory entry. Check it before opening, then compare
+// the descriptor to the named entry again after the bounded read.
 func upgradeReviewFile(dir *os.File, name string, limit int64) ([]byte, error) {
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
+		return nil, errCoordinator
+	}
 	var listed, opened, end unix.Stat_t
 	if unix.Fstatat(int(dir.Fd()), name, &listed, unix.AT_SYMLINK_NOFOLLOW) != nil || uint32(listed.Mode) != unix.S_IFREG|0600 || listed.Nlink != 1 || listed.Uid != uint32(os.Geteuid()) || listed.Size <= 0 || listed.Size > limit {
 		return nil, errCoordinator
