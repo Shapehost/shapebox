@@ -101,9 +101,18 @@ func (l *ins01Link) interruptApproval(ctx context.Context, scope ins01PeerScope,
 	return digest
 }
 
+// The parent supplies the installation receipt for both launch profiles.
+// Only the rollback peer protocol carries it in the peer scope as well.
+func ins01InterruptRequest(in serviceinstall.INS01LaunchInput, p ins01ParentApproval) bool {
+	return in.Pair == ins01EligibleReview && in.Pair == p.Pair &&
+		ins01ExpectedPin(in.Completion) && in.Completion == p.Completion &&
+		in.Enrolled.Node == p.Node && in.Enrolled.Generation == p.Generation &&
+		in.Review == p.Review && in.Permit == p.Permit
+}
+
 func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01LaunchInput, p ins01ParentApproval, g *ins01GuestGuard, db *sql.DB, _ string) (ins01ParentResult, string) {
 	var zero ins01ParentResult
-	if s == nil || s.link == nil || in.Open == nil || in.Pair != ins01EligibleReview || in.Completion != "" || g == nil || ctx == nil || ctx.Err() != nil ||
+	if s == nil || s.link == nil || in.Open == nil || !ins01InterruptRequest(in, p) || s.completion != "" || g == nil || ctx == nil || ctx.Err() != nil ||
 		os.Getenv("SB_INS01_ACTION") != ins01LaunchAction || !p.operatorActive(ctx, db) || g.proof(ctx) != nil {
 		return zero, "interrupt-request"
 	}

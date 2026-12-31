@@ -9,6 +9,39 @@ import (
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
+func TestINS01PeerInterruptRequest(t *testing.T) {
+	p := ins01ParentApproval{Pair: ins01EligibleReview, Completion: ins01Digest([]byte("installation")), Node: "1234567890abcdef1234567890abcdef", Generation: ins01Digest([]byte("generation")), Review: ins01Digest([]byte("approval")), Permit: ins01Digest([]byte("permit"))}
+	in := serviceinstall.INS01LaunchInput{Pair: p.Pair, Completion: p.Completion, Review: p.Review, Permit: p.Permit,
+		Enrolled: serviceinstall.INS01VMEnrollment{Node: p.Node, Generation: p.Generation}}
+	if !ins01InterruptRequest(in, p) {
+		t.Fatal("the installed receipt is required")
+	}
+	for _, field := range []string{"pair", "missing", "changed", "node", "generation", "review", "permit"} {
+		changed, q := in, p
+		switch field {
+		case "pair":
+			changed.Pair = ins01Digest(nil)
+			q.Pair = changed.Pair
+		case "missing":
+			changed.Completion = ""
+			q.Completion = ""
+		case "changed":
+			changed.Completion = ins01Digest(nil)
+		case "node":
+			changed.Enrolled.Node = ""
+		case "generation":
+			changed.Enrolled.Generation = ins01Digest(nil)
+		case "review":
+			changed.Review = ins01Digest(nil)
+		case "permit":
+			changed.Permit = ins01Digest(nil)
+		}
+		if ins01InterruptRequest(changed, q) {
+			t.Fatal("unexpected launch input", field)
+		}
+	}
+}
+
 func TestINS01PeerInterruptReview(t *testing.T) {
 	ctx, owner, op := ins01ConnectedPair(t)
 	var keys ins01PrivateRoles
