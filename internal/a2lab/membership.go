@@ -147,7 +147,7 @@ func (m *Cycle) Remove(ctx context.Context, skew int64) (auth.ProvisionReceipt, 
 	}
 	m.before = m.members(ctx)
 	i := slices.IndexFunc(m.before, func(e auth.ProvisionEntry) bool { return e.ID == m.target.User })
-	if i < 0 || m.before[i].Disabled || m.before[i].PlatformAdmin || m.before[i].Role != m.target.Role {
+	if i < 0 || !m.before[i].MatchesOrdinaryMember(m.target.Role) {
 		return auth.ProvisionReceipt{}, 0, false
 	}
 	m.absent = slices.Delete(slices.Clone(m.before), i, i+1)
