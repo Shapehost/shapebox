@@ -193,6 +193,7 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	go func() {
 		err := s.serve(step, socket, r)
 		if err != nil {
+			s.rejectQualification("qualification-dispatch")
 			stop()
 		}
 		served <- err
@@ -217,6 +218,7 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	refuseRestart := func(context.Context) error { return ErrRecoveryRequired }
 	terminal, err := launchInstalledUpgrade(ctx, image, owner, pin, in.Lost, d.in.protected, d.reviewed, d.next.Plan, d.next.Observation, d.scope.forward, d.in, t.protect, observer, refuseRestart, archive)
 	if err != nil {
+		s.rejectQualification("qualification-installer")
 		stop()
 	}
 	serverErr, observerErr := <-served, <-observed

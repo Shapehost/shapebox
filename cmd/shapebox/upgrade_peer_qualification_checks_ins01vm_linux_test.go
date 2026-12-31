@@ -78,7 +78,7 @@ func TestINS01PeerQualificationTurn(t *testing.T) {
 			releases++
 			return nil
 		}
-		if pin.wait(ctx, policy, read, release) != nil || reads != len(want) || releases != 1 {
+		if new(ins01QualificationWitness).wait(ctx, pin, policy, read, release) != nil || reads != len(want) || releases != 1 {
 			t.Fatal("fresh accepted receipt refused")
 		}
 	}
@@ -109,7 +109,7 @@ func TestINS01PeerQualificationDrift(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			reads, released := 0, 0
-			err := pin.wait(ctx, policy, func(context.Context) (ins01QualificationSample, error) {
+			err := new(ins01QualificationWitness).wait(ctx, pin, policy, func(context.Context) (ins01QualificationSample, error) {
 				reads++
 				if reads == 1 {
 					return base, nil
@@ -139,7 +139,7 @@ func TestINS01PeerQualificationDrift(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		i := 0
-		err := pin.wait(ctx, policy, func(context.Context) (ins01QualificationSample, error) {
+		err := new(ins01QualificationWitness).wait(ctx, pin, policy, func(context.Context) (ins01QualificationSample, error) {
 			i++
 			if i > 3 {
 				t.Fatal("retried lost challenge")
@@ -162,7 +162,7 @@ func TestINS01PeerQualificationStop(t *testing.T) {
 			if stage == "deadline" {
 				cancel()
 			}
-			err := pin.wait(ctx, policy, func(context.Context) (ins01QualificationSample, error) {
+			err := new(ins01QualificationWitness).wait(ctx, pin, policy, func(context.Context) (ins01QualificationSample, error) {
 				reads++
 				switch stage {
 				case "read":

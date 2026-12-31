@@ -33,6 +33,7 @@ type ins01QualificationWitness struct {
 	schema   string
 	used     atomic.Bool
 	accepted atomic.Bool
+	failure  atomic.Pointer[string]
 }
 
 func (s *ins01Submitter) qualificationMatches(pin ins01QualificationPin, e machines.UpgradeHeartbeatEvidence) bool {
@@ -73,9 +74,12 @@ func (w *ins01QualificationWitness) observe(ctx context.Context, e machines.Upgr
 	read := func(step context.Context) (ins01QualificationSample, error) {
 		return w.sample(step, *pin, a.Proposal.PolicyID, a.TargetPolicySHA256)
 	}
-	if pin.wait(ctx, a.TargetPolicySHA256, read, release) != nil || !s.qualificationMatches(*pin, e) ||
-		w.guard.proof(ctx) != nil || ctx.Err() != nil || !time.Now().Before(pin.deadline) {
+	if w.wait(ctx, *pin, a.TargetPolicySHA256, read, release) != nil {
 		return errINS01Peer
+	}
+	if !s.qualificationMatches(*pin, e) ||
+		w.guard.proof(ctx) != nil || ctx.Err() != nil || !time.Now().Before(pin.deadline) {
+		return w.reject("final")
 	}
 	w.accepted.Store(true)
 	return nil
@@ -124,7 +128,7 @@ func (q ins01QualificationSample) complete(r upgradegrant.HeartbeatRegistration,
 // barrier. Only a fresh, empty target epoch can be released. Then the real
 // installer sends release and requests its next turn before any polling.
 // Do not issue a challenge, retry a failed operation or probe the helper.
-func (pin ins01QualificationPin) wait(ctx context.Context, policy string,
+func (w *ins01QualificationWitness) wait(ctx context.Context, pin ins01QualificationPin, policy string,
 	read func(context.Context) (ins01QualificationSample, error), release func(context.Context) error) error {
 	if ctx == nil || ctx.Err() != nil || read == nil || release == nil || !time.Now().Before(pin.deadline) ||
 		!ins01ExpectedPin(policy) || !pin.reg.Valid() || pin.deadline.After(pin.reg.Expires) {
@@ -138,26 +142,39 @@ func (pin ins01QualificationPin) wait(ctx context.Context, policy string,
 	end, _ := live.Deadline()
 	base, err := read(live)
 	if err != nil || !base.fresh(pin) || !base.empty() || !base.at.Before(end) || live.Err() != nil ||
-		!time.Now().Before(end) || release(live) != nil {
-		return errINS01Peer
+		!time.Now().Before(end) {
+		return w.reject("baseline")
+	}
+	if release(live) != nil {
+		return w.reject("handoff")
 	}
 	previous := base
 	for live.Err() == nil && time.Now().Before(end) {
 		q, err := read(live)
-		if err != nil || live.Err() != nil || !time.Now().Before(end) || !q.fresh(pin) || !q.at.Before(end) ||
-			q.at.Before(previous.at) || q.epoch != base.epoch || !q.heartbeat.Equal(base.heartbeat) ||
-			previous.challenge != "" && (q.challenge != previous.challenge || !q.issued.Time.Equal(previous.issued.Time) || !q.expires.Time.Equal(previous.expires.Time)) {
-			return errINS01Peer
+		switch {
+		case err != nil:
+			return w.reject("sample")
+		case live.Err() != nil || !time.Now().Before(end):
+			return w.reject("stopped")
+		case !q.fresh(pin) || !q.at.Before(end) || q.at.Before(previous.at):
+			return w.reject("clock")
+		case q.epoch != base.epoch || !q.heartbeat.Equal(base.heartbeat):
+			return w.reject("epoch")
+		case previous.challenge != "" && (q.challenge != previous.challenge || !q.issued.Time.Equal(previous.issued.Time) || !q.expires.Time.Equal(previous.expires.Time)):
+			return w.reject("changed")
 		}
 		if !q.empty() {
 			if !ins01Actor.MatchString(q.challenge) || q.challenge == "00000000000000000000000000000000" ||
 				!q.issued.Valid || !q.expires.Valid || !q.issued.Time.After(base.at) || q.issued.Time.After(q.at) ||
 				!q.expires.Time.After(q.at) {
-				return errINS01Peer
+				return w.reject("challenge")
 			}
 			if q.accepted.Valid || q.valid.Valid || q.digest != "" || len(q.receipt) != 0 {
-				if !q.complete(pin.reg, policy) || live.Err() != nil || !time.Now().Before(end) {
-					return errINS01Peer
+				if !q.complete(pin.reg, policy) {
+					return w.reject("receipt")
+				}
+				if live.Err() != nil || !time.Now().Before(end) {
+					return w.reject("stopped")
 				}
 				return nil
 			}
@@ -165,11 +182,11 @@ func (pin ins01QualificationPin) wait(ctx context.Context, policy string,
 		previous = q
 		select {
 		case <-live.Done():
-			return errINS01Peer
+			return w.reject("stopped")
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	return errINS01Peer
+	return w.reject("stopped")
 }
 
 // One read-only snapshot per poll. The heartbeat changes the generation,
@@ -226,12 +243,15 @@ func (w *ins01QualificationWitness) sample(ctx context.Context, pin ins01Qualifi
 	step, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var q ins01QualificationSample
-	if w.guard.proof(step) != nil || !w.approval.operatorActive(step, w.db) {
-		return q, errINS01Peer
+	if w.guard.proof(step) != nil {
+		return q, w.readFailed(ctx, step, "guard")
+	}
+	if !w.approval.operatorActive(step, w.db) {
+		return q, w.readFailed(ctx, step, "login")
 	}
 	tx, err := w.db.BeginTx(step, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return q, errINS01Peer
+		return q, w.readFailed(ctx, step, "begin")
 	}
 	defer tx.Rollback()
 	r, h := pin.reg, pin.head
@@ -240,8 +260,18 @@ func (w *ins01QualificationWitness) sample(ctx context.Context, pin ins01Qualifi
 		r.Pending.Authorization, h.InstallSHA256, h.KeyID, h.HeadSHA256, h.CanonicalBytes, r.SourceGeneration, r.TargetManifest,
 		policy, w.approval.Actor, w.approval.Login, r.Pending.Plan, r.Intent, artifacts).
 		Scan(&q.at, &q.heartbeat, &q.epoch, &q.challenge, &q.digest, &q.issued, &q.expires, &q.accepted, &q.valid, &q.receipt, &count)
-	if err != nil || count != 1 || tx.Commit() != nil || w.guard.proof(step) != nil || step.Err() != nil {
-		return ins01QualificationSample{}, errINS01Peer
+	var zero ins01QualificationSample
+	switch {
+	case err == sql.ErrNoRows:
+		return zero, w.readFailed(ctx, step, "missing")
+	case err != nil:
+		return zero, w.readFailed(ctx, step, "query")
+	case count != 1:
+		return zero, w.readFailed(ctx, step, "count")
+	case tx.Commit() != nil:
+		return zero, w.readFailed(ctx, step, "commit")
+	case w.guard.proof(step) != nil || step.Err() != nil:
+		return zero, w.readFailed(ctx, step, "recheck")
 	}
 	return q, nil
 }

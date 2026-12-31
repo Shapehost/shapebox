@@ -71,6 +71,30 @@ func TestINS01NodeBarrierWindow(t *testing.T) {
 	}
 }
 
+func TestINS01NodeBarrierFirstFailure(t *testing.T) {
+	for _, stage := range []string{"qualification-installer", "qualification-data", "qualification-held", "untrusted"} {
+		t.Run(stage, func(t *testing.T) {
+			gate := newINS01StartTurn()
+			s := &ins01LaunchSession{timeline: &ins01LaunchTimeline{}, barrier: &ins01SupervisorBarrier{qualification: &ins01QualificationTurn{gate: gate}}}
+			s.rejectQualification("qualification-dispatch")
+			if gate.refusal.Load() != nil {
+				t.Fatal("pre-release refusal misattributed")
+			}
+			gate.requested.Store(true)
+			gate.reading.Store(true)
+			s.rejectQualification(stage)
+			gate.reject("qualification-witness")
+			want := "launch-" + stage
+			if stage == "untrusted" {
+				want = "launch-installed"
+			}
+			if s.refusal() != want || gate.finish(t.Context()) {
+				t.Fatal("first failure changed or failed gate released")
+			}
+		})
+	}
+}
+
 func TestINS01NodeBarrierQualification(t *testing.T) {
 	for _, fault := range []string{"none", "baseline", "silent", "release-twice", "witness", "owner", "window", "early", "lost-after", "deadline", "nil-reader"} {
 		t.Run(fault, func(t *testing.T) {

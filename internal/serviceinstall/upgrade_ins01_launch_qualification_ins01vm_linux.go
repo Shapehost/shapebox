@@ -107,12 +107,27 @@ func (b *ins01SupervisorBarrier) qualify(ctx context.Context, e machines.Upgrade
 		}
 		return nil
 	}
-	if q.observer(ctx, e, release) != nil || !q.released.Load() || !t.reading.Load() ||
-		upgradeReviewExpired(ctx) || protected(ctx) != nil || !t.finish(ctx) {
+	if q.observer(ctx, e, release) != nil || !q.released.Load() || !t.reading.Load() {
 		t.reject("qualification-witness")
 		return ErrRecoveryRequired
 	}
+	if upgradeReviewExpired(ctx) || protected(ctx) != nil || !t.finish(ctx) {
+		t.reject("qualification-finish")
+		return ErrRecoveryRequired
+	}
 	return nil
+}
+
+// Capture the failed guard before stopping the peer goroutine. Cancellation
+// of an outstanding SQL read must not replace the original failure.
+func (s *ins01LaunchSession) rejectQualification(reason string) {
+	if s == nil || s.barrier == nil || s.barrier.qualification == nil {
+		return
+	}
+	t := s.barrier.qualification.gate
+	if t != nil && t.reading.Load() && !t.finished.Load() {
+		t.reject(reason)
+	}
 }
 
 func (s *ins01LaunchSession) answerQualification(ctx context.Context, q ins01LaunchChallenge) (ins01LaunchAnswer, error) {
@@ -135,6 +150,7 @@ func (s *ins01LaunchSession) answerQualification(ctx context.Context, q ins01Lau
 	for s.observing(ctx) == nil {
 		select {
 		case <-ctx.Done():
+			s.rejectQualification("qualification-cancel")
 			return zero, s.fail()
 		case <-ticker.C:
 		case <-t.measured:

@@ -38,7 +38,7 @@ func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01Laun
 	in.ObserveQualification = w.observe
 	out, why := serviceinstall.INS01Launch(ctx, in)
 	if why != "" {
-		return zero, why
+		return zero, w.reason(why)
 	}
 	held, done := s.scope.Load(), s.confirmed.Load()
 	if !w.accepted.Load() || !out.Valid() || held == nil || held.Plan != out.Plan || done == nil || !ins01ExpectedPin(done.Confirmed) || done.Confirmed == p.Review ||

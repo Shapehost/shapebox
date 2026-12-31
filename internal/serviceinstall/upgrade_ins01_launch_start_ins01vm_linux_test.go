@@ -94,7 +94,9 @@ func TestINS01NodeBarrierStartRecords(t *testing.T) {
 		t.Fatal("unexpected file allowed")
 	}
 	b := &ins01InstallerBarrier{guard: h, exchange: &ins01Exchange{}}
-	if b.exclusive(ctx) != nil || b.starting.Load() || b.sampled.Load() {
+	// A retired forward stage cannot be reused as rollback evidence.
+	// A forward launch waits until node_started has actually appeared.
+	if err := b.exclusive(ctx); (err != nil) != INS01RollbackPair || b.lost.Load() != INS01RollbackPair || b.starting.Load() || b.sampled.Load() || b.passed.Load() {
 		t.Fatal("early barrier")
 	}
 	start := filepath.Join(attempt, nodeStartedName)
@@ -102,7 +104,7 @@ func TestINS01NodeBarrierStartRecords(t *testing.T) {
 	if err := os.WriteFile(verify, []byte("early"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if b.exclusive(ctx) == nil || !b.lost.Load() || b.sampled.Load() {
+	if b.exclusive(ctx) == nil || !b.lost.Load() || b.sampled.Load() || b.passed.Load() {
 		t.Fatal("early verified record")
 	}
 	if err := os.Rename(verify, start); err != nil {

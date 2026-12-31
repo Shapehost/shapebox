@@ -71,7 +71,9 @@ func (s *ins01LaunchSession) refusal() string {
 	if b := s.barrier; b != nil && b.qualification != nil && b.qualification.gate != nil {
 		if reason := b.qualification.gate.refusal.Load(); reason != nil {
 			switch *reason {
-			case "qualification-release", "qualification-window", "qualification-witness":
+			case "qualification-release", "qualification-window", "qualification-witness",
+				"qualification-dispatch", "qualification-installer", "qualification-cancel", "qualification-data",
+				"qualification-stage", "qualification-held", "qualification-recheck-owner", "qualification-context", "qualification-finish":
 				return "launch-" + *reason
 			}
 		}

@@ -16,14 +16,17 @@ import (
 // fresh first-heartbeat evidence and never from the child's registration.
 func (s *ins01LaunchSession) observing(ctx context.Context) error {
 	if s == nil || s.timeline == nil || s.timeline.draft == nil || !s.announced.Load() || s.ended.Load() || s.failed.Load() || ctx == nil || upgradeReviewExpired(ctx) {
+		s.rejectQualification("qualification-context")
 		return s.fail()
 	}
 	h := s.holder.Load()
 	if h == nil || h.live == nil || h.lost.Load() || h.live(ctx) != nil || h.data.Load() == nil || !h.held(ctx, false) {
+		s.rejectQualification("qualification-data")
 		return s.fail()
 	}
 	o := h.stage.Load()
 	if o == nil || o != s.timeline.stage.Load() || o.failed.Load() || o.reviewed != s.timeline.draft.reviewed || !s.timeline.holds(ctx) {
+		s.rejectQualification("qualification-stage")
 		return s.fail()
 	}
 	if INS01RollbackPair {
@@ -32,12 +35,14 @@ func (s *ins01LaunchSession) observing(ctx context.Context) error {
 		}
 	} else if o.retired.Load() {
 		if !h.forwardHeld(ctx) {
+			s.rejectQualification("qualification-held")
 			return s.fail()
 		}
 	} else if o.admissionClosed.Load() && !h.held(ctx, true) {
 		return s.fail()
 	}
 	if h.live(ctx) != nil || h.lost.Load() || o.failed.Load() || !h.held(ctx, false) || s.failed.Load() || upgradeReviewExpired(ctx) {
+		s.rejectQualification("qualification-recheck-owner")
 		return s.fail()
 	}
 	return nil
