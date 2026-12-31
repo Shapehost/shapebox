@@ -65,6 +65,7 @@ type ins01Begin struct {
 type ins01Start struct {
 	Instruction ins01Instruction
 	Channels    INS01ChildChannels
+	Pins        ins01SlotPins
 }
 
 // A turn binds the previous response, the next request, and the reply to
@@ -195,12 +196,13 @@ func (x *ins01Exchange) start(ctx context.Context, keys INS01ChildKeys) (ins01St
 		return ins01Start{}, ErrRecoveryRequired
 	}
 	return ins01Call(ctx, x, true, ins01Begin{ins01InstallerDomain, keys}, func(out ins01Start) bool {
-		_, err := out.Instruction.authority()
-		return err == nil && out.Channels.bounded(out.Instruction.Pair)
+		scope, err := out.Instruction.authority()
+		_, ok := out.Pins.expected(scope, out.Instruction.Trust)
+		return err == nil && ok && out.Channels.bounded(out.Instruction.Pair)
 	})
 }
 
-func (x *ins01Exchange) serveStart(ctx context.Context, d *ins01LaunchDraft, r ins01LaunchRequest, issue func(context.Context, INS01ChildKeys) (INS01ChildChannels, error)) error {
+func (x *ins01Exchange) serveStart(ctx context.Context, d *ins01LaunchDraft, r ins01LaunchRequest, timeline *ins01LaunchTimeline, issue func(context.Context, INS01ChildKeys) (INS01ChildChannels, error)) error {
 	return ins01Serve(ctx, x, true, func(step context.Context, q ins01Begin) (ins01Start, error) {
 		var zero ins01Start
 		if q.Domain != ins01InstallerDomain || !q.Keys.valid() || issue == nil {
@@ -210,11 +212,18 @@ func (x *ins01Exchange) serveStart(ctx context.Context, d *ins01LaunchDraft, r i
 		if err != nil {
 			return zero, ErrRecoveryRequired
 		}
+		pins, err := timeline.slotPins(step, d)
+		if err != nil || timeline.trust != ins.Trust {
+			return zero, ErrRecoveryRequired
+		}
 		channels, err := issue(step, q.Keys)
 		if err != nil || !channels.bounded(ins.Pair) || d.in.protected(step) != nil || upgradeReviewExpired(step) {
 			return zero, ErrRecoveryRequired
 		}
-		return ins01Start{ins, channels}, nil
+		if after, err := timeline.slotPins(step, d); err != nil || after != pins {
+			return zero, ErrRecoveryRequired
+		}
+		return ins01Start{ins, channels, pins}, nil
 	})
 }
 
