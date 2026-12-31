@@ -111,3 +111,51 @@ func TestINS01LaunchGenerationRefusal(t *testing.T) {
 		t.Fatal("published after cancellation")
 	}
 }
+
+func TestINS01LaunchGroupSampling(t *testing.T) {
+	pin, open := ins01TurnFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	seen := 0
+	reject := func() error { seen++; return os.ErrInvalid }
+	if withUpgradeSample(ctx, reject) != os.ErrInvalid || seen != 1 {
+		t.Fatal("unpaired callback changed")
+	}
+	if INS01RollbackPair {
+		bad := context.WithValue(ctx, ins01GenerationKey{}, true)
+		if withUpgradeSample(bad, reject) != ErrRecoveryRequired || seen != 1 {
+			t.Fatal("malformed pin admitted")
+		}
+	}
+	openPrivate := func(name string) (*os.File, error) {
+		if name != ins01HealthPath {
+			return nil, os.ErrInvalid
+		}
+		return open(), nil
+	}
+	if ins01PinnedSample(ctx, openPrivate, reject) != ErrRecoveryRequired || seen != 1 {
+		t.Fatal("accepted missing pin")
+	}
+	ctx = context.WithValue(ctx, ins01GenerationKey{}, pin)
+	// A second independent description must wait before it inspects
+	// membership. Even a failed check runs just once after release.
+	if err := ins01PinnedSample(ctx, openPrivate, func() error {
+		step, stop := context.WithTimeout(ctx, 25*time.Millisecond)
+		defer stop()
+		if ins01PinnedSample(step, openPrivate, reject) != ErrRecoveryRequired ||
+			!upgradeReviewExpired(step) || seen != 1 {
+			return os.ErrInvalid
+		}
+		return nil
+	}); err != nil {
+		t.Fatal("overlapping membership and generation")
+	}
+	if ins01PinnedSample(ctx, openPrivate, reject) != ErrRecoveryRequired || seen != 2 {
+		t.Fatal("failed membership check was retried or accepted")
+	}
+	_, other := ins01TurnFixture(t)
+	replaced := func(string) (*os.File, error) { return other(), nil }
+	if ins01PinnedSample(ctx, replaced, reject) != ErrRecoveryRequired || seen != 2 {
+		t.Fatal("sampling directory changed")
+	}
+}

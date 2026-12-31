@@ -81,7 +81,7 @@ func (m ins01WriterMonitor) observe(ctx context.Context, p Plan, digest string) 
 		return zero, ErrRecoveryRequired
 	}
 	obs, err := readRunningUpgradeUnits(ctx, p, boot, ins01PairShow(m.staged, p, showRunningUpgradeUnit))
-	if err != nil || obs.helper != pin.helper || obs.node != pin.node || obs.pinRunningGroups() != nil ||
+	if err != nil || obs.helper != pin.helper || obs.node != pin.node || withUpgradeSample(ctx, obs.pinRunningGroups) != nil ||
 		!ins01WriterProcess(ctx, pin.process, 0, helperMemoryCgroup+"/supervisor") ||
 		!ins01WriterProcess(ctx, pin.nodeProcess, UID, nodeMemoryCgroup) {
 		return zero, ErrRecoveryRequired

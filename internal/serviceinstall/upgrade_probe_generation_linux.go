@@ -11,3 +11,8 @@ import (
 func runningHelperGeneration(ctx context.Context, pid int) (hostruntime.GenerationObservation, error) {
 	return sampleHelperGeneration(ctx, pid)
 }
+
+// Only the paired rollback rehearsal schedules concurrent generation reads.
+func withUpgradeSample(_ context.Context, sample func() error) error {
+	return sample()
+}

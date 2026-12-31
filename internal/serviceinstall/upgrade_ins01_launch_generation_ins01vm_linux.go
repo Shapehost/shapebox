@@ -37,27 +37,42 @@ func ins01GenerationContext(ctx context.Context) (context.Context, error) {
 }
 
 func runningHelperGeneration(ctx context.Context, pid int) (hostruntime.GenerationObservation, error) {
-	if !INS01RollbackPair || ctx == nil || ctx.Value(ins01GenerationKey{}) == nil {
-		return sampleHelperGeneration(ctx, pid)
-	}
-	var zero, got hostruntime.GenerationObservation
-	pin, ok := ctx.Value(ins01GenerationKey{}).(ins01GenerationPin)
-	if !ok || upgradeReviewExpired(ctx) {
-		return zero, ErrRecoveryRequired
-	}
-	dir, err := ins01PrivateDir(ins01HealthPath)
-	if err != nil {
-		return zero, ErrRecoveryRequired
-	}
-	err = pin.read(ctx, dir, func() error {
+	var got hostruntime.GenerationObservation
+	err := withUpgradeSample(ctx, func() error {
 		var e error
 		got, e = sampleHelperGeneration(ctx, pid)
 		return e
 	})
 	if err != nil {
-		return zero, ErrRecoveryRequired
+		return hostruntime.GenerationObservation{}, err
 	}
 	return got, nil
+}
+
+// Verifying the delegated generation starts systemctl in the helper's
+// supervisor cgroup. Keep the harness's requests disjoint from its strict
+// single-process samples. Every cgroup check still executes exactly once,
+// under the original deadline, and any unexpected member is fatal.
+func withUpgradeSample(ctx context.Context, sample func() error) error {
+	if !INS01RollbackPair || ctx == nil || ctx.Value(ins01GenerationKey{}) == nil {
+		return sample()
+	}
+	return ins01PinnedSample(ctx, ins01PrivateDir, sample)
+}
+
+func ins01PinnedSample(ctx context.Context, open func(string) (*os.File, error), sample func() error) error {
+	if upgradeReviewExpired(ctx) || open == nil || sample == nil {
+		return ErrRecoveryRequired
+	}
+	pin, ok := ctx.Value(ins01GenerationKey{}).(ins01GenerationPin)
+	if !ok || pin.dev == 0 || pin.ino == 0 {
+		return ErrRecoveryRequired
+	}
+	dir, err := open(ins01HealthPath)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	return pin.read(ctx, dir, sample)
 }
 
 // Each reader owns a separate, close-on-exec directory description. Closing
