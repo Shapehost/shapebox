@@ -19,6 +19,7 @@ import (
 type upgradeGenesisDataLock struct {
 	claimed atomic.Bool
 	data    *os.File
+	confirm func(context.Context) error
 }
 
 // Check both the pinned directory and its name. Replacing DATA must not
@@ -98,6 +99,12 @@ func (w upgradeIssuerWitness) leaseLockedGenesis(parent context.Context, owner *
 	lease, err := w.leaseGenesis(parent, lock, s, pin, rows, probe)
 	if err != nil {
 		return nil, err
+	}
+	// Any final owner or enrollment read must precede the last stamped
+	// comparison. Never call it from Evidence under the issuer's SQL locks.
+	if owner.confirm != nil && owner.confirm(lease.Context()) != nil {
+		lease.Close()
+		return nil, ErrRecoveryRequired
 	}
 	after, err := scanUpgradeJournal(data, nil)
 	final, statErr := lockedUpgradeDataStamp(data)

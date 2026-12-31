@@ -74,7 +74,7 @@ func checkStagedSupervisorExit(t *testing.T, boot, checked, mode string) {
 		t.Fatal("disposable supervisor returned")
 	}
 	fixture := "signed_staged"
-	if mode == "signed_owner_rollback" {
+	if mode == "signed_owner_rollback" || mode == "signed_owner_unverified" {
 		fixture = mode
 	}
 	c, next, scope := prepareSignedBridge(t, ctx, boot, fixture)
@@ -152,6 +152,10 @@ func checkStagedSupervisorExit(t *testing.T, boot, checked, mode string) {
 	want := map[string]string{"plan.json": next.Plan, "intent.json": string(intent), "staged.json": string(staged)}
 	if before.pending != "" || !reflect.DeepEqual(before.attempts, []string{attempt}) || !reflect.DeepEqual(before.records[attempt], want) {
 		t.Fatal("unexpected post-exit journal")
+	}
+	if mode == "signed_owner_unverified" {
+		checkOccupiedUnverified(t, ctx, owner, reader, data, opt, c, next.Observation, before)
+		return
 	}
 	if mode == "signed_owner_rollback" {
 		checkOccupiedRollback(t, ctx, owner, reader, data, opt, c, next.Observation, before)

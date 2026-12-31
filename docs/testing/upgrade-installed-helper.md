@@ -1,0 +1,203 @@
+# Read the installed helper generation in a disposable VM
+
+This test checks the supervisor channel and the current helper using the
+node account. It is separate from the [offline activation fixture](upgrade-systemd-guest.md).
+It needs a real [split-service installation](../runbooks/service-install.md)
+with automatic Linux qualification and restricted networking. Use a fresh
+Linux amd64 systemd VM with nested KVM, cgroup v2, explicit resource
+policy, installed runtime trust and no resource envelope. Keep the
+configuration of existing installations unchanged.
+
+## Pin the inputs
+
+* Independently verify the signed source release (R1), including its
+  publisher, format-4 manifest, archive and extracted programs. Use the
+  [bootstrap verifier](../../scripts/release/verify-bootstrap-v4.py) before
+  executing the companion. Set `R1_AGENT` to the SHA-256 for `bin/node-agent`
+  from that verified manifest.
+* Set `R1_PLAN` to the original protected service plan. Use its separately
+  reviewed `plan_sha256` for `R1_INSTALL`. Preserve the original plan file.
+* From an authenticated administrator session, run `shapebox user nodes`
+  and select the enrolled node by the independent enrollment ID. Require
+  fresh, advancing heartbeats, Ready, `artifact_policy_approved` and
+  `linux_smoke_current`. Set `CP_GENERATION` to the node's
+  `capabilities.host_generation_sha256`. Keep credentials and full
+  inventory responses out of the test process.
+
+## Verify the test executable
+
+Build in a trusted, disposable Linux amd64 environment. Record the source
+revision and executable digest. The extra build tags keep the test entry
+points out of release builds.
+
+```sh
+CGO_ENABLED=0 go test -buildvcs=false -c -tags 'integration ins01vm' \
+  -o ins01vm.test ./cmd/shapebox
+chmod 0555 ins01vm.test
+sha256sum ins01vm.test
+```
+
+As root in the VM, install the verified test executable at the path
+below as a single-link root-owned file, mode 0555. Use a private parent
+directory and run outside the service cgroups. Check the digest again.
+
+```sh
+env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin SHAPEBOX_INS01_VM=1 \
+  SHAPEBOX_INS01_R1_PLAN="$R1_PLAN" SHAPEBOX_INS01_R1_PLAN_SHA256="$R1_INSTALL" \
+  SHAPEBOX_INS01_R1_AGENT_SHA256="$R1_AGENT" SHAPEBOX_INS01_CP_GENERATION_SHA256="$CP_GENERATION" \
+  /root/ins01vm/ins01vm.test -test.v -test.count=1 -test.timeout=5m \
+  -test.run='^TestINS01VM(DispatchRefusals|SupervisorTransport|InstalledHelper)$'
+```
+
+Require all three tests to pass without skips. Check the same node again
+from the control plane. The [test binary](../../cmd/shapebox/upgrade_ins01vm_linux_test.go)
+dispatches only the supervisor rehearsal and generation probe on the
+inherited executable descriptor. It refuses the installed upgrade child.
+The [reader](../../internal/serviceinstall/upgrade_ins01vm_linux.go)
+checks the executable, invocation and cgroup of both services on the
+same boot. It holds both process descriptors across a node-account
+generation query and repeats the production observation. The altered
+agent pin must fail the plan comparison. The altered generation pin
+must fail the generation comparison with both services still stable.
+Successful observations bracket both refusals. The channel tests can
+run separately in a root-owned disposable
+Linux test container.
+
+These are point-in-time checks. The probe holds no owner or DATA lease.
+It cannot issue a grant, launch an installer, prove rollback, acknowledge
+a report or establish uninterrupted control of an installation.
+
+## Check a signed test pair
+
+Use a fresh guest and the same three checks above. This optional fourth
+test uses two **test releases** and their own isolated publisher. Keep
+signing and recovery material outside the guest. The R1 node continues
+running. The test extracts the candidate to a new guest-local directory,
+`/root/ins01vm/verified-r2`, and never executes it. Reserve space for the
+expanded release. Do not reuse the destination or run this against a
+production installation.
+
+Prepare exactly eight regular, single-link, root-owned mode 0600 files
+in `/root/ins01vm/pair` (root-owned mode 0700).
+
+* Place the reviewed public key in `publisher.pem` and the review in
+  `review.json`.
+* For each version, name the three signed inputs
+  `shapebox-VERSION-linux-amd64.manifest.json`,
+  `shapebox-VERSION-linux-amd64.manifest.sig` and
+  `shapebox-VERSION-linux-amd64.tar.gz`.
+* Supply the review digest independently. Use the
+  [review fields and order](../../internal/serviceinstall/upgrade_pair_ins01vm_linux.go)
+  as compact JSON followed by one newline. The outer fields in order are
+  `cp_release` (`v0.0.0-ci.2`), `cp_schema_version` (118),
+  `min_security_epoch` (0), `previous_release` (`v0.0.0-ci`), `publisher`
+  (key ID), `r1` and `r2`. Each release object contains `agent_sha256`,
+  `archive_sha256`, `compat_sha256`, `manifest_sha256`, `signature_sha256`
+  and `source_commit` in that order. Use the digests of the exact signed
+  bytes and a full Git object ID for each distinct commit.
+
+The [R1](../../scripts/ci/testdata/compat.json) and
+[R2](../../scripts/ci/testdata/compat-r2.json) compatibility records both
+declare helper startup writes. The fixture checks the production
+rollback decision with both signed floors set to R1. Automatic rollback
+must stay blocked. Never edit a signed declaration to pass this check.
+
+Read the public leaf certificate and SHA-256 fingerprint from the
+disposable control plane's active enrollment. Match the node, consumed
+ticket, current certificate and validity window. Confirm the node is
+Ready using the authenticated API. The enrollment table stores
+`Validating` for a live, unrevoked node. Readiness is evaluated separately.
+Compare the same enrollment again after the probe. Do not copy any
+identity files, keys or tickets.
+
+Run the command above with `|SignedPair` added to the test selection
+immediately after `InstalledHelper`. Supply four additional environment
+variables to that test process.
+
+| Variable | Value |
+| --- | --- |
+| `SHAPEBOX_INS01_PAIR_SHA256` | Independent review digest |
+| `SHAPEBOX_INS01_ENROLLED_NODE` | Enrolled node ID |
+| `SHAPEBOX_INS01_CERTIFICATE_SHA256` | Current public leaf fingerprint in hex |
+| `SHAPEBOX_INS01_CERTIFICATE_DER` | Hex encoding of the public leaf DER |
+
+Require four passes without skips and verify both services still have
+their original invocations. The sample checks the current host, the
+held fleet lock, the running agent and the absence of the candidate
+under the installed release root. It does not establish a genesis
+lease or authorize staging. Discard the isolated VM after retaining
+only the reviewed digests and outcomes.
+
+See the [30 December evidence](../reports/upgrade-installed-pair-2026-12-30.md)
+for the signed inputs, refusal checks and remaining work.
+
+## Verify the first-grant observation
+
+Use a fresh isolated guest with the signed pair inputs above. Reserve the
+whole guest for this test. Exclude all other installation and enrollment
+operations. Pin the completion file at first installation and check it
+again against the reviewed plan and live control plane. Retain the SHA-256
+of the original bytes, including any final newline. Never obtain a
+replacement pin from the file at verification time.
+
+Use the same tagged test executable and public enrollment inputs. Set
+`SHAPEBOX_INS01_VM_GENESIS=disposable-empty-history-v1` and
+`SHAPEBOX_INS01_COMPLETION_SHA256` to the reviewed digest. After a fresh
+accepted heartbeat, run `-test.count=1 -test.run '^TestINS01VMGenesisLease$'`
+separately. Check the sequence and the identity file's device, inode,
+size and change time before and after without opening the identity. Treat
+any change as an inconclusive run and retain the refusal. Never suspend
+heartbeats or change a verifier deadline. Complete the other four checks,
+compare enrollment and replay, then dispose of the guest.
+
+The fixture uses independent keys held in memory for two simulated
+witnesses. It cancels the observation without handing it to an issuer.
+See the [first-grant observation report](../reports/upgrade-installed-genesis-2026-12-30.md).
+
+## Measure helper startup
+
+Use separate disposable VMs for this part. Never use a machine with
+installed services. The [test observer](../../internal/serviceinstall/helper_start_ins01vm_linux_test.go)
+renders fixture files and checks individual observations. The VM owner
+controls service starts, sampling order, stop, cleanup and evidence
+retention. Exclude all other writers during the test.
+
+1. Prepare the same verified release pair and a protected R1 service
+   plan **without applying it**. Use an empty, root-owned mode 0700 XFS
+   workspace and the same verified artifacts and restricted networking.
+   Stop the private control plane. Leave the node uninstalled.
+2. Build the observer with
+   `CGO_ENABLED=0 go test -buildvcs=false -c -tags 'integration ins01vm' -o helper-start.test ./internal/serviceinstall`.
+   Verify its digest before execution in the VM. Set
+   `SHAPEBOX_INS01_DRAINED_VM=disposable-helper-v1`,
+   `SHAPEBOX_INS01_R1_PLAN`, `SHAPEBOX_INS01_R1_PLAN_SHA256` and
+   `SHAPEBOX_INS01_PAIR_SHA256` for both tests.
+3. Run `helper-start.test -test.v -test.count=1 -test.run '^TestINS01VMDrainedForms$'`
+   once. Check the five private files in `/root/ins01vm/forms` against
+   both releases. Only the executable digest may change between the two
+   unit files and their two preflights. The helper configuration must
+   stay the same. Use the reviewed helper unit, preflight, helper
+   configuration, pinned profile and runtime trust, and the release's
+   signed node agent under its digest with installed mode 0555.
+4. In one VM start R2 twice. In a separate VM start R1 once followed by
+   R2 twice. Stop cleanly between starts. Keep the workspace unchanged
+   between them. Check the service invocation, the executable, the
+   listener peer credentials and a successful node-UID process-metrics
+   request on both sides of each serving observation. Retain the unit's
+   exit result until its main PID, normal exit, status zero and zero
+   restarts have been confirmed. Check that the sockets and cgroup are
+   gone after each stop.
+5. For each boundary, independently hash the logical tree in the
+   [workspace reader's order](../../internal/serviceinstall/helper_workspace_linux_test.go).
+   Run `helper-start.test -test.v -test.count=1 -test.run '^TestINS01VMDrainedSample$'`
+   with `SHAPEBOX_INS01_HELPER_RELEASE` set to the exact version and
+   `SHAPEBOX_INS01_SAMPLE` set to `BEFORE`, `SERVING` or `AFTER`. Set
+   `SHAPEBOX_INS01_BEFORE`, `SHAPEBOX_INS01_SERVING` and
+   `SHAPEBOX_INS01_AFTER` as the measurements become available. Pass
+   `SHAPEBOX_INS01_HELPER_PID` from systemd for the serving sample.
+   The final check uses all three hashes and the signed declaration.
+   Reject any skipped or missing boundary and any change between one
+   stopped hash and the next before hash.
+6. Retain the checks and digests, then discard the disposable VM. The
+   [December measurements](../reports/upgrade-helper-start-2026-12-30.md)
+   cover these fixtures only.

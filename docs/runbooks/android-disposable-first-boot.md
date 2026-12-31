@@ -73,12 +73,33 @@ identifiers out of this diagnostic. Use a fresh plan and disks after a
 failure. Never repeat an uncertain operation.
 
 Only on a matching `android_action_unconfirmed` reply to the text probe,
-the observer may spend up to 12 seconds of the remaining budget checking
-for the IME's named listening socket. It compares startup identity before
-and after one filtered read of the container's Unix socket table. It
-keeps only `single_match`, `no_match` or `unknown`. A match after failure
-cannot prove earlier availability, peer identity or delivery. The check
-never connects to the listener or changes the failed result.
+the observer may spend up to 12 seconds of the remaining budget on
+read-only checks. It compares the startup identity and container epoch
+before and after the checks. On a mismatch discard all observations.
+
+- `listener` counts the IME's named listening socket in the container.
+  `single_match` and `no_match` describe only that instant.
+- `marker` is `observed` only for the original operation's zero-length
+  regular file with one link and the current package UID. Its presence
+  alone cannot prove persistence, dispatch or refusal.
+- `client_exit` is `zero` or `nonzero` only if a filtered Docker event
+  sample contains a single exact client start for that UID and a later
+  exit with the same execution ID. A zero exit cannot establish what
+  the guest received on stdout.
+
+Missing, malformed or ambiguous evidence remains `unknown`. Discard
+event IDs, command output, the UID and paths. Never connect to the
+listener, repeat an operation or change the failed result.
+
+After a matching unconfirmed orientation reply, the same time and
+identity limits apply. The observer may read the user rotation lock,
+the ignore-orientation flag and the fixed rotation mode once, then
+request one Android readiness observation. `wm_user_rotation`,
+`wm_ignore_orientation_request` and `wm_fixed_rotation` report only
+recognized values or `unknown`. `rotation_observation` reports a readiness
+stage, `portrait`, `landscape` or `unconfirmed`. A changed identity,
+invalid observation or expired budget discards the sample. The original
+request remains failed even if a later frame has the requested geometry.
 
 Require `inputs_checked` in the private result, with
 `no_editor_refused` and `stale_epoch_refused` true, `distinct_display_epochs`

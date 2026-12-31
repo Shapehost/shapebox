@@ -9,6 +9,10 @@ This checks how a real manager reports policy, activation, skipped starts
 and cleanup. An installed upgrade, a real helper handoff and
 rollback each need independent evidence.
 
+Use the [installed helper test](upgrade-installed-helper.md) in a separate
+VM to compare the live helper with a signed release and an authenticated
+control-plane generation.
+
 ## Prepare a fresh guest
 
 1. On a trusted Linux amd64 builder, use the reviewed revision and the
