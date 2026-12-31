@@ -193,6 +193,32 @@ func TestProvisionInventoryPages(t *testing.T) {
 	}
 }
 
+func TestProvisionMemberReceiptRequiresExactReply(t *testing.T) {
+	project, user := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	base := `{"id":"cccccccccccccccccccccccccccccccc","created_at":"2026-12-29T10:00:00Z","action":"member.remove","project_id":"` + project + `","user_id":"` + user + `"`
+	read := func(body string) (json.RawMessage, error) {
+		return membershipReceiptResponse([]byte(body), "member.remove", project, user, "")
+	}
+	if _, err := read(base + "}"); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{}`,
+		strings.Replace(base, "member.remove", "member.set", 1) + "}",
+		strings.Replace(base, project, user, 1) + "}",
+		strings.Replace(base, user, project, 1) + "}",
+		strings.Replace(base, strings.Repeat("c", 32), "short", 1) + "}",
+		strings.Replace(base, "2026-12-29T10:00:00Z", "0001-01-01T00:00:00Z", 1) + "}",
+		base + `,"role":"operator"}`,
+		base + `,"Action":"member.remove"}`,
+		base + `,"unexpected":true}`,
+	} {
+		if got, err := read(body); err == nil || len(got) != 0 {
+			t.Fatal("returned an unbound or malformed receipt")
+		}
+	}
+}
+
 func TestProvisionMemberSpecStrict(t *testing.T) {
 	for _, role := range []string{"absent", "owner", "admin", "operator", "viewer"} {
 		spec, err := decodeMemberSpec([]byte(`{"role":"admin","expected_role":"`+role+`"}`), true)

@@ -321,6 +321,65 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 	return result, e
 }
 
+// MembershipReceipt reads a successful operation in the current administrator's
+// private scope. Unlike replay it can never submit a missing change. A miss can
+// also mean that an earlier submission has not reached the transaction yet.
+func (s *Service) MembershipReceipt(ctx context.Context, token, key, action string, p ProvisionSpec) (ProvisionReceipt, error) {
+	var zero ProvisionReceipt
+	if (action != "member.remove" && action != "member.set") || !provisionID(key) || !validProvision(action, p) {
+		return zero, ErrInvalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	principal, err := s.Authenticate(ctx, token)
+	if err != nil {
+		return zero, err
+	}
+	if !principal.User.PlatformAdmin {
+		return zero, ErrUnauthorized
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+	authority, err := s.lockProvisionAdmin(ctx, tx, token)
+	if err != nil {
+		return zero, err
+	}
+	if authority.actor != principal.User.ID {
+		return zero, ErrUnauthorized
+	}
+	raw, _ := json.Marshal(p)
+	digest := sha256.Sum256(raw)
+	var id string
+	var created time.Time
+	var observed []byte
+	err = tx.QueryRowContext(ctx, `SELECT id, created_at, observed_state FROM operations
+		WHERE project_id=$1 AND action=$2 AND idempotency_key=$3 AND request_sha256=$4
+		AND desired_state=$5::jsonb AND status='succeeded'`,
+		"admin:"+authority.actor, "admin."+action, key, digest[:], string(raw)).Scan(&id, &created, &observed)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return zero, err
+	}
+	var receipt ProvisionReceipt
+	if err == nil && (json.Unmarshal(observed, &receipt) != nil || !provisionID(id) || receipt.ID != id ||
+		receipt.Action != action || receipt.ProjectID != p.ProjectID || receipt.UserID != p.UserID ||
+		receipt.Role != p.Role || created.IsZero() || !receipt.CreatedAt.Equal(created)) {
+		return zero, errors.New("inconsistent membership receipt")
+	}
+	if check := authority.checkRead(ctx, tx); check != nil {
+		return zero, check
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return zero, ErrNotFound
+	}
+	if err = tx.Commit(); err != nil {
+		return zero, err
+	}
+	return receipt, nil
+}
+
 // provisionEvent is the audit event of one committed provisioning change
 // (audit design §2.2). It names IDs only: the email of user.create and the
 // project name are tenant strings that wait for the subject side table
