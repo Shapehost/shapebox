@@ -63,6 +63,16 @@ func (p *ins01RollbackOwner) settle(ctx context.Context, s *ins01LaunchSession, 
 		units.helper.invocation == d.source.helper.invocation || units.node.invocation == d.source.node.invocation {
 		return ErrRecoveryRequired
 	}
+	var worker ins01SettlementWorker
+	if worker.acquire(ctx, d.in.state) != nil {
+		return ErrRecoveryRequired
+	}
+	defer func() {
+		ok := worker.intact(ctx)
+		if worker.hold.close() != nil || !ok {
+			result = ErrRecoveryRequired
+		}
+	}()
 	data, err := lockData(ins01InstallerData)
 	if err != nil {
 		return ErrRecoveryRequired
@@ -98,9 +108,9 @@ func (p *ins01RollbackOwner) settle(ctx context.Context, s *ins01LaunchSession, 
 	}()
 	guard := func(step context.Context) error {
 		if upgradeReviewExpired(ctx) || upgradeReviewExpired(step) || !s.rollbackReaped(l.waitedAt) ||
-			!t.holds(step) || !held.intact() || !fleet.Intact() || l.intact(step) != nil ||
+			!worker.intact(step) || !t.holds(step) || !held.intact() || !fleet.Intact() || l.intact(step) != nil ||
 			!units.process.holdsFleet(step, fleet.HeldBy) || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) ||
-			!s.relay.intact() || !t.holds(step) || !held.intact() || !fleet.Intact() ||
+			!s.relay.intact() || !worker.intact(step) || !t.holds(step) || !held.intact() || !fleet.Intact() ||
 			upgradeReviewExpired(ctx) || upgradeReviewExpired(step) {
 			return ErrRecoveryRequired
 		}
