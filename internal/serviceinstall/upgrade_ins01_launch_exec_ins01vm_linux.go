@@ -176,10 +176,12 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 	}
 	in := child.attempt.observation.input
 	guard := &ins01StageHolders{pid: os.Getpid(), state: in.state, reviewed: v.Instruction.Reviewed, live: in.protected}
+	barrier := &ins01InstallerBarrier{guard: guard, exchange: x}
+	child.attempt.exclusive = barrier.exclusive
 	child.attempt.freezeDir = freeze
 	child.attempt.observation.channels = channels
 	child.attempt.observation.protect = guard.check
-	if child.runInherited(ctx, args) != nil || guard.lost.Load() || guard.stage.Load() == nil || guard.agent.Load() == nil || !source.intact(ctx) || w.check(ctx) != nil {
+	if child.runInherited(ctx, args) != nil || !barrier.passed.Load() || barrier.lost.Load() || guard.lost.Load() || guard.stage.Load() == nil || guard.agent.Load() == nil || !source.intact(ctx) || w.check(ctx) != nil {
 		return ErrRecoveryRequired
 	}
 	return nil

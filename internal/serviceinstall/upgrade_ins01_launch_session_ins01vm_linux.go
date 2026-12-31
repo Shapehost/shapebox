@@ -14,6 +14,7 @@ import (
 // authenticated child. Publish the exact PID with its pidfd retained through
 // Wait. Closing the auxiliary channel does not release the service lease.
 type ins01LaunchSession struct {
+	barrier                           *ins01SupervisorBarrier
 	timeline                          *ins01LaunchTimeline
 	relay                             ins01RelayPin
 	issue                             func(context.Context, INS01ChildKeys) (INS01ChildChannels, error)
@@ -52,7 +53,7 @@ func (s *ins01LaunchSession) guard(ctx context.Context, stopped bool) error {
 // receive the envelope and make subsequent signed witness requests.
 func (s *ins01LaunchSession) serve(ctx context.Context, listener *os.File, request ins01LaunchRequest) (err error) {
 	if s == nil || !s.started.CompareAndSwap(false, true) || ctx == nil || upgradeReviewExpired(ctx) || s.failed.Load() ||
-		listener == nil || s.issue == nil || s.timeline == nil || s.timeline.draft == nil || s.first == nil ||
+		listener == nil || s.issue == nil || s.timeline == nil || s.timeline.draft == nil || s.first == nil || s.barrier == nil ||
 		!request.authorized() || !s.relay.intact() {
 		return s.fail()
 	}
@@ -87,7 +88,7 @@ func (s *ins01LaunchSession) serve(ctx context.Context, listener *os.File, reque
 	}
 	x := newINS01Exchange(child)
 	if x.serveStart(ctx, d, request, s.timeline, s.issue) != nil ||
-		x.serveWitnesses(ctx, d.reviewed, d.answer) != nil || !x.closed.Load() || x.lost.Load() || s.failed.Load() ||
+		x.serveWitnesses(ctx, d.reviewed, s.answer) != nil || !s.barrier.used.Load() || !x.closed.Load() || x.lost.Load() || s.failed.Load() ||
 		!s.announced.Load() || h.lost.Load() || h.data.Load() == nil || h.agent.Load() == nil ||
 		h.stage.Load() == nil || h.stage.Load() != s.timeline.stage.Load() || !s.ended.CompareAndSwap(false, true) {
 		return s.fail()
