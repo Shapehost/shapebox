@@ -20,8 +20,6 @@ import (
 // receives its instructions. Only the original ci.4 to ci.5 pair applies.
 const (
 	ins01InterruptMode = true
-	ins01LaunchAction  = "peer-interrupt-v1"
-	ins01LaunchMessage = "verified installed interruption after swap and locked readback"
 
 	// Publish once. Reservation, source capture and two occupied-owner
 	// comparisons challenge the independent pin on both sides of each read.
@@ -35,7 +33,7 @@ type ins01ParentResult struct {
 
 func (r ins01ParentResult) valid() bool {
 	v := r.Interrupted
-	return v.Stage == "swapped" && v.Count == 7 && ins01ExpectedPin(v.Plan) && ins01ExpectedPin(v.Authorization) &&
+	return v.Signal == ins01Signal && v.Stage == "swapped" && v.Count == 7 && ins01ExpectedPin(v.Plan) && ins01ExpectedPin(v.Authorization) &&
 		ins01ExpectedPin(v.Generation) && ins01ExpectedPin(v.LastStage) && ins01ExpectedPin(r.Review) && r.Review != ins01EligibleReview && r.Review != v.Plan
 }
 
@@ -158,7 +156,7 @@ func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01Laun
 		return !unexpected.Load() && !s.claimed.Load() && s.confirmed.Load() == nil && s.qualification.Load() == nil && scope != nil && bundle != nil && digest != nil &&
 			scope.Plan == plan && scope.Node == p.Node && scope.SourceGeneration == p.Generation && *digest == scope.interruptDigest(*bundle) && ctx.Err() == nil
 	}
-	v, why := serviceinstall.INS01InterruptAtSwap(ctx, in, bound)
+	v, why := ins01RunInterrupt(ctx, in, bound)
 	if why != "" {
 		return zero, why
 	}

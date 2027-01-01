@@ -4,7 +4,9 @@ package serviceinstall
 
 import (
 	"context"
+	"syscall"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
@@ -14,6 +16,7 @@ type INS01Interrupted struct {
 	Plan, Authorization, Generation, LastStage string
 	Stage                                      string
 	Count                                      int
+	Signal                                     int `json:",omitempty"`
 }
 
 // The stage observer visits guarded under its mutex. The direct parent
@@ -22,19 +25,29 @@ type ins01SwappedTrial struct {
 	approved    func(string) bool
 	observation INS01Interrupted
 	refs        *upgradeUnitRefs
+	lease       *hostruntime.FleetHandoff
 	before      stoppedGroupSample
+	crash       func(context.Context, *ins01LaunchSession) bool
+	attempted   bool
 }
 
 // INS01InterruptAtSwap is available only in the disposable ci.4 to ci.5
 // rehearsal. Require a second approval bound to this installation before
 // testing what happens when the launch supervisor refuses the start.
-func INS01InterruptAtSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool) (out INS01Interrupted, why string) {
+func INS01InterruptAtSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool) (INS01Interrupted, string) {
+	return ins01InterruptAfterSwap(ctx, in, approved, nil)
+}
+
+func ins01InterruptAfterSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool, crash func(context.Context, *ins01LaunchSession) bool) (out INS01Interrupted, why string) {
 	var zero INS01Interrupted
 	if INS01RollbackPair || in.Pair != ins01LaunchPair || in.interruption != nil || in.recorder != nil || approved == nil {
 		return zero, "interrupt-request"
 	}
-	trial := &ins01SwappedTrial{approved: approved}
+	trial := &ins01SwappedTrial{approved: approved, crash: crash}
 	defer func() {
+		if trial.lease != nil && trial.lease.Close() != nil {
+			out, why = zero, "interrupt-fleet-release"
+		}
 		if trial.refs != nil && trial.refs.release() != nil {
 			out, why = zero, "interrupt-unit-release"
 		}
@@ -44,14 +57,24 @@ func INS01InterruptAtSwap(ctx context.Context, in INS01LaunchInput, approved fun
 	if why != "" {
 		return zero, why
 	}
-	if terminal != (upgradegrant.Terminal{}) || !trial.observation.valid() {
+	if terminal != (upgradegrant.Terminal{}) || !trial.validObservation() {
 		return zero, "interrupt-verdict"
 	}
 	return trial.observation, ""
 }
 
+func (trial *ins01SwappedTrial) validObservation() bool {
+	if trial == nil || !trial.observation.valid() {
+		return false
+	}
+	if trial.crash == nil {
+		return !trial.attempted && trial.observation.Signal == 0
+	}
+	return trial.attempted && trial.observation.Signal == int(syscall.SIGKILL)
+}
+
 func (r INS01Interrupted) valid() bool {
-	return r.Stage == "swapped" && r.Count == 7 && validHash(r.Plan) && validHash(r.Authorization) && validHash(r.Generation) && validHash(r.LastStage)
+	return (r.Signal == 0 || r.Signal == int(syscall.SIGKILL)) && r.Stage == "swapped" && r.Count == 7 && validHash(r.Plan) && validHash(r.Authorization) && validHash(r.Generation) && validHash(r.LastStage)
 }
 
 // A boundary guard at seven stages can only follow the parent's synced
@@ -98,9 +121,24 @@ func (trial *ins01SwappedTrial) guarded(ctx context.Context, s *ins01LaunchSessi
 	if err != nil || !trial.sameStop(ctx, trial.before) || s.guard(ctx, true) != nil || !t.holds(ctx) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	// Withhold the candidate boundary acknowledgement. The normal installer
-	// and parent must take their existing error paths. A different refusal
-	// will have no observation and must never pass the readback below.
+	// Never authorize a candidate start. The ordinary refusal has no
+	// signal. Only the distinct crash build can supply an exit witness.
+	if trial.crash != nil {
+		if trial.attempted || !trial.approved(d.reviewed) || trial.refs.check(ctx) != nil {
+			return ErrRecoveryRequired
+		}
+		// Pin the named fleet lock while the installer still holds it.
+		// Only the interrupted owner can reclaim it after exit.
+		trial.lease, err = hostruntime.PinFleetHandoff(o.evidence.Installed.Config.Runtime.Capacity)
+		if err != nil || !trial.lease.Intact() || !trial.lease.HeldBy(ctx, h.pid) || !trial.approved(d.reviewed) {
+			return ErrRecoveryRequired
+		}
+		trial.attempted = true
+		if !trial.crash(ctx, s) || !trial.lease.Intact() {
+			return ErrRecoveryRequired
+		}
+		result.Signal = int(syscall.SIGKILL)
+	}
 	trial.observation = result
 	return ErrRecoveryRequired
 }
@@ -114,7 +152,10 @@ func (trial *ins01SwappedTrial) finish(ctx context.Context, s *ins01LaunchSessio
 	if s == nil || s.closeProcess() != nil {
 		return "interrupt-exit"
 	}
-	if trial == nil || !trial.observation.valid() {
+	if trial != nil && trial.attempted && !trial.validObservation() {
+		return "interrupt-exit-unproven"
+	}
+	if !trial.validObservation() {
 		return "interrupt-boundary"
 	}
 	if installErr != ErrRecoveryRequired || serverErr == nil || observerErr == nil || terminal != (upgradegrant.Terminal{}) ||

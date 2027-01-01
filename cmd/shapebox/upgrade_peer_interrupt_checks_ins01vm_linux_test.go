@@ -103,17 +103,19 @@ func TestINS01PeerInterruptReview(t *testing.T) {
 }
 
 func TestINS01PeerInterruptVerdict(t *testing.T) {
-	if !ins01InterruptMode || ins01LaunchAction != "peer-interrupt-v1" || ins01IntentRequests != 9 {
+	if !ins01InterruptMode || ins01IntentRequests != 9 || (ins01Signal == 0 && ins01LaunchAction != "peer-interrupt-v1") || (ins01Signal == 9 && ins01LaunchAction != "peer-crash-v1") {
 		t.Fatal("not interruption-only")
 	}
-	v := serviceinstall.INS01Interrupted{Plan: ins01Digest([]byte("plan")), Authorization: ins01Digest([]byte("grant")), Generation: ins01Digest([]byte("generation")), LastStage: ins01Digest([]byte("swapped")), Count: 7, Stage: "swapped"}
+	v := serviceinstall.INS01Interrupted{Plan: ins01Digest([]byte("plan")), Authorization: ins01Digest([]byte("grant")), Generation: ins01Digest([]byte("generation")), LastStage: ins01Digest([]byte("swapped")), Count: 7, Stage: "swapped", Signal: ins01Signal}
 	r := ins01ParentResult{v, ins01Digest([]byte("review"))}
 	if !r.valid() {
 		t.Fatal("valid stopped diagnosis refused")
 	}
-	for _, field := range []string{"stage", "count", "plan", "grant", "generation", "digest", "review", "pair", "repeat"} {
+	for _, field := range []string{"signal", "stage", "count", "plan", "grant", "generation", "digest", "review", "pair", "repeat"} {
 		changed := r
 		switch field {
+		case "signal":
+			changed.Interrupted.Signal = 9 - ins01Signal
 		case "stage":
 			changed.Interrupted.Stage = "completed"
 		case "count":
