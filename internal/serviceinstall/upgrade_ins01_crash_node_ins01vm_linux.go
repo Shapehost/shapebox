@@ -181,7 +181,12 @@ func (s *ins01CrashServices) startNode(ctx context.Context, a *ins01CrashStart, 
 	posted := false
 	hold := &modernRollbackHold{baseline: base, dispatch: from, helper: helper, reader: reader, live: live,
 		protected: func(c context.Context) error {
-			if prefix(c) != nil || posted && identity(c, true) != nil {
+			if prefix(c) != nil {
+				s.Why = "crash-node-prefix"
+				return ErrRecoveryRequired
+			}
+			if posted && identity(c, true) != nil {
+				s.Why = "crash-node-identity"
 				return ErrRecoveryRequired
 			}
 			return nil
@@ -224,11 +229,21 @@ func (s *ins01CrashServices) startNode(ctx context.Context, a *ins01CrashStart, 
 				return ErrRecoveryRequired
 			}
 			s.Why = "crash-node-qualification"
-			return s.progress.once(c, true, func() error { return s.Wait(c, reg, true) })
+			if err := s.progress.once(c, true, func() error { return s.Wait(c, reg, true) }); err != nil {
+				return err
+			}
+			// A successful qualification still needs the final process,
+			// generation and journal sample inside the original health window.
+			s.Why = "crash-node-resample"
+			return nil
 		}}
 	s.Why = "crash-node-health"
 	units, err := hold.verify(step, r.proof, r.plan, reg, pid)
-	if err != nil || !posted || !hold.confirmation.Matches(reg, units.node.invocation) || prefix(step) != nil {
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	s.Why = "crash-node-recheck"
+	if !posted || !hold.confirmation.Matches(reg, units.node.invocation) || prefix(step) != nil {
 		return ErrRecoveryRequired
 	}
 	s.Why = "crash-node-final"

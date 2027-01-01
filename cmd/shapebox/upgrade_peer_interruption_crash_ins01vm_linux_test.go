@@ -163,6 +163,16 @@ func (s *ins01Submitter) runInterrupt(ctx context.Context, in serviceinstall.INS
 		if run.phase != "" && (why == "crash-node-confirm" || why == "crash-restart-arm") {
 			why = run.phase
 		}
+		if w.refusal != "" && (why == "crash-node-post" || why == "crash-node-qualification") {
+			why = w.refusal
+		}
+		if why == "launch-issue" {
+			select {
+			case <-g.lost:
+				why = "crash-launch-owner-lost"
+			default:
+			}
+		}
 		return serviceinstall.INS01Interrupted{}, nil, why
 	}
 	if !run.retained || run.request.Stop != v || s.recovery == nil || w.posted.invocation == "" ||

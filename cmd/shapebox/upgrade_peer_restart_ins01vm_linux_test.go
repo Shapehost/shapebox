@@ -24,6 +24,7 @@ type ins01RestartWitness struct {
 	db       *sql.DB
 	schema   string
 	posted   ins01RestartRow
+	refusal  string
 }
 
 type ins01RestartRow struct {
@@ -112,16 +113,34 @@ func (w *ins01RestartWitness) observe(ctx context.Context, r upgradegrant.Rollba
 	var previous ins01RestartRow
 	for w.peer.restartActive(r) && ins01HealthActive(step) {
 		row, err := w.read(step, r)
-		if err != nil || step.Err() != nil || row.at.Before(previous.at) || previous.challenge != "" && qualified &&
+		if err != nil || step.Err() != nil {
+			w.refusal = "crash-node-read"
+			return errINS01Peer
+		}
+		if row.at.Before(previous.at) || previous.challenge != "" && qualified &&
 			(previous.challenge != row.challenge || previous.issued != row.issued || previous.expires != row.expires) {
+			w.refusal = "crash-node-challenge"
 			return errINS01Peer
 		}
 		done, err := row.check(r, posted)
 		if err != nil {
+			// Classify a refusal without emitting a database value or
+			// replacing the pinned POST with a subsequent heartbeat.
+			switch {
+			case row.sequence != r.Sequence:
+				w.refusal = "crash-node-sequence"
+			case posted != nil && (row.invocation != posted.invocation || !row.heartbeat.Equal(posted.heartbeat)):
+				w.refusal = "crash-node-first-post"
+			case row.accepted.Valid:
+				w.refusal = "crash-node-evidence"
+			default:
+				w.refusal = "crash-node-row"
+			}
 			return errINS01Peer
 		}
 		if done {
 			if !ins01HealthActive(step) || !w.peer.restartActive(r) || w.guard.proof(step) != nil || !w.approval.operatorActive(step, w.db) {
+				w.refusal = "crash-node-observer"
 				return errINS01Peer
 			}
 			if !qualified {
