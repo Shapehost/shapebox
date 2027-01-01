@@ -462,6 +462,13 @@ type ProvisionInventory struct {
 	Truncated bool             `json:"truncated"`
 }
 
+// MatchesOrdinaryMember reports whether a project inventory entry is enabled,
+// has the expected project role and is not a platform administrator. Inventory
+// describes a snapshot and cannot authorize a membership change.
+func (e ProvisionEntry) MatchesOrdinaryMember(role string) bool {
+	return provisionRole(role) && e.Role == role && !e.Disabled && !e.PlatformAdmin
+}
+
 // AdminInventory bounds results to 256 rows, reports truncation, and never reads
 // password hashes or session data. IDs allow independent normal-user login tests.
 func (s *Service) AdminInventory(ctx context.Context, token, kind, project string) (ProvisionInventory, error) {

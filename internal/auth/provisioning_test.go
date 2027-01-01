@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestProvisionEntryMatchesOrdinaryMember(t *testing.T) {
+	for _, tt := range []struct {
+		entry ProvisionEntry
+		role  string
+		want  bool
+	}{
+		{ProvisionEntry{Role: "viewer"}, "viewer", true},
+		{ProvisionEntry{Role: "operator"}, "operator", true},
+		{ProvisionEntry{Role: "admin"}, "admin", true},
+		{ProvisionEntry{Role: "viewer", Disabled: true}, "viewer", false},
+		{ProvisionEntry{Role: "viewer", PlatformAdmin: true}, "viewer", false},
+		{ProvisionEntry{Role: "operator"}, "viewer", false},
+		{ProvisionEntry{}, "", false},
+		{ProvisionEntry{Role: "unknown"}, "unknown", false},
+	} {
+		if got := tt.entry.MatchesOrdinaryMember(tt.role); got != tt.want {
+			t.Errorf("entry %+v, role %q: got %t, want %t", tt.entry, tt.role, got, tt.want)
+		}
+	}
+}
+
 func TestProvisioningStrictMetadata(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	valid := []struct {
