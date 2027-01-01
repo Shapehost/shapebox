@@ -67,9 +67,28 @@ func (a *ins01RecoveryRun) arm(ctx context.Context, e machines.UpgradeHeartbeatE
 		return nil, errINS01Peer
 	}
 	a.close = closeAll
-	a.phase = "crash-arm-review"
+	a.phase = "crash-arm-offer"
 	if l.exchange(ctx, func() error {
-		if c.SetDeadline(offer.ReviewUntil) != nil || ins01Send(c, offer) != nil || l.approveRecovery(ctx, offer.ReviewUntil, digest) != nil || !a.live(ctx, a.request.Stop.Plan) {
+		if c.SetDeadline(offer.ReviewUntil) != nil || ins01Send(c, offer) != nil {
+			return errINS01Peer
+		}
+		a.phase = "crash-arm-review"
+		if l.approveRecovery(ctx, offer.ReviewUntil, digest) != nil {
+			// Retain the first failed condition without logging any wire data.
+			select {
+			case <-a.w.guard.lost:
+				a.phase = "crash-arm-owner-lost"
+			default:
+				if ctx.Err() != nil {
+					a.phase = "crash-arm-canceled"
+				} else if !time.Now().Before(offer.ReviewUntil) {
+					a.phase = "crash-arm-expired"
+				}
+			}
+			return errINS01Peer
+		}
+		a.phase = "crash-arm-recheck"
+		if !a.live(ctx, a.request.Stop.Plan) {
 			return errINS01Peer
 		}
 		a.phase = "crash-arm-control"
