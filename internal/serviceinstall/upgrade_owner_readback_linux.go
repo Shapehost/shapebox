@@ -110,15 +110,20 @@ func (r occupiedUpgradeReview) inspect(ctx context.Context, opt *os.File, w upgr
 }
 
 func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback, completed *occupiedCompletion, unverified *occupiedUnverified) (result occupiedReadback, err error) {
+	return r.inspectBound(ctx, opt, w, s, prior, rows, observation, a, rollback, completed, unverified, nil)
+}
+
+func (r occupiedUpgradeReview) inspectBound(ctx context.Context, opt *os.File, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, observation string, a upgradeIntentArchive, rollback *occupiedRollback, completed *occupiedCompletion, unverified *occupiedUnverified, swapped *swappedComparison) (result occupiedReadback, err error) {
 	refuse := func() (occupiedReadback, error) {
 		return occupiedReadback{}, ErrRecoveryRequired
 	}
 	scope := r.scope
-	if scope.intent != (writerIntentPermit{}) && (completed != nil || rollback != nil || unverified != nil) {
+	if scope.intent != (writerIntentPermit{}) && (completed != nil || rollback != nil || unverified != nil || swapped != nil) {
 		return refuse()
 	}
 	if upgradeReviewExpired(ctx) || r.check == nil || r.lost == nil || r.root == nil ||
 		completed == nil && opt == nil || completed != nil && (opt != nil || rollback != nil) ||
+		swapped != nil && (completed != nil || rollback != nil || unverified != nil || opt != swapped.in.roots.opt || r.pin.occupied == nil) ||
 		unverified != nil && (completed != nil || rollback != nil || !unverified.valid()) ||
 		len(w.Key) != ed25519.PublicKeySize || !s.boundedPins() || rows == nil || len(rows) > 1024 ||
 		s.NodeID != scope.node || len(observation) > 128<<10 || hash([]byte(observation)) != scope.observation ||
@@ -156,7 +161,7 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 		case <-r.lost:
 			return false
 		default:
-			return !upgradeReviewExpired(ctx)
+			return !upgradeReviewExpired(ctx) && (swapped == nil || r.pin.occupied.Load())
 		}
 	}
 	if !live() || r.check(ctx) != nil || !live() || !a.separate(scope, r.root) || rootPath(scope.dataDir, true) != nil {
@@ -184,7 +189,7 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 		return live() && ownerSlotIntact(r.root, fd, r.pin.dir, r.pin.file, slot) && live()
 	}
 	a.owner = slot.commitment()
-	if a.owner == "" || !intact() {
+	if a.owner == "" || !intact() || swapped != nil && slot != swapped.slot {
 		return refuse()
 	}
 	data, lockErr := lockData(scope.dataDir)
@@ -211,6 +216,12 @@ func (r occupiedUpgradeReview) inspectOutcome(ctx context.Context, opt *os.File,
 		return open(step)
 	}
 	admission := hash(scope.admissionTicket(r.trust))
+	if swapped != nil {
+		if swapped.compare(ctx, data, scope, observation, admission, a, intact) != nil {
+			return refuse()
+		}
+		return occupiedReadback{}, nil
+	}
 	if completed != nil {
 		if completed.compare(ctx, data, w, s, prior, rows, observation, admission, a, scope.forward, intact) != nil {
 			return refuse()
