@@ -72,6 +72,11 @@ go test -count=1 -race \
 
 ## Remaining work
 
+The [1 January recovery rehearsal](upgrade-installed-crash-recovery-2027-01-01.md)
+subsequently recovered an occupied attempt at this boundary and verified
+its durable `rolled_back` receipt. The limits below describe the original
+31 December observation.
+
 [INS-01](../security/findings-register.md#ins-01) remains open. Recovery
 needs a separate authorization for this occupied attempt, verification
 of the restored files and services, and one durable rollback outcome.
