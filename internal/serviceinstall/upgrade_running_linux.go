@@ -98,7 +98,7 @@ func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (
 				return runningUpgradeUnits{}, ErrRecoveryRequired
 			}
 		}
-		err = o.pinRunningGroups()
+		err = withUpgradeSample(ctx, o.pinRunningGroups)
 		if err != nil || upgradeReviewExpired(ctx) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}

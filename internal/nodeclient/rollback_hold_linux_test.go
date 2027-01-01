@@ -23,6 +23,7 @@ func TestHeldRollbackHeartbeat(t *testing.T) {
 	for _, name := range []string{
 		"released", "retired_after_confirmation", "lost_before_confirmation", "lost_channel", "lost_selector", "missing_release", "no_deadline", "long_deadline", "wrong_node", "wrong_sequence",
 		"wrong_certificate", "wrong_expiry", "wrong_generation", "failed_probe", "changed_invocation",
+		"preflight_blocked", "preflight_reboot", "preflight_unavailable",
 		"pending", "ack", "temp", "lost_reply", "wrong_echo", "wrong_echo_generation", "pending_echo",
 		"wrong_reply_sequence", "release_error", "canceled", "late_marker", "late_identity",
 	} {
@@ -91,10 +92,45 @@ func TestHeldRollbackHeartbeat(t *testing.T) {
 				t.Fatal("expected marker-free service", err)
 			}
 			defer c.Close()
+			var preflights, generations atomic.Int32
+			var preflightErr error
+			status := "PreflightPassed"
+			switch name {
+			case "preflight_blocked":
+				status = "Blocked"
+			case "preflight_reboot":
+				status = "NeedsReboot"
+			case "preflight_unavailable":
+				status, preflightErr = "", errors.New("preflight unavailable")
+			}
+			probeFailure := status != "PreflightPassed" || name == "failed_probe"
+			// The held sequence is consumed before preflight, even if no POST follows.
+			checkSaved := func() {
+				t.Helper()
+				raw := readStateFile(t, cfg)
+				defer clear(raw)
+				var saved struct {
+					Sequence      int64           `json:"sequence"`
+					Qualification json.RawMessage `json:"qualification"`
+				}
+				if json.Unmarshal(raw, &saved) != nil || saved.Sequence != 1 || saved.Qualification != nil {
+					t.Fatal("expected only the first sequence persisted without qualification")
+				}
+			}
 			configure := func() {
 				c.cfg.HelperSocket, c.cfg.AutoQualification = "/fixture", true
-				c.SetHelperProbe(func(context.Context, string) (string, error) { return "PreflightPassed", nil })
+				c.SetHelperProbe(func(context.Context, string) (string, error) {
+					preflights.Add(1)
+					if probeFailure {
+						checkSaved()
+					}
+					return status, preflightErr
+				})
 				c.SetQualificationHelpers(func(context.Context, string) (hostruntime.GenerationObservation, error) {
+					generations.Add(1)
+					if probeFailure && preflights.Load() != 1 {
+						t.Fatal("generation probe out of order")
+					}
 					if name == "failed_probe" {
 						return hostruntime.GenerationObservation{}, errors.New("generation unavailable")
 					}
@@ -245,12 +281,33 @@ func TestHeldRollbackHeartbeat(t *testing.T) {
 				if err == nil || HeartbeatAccepted(err) {
 					t.Fatal("unreleased heartbeat reported acceptance", err)
 				}
+				checkProbeFailure := func(err error) {
+					t.Helper()
+					if !probeFailure {
+						return
+					}
+					checkSaved()
+					var wantGenerations int32
+					if name == "failed_probe" {
+						wantGenerations = 1
+					}
+					if !errors.Is(err, errUpgradeHeartbeat) || c.state.Sequence != reg.Sequence || c.state.Qualification != nil ||
+						posts.Load() != 0 || challenges.Load() != 0 || releases.Load() != 0 || released.Load() {
+						t.Fatal("incorrect heartbeat or qualification state after probe refusal", err)
+					}
+					if preflights.Load() != 1 || generations.Load() != wantGenerations {
+						t.Fatal("unexpected preflight or generation probes", preflights.Load(), generations.Load())
+					}
+				}
+				checkProbeFailure(err)
 				seq := c.state.Sequence
 				retry, stop := context.WithTimeout(t.Context(), 30*time.Second)
 				defer stop()
-				if err := c.Heartbeat(retry); err == nil || HeartbeatAccepted(err) || c.state.Sequence != seq || challenges.Load() != 0 || c.state.Qualification != nil {
-					t.Fatal("failed hold permitted retry or qualification", err)
+				retryErr := c.Heartbeat(retry)
+				if retryErr == nil || HeartbeatAccepted(retryErr) || c.state.Sequence != seq || challenges.Load() != 0 || c.state.Qualification != nil {
+					t.Fatal("failed hold permitted retry or qualification", retryErr)
 				}
+				checkProbeFailure(retryErr)
 			}
 			if posts.Load() != wantPosts || releases.Load() != wantReleases {
 				t.Fatal("unexpected heartbeat posts or releases", posts.Load(), releases.Load())

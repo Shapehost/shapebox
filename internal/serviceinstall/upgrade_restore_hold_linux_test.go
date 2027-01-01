@@ -87,6 +87,9 @@ func TestModernRollbackHold(t *testing.T) {
 						t.Fatal("journal outside bounded process samples")
 					}
 					reads++
+					if name == "verified" {
+						return cursorFirstJournal(t, rows), nil
+					}
 					return encodeHealthJournal(t, rows), nil
 				},
 			}
@@ -218,6 +221,9 @@ func TestModernRollbackHold(t *testing.T) {
 				t.Fatalf("unexpected phases authorized=%t confirmed=%t released=%t", authorized, confirmed, released)
 			}
 			if name == "verified" {
+				if hold.journal != string(encodeHealthJournal(t, rows)) {
+					t.Fatal("writer retained an unordered or incomplete journal")
+				}
 				if err != nil || units != got || !hold.confirmation.Matches(r, w.invocation) || observations != 6 || reads != 3 || probes != 3 {
 					t.Fatalf("missing proof: %v, samples %d/%d/%d", err, observations, reads, probes)
 				}

@@ -646,3 +646,139 @@ open.
 | Result | `f8e12dd53ba34f2900907fb21b0045c553133792f2aa608174799c54bf7e5d20` |
 | Review | `0eedd0d02f65cb36344b440eec3042f5c3c201625036c26deb0132ec40eecf56` |
 | Cleanup | `21c8ef8b4999abe56341ddfc29a3ce90e1b4baed1c09061666a65b3cb0bc481b` |
+
+### Checking unit history under the installer's own references
+
+The disposable verifier at
+`47c49895c1fc218bcd299b83fee5398589e44ac2` used the installer's own
+system bus connection. The first guest refused the live service check
+before writing any grant or journal. A fresh guest stopped the node,
+kept the original helper running and retained all four records. The
+receipt passed in 23.068 seconds. Total grant and replay time reached
+30.117 seconds, 117 milliseconds over the fixture limit. That run
+failed the independent timing check. The guest powered off after
+249.27 seconds and returned 1,582,792,704 bytes. The redacted timing
+receipt has SHA-256
+`098781c1c1938b51f3476200bddcaa03a216a2df0a791c762ce415ea7575dc1d`.
+
+### Observing the thawed helper on 31 December
+
+A new guest ran
+`5bc4c3d7273d28970ef1c68c20af72312eecdf62` with
+[separate authority for a single helper snapshot](../testing/upgrade-installed-helper.md#check-the-original-helper-before-freezing).
+The node exited. Both service restart counts stayed at zero. The
+original helper returned a fresh, redacted `PreflightPassed` snapshot
+to the node account between two workspace checks. The installer kept
+the systemd references itself. Both the writer and the independent
+reviewer found four records ending at `admission_closed`.
+
+Grant and replay took 29.677 seconds of 30. The original 25-second
+receipt window covered 23.057 seconds of work. All eight database
+counts were one. The helper reported 65 observations, 12,053,002,000
+logical bytes and zero read errors. The last heartbeat stayed at
+sequence 5 for 36.575 seconds. The guest powered off after
+251.93 seconds. Disposal recovered 1,582,850,048 bytes.
+
+This run ended before any freeze, service file change, startup of
+the new helper or rollback. The tested pair declares startup state
+writes and cannot authorize automatic rollback.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test executable | `1fe825bed1b4ec81dc00fe70a33e2d2b09cd7787bc744007e05c612550e5eca6` |
+| Result | `810446300444324cb758531e791f7325c4f9b66d4d949b673717b1b04b29be08` |
+| Review | `3c31921a8e1b1ba8c38516729d7f60ed45624c9007a4df982b98e6cec69e368c` |
+| Cleanup | `271cc6682d5dfe6ede316e92ff68ea460ab7256471a3f8ad68ee589377fabb86` |
+| Redacted timing receipt | `3df14e8d735f490b6e8f4267aaa2c2da5a7000af5c1160e34996f36644799af8` |
+
+## Rollback-eligible proposal on 31 December
+
+A new disposable VM installed the exact signed `v0.0.0-ci.4` archive
+from the previous test. It preserved the signed floor
+`v0.0.0-ci.3` and state-writing declaration. The signed
+`v0.0.0-ci.5` target declared no persistent writes during helper
+startup and a floor of `v0.0.0-ci.4`. Its source was
+`77584f4906fc1dbfe9c9e1eeee1e6cd01f98adf7`. Both signatures and
+all 16 candidate fields matched. Raising the minimum security epoch
+caused the expected refusal for each archive.
+
+The [eligible proposal test](../testing/upgrade-installed-helper.md#verify-a-rollback-eligible-proposal)
+ran from `a66d637f640e594bf99fd928130fafc66200cda8`. The isolated control plane
+had schema 118 and epoch zero. A canceled first request left no
+authorization. The accepted grant and exact replay yielded one
+matching row in each of eight database and audit checks. The
+11.886-second grant window included both projection checks. A
+state-writer acknowledgement, an altered journal digest and a changed
+review digest all failed. The unchanged proposal matched the ordinary
+installed launch scope, with no intent-only permission. The rollback
+classifier allowed backup inspection.
+
+The observer retained two live process references and compared both
+service invocations with the originals. The exec worker resumed after
+the check and heartbeat sequence moved from 5 to 6 without a helper
+generation change. The owner files and two custody directories
+remained empty. No target, backup tree or upgrade journal appeared.
+Both services stopped cleanly during final VM teardown. This verifies
+eligibility and the launch inputs. It does not show a helper swap,
+installed upgrade or rollback.
+
+An earlier run passed the comparisons but the old teardown assumed
+the node was already stopped. It correctly failed final cleanup.
+The guest powered off and its disposable storage was removed. The
+failed cleanup receipt has SHA-256
+`ce4b7b859670d7542d541809abe0a519b5c3c6122513103580abeb1ca034aa00`.
+The fresh run explicitly stopped and checked both units.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Source archive | `fdc6bda9ea7dde068213c1e3c661a2f4cd5681ffd38e4aee474b2a4c3523210e` |
+| Candidate archive | `e1612ab4deca0d3b206bced178d3cd92d9ffa55341189f665969ca38d7d3c567` |
+| Candidate manifest | `edc4468d91b6d100e1db96a90ddca95bede6a7f9e2d00f89b38cc9077e3c0092` |
+| Pair review | `099ca84127880aac59255fe06de4771c565e32c721a48314aef197e99f6e55d7` |
+| Test executable | `12132e7ed702f6da147d5782b16cdc310cd45af9947cd70024b5ac76dc31c67f` |
+| Result | `a5ecd77dbe32ad0fa4239eb41b4e71cd0859447eee74d14d7105f20be00c6656` |
+| Review | `d904246f7e6dcb6abeec9dd52c08bf102614df16d9810b2fe687f4514b340140` |
+| Cleanup | `313d2b5d9324e8d074f03f92f9c576282bfefad528a87c0d6a76738d5dd9a821` |
+| Redacted launch input receipt | `1fe680e4b4995e791ab897ac3cd46c51701846faa6b9987a292660132988ce4d` |
+
+## Verify eligibility with a separate operator on 31 December
+
+A fresh installation of `v0.0.0-ci.4` accepted the signed
+`v0.0.0-ci.5` proposal with automatic rollback available. The installation
+and operator ran in separate disposable guests. The
+[operator session tests](../../cmd/shapebox/upgrade_peer_session_ins01vm_linux_test.go)
+and [eligibility procedure](../testing/upgrade-installed-helper.md#verify-a-rollback-eligible-proposal)
+cover different parts of this run. The procedure stopped before claiming
+the owner slot. Both original service invocations remained unchanged.
+The target was never staged.
+
+An earlier attempt sent its DNS requests before the restricted test
+gateway was ready. The successful run checked the peer login and
+authenticated apply approval before enabling the same bounded network
+tests. The Linux smoke test passed DNS, HTTP and TCP port 443. The
+artifact policy was current. No DNS request preceded authorization.
+The gateway recorded no rejected traffic.
+
+The operator and installer used two distinct sessions. The grant and
+review took 11.877 seconds. Each of the eight database checks returned
+exactly one row. All 11 helper observations completed without errors.
+The heartbeat advanced from 5 to 6. The operator session was revoked,
+both guests shut down and the controller verified 20 evidence records.
+Retiring disposable storage returned 1,419,689,984 bytes.
+
+The observer used source `7064840d075f3dd3009ac52b191b036b9856f25a`
+on Linux amd64 with Go 1.27.3. Build the disposable executable with
+`CGO_ENABLED=0 go test -buildvcs=false -c -tags 'integration ins01vm ins01cycle ins01eligible ins01launch' ./cmd/shapebox`.
+This evidence establishes eligibility only. The installed service change,
+rollback and final settlement require separate runs.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Source archive | `fdc6bda9ea7dde068213c1e3c661a2f4cd5681ffd38e4aee474b2a4c3523210e` |
+| Candidate archive | `e1612ab4deca0d3b206bced178d3cd92d9ffa55341189f665969ca38d7d3c567` |
+| Candidate CLI | `7d88f9b4ec4e4e45640c7e56bba91fac81d205f49e3ad8ba2048b0fe6905e314` |
+| Pair review | `099ca84127880aac59255fe06de4771c565e32c721a48314aef197e99f6e55d7` |
+| Test executable | `129d1a3610cd812d47a8bcda27c5f3b522b10753991b30fc3818d0c83af8b055` |
+| Review | `cfd3cc9b1f8e6ab1aed8944238cd39b83a9aba309c1cabc88d03e0ce62bcdbf8` |
+| Cleanup | `68ec98b19e59da0affbf10d0c56b62613d190921715f2e0b01bbeefccda00d4d` |
+| Redacted verification | `16f54f6af2fd184453be2cce04d015173edd04d299c28a413fc19d28a02be27f` |

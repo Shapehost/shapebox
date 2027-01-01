@@ -13,19 +13,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	ins01R1 = "v0.0.0-ci.3"
-	ins01R2 = "v0.0.0-ci.4"
-
-	// Independently reviewed reproducible source and executable. Still
-	// require the operator to identify this pair on each invocation.
-	ins01CycleSource = "ccb432f35e7c42c5e101374680b88f927dd4a5a8"
-	ins01CycleAgent  = "47950c65dea7380492229640e07ff6e204caf0240c22bf70134e3290da4a1cc0"
-)
-
 func (first ins01VMFirst) cycleApproved() bool {
 	r := first.review
 	return len(ins01CycleSource) == 40 && validHash(ins01CycleAgent) &&
+		(!INS01RollbackPair || r.rollbackReviewMatches()) &&
 		first.enrolled.CycleApproval == "inspect-v1,"+ins01CycleSource+","+ins01CycleAgent &&
 		r.PreviousRelease == ins01R1 && r.CPRelease == ins01R2 && r.CPSchemaVersion == 118 && r.MinSecurityEpoch == 0 &&
 		r.R1.Source == ins01CycleSource && r.R1.Agent == ins01CycleAgent && r.R2.Source != r.R1.Source && r.R2.Agent != r.R1.Agent &&
@@ -268,6 +259,7 @@ func (first ins01VMFirst) inspectCycle(ctx context.Context, initial upgradeIniti
 	if first.in.protected(ctx) != nil {
 		return "cycle-prior"
 	}
+	first.worker = held
 	if why := check(ctx, first, initial, archive); why != "" {
 		return why
 	}

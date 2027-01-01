@@ -1,0 +1,29 @@
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01interrupt && !ins01rollback && !ins01fleet && !ins01crash
+
+package main
+
+import (
+	"context"
+	"database/sql"
+
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+)
+
+const (
+	ins01LaunchAction       = "peer-interrupt-v1"
+	ins01LaunchMessage      = "verified installed interruption after swap and locked readback"
+	ins01Signal             = 0
+	ins01RecoveryChallenges = 0
+)
+
+type ins01CrashResult struct{}
+
+func (r ins01ParentResult) validRecovery() bool { return r.Recovery == nil }
+func (l *ins01Link) reviewRecovery(ctx context.Context, _ ins01PeerScope, _ serviceinstall.INS01ChildChannels, _ string) error {
+	return ctx.Err()
+}
+func (s *ins01Submitter) runInterrupt(ctx context.Context, in serviceinstall.INS01LaunchInput, approved func(string) bool, _ ins01ParentApproval, _ *ins01GuestGuard, _ *sql.DB, _ string) (serviceinstall.INS01Interrupted, *ins01CrashResult, string) {
+	v, why := serviceinstall.INS01InterruptAtSwap(ctx, in, approved)
+	return v, nil, why
+}
+func ins01TestRecovery(serviceinstall.INS01Interrupted) *ins01CrashResult { return nil }

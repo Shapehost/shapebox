@@ -38,7 +38,7 @@ func (r ins01PairReview) verifyBoth(ctx context.Context, key ed25519.PublicKey, 
 		pub := bytes.Clone(key)
 		return func(step context.Context) (ins01VerifiedRelease, error) {
 			x, ok := r.verify(step, pub, version, pins)
-			if !ok || x.compat.Record.NodeRollbackFloor != ins01R1 ||
+			if !ok ||
 				(version == ins01R1 && x.agent.Size != installedUpgradeAgentSize(p)) {
 				return ins01VerifiedRelease{}, ErrRecoveryRequired
 			}
@@ -236,6 +236,13 @@ func (first ins01VMFirst) monitorGrant(ctx context.Context, lose context.CancelF
 	return raw, ""
 }
 
+func ins01ExpectedAcknowledgements(got []string) bool {
+	if INS01EligiblePair {
+		return got != nil && len(got) == 0
+	}
+	return len(got) == 1 && got[0] == "no_automatic_rollback"
+}
+
 func (first ins01VMFirst) checkGrant(ctx context.Context, q machines.UpgradeAuthorizationInput, e upgradePlanEvidence, candidate ins01VerifiedRelease, archive upgradeReleaseArchive, raw []byte) string {
 	granted, err := verifyUpgradeAuthorization(raw, e.RuntimeTrust, q.NodeID, time.Now())
 	if err != nil || granted.KeyID != executiongrant.KeyIDFor(first.pin.ExecutionPublicKey) || granted.PolicyID != q.PolicyID ||
@@ -247,7 +254,7 @@ func (first ins01VMFirst) checkGrant(ctx context.Context, q machines.UpgradeAuth
 	b := upgradePlanBinding{AuthorizationSHA256: hash(raw), ManifestSHA256: q.ManifestSHA256,
 		FromPlanSHA256: first.plan.Digest, FromReceiptSHA256: q.InstallSHA256,
 		GenerationSHA256: q.GenerationSHA256, TargetAgentSHA256: candidate.agent.SHA256,
-		TargetAgentSize: candidate.agent.Size, AcknowledgeNoAutomaticRollback: true}
+		TargetAgentSize: candidate.agent.Size, AcknowledgeNoAutomaticRollback: !INS01EligiblePair}
 	if validateUpgradePlanAuthority(b, raw, e, time.Now()) != nil {
 		return "issue-authority"
 	}
@@ -283,18 +290,18 @@ func (first ins01VMFirst) checkGrant(ctx context.Context, q machines.UpgradeAuth
 	project := func(ack bool) (upgradeProposal, error) {
 		return first.in.witness.projectNext(ctx, catalog, pin, string(raw), string(observation), upgradeAcknowledgements{NoAutomaticRollback: ack}, time.Now)
 	}
-	if got, err := project(false); err != ErrRecoveryRequired || got.Plan != "" || got.Review != "" {
-		return "issue-unacknowledged"
+	if got, err := project(INS01EligiblePair); err != ErrRecoveryRequired || got.Plan != "" || got.Review != "" {
+		return "issue-wrong-ack"
 	}
-	next, err := project(true)
+	next, err := project(!INS01EligiblePair)
 	var plan upgradeJournalPlan
 	var doc upgradeReviewProjection
 	if err != nil || !canonicalUpgradeRecord(next.Plan, &plan) || plan.Binding != b || decode([]byte(next.Review), &doc) != nil ||
-		len(doc.Acknowledgements) != 1 || doc.Acknowledgements[0] != "no_automatic_rollback" {
+		!ins01ExpectedAcknowledgements(doc.Acknowledgements) {
 		return "issue-projection"
 	}
 	outcome, err := rollbackDisposition(upgradeHistoricalProof{upgradePlanEvidence: e}, 7)
-	if err != nil || outcome != upgradeRetainStateRisk || upgradeReviewExpired(ctx) {
+	if err != nil || outcome != ins01ExpectedDisposition() || upgradeReviewExpired(ctx) {
 		return "issue-rollback"
 	}
 	return ""

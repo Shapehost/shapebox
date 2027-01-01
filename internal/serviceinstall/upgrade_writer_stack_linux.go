@@ -81,7 +81,9 @@ func (in upgradeCompletionInput) writerStack(root *os.File, proof upgradeHistori
 	// resource identity across that boundary. The start writer verifies
 	// the new journal and marker independently.
 	stack.hierarchy = func(ctx context.Context, stopped stoppedUpgradeUnits, running *runningUpgradeUnits) error {
-		if upgradeReviewExpired(ctx) || !stoppedUpgradeRoot(root) || identity.checkTransition(root, proof, stopped, running) != nil || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
+		if upgradeReviewExpired(ctx) || !stoppedUpgradeRoot(root) ||
+			withUpgradeSample(ctx, func() error { return identity.checkTransition(root, proof, stopped, running) }) != nil ||
+			!stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
 			return ErrRecoveryRequired
 		}
 		return nil

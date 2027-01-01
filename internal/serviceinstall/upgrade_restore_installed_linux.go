@@ -43,10 +43,6 @@ func (m installedModernRollback) ready(pins upgradeHistoryPins, proof upgradeHis
 
 type installedRollbackListener struct{ *upgradegrant.RollbackChannel }
 
-func (l installedRollbackListener) Accept(ctx context.Context) (modernPeer, int, error) {
-	return l.RollbackChannel.Accept(ctx)
-}
-
 // Keep the writer's original restored-helper review through registration
 // and selector publication. Each can block after Stage 1. The installer
 // still owns the agent lock here, so an uncertain sample must stop dispatch.

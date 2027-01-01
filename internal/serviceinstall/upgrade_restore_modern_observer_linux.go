@@ -183,10 +183,11 @@ func (o *modernObservation) review(ctx context.Context) error {
 	var units runningUpgradeUnits
 	check := func(current context.Context, b nodeHealthBaseline, w nodeJournalWindow) (uint64, error) {
 		return o.reader.checkWindow(current, b, w, func(checked nodeJournalWindow, raw []byte) error {
-			if checked.verify(raw) != nil {
+			ordered, err := checked.verifiedModernJournal(raw)
+			if err != nil {
 				return ErrRecoveryRequired
 			}
-			capture.window, capture.journal = checked, string(raw)
+			capture.window, capture.journal = checked, ordered
 			return nil
 		})
 	}

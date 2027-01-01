@@ -25,10 +25,10 @@ type rollbackRegistrationReview struct {
 	ReviewUntil                  time.Time
 }
 
-// Replay the canonical journal links from the pinned plan. Rollback may
-// follow swap_intent or helper_started only. The record does not encode
-// time, so compare both independently observed times in the registration.
-func matchesRollbackIntent(binding upgradegrant.ReplayBinding, record string) bool {
+// Replay the canonical journal links from the pinned plan. Only the isolated
+// crash rehearsal has a third predecessor for its fixed target. The record
+// does not encode time, so compare both observed times in the registration.
+func matchesRollbackIntent(binding upgradegrant.ReplayBinding, record, targetManifest, targetHelper string) bool {
 	type stage struct {
 		Stage          string
 		Binding        upgradegrant.ReplayBinding
@@ -41,7 +41,7 @@ func matchesRollbackIntent(binding upgradegrant.ReplayBinding, record string) bo
 			return false
 		}
 		previous = upgradeHistoryHash(raw)
-		if name == "swap_intent" || name == "helper_started" {
+		if name == "swap_intent" || name == "helper_started" || name == "swapped" && ins01CrashTarget(targetManifest, targetHelper) {
 			intent, err := json.Marshal(stage{"rollback_intent", binding, previous})
 			if err == nil && string(intent) == record {
 				return true
@@ -72,7 +72,7 @@ func registerRollbackHeartbeat(ctx context.Context, db *sql.DB, actor string, r 
 	if actor != r.Actor || normalize(request) != normalize(r.Registration) || !r.ReviewUntil.After(now) ||
 		r.ReviewUntil.After(now.Add(30*time.Second)) || h.HeadSHA256 != request.IssuerHeadSHA256 ||
 		r.Prior.HeadSHA256 != request.Binding.FromReceiptSHA256 || request.RollbackIntentSHA256 != upgradeHistoryHash([]byte(r.IntentRecord)) ||
-		!matchesRollbackIntent(request.Binding, r.IntentRecord) {
+		!matchesRollbackIntent(request.Binding, r.IntentRecord, r.TargetManifest, r.TargetHelper) {
 		return nil, ErrConflict
 	}
 	used, err := r.Prior.consumed(request.Node, h)

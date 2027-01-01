@@ -1,6 +1,7 @@
 package serviceinstall
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -61,7 +62,42 @@ func (pins *upgradeHistoryPins) advancePinnedHistory(proof upgradeHistoricalProo
 }
 
 func (pins upgradeHistoryPins) matchesRollback(proof upgradeHistoricalProof, b upgradePlanBinding, r *upgradegrant.RollbackReceipt) bool {
-	if r == nil || !r.Valid() {
+	return r != nil && r.Valid() && pins.matchesRollbackEvidence(proof, b, r)
+}
+
+// matchesSwappedHistory compares one archived modern-source receipt to an
+// independently pinned digest, exhaustive records and a verified predecessor.
+// It returns no successor pins, authorization or evidence of live service
+// health. Never use this comparison to advance a head or retire a selector.
+func (pins upgradeHistoryPins) matchesSwappedHistory(prior upgradeReplayHistory, tail upgradeInterruptedTail, initial upgradeInitialInstall, source modernNodeSource, expected string) bool {
+	raw := tail.Records["receipt.json"]
+	var r upgradegrant.RollbackReceipt
+	if tail.Proof.Consumed == nil || len(tail.Records) != 10 || len(raw) > 16<<10 || hash([]byte(raw)) != expected ||
+		!canonicalUpgradeRecord(raw, &r) || !r.MatchesSwappedHistory() {
+		return false
+	}
+	// Replay all seven forward records and the rollback link. Apply both
+	// floors even when there is no durable helper_started observation.
+	tail.Records = maps.Clone(tail.Records)
+	delete(tail.Records, "receipt.json")
+	if checkUpgradeRollbackIntent(prior, tail) != nil {
+		return false
+	}
+	var plan upgradeJournalPlan
+	var intent upgradeJournalStage
+	last := tail.Records["rollback_intent.json"]
+	if !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) || !canonicalUpgradeRecord(last, &intent) ||
+		r.Binding != intent.Binding || r.LastStageSHA256 != hash([]byte(last)) ||
+		!source.matches(pins, tail.Proof, plan) || !r.VerifiedAt.Before(tail.Proof.CertificateExpires) {
+		return false
+	}
+	_, _, ok := pins.target(tail.Proof.upgradePlanEvidence, initial)
+	return ok && pins.matchesRollbackEvidence(tail.Proof, plan.Binding, &r)
+}
+
+// Callers select and validate the receipt form before comparing its claims.
+func (pins upgradeHistoryPins) matchesRollbackEvidence(proof upgradeHistoricalProof, b upgradePlanBinding, r *upgradegrant.RollbackReceipt) bool {
+	if r == nil || len(r.Evidence.StageTimes) == 0 || len(r.Evidence.Files) == 0 {
 		return false
 	}
 	c := r.Evidence

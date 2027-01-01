@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +20,12 @@ import (
 )
 
 const ins01PairDir = "/root/ins01vm/pair"
+
+// INS01RollbackPair selects the fixed ci.5 to ci.6 health-failure drill.
+// The ordinary source and all writer-only fixtures retain their own policy.
+const INS01RollbackPair = ins01RollbackReview != ""
+
+const ins01SourceWritesState = !INS01RollbackPair
 
 type ins01ReleasePins struct {
 	Agent     string `json:"agent_sha256"`
@@ -42,6 +49,16 @@ type ins01PairReview struct {
 type ins01PairInput struct {
 	stamp upgradeJournalStamp
 	body  string
+}
+
+// Pin the complete canonical review, including the publisher, signatures,
+// archives and both manifests. No runtime input can opt into this pair.
+func (r ins01PairReview) rollbackReviewMatches() bool {
+	if !INS01RollbackPair {
+		return false
+	}
+	raw, err := json.Marshal(r)
+	return err == nil && hash(append(raw, '\n')) == ins01RollbackReview
 }
 
 func ins01PairBase(version string) string { return "shapebox-" + version + "-linux-amd64" }
@@ -93,7 +110,9 @@ func readINS01PairInputs(p Plan, planPath string) (map[string]ins01PairInput, er
 		inputs[path] = ins01PairInput{stamp, file.body}
 		return true
 	}
-	if !read(ins01PairDir+"/review.json", 0600) || !read(planPath, 0600) ||
+	if !read(ins01PairDir+"/review.json", 0600) ||
+		INS01RollbackPair && hash([]byte(inputs[ins01PairDir+"/review.json"].body)) != ins01RollbackReview ||
+		!read(planPath, 0600) ||
 		!read(p.HelperPreflight.Path, 0600) || !read(configRoot+"/preflight.json", 0600) {
 		return nil, ErrRecoveryRequired
 	}
@@ -124,6 +143,25 @@ type ins01VerifiedRelease struct {
 	agent    release.Entry
 }
 
+// Match both signed roles against this build. A missing initialization
+// permission on the candidate never changes the source's actual floor.
+func ins01ExpectedRelease(version, floor string, writes bool) bool {
+	switch version {
+	case ins01R1:
+		return floor == ins01SourceFloor && writes == ins01SourceWritesState
+	case ins01R2:
+		return floor == ins01R1 && writes == !INS01EligiblePair
+	}
+	return false
+}
+
+func ins01ExpectedDisposition() upgradeDisposition {
+	if INS01EligiblePair {
+		return upgradeInspectBackups
+	}
+	return upgradeRetainStateRisk
+}
+
 func (review ins01PairReview) verify(ctx context.Context, pub ed25519.PublicKey, version string, want ins01ReleasePins) (ins01VerifiedRelease, bool) {
 	if len(want.Source) != 40 || !validHash(want.Archive) {
 		return ins01VerifiedRelease{}, false
@@ -135,7 +173,8 @@ func (review ins01PairReview) verify(ctx context.Context, pub ed25519.PublicKey,
 	})
 	agent, ok := release.UpgradeNodeAgent(m, compat, review.CPSchemaVersion)
 	if err != nil || !ok || compat == nil || compat.Record.Version != 2 || compat.Epoch() != review.MinSecurityEpoch ||
-		compat.Record.CPMinSchemaVersion != review.CPSchemaVersion || !compat.Record.HelperStartWritesState {
+		compat.Record.CPMinSchemaVersion != review.CPSchemaVersion ||
+		!ins01ExpectedRelease(version, compat.Record.NodeRollbackFloor, compat.Record.HelperStartWritesState) {
 		return ins01VerifiedRelease{}, false
 	}
 	got := ins01ReleasePins{
@@ -240,13 +279,13 @@ func checkINS01VMPreIntent(ctx context.Context, p Plan, enrollment INS01VMEnroll
 	if !a.matches(ctx, evidence) {
 		return "archive"
 	}
-	// The production launch policy must reject a state-writing helper even
-	// when both signed rollback floors allow the installed release.
-	if evidence.DataFloor != ins01R1 || evidence.Compat.Record.NodeRollbackFloor != ins01R1 {
+	// Exercise the real interruption decision for the selected pair.
+	// Keep the signed floor even when the source has a newer version.
+	if evidence.DataFloor != ins01SourceFloor || evidence.Compat.Record.NodeRollbackFloor != ins01R1 {
 		return "floor"
 	}
 	disposition, err := rollbackDisposition(upgradeHistoricalProof{upgradePlanEvidence: evidence}, 7)
-	if err != nil || disposition != upgradeRetainStateRisk {
+	if err != nil || disposition != ins01ExpectedDisposition() {
 		return "rollback"
 	}
 	ca, err := readPinned(Pin{configRoot + "/node-ca.pem", p.NodeCA.SHA256}, nodepki.MaxPEMBytes)
