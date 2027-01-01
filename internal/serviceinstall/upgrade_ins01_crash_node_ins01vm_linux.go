@@ -192,7 +192,11 @@ func (s *ins01CrashServices) startNode(ctx context.Context, a *ins01CrashStart, 
 				return ErrRecoveryRequired
 			}
 			invocation = id
-			return peer.Authorize(c, pid, id)
+			if peer.Authorize(c, pid, id) != nil {
+				return ErrRecoveryRequired
+			}
+			s.Why = "crash-node-post"
+			return s.progress.once(c, false, func() error { return s.Wait(c, reg, false) })
 		},
 		confirm: func(c context.Context, pinned runningUpgradeUnits) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 			s.Why = "crash-node-confirm"
@@ -216,7 +220,11 @@ func (s *ins01CrashServices) startNode(ctx context.Context, a *ins01CrashStart, 
 			if !posted || !result.Matches(reg, invocation) || prefix(c) != nil || identity(c, true) != nil {
 				return ErrRecoveryRequired
 			}
-			return peer.Release(c, result)
+			if peer.Release(c, result) != nil {
+				return ErrRecoveryRequired
+			}
+			s.Why = "crash-node-qualification"
+			return s.progress.once(c, true, func() error { return s.Wait(c, reg, true) })
 		}}
 	s.Why = "crash-node-health"
 	units, err := hold.verify(step, r.proof, r.plan, reg, pid)

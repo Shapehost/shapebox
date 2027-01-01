@@ -13,14 +13,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// INS01CrashAtSwap is restricted to the approved disposable rehearsal.
-// The command peer binds its separate action to the plan and all roles.
-// Only the direct parent's authenticated, blocked installer is eligible.
-// No other process or caller-provided identifier can be selected.
-func INS01CrashAtSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool) (INS01Interrupted, string) {
-	return ins01InterruptAfterSwap(ctx, in, approved, ins01StopTestInstaller)
-}
-
 func ins01StopTestInstaller(ctx context.Context, s *ins01LaunchSession) bool {
 	if s == nil || upgradeReviewExpired(ctx) || s.guard(ctx, true) != nil || s.timeline == nil || !s.timeline.holds(ctx) {
 		return false

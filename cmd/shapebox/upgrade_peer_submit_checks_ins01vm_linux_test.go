@@ -118,6 +118,9 @@ func TestINS01PeerIntentCustody(t *testing.T) {
 			challenges := 6
 			if ins01InterruptMode {
 				challenges = 8
+				if ins01LaunchAction == "peer-crash-v1" {
+					challenges += 4
+				}
 			}
 			if ins01IntentRequests != 1+challenges {
 				t.Fatal("intent request count")

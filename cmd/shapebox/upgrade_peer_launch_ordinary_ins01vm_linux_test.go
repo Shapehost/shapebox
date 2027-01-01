@@ -16,6 +16,7 @@ import (
 // rollback fixture is present in this build.
 type ins01LaunchState struct {
 	completion    string
+	recovery      *upgradegrant.RollbackHeartbeatRegistration
 	qualification atomic.Pointer[ins01QualificationPin]
 }
 

@@ -164,3 +164,8 @@ func ins01RollbackReceipt(p ins01ParentApproval, r upgradegrant.RollbackHeartbea
 	}
 	return ins01ParentResult{Rollback: out, Review: review}, ""
 }
+
+func (s *ins01Submitter) restartActive(r upgradegrant.RollbackHeartbeatRegistration) bool {
+	h := s.custody.Load()
+	return h != nil && h.installed && h.link == s.link && h.reg == r && !h.closed.Load() && s.claimed.Load()
+}

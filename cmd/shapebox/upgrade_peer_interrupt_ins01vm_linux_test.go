@@ -15,7 +15,7 @@ import (
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 )
 
-// This separate build never sends a heartbeat or a coordination request.
+// Neither interruption profile may dispatch the candidate.
 // The operator instead approves a specific stop before the installer
 // receives its instructions. Only the original ci.4 to ci.5 pair applies.
 const (
@@ -23,17 +23,18 @@ const (
 
 	// Publish once. Reservation, source capture and two occupied-owner
 	// comparisons challenge the independent pin on both sides of each read.
-	ins01IntentRequests = 1 + 2*4
+	ins01IntentRequests = 1 + 2*4 + ins01RecoveryChallenges
 )
 
 type ins01ParentResult struct {
 	Interrupted serviceinstall.INS01Interrupted
 	Review      string
+	Recovery    *ins01CrashResult `json:",omitempty"`
 }
 
 func (r ins01ParentResult) valid() bool {
 	v := r.Interrupted
-	return v.Signal == ins01Signal && v.Stage == "swapped" && v.Count == 7 && ins01ExpectedPin(v.Plan) && ins01ExpectedPin(v.Authorization) &&
+	return r.validRecovery() && v.Signal == ins01Signal && v.Stage == "swapped" && v.Count == 7 && ins01ExpectedPin(v.Plan) && ins01ExpectedPin(v.Authorization) &&
 		ins01ExpectedPin(v.Generation) && ins01ExpectedPin(v.LastStage) && ins01ExpectedPin(r.Review) && r.Review != ins01EligibleReview && r.Review != v.Plan
 }
 
@@ -77,7 +78,10 @@ func (l *ins01Link) reviewLaunch(ctx context.Context, scope ins01PeerScope, bund
 	if !ins01ExpectedPin(digest) || l.channel.SetDeadline(until) != nil || l.approveReview(step, digest) != nil || step.Err() != nil {
 		return errINS01Peer
 	}
-	return ins01Send(l.channel, ins01CoordinateAccepted{digest})
+	if ins01Send(l.channel, ins01CoordinateAccepted{digest}) != nil {
+		return errINS01Peer
+	}
+	return l.reviewRecovery(ctx, scope, bundle, digest)
 }
 
 func (l *ins01Link) interruptApproval(ctx context.Context, scope ins01PeerScope, bundle serviceinstall.INS01ChildChannels) string {
@@ -108,7 +112,7 @@ func ins01InterruptRequest(in serviceinstall.INS01LaunchInput, p ins01ParentAppr
 		in.Review == p.Review && in.Permit == p.Permit
 }
 
-func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01LaunchInput, p ins01ParentApproval, g *ins01GuestGuard, db *sql.DB, _ string) (ins01ParentResult, string) {
+func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01LaunchInput, p ins01ParentApproval, g *ins01GuestGuard, db *sql.DB, schema string) (ins01ParentResult, string) {
 	var zero ins01ParentResult
 	if s == nil || s.link == nil || in.Open == nil || !ins01InterruptRequest(in, p) || s.completion != "" || g == nil || ctx == nil || ctx.Err() != nil ||
 		os.Getenv("SB_INS01_ACTION") != ins01LaunchAction || !p.operatorActive(ctx, db) || g.proof(ctx) != nil {
@@ -156,14 +160,14 @@ func (s *ins01Submitter) launch(ctx context.Context, in serviceinstall.INS01Laun
 		return !unexpected.Load() && !s.claimed.Load() && s.confirmed.Load() == nil && s.qualification.Load() == nil && scope != nil && bundle != nil && digest != nil &&
 			scope.Plan == plan && scope.Node == p.Node && scope.SourceGeneration == p.Generation && *digest == scope.interruptDigest(*bundle) && ctx.Err() == nil
 	}
-	v, why := ins01RunInterrupt(ctx, in, bound)
+	v, recovered, why := s.runInterrupt(ctx, in, bound, p, g, db, schema)
 	if why != "" {
 		return zero, why
 	}
 	if !bound(v.Plan) || v.Generation != p.Generation || !p.operatorActive(ctx, db) || g.proof(ctx) != nil {
 		return zero, "interrupt-owner"
 	}
-	result := ins01ParentResult{v, *approved.Load()}
+	result := ins01ParentResult{v, *approved.Load(), recovered}
 	if !result.valid() {
 		return zero, "interrupt-result"
 	}

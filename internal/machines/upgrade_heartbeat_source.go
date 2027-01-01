@@ -108,7 +108,8 @@ func (evidence UpgradeHeartbeatEvidence) validatedObservation(now, deadline time
 			return zero, ErrInvalid
 		}
 		if h.HeadSHA256 != a.IssuerHeadSHA256 || b.Prior.HeadSHA256 != a.Binding.FromReceiptSHA256 ||
-			a.RollbackIntentSHA256 != upgradeHistoryHash([]byte(b.IntentRecord)) || !matchesRollbackIntent(a.Binding, b.IntentRecord) {
+			a.RollbackIntentSHA256 != upgradeHistoryHash([]byte(b.IntentRecord)) ||
+			!matchesRollbackIntent(a.Binding, b.IntentRecord, b.TargetManifest, b.TargetHelper) {
 			return zero, ErrConflict
 		}
 		used, err := b.Prior.consumed(a.Node, h)

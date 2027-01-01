@@ -1,4 +1,4 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01rollback
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && (ins01rollback || (ins01interrupt && ins01crash && !ins01fleet))
 
 package main
 
@@ -100,8 +100,7 @@ func (w *ins01RestartWitness) observe(ctx context.Context, r upgradegrant.Rollba
 		qualified != (!w.posted.at.IsZero()) {
 		return errINS01Peer
 	}
-	h := w.peer.custody.Load()
-	if h == nil || !h.installed || h.link != w.peer.link || h.reg != r || h.closed.Load() || !w.peer.claimed.Load() {
+	if !w.peer.restartActive(r) {
 		return errINS01Peer
 	}
 	var posted *ins01RestartRow
@@ -111,7 +110,7 @@ func (w *ins01RestartWitness) observe(ctx context.Context, r upgradegrant.Rollba
 	step, cancel := context.WithDeadline(ctx, r.Expires)
 	defer cancel()
 	var previous ins01RestartRow
-	for !h.closed.Load() && ins01HealthActive(step) {
+	for w.peer.restartActive(r) && ins01HealthActive(step) {
 		row, err := w.read(step, r)
 		if err != nil || step.Err() != nil || row.at.Before(previous.at) || previous.challenge != "" && qualified &&
 			(previous.challenge != row.challenge || previous.issued != row.issued || previous.expires != row.expires) {
@@ -122,7 +121,7 @@ func (w *ins01RestartWitness) observe(ctx context.Context, r upgradegrant.Rollba
 			return errINS01Peer
 		}
 		if done {
-			if !ins01HealthActive(step) || h.closed.Load() || w.guard.proof(step) != nil || !w.approval.operatorActive(step, w.db) {
+			if !ins01HealthActive(step) || !w.peer.restartActive(r) || w.guard.proof(step) != nil || !w.approval.operatorActive(step, w.db) {
 				return errINS01Peer
 			}
 			if !qualified {

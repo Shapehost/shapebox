@@ -15,7 +15,9 @@ import (
 // publication. Prepare must independently arm and confirm one restored
 // heartbeat using the authenticated operator. No journal entry can do that.
 type ins01CrashServices struct {
-	Prepare func(context.Context, upgradegrant.RollbackHeartbeatRegistration) (func(context.Context, string) (upgradegrant.RollbackHeartbeatConfirmation, error), error)
+	Wait     ins01RollbackWait
+	progress ins01RollbackProgress
+	Prepare  func(context.Context, upgradegrant.RollbackHeartbeatRegistration) (func(context.Context, string) (upgradegrant.RollbackHeartbeatConfirmation, error), error)
 
 	Hold         *modernRollbackHold
 	Selector     *upgradegrant.RollbackSelector
@@ -45,7 +47,7 @@ func (s *ins01CrashServices) start(ctx context.Context, r *ins01CrashRestore) er
 		return ErrRecoveryRequired
 	}
 	s.Why = "crash-services-input"
-	if s.Prepare == nil || upgradeReviewExpired(ctx) || r == nil || r.held == nil || r.stable == nil ||
+	if s.Prepare == nil || s.Wait == nil || upgradeReviewExpired(ctx) || r == nil || r.held == nil || r.stable == nil ||
 		r.roots == nil || r.roots.data == nil || r.in.stage == nil || r.in.stage.data != r.roots.data ||
 		r.restored == nil || r.restored.consumed || r.restored.nodeAttempted || r.restored.verified != nil ||
 		r.restored.journal == nil || len(r.restored.journal.attempts) != 1 || len(r.in.prior) != 7 ||

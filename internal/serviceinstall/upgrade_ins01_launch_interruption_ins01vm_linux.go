@@ -29,21 +29,22 @@ type ins01SwappedTrial struct {
 	before      stoppedGroupSample
 	crash       func(context.Context, *ins01LaunchSession) bool
 	attempted   bool
+	recover     func(context.Context, *ins01SwappedTrial, *ins01LaunchSession, <-chan struct{}) string
 }
 
 // INS01InterruptAtSwap is available only in the disposable ci.4 to ci.5
 // rehearsal. Require a second approval bound to this installation before
 // testing what happens when the launch supervisor refuses the start.
 func INS01InterruptAtSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool) (INS01Interrupted, string) {
-	return ins01InterruptAfterSwap(ctx, in, approved, nil)
+	return ins01InterruptAfterSwap(ctx, in, approved, nil, nil)
 }
 
-func ins01InterruptAfterSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool, crash func(context.Context, *ins01LaunchSession) bool) (out INS01Interrupted, why string) {
+func ins01InterruptAfterSwap(ctx context.Context, in INS01LaunchInput, approved func(string) bool, crash func(context.Context, *ins01LaunchSession) bool, recovery func(context.Context, *ins01SwappedTrial, *ins01LaunchSession, <-chan struct{}) string) (out INS01Interrupted, why string) {
 	var zero INS01Interrupted
-	if INS01RollbackPair || in.Pair != ins01LaunchPair || in.interruption != nil || in.recorder != nil || approved == nil {
+	if INS01RollbackPair || in.Pair != ins01LaunchPair || in.interruption != nil || in.recorder != nil || approved == nil || (crash == nil) != (recovery == nil) {
 		return zero, "interrupt-request"
 	}
-	trial := &ins01SwappedTrial{approved: approved, crash: crash}
+	trial := &ins01SwappedTrial{approved: approved, crash: crash, recover: recovery}
 	defer func() {
 		if trial.lease != nil && trial.lease.Close() != nil {
 			out, why = zero, "interrupt-fleet-release"
@@ -168,6 +169,12 @@ func (trial *ins01SwappedTrial) finish(ctx context.Context, s *ins01LaunchSessio
 	}
 	if trial.approved == nil || !trial.approved(trial.observation.Plan) || trial.refs.check(ctx) != nil || upgradeReviewExpired(ctx) {
 		return "interrupt-approval"
+	}
+	if trial.crash != nil {
+		if trial.recover == nil {
+			return "crash-recovery-missing"
+		}
+		return trial.recover(ctx, trial, s, lost)
 	}
 	return ""
 }
