@@ -556,3 +556,33 @@ invocations throughout. Require four fresh mTLS connections during
 recovery and eight in total. The comparison is single-use. Any changed
 record, failed challenge or expired observation ends the attempt without
 releasing the slot or moving on to a service stop.
+
+### Witness a stopped node and retained helper
+
+Reserve a fresh disposable guest for this destructive extension. Use
+the same enrolled pair and empty installation requirements with the
+additional `ins01stop` tag alongside `integration`, `ins01vm`,
+`ins01cycle`, `ins01writer` and `ins01stage`. Obtain separate permission
+for `SHAPEBOX_INS01_VM_OWNER_REVIEW=stop-admission-v1`. The
+`SHAPEBOX_INS01_VM_RESERVE_SHA256` value covers the domain
+`shapebox/ins01-stop-admission-test/v1`, one NUL byte, then the four
+lowercase hex digests for the reviewed pair, completion receipt,
+enrolled generation and independent review, in that order. Treat this
+as a disposable test fixture only. Earlier permissions cannot stop a
+service. Optional `SHAPEBOX_INS01_VM_STOP_METRICS=elapsed-v1` reports
+fixed phase names and elapsed milliseconds. Never use these timings to
+extend the deadline or grant a retry.
+
+Pin both original processes and keep the original service locks and
+worker exclusion. Ensure the manager retains the disabled unit through
+the final check. The December 31 comparison used a separate system bus
+sender that held a node reference from before dispatch until after
+observation. Releasing it must happen on failure too. A missing exit
+timestamp ends the attempt. Independently confirm the original node
+exited, the original helper stayed running, both restart counts are
+zero and the unchanged enrollment matches the final heartbeat. Verify
+the same occupied reservation, release files, three backups and four
+records ending at `admission_closed` throughout at least 36 seconds
+with no new heartbeat. End the trial here, retain the redacted
+receipts and retire the guest. Never resume this stopped guest to test
+a later transition.

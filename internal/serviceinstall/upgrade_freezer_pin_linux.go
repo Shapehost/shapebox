@@ -17,6 +17,11 @@ type upgradeFreezerPin struct {
 }
 
 func pinUpgradeFreezer(root *os.File, device, inode uint64) (*upgradeFreezerPin, error) {
+	return openUpgradeFreezer(root, device, inode, true)
+}
+
+// Observation alone needs no writable descriptor.
+func openUpgradeFreezer(root *os.File, device, inode uint64, writable bool) (*upgradeFreezerPin, error) {
 	if root == nil || device == 0 || inode == 0 {
 		return nil, ErrRecoveryRequired
 	}
@@ -29,7 +34,11 @@ func pinUpgradeFreezer(root *os.File, device, inode uint64) (*upgradeFreezerPin,
 		return nil, ErrRecoveryRequired
 	}
 	p.gid = st.Gid
-	p.control, err = interruptedOpen(p.dir, "cgroup.freeze", unix.O_RDWR)
+	access := unix.O_RDONLY
+	if writable {
+		access = unix.O_RDWR
+	}
+	p.control, err = interruptedOpen(p.dir, "cgroup.freeze", access)
 	if err == nil {
 		p.events, err = interruptedOpen(p.dir, "cgroup.events", unix.O_RDONLY)
 	}

@@ -58,6 +58,12 @@ func CheckINS01VMReceipt(ctx context.Context, p Plan, path, pair, completion str
 		e.StageTarget && (!e.RetainIntent || !INS01StageEnabled) || reviewedINS01Retention(ctx) != nil {
 		return "owner-mode"
 	}
+	if stop := reviewedINS01Stop(ctx); stop != nil {
+		if !stop.matches(ctx, e) {
+			return "owner-mode"
+		}
+		e.Read = stop.originalRead
+	}
 	if e.OwnerReview != nil {
 		const root = "/root/ins01vm/owner-review"
 		if enrolled.CycleApproval == "" || upgradeReviewExpired(e.OwnerReview) || rootPath(root, true) != nil {
@@ -119,6 +125,13 @@ func (first ins01VMFirst) echoLocked(ctx context.Context, lose context.CancelFun
 	if reason != "" {
 		return "echo-watch"
 	}
+	transition := reviewedINS01Stop(ctx)
+	if transition != nil {
+		stop = transition.echo(ctx, first, stop)
+		if stop == nil {
+			return "echo-watch"
+		}
+	}
 	defer func() {
 		loss := stop()
 		if loss != "" || upgradeReviewExpired(ctx) {
@@ -142,7 +155,13 @@ func (first ins01VMFirst) echoLocked(ctx context.Context, lose context.CancelFun
 	}
 	stable := func(finished bool) bool {
 		start := time.Now().Round(0)
-		o, err := runningGenesis(ctx, p)
+		var o upgradeGenesisObservation
+		var err error
+		if finished && transition != nil {
+			o, err = transition.snapshot(ctx)
+		} else {
+			o, err = runningGenesis(ctx, p)
+		}
 		if err != nil || !o.Helper.Valid() || !o.Helper.RestrictedNetwork || o.Helper.Generation.ResourceEnvelope != nil ||
 			o.Helper.SHA256 != first.enrolled.Generation || o.RuntimeTrustSHA256 != hash([]byte(initial.RuntimeTrust)) ||
 			o.Host.ObservedAt.Before(start) || o.Host.ObservedAt.After(time.Now()) ||

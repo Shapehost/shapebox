@@ -43,7 +43,8 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 	complete := os.Getenv("SHAPEBOX_INS01_COMPLETION_SHA256")
 	enrollment := ins01VMEnrollment(t, pair, generation)
 	ownerMode := os.Getenv("SHAPEBOX_INS01_VM_OWNER_REVIEW")
-	stageTarget := ownerMode == "stage-target-v1"
+	closeAdmission := ownerMode == "stop-admission-v1"
+	stageTarget := ownerMode == "stage-target-v1" || closeAdmission
 	retain := ownerMode == "retain-intent-v1" || stageTarget
 	spendJournal := ownerMode == "spend-journal-v1" || retain
 	compareJournal := ownerMode == "compare-journal-v2" || spendJournal
@@ -198,11 +199,29 @@ func TestINS01VMFirstAuthorization(t *testing.T) {
 		echo.OwnerReview, end = context.WithDeadline(t.Context(), until)
 		defer end()
 	}
-	if why := serviceinstall.CheckINS01VMReceipt(step, p, path, pair, complete, enrollment, echo); why != "" {
+	var why string
+	if closeAdmission {
+		receipt, report := serviceinstall.WithINS01VMStopMetrics(step, os.Getenv("SHAPEBOX_INS01_VM_STOP_METRICS"))
+		if report != nil {
+			t.Cleanup(func() {
+				if line := report(); line != "" {
+					t.Log(line)
+				}
+			})
+		}
+		why = serviceinstall.CheckINS01VMStopReceipt(receipt, p, path, pair, complete, enrollment, echo, ins01Digest(raw), permit)
+	} else {
+		why = serviceinstall.CheckINS01VMReceipt(step, p, path, pair, complete, enrollment, echo)
+	}
+	if why != "" {
 		t.Fatalf("issue failed at %s", why)
 	}
 	if h.calls != 4 || h.review != nil || !h.current(step, enrollment) || step.Err() != nil {
 		t.Fatal("issue failed at echo-continuity")
+	}
+	if closeAdmission {
+		t.Log("verified admission closure and four owner records, original helper running and original node stopped")
+		return
 	}
 	if stageTarget {
 		t.Log("signed target staged and independently read back, original services running and admission unchanged")
@@ -241,6 +260,11 @@ func ins01ReservationApproved(mode, permit, pair, complete, generation, review s
 		domain = "shapebox/ins01-reserve-source-test/v1"
 	case "compare-journal-v2":
 		domain = "shapebox/ins01-compare-journal-test/v2"
+	case "stop-admission-v1":
+		if !serviceinstall.INS01StopEnabled {
+			return false
+		}
+		domain = "shapebox/ins01-stop-admission-test/v1"
 	case "stage-target-v1":
 		if !serviceinstall.INS01StageEnabled {
 			return false
@@ -263,6 +287,50 @@ func ins01ReservationApproved(mode, permit, pair, complete, generation, review s
 		}
 	}
 	return permit == ins01Digest([]byte(domain+"\x00"+pair+complete+generation+review))
+}
+
+func TestINS01VMStopMetricsOptIn(t *testing.T) {
+	ctx := t.Context()
+	for _, mode := range []string{"", "1", "stop-admission-v1", "elapsed-v1"} {
+		step, report := serviceinstall.WithINS01VMStopMetrics(ctx, mode)
+		if mode != "elapsed-v1" || !serviceinstall.INS01StopEnabled {
+			if step != ctx || report != nil {
+				t.Fatal("enabled timing outside the isolated stop opt-in")
+			}
+		} else if report == nil || report() != "" || step.Done() != ctx.Done() {
+			t.Fatal("timing changed cancellation or reported an unstarted receipt")
+		}
+	}
+}
+
+func TestINS01VMStopPermission(t *testing.T) {
+	a, b, c, d := ins01Digest([]byte("pair")), ins01Digest([]byte("install")), ins01Digest([]byte("generation")), ins01Digest([]byte("review"))
+	const mode = "stop-admission-v1"
+	stop := ins01Digest([]byte("shapebox/ins01-stop-admission-test/v1\x00" + a + b + c + d))
+	if ins01ReservationApproved(mode, stop, a, b, c, d) != serviceinstall.INS01StopEnabled ||
+		ins01ReservationApproved(mode, "", a, b, c, d) || ins01ReservationApproved("", stop, a, b, c, d) ||
+		ins01ReservationApproved("inspect-v1", stop, a, b, c, d) {
+		t.Fatal("wrong stop authority")
+	}
+	for previous, domain := range map[string]string{
+		"reserve-intent-v1":  "reserve-intent-test/v1",
+		"reserve-source-v1":  "reserve-source-test/v1",
+		"compare-journal-v2": "compare-journal-test/v2",
+		"spend-journal-v1":   "spend-journal-test/v1",
+		"retain-intent-v1":   "retain-intent-test/v1",
+		"stage-target-v1":    "stage-target-test/v1",
+	} {
+		prior := ins01Digest([]byte("shapebox/ins01-" + domain + "\x00" + a + b + c + d))
+		if ins01ReservationApproved(mode, prior, a, b, c, d) ||
+			ins01ReservationApproved(previous, stop, a, b, c, d) {
+			t.Fatal("accepted a decision for a different action")
+		}
+	}
+	for _, changed := range [][4]string{{d, b, c, d}, {a, d, c, d}, {a, b, d, d}, {a, b, c, a}, {a[:63], a[63:] + b, c, d}} {
+		if ins01ReservationApproved(mode, stop, changed[0], changed[1], changed[2], changed[3]) {
+			t.Fatal("accepted a changed stop subject")
+		}
+	}
 }
 
 func TestINS01VMSourcePermission(t *testing.T) {

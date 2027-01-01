@@ -5,7 +5,9 @@ package serviceinstall
 import (
 	"context"
 	"maps"
+	"os"
 	"testing"
+	"time"
 )
 
 func TestINS01StagedReviewPrefix(t *testing.T) {
@@ -81,6 +83,63 @@ func TestINS01StagedReviewCanceled(t *testing.T) {
 		if g.reviewStaged(step, r, writerIntentRequest{}, upgradeIntentArchive{}, upgradeHistoricalProof{}, nil, interruptedReleaseStamps{}) != ErrRecoveryRequired ||
 			!g.reviewed.Load() || g.reader.Load() != nil || !g.used.Load() || !w.used.Load() || !w.failed.Load() || w.confirmed {
 			t.Fatal("cancellation or replay left the diagnostic reusable")
+		}
+	}
+}
+
+func ins01ReadbackTestTarget(t *testing.T, ctx context.Context) (*ins01StagedTarget, *ins01StageMirror, *os.File) {
+	t.Helper()
+	data, err := os.Open(t.TempDir())
+	journalOK(t, err)
+	t.Cleanup(func() { journalOK(t, data.Close()) })
+	w := newINS01StageRetention().(*ins01InstalledWriter)
+	target := w.target.(*ins01StagedTarget)
+	target.ctx = context.WithValue(ctx, ins01RetentionKey{}, w)
+	plan := hash([]byte("plan"))
+	name := "0001-" + plan
+	records := map[string]string{"plan.json": "plan", "intent.json": "intent", "staged.json": "staged"}
+	compact := &upgradeJournalSnapshot{
+		attempts: []string{name}, records: map[string]map[string]string{name: records},
+		stamps: map[string]upgradeJournalStamp{data.Name() + "/entry": {Ino: 5}},
+	}
+	full := *compact
+	full.stamps = maps.Clone(compact.stamps)
+	full.stamps[data.Name()+"/service-agent"] = upgradeJournalStamp{Ino: 7}
+	full.stamps[data.Name()+"/"+terminalStageName] = upgradeJournalStamp{Ino: 8}
+	m := &ins01StageMirror{files: &ins01WriterResult{reviewed: plan}, claim: new(writerJournalClaim)}
+	m.claim.transport.lost = ctx.Done()
+	m.after.Store(&full)
+	target.gate.mirror.Store(m)
+	target.gate.used.Store(true)
+	w.used.Store(true)
+	at := time.Now().UTC().Add(-time.Second)
+	m.decision.receipt.At, m.decision.staged = at, hash([]byte("staged"))
+	w.observer = &stageObserver{reviewed: plan, last: at, previous: m.decision.staged}
+	w.observer.times, w.observer.journal = []time.Time{at, at}, compact
+	return target, m, data
+}
+
+func TestINS01StagedReadbackMode(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	target, m, data := ins01ReadbackTestTarget(t, ctx)
+	g, step := &target.gate, target.ctx
+	p := target.readbackPrefix(m)
+	if p.stage != "staged" || !p.held(step, target, m) || !p.observed(data, m, g.writer.observer) {
+		t.Fatal("lost original staged view")
+	}
+	m.closed.Store(m.after.Load())
+	if p.held(step, target, m) || p.observed(data, m, g.writer.observer) || target.readbackPrefix(m).stage != "staged" {
+		t.Fatal("a later disk view selected a new authority")
+	}
+	g.reader.Store(&writerPrefixReadback{stage: "admission_closed", fetch: func(context.Context, writerPrefixChallenge) ([]byte, error) {
+		t.Fatal("cross-mode challenge")
+		return nil, ErrRecoveryRequired
+	}})
+	for range 2 {
+		if g.reviewStaged(step, occupiedUpgradeReview{}, writerIntentRequest{}, upgradeIntentArchive{}, upgradeHistoricalProof{}, nil, interruptedReleaseStamps{}) != ErrRecoveryRequired ||
+			!g.reviewed.Load() || g.reader.Load() != nil || !g.writer.failed.Load() {
+			t.Fatal("refusal must consume the readback")
 		}
 	}
 }

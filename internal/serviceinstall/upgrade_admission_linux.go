@@ -27,20 +27,37 @@ func (a *stoppedAgent) intact() bool {
 }
 
 func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServiceRoots, before *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper upgradeHelperProcess, in upgradeCompletionInput, control *upgradeFreezerControl, timer *upgradeReviewClock, observe func(context.Context) (stoppedUpgradeUnits, error), closed *freezePrefix, agent *stoppedAgent) (stoppedUpgradeUnits, error) {
-	var zero stoppedUpgradeUnits
+	prepared, err := h.prepareAdmission(ctx, roots, before, proof, plan, helper, in, control, timer, observe, agent)
+	if err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	result, err := prepared.stop.run(ctx, proof, helper)
+	return prepared.finish(result, err, closed)
+}
+
+// This handoff borrows the caller's original locks for one synchronous run.
+// Keep the command, clock and durable append fixed at construction.
+type preparedAdmission struct {
+	stop     admissionStop
+	pins     upgradeStartPins
+	agent    *stoppedAgent
+	captured *freezePrefix
+}
+
+func (h *freezeHandoff) prepareAdmission(ctx context.Context, roots *upgradeServiceRoots, before *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper upgradeHelperProcess, in upgradeCompletionInput, control *upgradeFreezerControl, timer *upgradeReviewClock, observe func(context.Context) (stoppedUpgradeUnits, error), agent *stoppedAgent) (*preparedAdmission, error) {
 	data := roots.data
 	staged, err := stagedAdmission(data, before, proof, plan)
 	if err != nil || h.checkStaged(ctx, in, proof, plan, helper, roots, staged) != nil {
-		return zero, ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
 	pins, err := startHealthPins(ctx, data, proof, plan, h.nodeConfig, h.nodeCA, h.certificate)
 	if err != nil {
-		return zero, ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
 	if agent == nil || agent.identity != nil || agent.lock != nil {
-		return zero, ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
-	var captured *freezePrefix
+	prepared := &preparedAdmission{pins: pins, agent: agent}
 	recording := false
 	check := func(step context.Context) error {
 		frozen, e := control.observe(step, false)
@@ -68,7 +85,7 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 		}
 		return timer.check(step, plan.Authorization.Payload.ExpiresAt, proof.CertificateExpires)
 	}
-	stop := admissionStop{
+	prepared.stop = admissionStop{
 		before: func(step context.Context) (runningUpgradeUnits, error) {
 			return observeRunningUpgrade(step, proof.Installed, helper.digest)
 		},
@@ -99,17 +116,20 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 			if !reflect.DeepEqual(advanced, prefix.journal) {
 				return ErrRecoveryRequired
 			}
-			captured = prefix
+			prepared.captured = prefix
 			return nil
 		},
 	}
+	return prepared, nil
+}
+
+func (p *preparedAdmission) finish(result stoppedUpgradeUnits, err error, closed *freezePrefix) (stoppedUpgradeUnits, error) {
 	// stop.run repeats the service and identity checks after record returns.
 	// Keep cooperating clients excluded through that final observation.
-	result, err := stop.run(ctx, proof, helper)
-	if err != nil || captured == nil || !agent.intact() {
-		return zero, ErrRecoveryRequired
+	if err != nil || p == nil || p.captured == nil || p.agent == nil || !p.agent.intact() || closed == nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
 	}
-	*closed = *captured
+	*closed = *p.captured
 	return result, nil
 }
 
