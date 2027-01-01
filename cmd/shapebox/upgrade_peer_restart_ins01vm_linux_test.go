@@ -99,9 +99,13 @@ func (w *ins01RestartWitness) observe(ctx context.Context, r upgradegrant.Rollba
 		w.approval.Node != r.Node || w.approval.Generation != r.SourceGeneration || w.approval.Completion != r.Binding.FromReceiptSHA256 ||
 		w.peer.enrolled.Fingerprint != r.Certificate || w.peer.actor != w.approval.Actor || w.peer.login != w.approval.Login ||
 		qualified != (!w.posted.at.IsZero()) {
+		if w != nil {
+			w.refusal = "crash-node-request"
+		}
 		return errINS01Peer
 	}
 	if !w.peer.restartActive(r) {
+		w.refusal = "crash-node-inactive"
 		return errINS01Peer
 	}
 	var posted *ins01RestartRow
@@ -151,9 +155,16 @@ func (w *ins01RestartWitness) observe(ctx context.Context, r upgradegrant.Rollba
 		previous = row
 		select {
 		case <-step.Done():
-			return errINS01Peer
 		case <-time.After(50 * time.Millisecond):
 		}
+	}
+	switch {
+	case step.Err() == context.Canceled:
+		w.refusal = "crash-node-canceled"
+	case !ins01HealthActive(step):
+		w.refusal = "crash-node-expired"
+	default:
+		w.refusal = "crash-node-inactive"
 	}
 	return errINS01Peer
 }

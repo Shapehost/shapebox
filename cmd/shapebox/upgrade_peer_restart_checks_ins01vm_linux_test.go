@@ -1,4 +1,4 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01rollback
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && (ins01rollback || (ins01interrupt && ins01crash && !ins01fleet))
 
 package main
 
@@ -11,7 +11,21 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/transitiontest"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
+
+// Synthetic message tests only. These do not sign, open or launch a guest,
+// bind a network address, contact a custodian or authorize a transition.
+func ins01HealthFixture() upgradegrant.RollbackHeartbeatRegistration {
+	now := time.Now().UTC().Truncate(time.Second)
+	return upgradegrant.RollbackHeartbeatRegistration{
+		Node: strings.Repeat("a", 32), Certificate: [32]byte{3}, Sequence: 2,
+		Expires: now.Add(time.Minute), Intent: now.Add(-time.Minute), RollbackIntent: now.Add(-time.Second),
+		Generation: strings.Repeat("1", 64), SourceGeneration: strings.Repeat("2", 64),
+		Binding:          upgradegrant.ReplayBinding{FromReceiptSHA256: strings.Repeat("3", 64), PlanSHA256: strings.Repeat("4", 64), AuthorizationSHA256: strings.Repeat("5", 64)},
+		IssuerHeadSHA256: strings.Repeat("6", 64), RollbackIntentSHA256: strings.Repeat("7", 64),
+	}
+}
 
 func TestINS01PeerRestartProgress(t *testing.T) {
 	r := ins01HealthFixture()

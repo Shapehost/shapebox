@@ -152,7 +152,7 @@ func ins01ExchangePin(ctx context.Context, side, local, path string, review bool
 	}
 	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	remote := string(pin[:])
-	if _, err := unix.Poll(poll, 0); err != nil || poll[0].Revents&(unix.POLLIN|unix.POLLERR|unix.POLLNVAL) != 0 ||
+	if _, err := ins01PeerPoll(poll, unix.Poll); err != nil || ctx.Err() != nil || poll[0].Revents&(unix.POLLIN|unix.POLLERR|unix.POLLNVAL) != 0 ||
 		!ins01ExpectedPin(remote) || (remote == local) != review {
 		return "", errINS01Peer
 	}

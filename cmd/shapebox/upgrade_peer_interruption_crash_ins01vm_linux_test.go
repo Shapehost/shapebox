@@ -166,12 +166,17 @@ func (s *ins01Submitter) runInterrupt(ctx context.Context, in serviceinstall.INS
 		if w.refusal != "" && (why == "crash-node-post" || why == "crash-node-qualification") {
 			why = w.refusal
 		}
-		if why == "launch-issue" {
-			select {
-			case <-g.lost:
-				why = "crash-launch-owner-lost"
-			default:
-			}
+		// Record a permanent guard loss before normal cleanup closes it.
+		// Keep the refusal independent of the contents of the channel.
+		select {
+		case <-g.lost:
+			why = g.loss
+		default:
+		}
+		if ctx.Err() == context.Canceled {
+			why = "crash-session-canceled"
+		} else if ctx.Err() == context.DeadlineExceeded {
+			why = "crash-session-expired"
 		}
 		return serviceinstall.INS01Interrupted{}, nil, why
 	}

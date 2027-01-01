@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/machines"
+	"golang.org/x/sys/unix"
 )
 
 func TestINS01PeerLaunchApproval(t *testing.T) {
@@ -91,6 +92,9 @@ func TestINS01PeerLaunchGuard(t *testing.T) {
 	}
 	select {
 	case <-g.lost:
+		if g.loss != "crash-guard-parent" {
+			t.Fatal("original loss reason not retained")
+		}
 	default:
 		t.Fatal("loss not permanent")
 	}
@@ -99,5 +103,47 @@ func TestINS01PeerLaunchGuard(t *testing.T) {
 	}
 	if ins01PeerProgram(ins01Installed, "peer-coordinate-v1") || ins01PeerProgram(ins01Operator, "other") {
 		t.Fatal("unexpected application")
+	}
+}
+
+func TestINS01PeerPoll(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		interrupts int
+		revents    int16
+		err        error
+	}{
+		{name: "idle"},
+		{name: "idle after interruption", interrupts: 1},
+		{name: "ready after interruption", interrupts: 1, revents: unix.POLLIN},
+		{name: "closed after interruption", interrupts: 2, revents: unix.POLLHUP},
+		{name: "invalid descriptor", err: unix.EBADF},
+		{name: "interruption limit", interrupts: 9, err: unix.EINTR},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fds := []unix.PollFd{{Fd: 17, Events: unix.POLLIN}}
+			calls := 0
+			n, err := ins01PeerPoll(fds, func(got []unix.PollFd, timeout int) (int, error) {
+				calls++
+				if len(got) != 1 || got[0].Fd != 17 || got[0].Events != unix.POLLIN || timeout != 0 {
+					t.Fatal("poll request changed")
+				}
+				if calls <= tc.interrupts {
+					return -1, unix.EINTR
+				}
+				got[0].Revents = tc.revents
+				if tc.revents != 0 {
+					return 1, tc.err
+				}
+				return 0, tc.err
+			})
+			wantCalls := min(tc.interrupts+1, 9)
+			if calls != wantCalls || err != tc.err || fds[0].Revents != tc.revents {
+				t.Fatalf("calls=%d result=%d error=%v events=%d", calls, n, err, fds[0].Revents)
+			}
+			if tc.revents != 0 && n != 1 {
+				t.Fatal("readiness event discarded")
+			}
+		})
 	}
 }

@@ -33,18 +33,36 @@ type ins01GuestGuard struct {
 	stop          context.CancelFunc
 	lost, done    chan struct{}
 	once          sync.Once
+	loss          string // readable only after lost closes
 }
 
-func (g *ins01GuestGuard) lose() error {
+func (g *ins01GuestGuard) lose(why string) error {
 	if g != nil && g.lost != nil {
-		g.once.Do(func() { close(g.lost) })
+		g.once.Do(func() {
+			g.loss = why
+			close(g.lost)
+		})
 	}
 	return errINS01Peer
 }
 
+// As in supervisorPoll, a Go preemption signal may interrupt even a
+// zero-timeout poll. Only retry that syscall. Never repeat an approval
+// read, discard a readiness event, or extend a deadline.
+func ins01PeerPoll(fds []unix.PollFd, poll func([]unix.PollFd, int) (int, error)) (int, error) {
+	n, err := poll(fds, 0)
+	for retry := 0; err == unix.EINTR && retry < 8; retry++ {
+		n, err = poll(fds, 0)
+	}
+	return n, err
+}
+
 func (g *ins01GuestGuard) proof(ctx context.Context) error {
-	if g == nil || g.parent == nil || g.channel == nil || g.lock == nil || g.lost == nil || ctx == nil || ctx.Err() != nil || g.pid <= 1 || os.Getppid() != g.pid {
-		return g.lose()
+	if g == nil || g.parent == nil || g.channel == nil || g.lock == nil || g.lost == nil || g.pid <= 1 || os.Getppid() != g.pid {
+		return g.lose("crash-guard-parent")
+	}
+	if ctx == nil || ctx.Err() != nil {
+		return g.lose("crash-guard-context")
 	}
 	select {
 	case <-g.lost:
@@ -52,26 +70,42 @@ func (g *ins01GuestGuard) proof(ctx context.Context) error {
 	default:
 	}
 	if !g.parentIdentity() {
-		return g.lose()
+		return g.lose("crash-guard-identity")
 	}
 	var f unix.Stat_t
 	if unix.Lstat(ins01LaunchFence, &f) != nil || f.Dev != g.fence.Dev || f.Ino != g.fence.Ino || f.Ctim != g.fence.Ctim ||
 		!fsidentity.ExclusiveFlockHeld(int(g.lock.Fd()), g.fence.Ino) {
-		return g.lose()
+		return g.lose("crash-guard-lock")
 	}
 	raw, err := g.channel.SyscallConn()
 	if err != nil {
-		return g.lose()
+		return g.lose("crash-guard-channel")
 	}
-	ready := false
+	why := "crash-guard-channel"
 	err = raw.Control(func(fd uintptr) {
 		p := []unix.PollFd{{Fd: int32(g.parent.Fd()), Events: unix.POLLIN}, {Fd: int32(fd), Events: unix.POLLIN | unix.POLLRDHUP}}
 		cred, e := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-		n, pe := unix.Poll(p, 0)
-		ready = e == nil && int(cred.Pid) == g.pid && cred.Uid == 0 && cred.Gid == 0 && pe == nil && n == 0 && p[0].Revents == 0 && p[1].Revents == 0
+		if e != nil || cred == nil || int(cred.Pid) != g.pid || cred.Uid != 0 || cred.Gid != 0 {
+			return
+		}
+		n, pe := ins01PeerPoll(p, unix.Poll)
+		switch {
+		case pe != nil:
+			why = "crash-guard-poll"
+		case n != 0 || p[0].Revents != 0 || p[1].Revents != 0:
+			why = "crash-guard-event"
+		default:
+			why = ""
+		}
 	})
-	if err != nil || !ready || ctx.Err() != nil || os.Getppid() != g.pid {
-		return g.lose()
+	if err != nil || os.Getppid() != g.pid {
+		return g.lose("crash-guard-parent")
+	}
+	if why != "" {
+		return g.lose(why)
+	}
+	if ctx.Err() != nil {
+		return g.lose("crash-guard-context")
 	}
 	select {
 	case <-g.lost:
@@ -141,7 +175,7 @@ func ins01ProtectGuest(ctx context.Context, control *net.UnixConn) (*ins01GuestG
 			select {
 			case <-watch.Done():
 				if ctx.Err() != nil {
-					g.lose()
+					g.lose("crash-guard-owner")
 				}
 				return
 			case <-ticker.C:
@@ -157,7 +191,7 @@ func (g *ins01GuestGuard) close(ctx context.Context) error {
 	g.stop()
 	<-g.done
 	ok := g.proof(ctx) == nil
-	g.lose()
+	g.lose("crash-guard-closed")
 	a, b := g.parent.Close(), g.lock.Close()
 	if !ok || a != nil || b != nil {
 		return errINS01Peer
