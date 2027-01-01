@@ -157,7 +157,9 @@ func (trial *ins01SwappedTrial) finish(ctx context.Context, s *ins01LaunchSessio
 		return "interrupt-exit-unproven"
 	}
 	if !trial.validObservation() {
-		return "interrupt-boundary"
+		// Both goroutines have joined, so the existing diagnostic is stable.
+		// Keep the refusal while identifying an earlier installer failure.
+		return s.refusal()
 	}
 	if installErr != ErrRecoveryRequired || serverErr == nil || observerErr == nil || terminal != (upgradegrant.Terminal{}) ||
 		ctx == nil || upgradeReviewExpired(ctx) || lost == nil || !s.relay.intact() ||
