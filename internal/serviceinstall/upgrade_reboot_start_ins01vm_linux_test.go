@@ -39,13 +39,14 @@ func TestINS01RebootStartSingleUse(t *testing.T) {
 	var helper ins01RebootHelper
 	called := false
 	before := func(context.Context, *ins01RebootHelper) error { called = true; return nil }
-	if got, err := startINS01RebootNode(t.Context(), &helper, before); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || !helper.nodeUsed.Load() || !helper.failed || called {
+	await := func(context.Context, string, func(context.Context) error) error { called = true; return nil }
+	if got, err := startINS01RebootNode(t.Context(), &helper, before, await); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || !helper.nodeUsed.Load() || !helper.failed || called {
 		t.Fatal("invalid node start did not fail before the callback")
 	}
 	if helper.Why != "reboot-node-input" {
 		t.Fatalf("node failure phase: %q", helper.Why)
 	}
-	if got, err := startINS01RebootNode(t.Context(), &helper, before); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || called {
+	if got, err := startINS01RebootNode(t.Context(), &helper, before, await); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || called {
 		t.Fatal("node retry entered the callback")
 	}
 	if helper.Why != "reboot-node-input" {
@@ -159,6 +160,31 @@ func TestINS01RebootHelperSample(t *testing.T) {
 				t.Fatal("incorrect first-helper sample")
 			}
 		})
+	}
+}
+
+func TestINS01RebootStartingInvocation(t *testing.T) {
+	h, _, u := ins01RebootSampleFixture(t)
+	// Before exec, only the manager's observation is available. It can
+	// pin the wait, but must never count as a verified running process.
+	first := runningUpgradeUnits{bootID: u.bootID, node: u.node, helper: u.helper}
+	if !h.matchesStartup(first) || h.matchesRunning(first) {
+		t.Fatal("startup observation must not prove the running process")
+	}
+	for _, change := range []func(*runningUpgradeUnits){
+		func(u *runningUpgradeUnits) { u.node.MainPID = 0 },
+		func(u *runningUpgradeUnits) { u.node.MainPID = u.helper.MainPID },
+		func(u *runningUpgradeUnits) { u.node.invocation = u.helper.invocation },
+		func(u *runningUpgradeUnits) { u.helper.changed++ },
+		func(u *runningUpgradeUnits) { u.node.started = h.nodeFrom - 1 },
+		func(u *runningUpgradeUnits) { u.node.changed = h.nodeReturned + 1 },
+		func(u *runningUpgradeUnits) { u.bootID = h.proof.Generation.BootID },
+	} {
+		bad := first
+		change(&bad)
+		if h.matchesStartup(bad) {
+			t.Fatal("unbound startup accepted")
+		}
 	}
 }
 

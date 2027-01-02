@@ -245,7 +245,8 @@ func (h *ins01RebootHelper) recheckStopped(ctx context.Context) error {
 // The callback independently verifies/arms the ordinary authenticated node
 // heartbeat immediately before dispatch. It does not supply credentials or
 // generation evidence. A failed or uncertain start never permits a retry.
-func startINS01RebootNode(ctx context.Context, h *ins01RebootHelper, beforeDispatch func(context.Context, *ins01RebootHelper) error) (units runningUpgradeUnits, failure error) {
+func startINS01RebootNode(ctx context.Context, h *ins01RebootHelper, beforeDispatch func(context.Context, *ins01RebootHelper) error,
+	awaitStartup func(context.Context, string, func(context.Context) error) error) (units runningUpgradeUnits, failure error) {
 	if h == nil || !h.nodeUsed.CompareAndSwap(false, true) {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
@@ -255,7 +256,7 @@ func startINS01RebootNode(ctx context.Context, h *ins01RebootHelper, beforeDispa
 		}
 	}()
 	h.Why = "reboot-node-input"
-	if beforeDispatch == nil || !h.ready {
+	if beforeDispatch == nil || awaitStartup == nil || !h.ready {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
 	h.Why = "reboot-node-stopped"
@@ -299,8 +300,44 @@ func startINS01RebootNode(ctx context.Context, h *ins01RebootHelper, beforeDispa
 	if h.guard(step) != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
-	h.Why = "reboot-node-observation"
-	units, err = observeRunningUpgrade(step, h.proof.Installed, h.proof.Installed.Agent.SHA256)
+	// Type=simple reports the fork before the child has switched to the
+	// service UID and executed the node. Pin both unit invocations and hold
+	// both pidfds while the node posts its first heartbeat and runs smoke.
+	// A generation request during smoke would compete for the same helper.
+	h.Why = "reboot-node-startup-units"
+	read := func(c context.Context) (runningUpgradeUnits, error) {
+		return readRunningUpgradeUnits(c, h.proof.Installed, h.boot, showRunningUpgradeUnit)
+	}
+	first, err := read(step)
+	if err != nil || !h.matchesStartup(first) {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-startup-lifetime"
+	units, err = withRunningProcesses(step, first.node.MainPID, first.helper.MainPID, func() (runningUpgradeUnits, error) {
+		check := func(c context.Context) error {
+			if h.guard(c) != nil {
+				h.Why = "reboot-node-startup-guard"
+				return ErrRecoveryRequired
+			}
+			current, err := read(c)
+			if err != nil || current != first || h.guard(c) != nil {
+				h.Why = "reboot-node-startup-continuity"
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		h.Why = "reboot-node-startup-qualification"
+		if check(step) != nil || awaitStartup(step, first.node.invocation, check) != nil || check(step) != nil {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		h.Why = "reboot-node-observation"
+		got, err := observeRunningUpgrade(step, h.proof.Installed, h.proof.Installed.Agent.SHA256)
+		if err != nil || got.node != first.node || got.helper != first.helper {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		h.Why = "reboot-node-lifetime"
+		return got, nil
+	})
 	if err != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
@@ -315,20 +352,24 @@ func startINS01RebootNode(ctx context.Context, h *ins01RebootHelper, beforeDispa
 	return units, nil
 }
 
-func (h *ins01RebootHelper) matchesRunning(u runningUpgradeUnits) bool {
+func (h *ins01RebootHelper) matchesStartup(u runningUpgradeUnits) bool {
 	if h == nil || h.failed {
 		return false
 	}
 	node, _, _ := expectedStoppedUnits(h.proof.Installed)
 	node.ActiveState, node.SubState, node.MainPID = "active", "running", u.node.MainPID
 	return h.ready && h.nodeUsed.Load() && h.nodeFrom != 0 && h.nodeReturned >= h.nodeFrom &&
-		u.bootID == h.boot && u.helper == h.sample.helper && u.process == h.sample.process &&
-		u.cgroupDevice == h.sample.device && u.cgroupInode == h.sample.inode && u.nodeInode != 0 && u.supervisorInode != 0 &&
+		u.bootID == h.boot && u.helper == h.sample.helper && u.node.MainPID > 1 && u.node.MainPID != u.helper.MainPID &&
 		u.node.ServiceState == node && u.node.control == nodeMemoryCgroup && u.node.validInvocation() && u.node.invocation != h.invocation &&
-		u.node.started >= h.nodeFrom && u.node.changed <= h.nodeReturned &&
+		u.node.started >= h.nodeFrom && u.node.changed <= h.nodeReturned && u.forwarding == (upgradeUnitObservation{})
+}
+
+func (h *ins01RebootHelper) matchesRunning(u runningUpgradeUnits) bool {
+	return h.matchesStartup(u) && u.process == h.sample.process &&
+		u.cgroupDevice == h.sample.device && u.cgroupInode == h.sample.inode && u.nodeInode != 0 && u.supervisorInode != 0 &&
 		u.nodeProcess.pinned() && u.nodeProcess.pid == u.node.MainPID && u.nodeProcess.pid != u.process.pid &&
 		u.nodeProcess.start > u.process.start && u.nodeProcess.digest == h.proof.Installed.Agent.SHA256 &&
-		u.nodeProcess.executable == h.source && u.forwarding == (upgradeUnitObservation{})
+		u.nodeProcess.executable == h.source
 }
 
 // Diagnostic only: matchesRunning remains the acceptance decision. Report

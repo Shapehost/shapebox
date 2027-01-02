@@ -38,7 +38,21 @@ func (r *rebootReview) restart(ctx context.Context) ([]byte, string) {
 		}
 		return nil
 	}
-	units, err := startINS01RebootNode(ctx, helper, before)
+	generation := helper.generation.Generation.SHA256()
+	var health INS01RebootHealth
+	awaitStartup := func(step context.Context, invocation string, check func(context.Context) error) error {
+		if !fresh(invocation) || invocation == helper.invocation || r.agent.held != nil {
+			return ErrRecoveryRequired
+		}
+		r.pins.Generation, r.pins.BootID, r.pins.NodeInvocation, r.pins.RecoveredAt = generation, r.order.BootID, invocation, r.recovered
+		observed, err := WaitINS01RebootHealth(step, r.db, r.pins, c.Baseline, check)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		health = observed
+		return nil
+	}
+	units, err := startINS01RebootNode(ctx, helper, before, awaitStartup)
 	if err != nil {
 		return nil, helper.Why
 	}
@@ -51,21 +65,15 @@ func (r *rebootReview) restart(ctx context.Context) ([]byte, string) {
 	if r.agent.held != nil {
 		return nil, "reboot-node-exclusion"
 	}
-	generation := helper.generation.Generation.SHA256()
-	r.pins.Generation, r.pins.BootID, r.pins.NodeInvocation, r.pins.RecoveredAt = generation, r.order.BootID, units.node.invocation, r.recovered
 	check := func(step context.Context) error {
 		if r.held(step) != nil || helper.reobserve(step, units) != nil || r.held(step) != nil {
 			return ErrRecoveryRequired
 		}
 		return nil
 	}
-	health, err := WaitINS01RebootHealth(ctx, r.db, r.pins, c.Baseline, check)
-	if err != nil || health.Generation != generation || health.NodeInvocation != units.node.invocation || health.Sequence != c.Baseline.Sequence+1 ||
+	if health.Generation != generation || health.NodeInvocation != units.node.invocation || health.Sequence != c.Baseline.Sequence+1 ||
 		health.Epoch != c.Baseline.Epoch+1 || health.HeartbeatAt.Before(r.intent) || health.AcceptedAt.Before(health.HeartbeatAt) ||
 		health.CheckedAt.Before(health.AcceptedAt) {
-		if helper.Why != "" {
-			return nil, helper.Why
-		}
 		return nil, "reboot-qualification"
 	}
 	if check(ctx) != nil || r.unchanged(ctx) != nil || !r.releases(ctx, true) || check(ctx) != nil {
