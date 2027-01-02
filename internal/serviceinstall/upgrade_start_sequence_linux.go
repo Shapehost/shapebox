@@ -115,12 +115,12 @@ func pinReopenIdentity(ctx context.Context, data *os.File, pins upgradeStartPins
 	defer state.Close()
 	lock, err := pinUpgradeAgentLock(state)
 	if err != nil {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, refuseAdmission(ctx, "child-stop-agent-lock")
 	}
 	identity, err := lockedReopenIdentity(ctx, data, pins, lock)
 	if err != nil {
 		lock.close()
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, refuseAdmission(ctx, "child-stop-agent-read")
 	}
 	return identity, lock, nil
 }

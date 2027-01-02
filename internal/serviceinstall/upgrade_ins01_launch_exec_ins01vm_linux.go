@@ -196,6 +196,8 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 	child.attempt.freezeDir = freeze
 	child.attempt.observation.channels = channels
 	child.attempt.observation.protect = guard.check
+	trace := new(admissionTrace)
+	ctx = context.WithValue(ctx, admissionTraceKey{}, trace)
 	if !barrier.transportExit(ctx, child.runInherited(ctx, args)) {
 		switch {
 		case worker.lost.Load():
@@ -214,6 +216,9 @@ func (v ins01Start) invoke(ctx context.Context, w *ins01SlotWatch, x *ins01Excha
 			}
 			return "child-publication"
 		case guard.stage.Load() != nil:
+			if reason := trace.first.Load(); reason != nil && ins01ChildFailure(*reason) {
+				return *reason
+			}
 			return "child-stage"
 		case barrier.entered.Load():
 			return "child-preflight"

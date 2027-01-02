@@ -14,7 +14,7 @@ func TestAdmissionStop(t *testing.T) {
 		"canceled", "authority", "clock_error", "clock_zero", "stop_error", "stop_cancel", "late_authority",
 		"after_error", "after_boot", "helper_transition", "forwarding_transition", "node_early", "node_future",
 		"clock_backwards", "stop_deadline", "helper_exec", "memory_drift", "unit_drift", "record_error",
-		"record_cancel", "record_drift", "late_cancel", "late_drift",
+		"record_cancel", "record_drift", "late_cancel", "late_drift", "properties", "removed", "reappeared",
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -51,6 +51,8 @@ func TestAdmissionStop(t *testing.T) {
 				meminfo: "MemTotal: 8388608 kB\n", nodeMemory: "MainPID=0\nControlGroup=\nMemoryMax=268435456\nMemorySwapMax=0\n",
 			}
 			switch name {
+			case "removed":
+				after.node.control = nodeMemoryCgroup
 			case "at_dispatch":
 				after.node.changed = from
 			case "at_sample":
@@ -151,6 +153,12 @@ func TestAdmissionStop(t *testing.T) {
 						o.meminfo = "MemTotal: 8388607 kB\n"
 					case name == "unit_drift" && samples > 1:
 						o.node.changed++
+					case name == "properties" && samples > 1:
+						o.nodeMemory = "MainPID=0\nControlGroup=" + nodeMemoryCgroup + "\nMemoryMax=268435456\nMemorySwapMax=0\n"
+					case name == "removed" && samples > 1:
+						o.node.control = ""
+					case name == "reappeared" && samples > 1:
+						o.node.control = nodeMemoryCgroup
 					}
 					return o, nil
 				},
@@ -175,7 +183,19 @@ func TestAdmissionStop(t *testing.T) {
 					return nil
 				},
 			}
-			got, err := h.run(ctx, proof, original)
+			trace := new(admissionTrace)
+			got, err := h.run(context.WithValue(ctx, admissionTraceKey{}, trace), proof, original)
+			want := map[string]string{
+				"stop_error": "job", "stop_cancel": "canceled", "late_authority": "authority",
+				"after_error": "first", "helper_transition": "helper", "node_early": "early",
+				"node_future": "clock", "memory_drift": "memory", "unit_drift": "transition",
+				"record_error": "record", "record_cancel": "canceled", "record_drift": "memory",
+				"late_cancel": "canceled", "late_drift": "memory", "properties": "properties",
+				"removed": "cgroup", "reappeared": "cgroup",
+			}[name]
+			if first := trace.first.Load(); want != "" && (first == nil || *first != "child-stop-"+want) || err == nil && first != nil {
+				t.Fatalf("incorrect admission diagnostic, want %q", want)
+			}
 			wantStops, wantRecords := 1, 0
 			switch name {
 			case "stable", "unmanaged", "at_dispatch", "at_sample":
@@ -192,5 +212,18 @@ func TestAdmissionStop(t *testing.T) {
 				t.Fatal("unsafe stop or handoff", err, got, stops, records)
 			}
 		})
+	}
+}
+
+func TestAdmissionTimeout(t *testing.T) {
+	trace := new(admissionTrace)
+	ctx := context.WithValue(t.Context(), admissionTraceKey{}, trace)
+	expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	if refuseAdmission(expired, "child-stop-first") != ErrRecoveryRequired || refuseAdmission(ctx, "child-stop-record") != ErrRecoveryRequired {
+		t.Fatal("diagnostics changed refusal")
+	}
+	if first := trace.first.Load(); first == nil || *first != "child-stop-timeout" {
+		t.Fatal("lost the original deadline")
 	}
 }
