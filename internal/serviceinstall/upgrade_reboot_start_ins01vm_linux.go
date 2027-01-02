@@ -18,17 +18,18 @@ import (
 // all of them through independent qualification and receipt publication.
 // Check must remain valid while the deliberately started services run.
 type ins01RebootStartInput struct {
-	Proof   upgradeHistoricalProof
-	Plan    upgradeJournalPlan
-	BootID  string
-	Source  upgradeJournalStamp
-	Cgroups *os.File
-	Fleet   *hostruntime.FleetHandoff
-	Refs    *upgradeUnitRefs
-	Stopped ins01RebootStopped
-	Check   func(context.Context) error
-	Why     string
-	used    atomic.Bool
+	Proof     upgradeHistoricalProof
+	Plan      upgradeJournalPlan
+	BootID    string
+	Source    upgradeJournalStamp
+	Preflight string
+	Cgroups   *os.File
+	Fleet     *hostruntime.FleetHandoff
+	Refs      *upgradeUnitRefs
+	Stopped   ins01RebootStopped
+	Check     func(context.Context) error
+	Why       string
+	used      atomic.Bool
 }
 
 type ins01RebootHelper struct {
@@ -36,6 +37,7 @@ type ins01RebootHelper struct {
 	plan                   upgradeJournalPlan
 	boot                   string
 	source                 upgradeJournalStamp
+	preflight              string
 	stopped                ins01RebootStopped
 	lease                  *hostruntime.FleetHandoff
 	refs                   *upgradeUnitRefs
@@ -86,7 +88,8 @@ func startINS01RebootHelper(ctx context.Context, in *ins01RebootStartInput) (res
 		!bootPattern.MatchString(in.BootID) || in.BootID == in.Proof.Generation.BootID || !ins01RebootSourceAuthority(in.Proof, in.Plan) ||
 		in.Source.Dev == 0 || in.Source.Ino == 0 || in.Source.Size <= 0 || in.Source.Size > 512<<20 ||
 		in.Stopped.root != in.Cgroups || in.Stopped.boot != in.BootID || in.Stopped.installation != in.Proof.Installed.Digest ||
-		!in.Proof.CertificateExpires.After(time.Now()) {
+		!in.Proof.CertificateExpires.After(time.Now()) || len(in.Preflight) == 0 || len(in.Preflight) > maxJSON ||
+		!matchesSourcePolicy(in.Proof.upgradePlanEvidence, []byte(in.Preflight)) {
 		return nil, ErrRecoveryRequired
 	}
 	// Detach nested historical data before invoking the caller's guard.
@@ -97,7 +100,7 @@ func startINS01RebootHelper(ctx context.Context, in *ins01RebootStartInput) (res
 	if err != nil || planErr != nil || decode(p, &proof) != nil || decode(j, &plan) != nil {
 		return nil, ErrRecoveryRequired
 	}
-	h := &ins01RebootHelper{proof: proof, plan: plan, boot: in.BootID, source: in.Source, stopped: in.Stopped, lease: in.Fleet, refs: in.Refs, check: in.Check}
+	h := &ins01RebootHelper{proof: proof, plan: plan, boot: in.BootID, source: in.Source, preflight: in.Preflight, stopped: in.Stopped, lease: in.Fleet, refs: in.Refs, check: in.Check}
 	defer func() {
 		if failure != nil {
 			h.failed = true
@@ -176,9 +179,12 @@ func startINS01RebootHelper(ctx context.Context, in *ins01RebootStartInput) (res
 		return nil, ErrRecoveryRequired
 	}
 	in.Why = "reboot-helper-generation-compare"
-	if compareRebootGeneration(proof, plan, g, h.boot, first.device, first.inode) != nil {
+	if compareRebootGenerationAtMount(proof, plan, g, h.boot, first.device, first.inode, h.preflight, first.dataMount.id) != nil {
 		want := proof.Generation
 		want.BootID, want.CgroupDevice, want.CgroupInode = h.boot, first.device, first.inode
+		if policy, policyErr := rebootPreflightPolicy(proof, h.preflight, first.dataMount.id); policyErr == nil {
+			want.PreflightPolicySHA256 = policy
+		}
 		a, b := reflect.ValueOf(want), reflect.ValueOf(g.Generation)
 		for i := 0; i < a.NumField(); i++ {
 			if !reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
@@ -213,7 +219,7 @@ func (h *ins01RebootHelper) matchesHelper(s ins01RebootHelperSample, now uint64)
 		s.helper.ServiceState == helper && s.helper.control == helperMemoryCgroup && s.helper.validInvocation() && s.helper.invocation == h.invocation &&
 		s.helper.started >= h.from && s.helper.changed <= now && s.device == h.stopped.device && s.inode != 0 &&
 		s.totalMemory > 0 && s.totalMemory == h.stopped.totalMemory &&
-		validateMemoryBudget(h.proof.Installed, s.totalMemory) == nil
+		validateMemoryBudget(h.proof.Installed, s.totalMemory) == nil && s.dataMount.valid() && (!h.ready || s.dataMount == h.sample.dataMount)
 }
 
 func (h *ins01RebootHelper) recheckStopped(ctx context.Context) error {
@@ -225,7 +231,7 @@ func (h *ins01RebootHelper) recheckStopped(ctx context.Context) error {
 		return ErrRecoveryRequired
 	}
 	g, err := runningHelperGeneration(ctx, first.process.pid)
-	if err != nil || !reflect.DeepEqual(g, h.generation) || compareRebootGeneration(h.proof, h.plan, g, h.boot, first.device, first.inode) != nil || h.guard(ctx) != nil {
+	if err != nil || !reflect.DeepEqual(g, h.generation) || compareRebootGenerationAtMount(h.proof, h.plan, g, h.boot, first.device, first.inode, h.preflight, first.dataMount.id) != nil || h.guard(ctx) != nil {
 		return ErrRecoveryRequired
 	}
 	second, err := observeINS01RebootHelper(ctx, h.proof.Installed, h.stopped)
@@ -308,10 +314,14 @@ func (h *ins01RebootHelper) reobserve(ctx context.Context, expected runningUpgra
 	}
 	step, cancel := context.WithDeadline(ctx, h.nodeUntil)
 	defer cancel()
+	mount, err := observeINS01RebootDataMount(step, expected.process, h.proof.Installed, h.boot)
+	if err != nil || mount != h.sample.dataMount {
+		return ErrRecoveryRequired
+	}
 	reader := runningReportReview{observe: observeRunningUpgrade, generation: runningHelperGeneration}
 	got, err := reader.compareProcesses(step, h.proof.Installed, h.boot, h.source,
 		func(g hostruntime.GenerationObservation) bool {
-			return reflect.DeepEqual(g, h.generation) && compareRebootGeneration(h.proof, h.plan, g, h.boot, expected.cgroupDevice, expected.cgroupInode) == nil
+			return reflect.DeepEqual(g, h.generation) && compareRebootGenerationAtMount(h.proof, h.plan, g, h.boot, expected.cgroupDevice, expected.cgroupInode, h.preflight, mount.id) == nil
 		}, func(current runningUpgradeUnits) error {
 			if current != expected || !h.matchesRunning(current) || h.guard(step) != nil {
 				return ErrRecoveryRequired
@@ -319,6 +329,10 @@ func (h *ins01RebootHelper) reobserve(ctx context.Context, expected runningUpgra
 			return nil
 		})
 	if err != nil || got != h.generation.SHA256 || h.guard(step) != nil || !time.Now().Before(h.nodeUntil) {
+		return ErrRecoveryRequired
+	}
+	again, err := observeINS01RebootDataMount(step, expected.process, h.proof.Installed, h.boot)
+	if err != nil || again != mount || h.guard(step) != nil {
 		return ErrRecoveryRequired
 	}
 	return nil

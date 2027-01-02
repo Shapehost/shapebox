@@ -90,7 +90,7 @@ func ins01RebootSampleFixture(t *testing.T) (*ins01RebootHelper, ins01RebootHelp
 	node, active, _ := expectedStoppedUnits(proof.Installed)
 	active.MainPID = proc.pid
 	unit := upgradeUnitObservation{ServiceState: active, control: helperMemoryCgroup, changed: 120, started: 110, invocation: "0123456789abcdef0123456789abcdef"}
-	sample := ins01RebootHelperSample{node: upgradeUnitObservation{ServiceState: node}, helper: unit, process: proc, boot: hiBootB, device: proof.Generation.CgroupDevice, inode: proof.Generation.CgroupInode, totalMemory: proof.Host.MemoryTotalBytes}
+	sample := ins01RebootHelperSample{node: upgradeUnitObservation{ServiceState: node}, helper: unit, process: proc, boot: hiBootB, device: proof.Generation.CgroupDevice, inode: proof.Generation.CgroupInode, totalMemory: proof.Host.MemoryTotalBytes, dataMount: ins01RebootDataMount{100, 4, 101}}
 	h := &ins01RebootHelper{proof: proof, plan: plan, boot: hiBootB, source: source, stopped: ins01RebootStopped{node: sample.node, device: sample.device, totalMemory: sample.totalMemory}, holder: proc, invocation: unit.invocation, sample: sample, from: 100, ready: true, nodeFrom: 190, nodeReturned: 210}
 	h.nodeUsed.Store(true)
 	node.ActiveState, node.SubState, node.MainPID = "active", "running", 124
@@ -103,7 +103,7 @@ func ins01RebootSampleFixture(t *testing.T) (*ins01RebootHelper, ins01RebootHelp
 }
 
 func TestINS01RebootHelperSample(t *testing.T) {
-	for _, name := range []string{"exact", "boot", "node_started", "process", "executable", "candidate", "invocation", "early", "late", "device", "inode", "memory", "active", "group", "failed"} {
+	for _, name := range []string{"exact", "boot", "node_started", "process", "executable", "candidate", "invocation", "early", "late", "device", "inode", "memory", "mount", "namespace", "missing_mount", "missing_namespace", "active", "group", "failed"} {
 		t.Run(name, func(t *testing.T) {
 			h, sample, _ := ins01RebootSampleFixture(t)
 			switch name {
@@ -129,6 +129,16 @@ func TestINS01RebootHelperSample(t *testing.T) {
 				sample.inode = 0
 			case "memory":
 				sample.totalMemory++
+			case "mount":
+				sample.dataMount.id++
+			case "namespace":
+				sample.dataMount.namespaceInode++
+			case "missing_mount":
+				sample.dataMount.id = 0
+				h.ready = false
+			case "missing_namespace":
+				sample.dataMount.namespaceDevice = 0
+				h.ready = false
 			case "active":
 				sample.helper.ActiveState = "activating"
 			case "group":

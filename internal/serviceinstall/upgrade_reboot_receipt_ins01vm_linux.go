@@ -15,7 +15,8 @@ import (
 
 func (r *rebootReview) restart(ctx context.Context) ([]byte, string) {
 	in := ins01RebootStartInput{Proof: r.proof, Plan: r.plan, BootID: r.order.BootID, Source: r.checkpoint.Files.Source[1],
-		Cgroups: r.dirs.root, Fleet: r.fleet, Refs: r.refs, Stopped: r.stopped, Check: r.held}
+		Preflight: r.forms.files[1][configRoot+"/preflight.json"].body,
+		Cgroups:   r.dirs.root, Fleet: r.fleet, Refs: r.refs, Stopped: r.stopped, Check: r.held}
 	if r.idle(ctx) != nil || r.unchanged(ctx) != nil {
 		return nil, "reboot-start-guard"
 	}

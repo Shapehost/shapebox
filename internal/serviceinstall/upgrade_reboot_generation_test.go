@@ -2,10 +2,14 @@ package serviceinstall
 
 import (
 	"bytes"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
 )
 
 func TestCompareRebootGeneration(t *testing.T) {
@@ -167,6 +171,126 @@ func TestCompareRebootGeneration(t *testing.T) {
 			if name == "exact" || name == "repeated_cgroup" {
 				if err != nil {
 					t.Fatal(err)
+				}
+			} else if err != ErrRecoveryRequired {
+				t.Fatal("expected recovery", err)
+			}
+		})
+	}
+}
+
+func TestCompareRebootGenerationAtMount(t *testing.T) {
+	for _, name := range []string{"fresh_mount", "repeated_mount", "wrong_mount", "missing_mount", "old_policy", "wrong_original_policy", "changed_policy_bytes", "empty_policy", "malformed_policy", "oversized_policy", "changed_host_policy", "changed_artifact", "changed_signature", "same_boot", "unrelated_generation", "unrestricted", "reported_digest"} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			f.e.Installed.Config.ResourceEnvelope = false
+			f.e.Installed = sealFixture(f.e.Installed)
+			f.b.FromPlanSHA256 = f.e.Installed.Digest
+			f.e.Generation.ResourceEnvelope = nil
+			f.e.Generation.WorkspaceDevice, f.e.Generation.WorkspaceFilesystemUUID = 7, hiUUIDA
+			h := &f.e.Host
+			h.Artifacts = slices.Clone(h.Artifacts)
+			h.CPUVirtualization, h.KVMAccessible, h.ClockSynchronized, h.Systemd = true, true, true, true
+			h.CgroupControllers = []string{"memory", "pids", "cpu"}
+			h.OSID, h.OSVersion, h.Kernel, h.Filesystem = "ubuntu", "24.04", f.e.Generation.Kernel, "xfs"
+			h.MemoryAvailableBytes, h.DiskAvailableBytes = f.e.Installed.Config.Installer.MinMemoryBytes, f.e.Installed.Config.Installer.MinDiskBytes
+			cfg := f.e.Installed.Config.Installer
+			cfg.Artifacts = slices.Clone(cfg.Artifacts)
+			raw, err := installedPreflight(f.e.Installed, cfg)
+			if err != nil || decode(raw, &cfg) != nil {
+				t.Fatal("installed preflight fixture", err)
+			}
+			preflight := string(raw)
+			observed := *h
+			observed.Artifacts = slices.Clone(h.Artifacts)
+			observed.Artifacts[0].Path = installer.SelfNodeAgentPath(f.e.Installed.Agent.SHA256)
+			originalPolicy, err := installer.PreflightPolicyDigest(cfg, observed, f.e.Installed.Agent.SHA256)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.e.Generation.PreflightPolicySHA256 = originalPolicy
+			if name == "wrong_original_policy" {
+				// The signed authority itself is valid; the supplied historical
+				// policy still must reconstruct from the original source bytes.
+				f.e.Generation.PreflightPolicySHA256 = hash([]byte("wrong original policy"))
+			}
+			f.b.GenerationSHA256 = f.e.Generation.SHA256()
+			f.a.GenerationSHA256 = f.b.GenerationSHA256
+			var auth upgradeAuthorization
+			if !canonicalUpgradeRecord(string(f.sign(t)), &auth) {
+				t.Fatal("invalid fixture authority")
+			}
+			proof := upgradeHistoricalProof{f.e, f.now}
+			plan := upgradeJournalPlan{Version: 1, Binding: f.b, Authorization: auth}
+			if validateUpgradePlanAuthority(plan.Binding, upgradeJSON(t, auth), proof.upgradePlanEvidence, proof.IntentTime) != nil {
+				t.Fatal("historical authority fixture refused")
+			}
+			mount := uint64(123)
+			if name == "repeated_mount" {
+				mount, err = strconv.ParseUint(proof.Host.MountID, 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			observed.MountID = strconv.FormatUint(mount, 10)
+			policy, err := installer.PreflightPolicyDigest(cfg, observed, f.e.Installed.Agent.SHA256)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var generation hostruntime.HostGeneration
+			if decode(upgradeJSON(t, proof.Generation), &generation) != nil {
+				t.Fatal("generation fixture")
+			}
+			boot, dev, ino := hiBootB, generation.CgroupDevice+1, generation.CgroupInode+1
+			generation.BootID, generation.CgroupDevice, generation.CgroupInode = boot, dev, ino
+			generation.PreflightPolicySHA256 = policy
+			current := hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", RestrictedNetwork: true, Generation: generation}
+			switch name {
+			case "wrong_mount":
+				mount++
+			case "missing_mount":
+				mount = 0
+			case "old_policy":
+				current.Generation.PreflightPolicySHA256 = originalPolicy
+			case "changed_policy_bytes":
+				cfg.MinDiskBytes++
+				preflight = string(upgradeJSON(t, cfg))
+			case "empty_policy":
+				preflight = ""
+			case "malformed_policy":
+				preflight = "{}"
+			case "oversized_policy":
+				preflight = strings.Repeat(" ", maxJSON+1)
+			case "changed_host_policy":
+				proof.Host.OSVersion = "24.10"
+			case "changed_artifact":
+				proof.Host.Artifacts[0].SHA256 = hash([]byte("different artifact"))
+			case "changed_signature":
+				plan.Authorization.Signature = ""
+			case "same_boot":
+				boot = proof.Generation.BootID
+				current.Generation.BootID = boot
+			case "unrelated_generation":
+				current.Generation.Kernel += ".1"
+			case "unrestricted":
+				current.RestrictedNetwork = false
+			}
+			current.SHA256 = current.Generation.SHA256()
+			if name == "reported_digest" {
+				current.SHA256 = hash([]byte("different observation"))
+			}
+			beforeProof, beforePlan, beforeCurrent, beforePreflight := upgradeJSON(t, proof), upgradeJSON(t, plan), upgradeJSON(t, current), preflight
+			err = compareRebootGenerationAtMount(proof, plan, current, boot, dev, ino, preflight, mount)
+			if !bytes.Equal(beforeProof, upgradeJSON(t, proof)) || !bytes.Equal(beforePlan, upgradeJSON(t, plan)) || !bytes.Equal(beforeCurrent, upgradeJSON(t, current)) || preflight != beforePreflight {
+				t.Fatal("comparison mutated inputs")
+			}
+			if name == "fresh_mount" || name == "repeated_mount" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The original API still requires the original policy exactly.
+				if defaultErr := compareRebootGeneration(proof, plan, current, boot, dev, ino); (defaultErr == nil) != (name == "repeated_mount") {
+					t.Fatal("default comparison semantics changed", defaultErr)
 				}
 			} else if err != ErrRecoveryRequired {
 				t.Fatal("expected recovery", err)
