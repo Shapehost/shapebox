@@ -37,9 +37,13 @@ type qualificationReaderAllowed struct {
 	// requires must also appear in the same file (the ledger read of a
 	// live-first reader).
 	requires string
+	// A catalog inventory can mention the table name as one literal
+	// value. No reference in a FROM or JOIN is covered by this entry.
+	catalogOnly bool
 }
 
 var qualificationReaderAllowlist = []qualificationReaderAllowed{
+	{file: "internal/machines/upgrade_reboot_observation.go", contains: "('node_qualifications'),('node_upgrade_heads'),('node_service_upgrades'),('node_upgrade_outcomes')", reason: "the recovery schema check reads pg_class and pg_namespace to verify relation identity and visibility", catalogOnly: true},
 	{file: "internal/machines/checkpoint_damage_retention.go", contains: "FROM node_qualifications WHERE node_id=$2 AND generation_sha256=$3 AND receipt IS NULL AND expires_at>statement_timestamp()", reason: "only unexpired pending challenges hold cleanup. Pruning requires expiry at least 24 hours ago and anchors represent accepted generations"},
 	{file: "internal/machines/teardown_inventory_schema.go", contains: "node_qualification_anchors\nnode_qualifications nodes operations", reason: "static lock inventory includes both qualification tables and reads no rows", requires: "IN ACCESS SHARE MODE"},
 	{file: "internal/enrollment/qualification.go", contains: "WHERE node_id=$1 AND request_key=$2", reason: "Challenge's idempotent lookup by request key (R5)"},
@@ -89,6 +93,9 @@ func qualificationReaderViolations(files map[string][]byte) []string {
 			return
 		}
 		for i, a := range qualificationReaderAllowlist {
+			if a.catalogOnly && (n != 1 || !strings.Contains(text, "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n") || !strings.Contains(text, "pg_catalog.pg_table_is_visible(c.oid)")) {
+				continue
+			}
 			if a.file == file && strings.Contains(text, a.contains) && (a.requires == "" || strings.Contains(string(files[file]), a.requires)) {
 				used[i]++
 				if used[i] > 1 {
@@ -272,11 +279,19 @@ func TestHistoricalQualificationReaderGuardCatchesPlantedReaders(t *testing.T) {
 		return []byte("package machines\n\nconst q = `" + lit + "`\n")
 	}
 	base := repositoryQualificationSources(t)
+	const observer = "internal/machines/upgrade_reboot_observation.go"
+	inventory := string(base[observer])
+	if !strings.Contains(inventory, rebootObservationDatabase) {
+		t.Fatal("scan missed recovery schema check")
+	}
 	for name, tc := range map[string]struct {
 		file string
 		body []byte
 		ok   bool
 	}{
+		"catalog_subquery":        {observer, []byte(strings.Replace(inventory, rebootObservationDatabase, rebootObservationDatabase+" AND EXISTS (SELECT FROM node_qualifications)", 1)), false},
+		"catalog_visibility":      {observer, []byte(strings.Replace(inventory, "pg_catalog.pg_table_is_visible(c.oid)", "true", 1)), false},
+		"catalog_second_reader":   {observer, []byte(inventory + "\nconst untracked = `SELECT * FROM node_qualifications`\n"), false},
 		"historical_reader":       {"internal/machines/planted.go", src(`SELECT DISTINCT generation_sha256 FROM node_qualifications WHERE node_id=$1 AND accepted_at IS NOT NULL`), false},
 		"hidden_subquery":         {"internal/machines/planted.go", src(`SELECT 1 FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE EXISTS(SELECT 1 FROM node_qualifications h WHERE h.node_id=n.id)`), false},
 		"script_line":             {"scripts/lab/planted.sh", []byte("SELECT generation_sha256 FROM node_qualifications WHERE accepted_at IS NOT NULL;\n"), false},
