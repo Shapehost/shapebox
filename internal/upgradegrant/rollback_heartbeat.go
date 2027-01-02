@@ -3,7 +3,6 @@ package upgradegrant
 import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
-	"strings"
 	"time"
 )
 
@@ -95,21 +94,37 @@ func ValidServiceInvocation(invocation string) bool {
 // Inventory alone cannot prove duplicate-free input. Even a null
 // service_upgrade is inconsistent with a marker-free rollback.
 func ParseRollbackCapabilities(raw []byte) (generation, invocation string, ok bool) {
-	fields, valid := upgradeCapabilityFields(raw)
+	generation, invocation, ok = parseMarkerFreeCapabilities(raw)
+	if !ok || invocation == "" {
+		return "", "", false
+	}
+	return generation, invocation, true
+}
+
+// ParseQualificationCapabilities reads the current inventory for an
+// administrator. An enrolled node emits the invocation only on its first
+// startup heartbeat. A later heartbeat can retain a valid qualification
+// but cannot supply evidence of a restart.
+func ParseQualificationCapabilities(raw []byte) (generation, invocation string, ok bool) {
+	if len(raw) > 16<<10 {
+		return "", "", false
+	}
+	return parseMarkerFreeCapabilities(raw)
+}
+
+func parseMarkerFreeCapabilities(raw []byte) (generation, invocation string, ok bool) {
+	fields, valid := upgradeFields(raw, "host_generation_sha256", "service_upgrade", "service_invocation_id")
 	if !valid {
 		return "", "", false
 	}
 	if _, present := fields["service_upgrade"]; present {
 		return "", "", false
 	}
-	normalize := strings.NewReplacer("_", "", "-", "")
-	for key := range fields {
-		if key != "service_invocation_id" && strings.EqualFold(normalize.Replace(key), "serviceinvocationid") {
-			return "", "", false
-		}
+	if jsonv2.Unmarshal(fields["host_generation_sha256"], &generation) != nil || !receiptDigest.MatchString(generation) {
+		return "", "", false
 	}
-	if jsonv2.Unmarshal(fields["host_generation_sha256"], &generation) != nil || !receiptDigest.MatchString(generation) ||
-		jsonv2.Unmarshal(fields["service_invocation_id"], &invocation) != nil || !ValidServiceInvocation(invocation) {
+	if value, present := fields["service_invocation_id"]; present &&
+		(jsonv2.Unmarshal(value, &invocation) != nil || !ValidServiceInvocation(invocation)) {
 		return "", "", false
 	}
 	return generation, invocation, true

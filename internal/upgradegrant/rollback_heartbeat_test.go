@@ -124,9 +124,19 @@ func TestParseRollbackCapabilities(t *testing.T) {
 	gen := `"host_generation_sha256":"` + want + `"`
 	inv := `"service_invocation_id":"` + id + `"`
 	both := gen + "," + inv
+	plain := []byte("{" + gen + "}")
+	if g, i, ok := ParseQualificationCapabilities(plain); !ok || g != want || i != "" {
+		t.Fatal("missing generation or invented invocation")
+	}
+	if _, _, ok := ParseQualificationCapabilities(append(plain, []byte(strings.Repeat(" ", (16<<10)-len(plain)+1))...)); ok {
+		t.Fatal("oversize inventory")
+	}
 	for _, body := range []string{both, inv + ", " + gen + `,"unrelated":true`} {
 		if g, i, ok := ParseRollbackCapabilities([]byte("{" + body + "}")); !ok || g != want || i != id {
 			t.Fatal("ordinary heartbeat rejected")
+		}
+		if g, i, ok := ParseQualificationCapabilities([]byte("{" + body + "}")); !ok || g != want || i != id {
+			t.Fatal("restart observation missing")
 		}
 	}
 	for name, body := range map[string]string{
@@ -149,6 +159,11 @@ func TestParseRollbackCapabilities(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if g, i, ok := ParseRollbackCapabilities([]byte("{" + body + "}")); ok || g != "" || i != "" {
 				t.Fatal("invalid heartbeat produced evidence")
+			}
+			if body != gen {
+				if g, i, ok := ParseQualificationCapabilities([]byte("{" + body + "}")); ok || g != "" || i != "" {
+					t.Fatal("invalid inventory produced evidence")
+				}
 			}
 		})
 	}

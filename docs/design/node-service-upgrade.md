@@ -1608,7 +1608,22 @@ verification.
 
 The [installed test](../reports/upgrade-installed-reboot-verification-2027-01-02.md)
 also checked the accepted qualification independently at the control
-plane. The local command does not query it. The general chain check in
+plane. The local command does not query it. A platform administrator can
+obtain the qualification digest through the [maintenance plan](../operator/upgrade.md#maintenance-plan).
+Only the administrator read adds this projection. The locked assessment
+used by the issuer and maintenance mutations stays unchanged. Within the
+same repeatable-read snapshot, the projection binds the current node,
+heartbeat, certificate, challenge and epoch, checks the qualification
+receipt and verifies one corresponding audit row and its hash. This
+check does not verify the entire audit chain. The service invocation
+appears only if the latest heartbeat supplies it. Once a later heartbeat
+omits it, the plan retains the current qualification without repeating
+the old invocation. Rollback confirmation still requires the actual
+restart heartbeat. A matching digest alone cannot prove recovery.
+The [installed qualification test](../reports/upgrade-installed-recovery-qualification-2027-01-02.md)
+compared the source and restored observations at epochs 1 and 2.
+
+The general chain check in
 §3.7, recovery of other interruptions and upgrade execution are still
 outside this command.
 

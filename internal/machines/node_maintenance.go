@@ -251,6 +251,9 @@ type NodeMaintenancePlan struct {
 	RetainedDisks  int                       `json:"retained_disks"`
 	Upgrade        NodeUpgradePreflight      `json:"upgrade"`
 	GeneratedAt    time.Time                 `json:"generated_at"`
+	// Only the administrator read adds this independent observation.
+	// It is never an input to an authorization or placement decision.
+	UpgradeQualification *UpgradeQualification `json:"upgrade_qualification,omitempty"`
 }
 
 // Checkpoint states with no remaining runtime, artifact hold or mid-flight
@@ -282,6 +285,10 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	plan, e = readNodeMaintenancePlan(ctx, tx, node)
 	if e != nil {
 		return plan, e
+	}
+	plan.UpgradeQualification, e = readUpgradeQualification(ctx, tx, plan)
+	if e != nil {
+		return NodeMaintenancePlan{}, e
 	}
 	if e = tx.Commit(); e != nil {
 		return NodeMaintenancePlan{}, e

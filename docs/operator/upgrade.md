@@ -117,6 +117,19 @@ to the intent, the captured terminal receipt and the control plane's
 accepted qualification for the restored generation. Each value must be
 64 lowercase hexadecimal characters.
 
+For the qualification digest, have a platform administrator read the
+[maintenance plan](#maintenance-plan) using a trusted control-plane
+profile. Compare the node, generation and epoch against the recovery
+observations. The heartbeat sequence may advance after recovery. It must
+not be earlier than the sequence in the receipt. At the recovery sequence
+require the reported invocation to match the witnessed node start. Later
+heartbeats normally omit it. Use the independent record of the first
+heartbeat and the local service checks to verify that start.
+Use `upgrade_qualification.receipt_sha256` for `--qualification-sha256`.
+This is the digest of the qualification, separate from the local rollback
+receipt supplied to `--receipt-sha256`. Stop if the field is missing,
+expired or inconsistent. Never fill it from the local rollback receipt.
+
 ```sh
 shapebox node upgrade-verify \
   --plan "$original_install_plan" --recovery-dir "$recovery_dir" \
@@ -134,6 +147,8 @@ plane, start services, change the journal or clear the reservation.
 `ready=not_claimed` leaves admission to the control plane. If verification
 fails, preserve all records and keep the node out of service for review.
 See the [installed verification results](../reports/upgrade-installed-reboot-verification-2027-01-02.md).
+The [control-plane test](../reports/upgrade-installed-recovery-qualification-2027-01-02.md)
+shows how the accepted qualification changed across a real guest reboot.
 
 ### Check the local supervisor channel
 
@@ -191,6 +206,22 @@ Source: `internal/machines/node_maintenance.go`,
 ```sh
 shapebox user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE
 ```
+
+For a fully cordoned, drained node with a current heartbeat, Ready
+inventory and no upgrade blockers, the plan can include
+`upgrade_qualification`. Its `heartbeat_sequence` describes the latest
+observation. An enrolled node includes `service_invocation_id` on its
+first marker-free startup heartbeat only. The plan never carries this
+value forward to a later heartbeat. The accepted
+qualification supplies `epoch`, `generation_sha256`, `receipt_sha256`,
+`accepted_at` and `valid_until`. The control plane checks the current
+certificate, the receipt and one matching acceptance event. It omits
+this object if the evidence is stale, incomplete or inconsistent, or an
+upgrade marker is pending. A database error fails the request.
+
+The observation cannot establish that a service restarted or that a
+rollback occurred. Compare it with the [local verification](#verify-an-installed-rollback-after-reboot)
+and the independent operator record before making any admission decision.
 
 This is `GET /v1/nodes/{node}/maintenance-plan`: a platform-administrator-only,
 read-only drain and upgrade assessment taken from one database snapshot. It
