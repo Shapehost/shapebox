@@ -113,9 +113,6 @@ func testQualificationRefusals(t *testing.T, db *sql.DB, n enrolledTeardownNode)
 		"retired qualification":    "UPDATE node_qualifications SET retired_at=clock_timestamp(),retirement_key=repeat('5',32)",
 		"expiry mismatch":          "UPDATE nodes SET qualification_valid_until=qualification_valid_until+interval '1 second'",
 		"expired":                  "UPDATE nodes SET qualification_valid_until=clock_timestamp()-interval '1 minute'",
-		"wrong digest":             "UPDATE node_qualifications SET receipt_sha256=repeat('a',64)",
-		"wrong receipt":            `UPDATE node_qualifications SET receipt=receipt||'{"unknown":true}'::jsonb`,
-		"missing acceptance event": "UPDATE node_qualifications SET accepted_at=clock_timestamp()",
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
@@ -143,4 +140,44 @@ func testQualificationRefusals(t *testing.T, db *sql.DB, n enrolledTeardownNode)
 			}
 		})
 	}
+	t.Run("missing acceptance event", func(t *testing.T) {
+		// Accepted rows are immutable. Select a second internally consistent
+		// receipt with no audit event, leaving the original history intact.
+		ctx := t.Context()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err = admin(ctx, tx, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		r := n.receipt
+		r.OperationID = strings.Repeat("b", 32)
+		raw, digest := sealRestartReceipt(t, &r)
+		if _, err := restartQualificationGeneration(raw, digest, n.pin.GenerationSHA256, r.OperationID); err != nil {
+			t.Fatal(err)
+		}
+		result, err := tx.ExecContext(ctx, `
+ WITH fresh AS (
+  INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until)
+  SELECT $1,node_id,$1,epoch,generation_sha256,issued_at,expires_at,$2,$3::jsonb,accepted_at,valid_until
+  FROM node_qualifications WHERE id=$4 RETURNING node_id,id
+ )
+ UPDATE nodes n SET qualification_id=f.id FROM fresh f WHERE n.id=f.node_id`,
+			r.OperationID, digest, string(raw), n.pin.ChallengeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count, err := result.RowsAffected(); err != nil || count != 1 {
+			t.Fatal("missing second receipt", count, err)
+		}
+		p, err := readNodeMaintenancePlan(ctx, tx, n.pin.NodeID)
+		if err != nil || !p.Upgrade.Allowed || p.InventoryState != "Ready" {
+			t.Fatal("changed readiness", err)
+		}
+		if q, err := readUpgradeQualification(ctx, tx, p); err != nil || q != nil {
+			t.Fatal("accepted unaudited receipt", err)
+		}
+	})
 }

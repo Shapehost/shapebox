@@ -117,6 +117,10 @@ func TestUserOperatorCLINodeMaintenancePlanIsReadOnly(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "admin"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
 			return
 		}
+		if r.Method == "GET" && r.URL.Path == "/v1/nodes/node2/maintenance-plan" {
+			json.NewEncoder(w).Encode(map[string]any{"node_id": "node2", "upgrade": map[string]any{"allowed": false}})
+			return
+		}
 		if r.URL.Path != "/v1/nodes/node1/maintenance-plan" || r.Method != "GET" {
 			t.Error("wrong maintenance plan route", r.Method, r.URL.Path)
 		}
@@ -139,6 +143,13 @@ func TestUserOperatorCLINodeMaintenancePlanIsReadOnly(t *testing.T) {
 		t.Fatal(e)
 	}
 	if !strings.Contains(output.String(), `"allowed":true`) || !strings.Contains(output.String(), `"upgrade_qualification":{"epoch":2,"heartbeat_sequence":8,"receipt_sha256":"`+strings.Repeat("a", 64)+`"}`) {
+		t.Fatal("plan output", output.String())
+	}
+	output.Reset()
+	if e := userCommandInput(append(append([]string{"node-maintenance-plan"}, common...), "--node", "node2"), strings.NewReader(""), &output); e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(output.String(), `"allowed":false`) || strings.Contains(output.String(), `"upgrade_qualification"`) {
 		t.Fatal("plan output", output.String())
 	}
 }
