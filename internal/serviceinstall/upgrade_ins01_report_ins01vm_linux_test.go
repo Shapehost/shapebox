@@ -173,7 +173,7 @@ func TestINS01ReportJournalHeartbeat(t *testing.T) {
 				after.stamps[key] = stamp
 			}
 			original := maps.Clone(after.stamps)
-			if ins01SameReportJournal(before, &after, state) != (mode == "same" || mode == "heartbeat") {
+			if sameJournalAcrossHeartbeat(before, &after, state) != (mode == "same" || mode == "heartbeat") {
 				t.Fatal("unexpected journal comparison")
 			}
 			if !reflect.DeepEqual(original, after.stamps) || before.stamps[state].Size != 128 {

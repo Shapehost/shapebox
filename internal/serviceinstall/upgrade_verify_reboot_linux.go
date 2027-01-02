@@ -170,16 +170,49 @@ func (v *rebootReadback) verifyInstallation(ctx context.Context, r *rebootOrigin
 	if err != nil {
 		return zero, verificationRefusal("restored files")
 	}
-	if verifyRebootRunning(ctx, r.proof, plan, receipt, forms.files[1][configRoot+"/preflight.json"].body, releases.installed[1], guard) != nil {
-		return zero, verificationRefusal("running services")
-	}
-	current, again, err := scan()
-	if err != nil || again != releases || !reflect.DeepEqual(forms, current) {
-		return zero, verificationRefusal("file continuity")
-	}
-	after, err := scanUpgradeJournal(data, nil)
-	if err != nil || !reflect.DeepEqual(before, after) || checkDisabledUpgrade(ctx) != nil || guard(ctx) != nil {
-		return zero, verificationRefusal("journal continuity")
+	err = verifyRebootContinuity(ctx, before, agent.Name(), func() (*upgradeJournalSnapshot, error) {
+		if verifyRebootRunning(ctx, r.proof, plan, receipt, forms.files[1][configRoot+"/preflight.json"].body, releases.installed[1], guard) != nil {
+			return nil, verificationRefusal("running services")
+		}
+		current, again, err := scan()
+		if err != nil || again != releases || !reflect.DeepEqual(forms, current) {
+			return nil, verificationRefusal("file continuity")
+		}
+		after, err := scanUpgradeJournal(data, nil)
+		if err != nil {
+			return nil, verificationRefusal("journal rescan")
+		}
+		if checkDisabledUpgrade(ctx) != nil || guard(ctx) != nil {
+			return nil, verificationRefusal("final installation")
+		}
+		return after, nil
+	})
+	if err != nil {
+		return zero, err
 	}
 	return verifiedReboot(receipt, want), nil
+}
+
+// A heartbeat can commit to the control plane just before the agent
+// replaces identity.json. If only that directory's metadata moved, take
+// one more complete live observation under the original locks and deadline.
+// Success still requires two identical scans bracketing the health checks.
+func verifyRebootContinuity(ctx context.Context, before *upgradeJournalSnapshot, state string, observe func() (*upgradeJournalSnapshot, error)) error {
+	for range 2 {
+		if upgradeReviewExpired(ctx) || before == nil || observe == nil {
+			return verificationRefusal("journal continuity")
+		}
+		after, err := observe()
+		if err != nil {
+			return err
+		}
+		if upgradeReviewExpired(ctx) || !sameJournalAcrossHeartbeat(before, after, state) {
+			return verificationRefusal("journal continuity")
+		}
+		if before.stamps[state] == after.stamps[state] {
+			return nil
+		}
+		before = after
+	}
+	return verificationRefusal("unstable agent state")
 }
