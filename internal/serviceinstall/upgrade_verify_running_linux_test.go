@@ -40,6 +40,9 @@ func newVerifyRebootRunningFixture(t *testing.T) verifyRebootRunningFixture {
 	h.OSID, h.OSVersion, h.Kernel, h.Filesystem = "ubuntu", "24.04", f.e.Generation.Kernel, "xfs"
 	h.MemoryAvailableBytes, h.DiskAvailableBytes = f.e.Installed.Config.Installer.MinMemoryBytes, f.e.Installed.Config.Installer.MinDiskBytes
 	cfg := f.e.Installed.Config.Installer
+	// installedPreflight rewrites artifact paths. Keep the original plan
+	// intact for the later historical authorization and policy checks.
+	cfg.Artifacts = slices.Clone(cfg.Artifacts)
 	raw, err := installedPreflight(f.e.Installed, cfg)
 	journalOK(t, err)
 	journalOK(t, decode(raw, &cfg))
@@ -96,9 +99,14 @@ func newVerifyRebootRunningFixture(t *testing.T) verifyRebootRunningFixture {
 		HelperInvocation: units.helper.invocation, NodeInvocation: units.node.invocation, HeartbeatSequence: 11, RecoveredAt: f.now.Add(6 * time.Second),
 	}
 	mount := rebootDataMount{123, 4, 101}
-	if !receipt.Valid() || !rebootRunningMatches(units, proof.Installed, receipt, source) ||
-		compareRebootGenerationAtMount(proof, plan, current, units.bootID, units.cgroupDevice, units.cgroupInode, string(raw), mount.id) != nil {
-		t.Fatal("invalid live reboot fixture")
+	if !receipt.Valid() {
+		t.Fatal("invalid receipt fixture")
+	}
+	if !rebootRunningMatches(units, proof.Installed, receipt, source) {
+		t.Fatal("invalid service fixture")
+	}
+	if err := compareRebootGenerationAtMount(proof, plan, current, units.bootID, units.cgroupDevice, units.cgroupInode, string(raw), mount.id); err != nil {
+		t.Fatal("invalid restored generation fixture", err)
 	}
 	return verifyRebootRunningFixture{proof, plan, receipt, string(raw), source, units, current, mount}
 }
