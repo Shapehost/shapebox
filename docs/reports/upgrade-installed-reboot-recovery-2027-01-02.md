@@ -1,6 +1,6 @@
 # Installed rollback after a reboot at the swapped boundary
 
-On 2 January 2027 the installed reboot test at `0e2953c85e83917df98b10eb9b9424051fde2f03`
+On 2 January 2027 the installed reboot test at `05f12db64a728a9cbaac66366cb9557835fe6ae6`
 passed. Both original services ran with zero restarts. The stopped disks
 contained one `rolled_back` receipt matching the independent observation.
 
@@ -39,13 +39,13 @@ guest returned for recovery.
 
 | Observation | Result |
 | --- | --- |
-| Source | Linux microVM qualification accepted. All eight grant checks passed in 11,780 ms. |
+| Source | Linux microVM qualification accepted. All eight grant checks passed in 11,745 ms. |
 | Interruption | Seven stages, no terminal receipt, no running services. The checkpoint occupied 34,510 bytes. |
 | Second boot | The kernel boot ID changed. The virtual machine identity, XFS UUID, original owner slot and signed history matched. Both units were unused. |
 | Source service files | The preflight configuration and both unit files matched the originals. The staged candidate executable remained in its versioned directory. The offline reader checked all four files against the receipt by content, device, inode, owner and mode. |
 | Service health | Two new service invocations and zero restarts. The heartbeat sequence advanced from 6 to 7, and the qualification epoch from 1 to 2. A new accepted qualification matched a node mTLS audit event. Maintenance remained active. |
-| Final journal | The seven original links were unchanged. One `rollback_intent` and one 2,659-byte receipt followed. Both the supervisor and the stopped-disk reader agreed on the decision, last link, qualification and receipt. |
-| Shutdown | The second boot finished in 40.43 seconds with exit status 0. Both virtual machine processes and the probe exited. |
+| Final journal | The seven original links were unchanged. One `rollback_intent` and one 2,660-byte receipt followed. Both the supervisor and the stopped-disk reader agreed on the decision, last link, qualification and receipt. |
+| Shutdown | The second boot finished in 39.83 seconds with exit status 0. Both virtual machine processes and the probe exited. |
 
 The independent reader verified the class II authorization signature,
 reconstructed every journal link from the plan and validated the original
@@ -77,6 +77,11 @@ were retired.
 
 ## Focused checks
 
+A first installed run at `0e2953c85` also passed. CI then detected a direct
+audit-table reference in the test. The identical read-only query now lives
+in the audit package. The results and evidence pins here come from a fresh
+installation on the corrected build. The audit ownership guard passed.
+
 The installed test executable passed 111 checks. The Linux amd64 race
 run passed 480 tests and subtests with no skips or race reports. The
 owner-lock coverage checks also passed.
@@ -91,6 +96,7 @@ go test -buildvcs=false -race -v -count=1 -tags "$tags" \
   -run '^TestINS01Peer(Interrupt.*|Reboot.*)$' ./cmd/shapebox
 go test -buildvcs=false -race -v -count=1 -tags "$tags" \
   -run '^Test.*RebootRollbackReceipt.*' ./internal/upgradegrant
+go test -count=1 -run '^TestChainIsWrittenOnlyByRecordAndCommit$' ./internal/audit
 go test -count=1 -run '^TestOwnerLock(sApplyRebootRecoveryFence|Guard.*)$' ./internal/hostruntime
 ```
 
@@ -98,18 +104,18 @@ go test -count=1 -run '^TestOwnerLock(sApplyRebootRecoveryFence|Guard.*)$' ./int
 
 | Record | SHA-256 |
 | --- | --- |
-| Installed test executable | `0c7806055f365384d819e393b14f37ce008d372110770c74a005478827b73ef9` |
-| Test control plane | `1fca959a0471257aaa79804bb34c2f57d713c6a8b55486bc4001f75286b6c2c9` |
-| Plan | `ba9e4e4b3b64e26f0babe022ee67bcdb2dbf54b95169069cf533cae36835406b` |
-| Authorization | `4a0103c765505a1c28c76c69d0b23cccd81fd48d4923314f6ff1a87f93b86f24` |
-| Checkpoint | `a8c295839ea23bac7036c440a094d603d02219eddc0fee7a1ea541772c1e2a7f` |
-| Operator intent commitment | `5088a6e918ad0d8da4e18acc2c54c9e244cec62b92d52800517b320c3cf299bd` |
-| Recovery decision | `328e20219fe8052d2e1d868e3777903ad9593d79e39cd954eb341117a329ed29` |
-| Rollback intent | `34441fb39b64b72d470ffdfcd186a671814dfbba7b05c76dc1c42513e8480c46` |
-| Accepted qualification | `8f3c1f97b510387cf333be3791addda57c07486e429b44a2b48cc183d2127723` |
-| Rolled-back receipt | `43ead6790d8f876be88eee259127f021cc90dfc915b9905004aedf35874d92a2` |
-| Independent disk verification | `0b1ffc8694e66e81308b0e9ba9513d0337dfaebd84b2981ec89b0bf4a6686359` |
-| Selected records and metadata | `e7cd5d7ab7c87aeb36f1fab49ec015a0d82612f66de98ec5dec875453b4f6c4b` |
+| Installed test executable | `5f93087716df340604563256c876a7c7c89c8a514acca6027f6292b3100b5c40` |
+| Test control plane | `b43273a66f3dcdbda10185bf2d8e9dd365c47cf05c99a38670940a0cec72d63b` |
+| Plan | `b46aba21587089f5d2ee4ca0d14fef73780e70f0e89be6a6a31fe1b5d603d99a` |
+| Authorization | `03ba050cc5ec6243002250d5aa97b570d03c5eb8928944f77fbe879e96020299` |
+| Checkpoint | `a31f1e8a96b68bc85261b8fa7dd1fb6fade1a278be5465bc51ecffe4139fbe4d` |
+| Operator intent commitment | `5aef3a78eedce516241ba9a4217fee1be8c163bf1e0940918b7862fe9500f626` |
+| Recovery decision | `e83ebf9f7e6c67f28374142ae05d6ee74c221dec2a34acbe00da7a449975b6f3` |
+| Rollback intent | `af515c8aec4d0bdc837fc3c679851389563b1b8a28df91ba3244090243aa02df` |
+| Accepted qualification | `69d9f404ae7eea7dfc13d085b702983f43be75dd531baeed528df7ec5c0ff031` |
+| Rolled-back receipt | `0fe7a0460d238c5c1d5343256f472522a5c686cc136b1b7bedb591df3f46a26d` |
+| Independent disk verification | `eeb0ef6a13655d4075aea560fe2ae4052b91baeae6a6326587822dee67e8dd4b` |
+| Selected records and metadata | `c6673cfe6b2cc287a43937a3476144a8e9a5527c487071ea55b1143064b368cd` |
 
 ## Remaining INS-01 scope
 
