@@ -609,7 +609,7 @@ New commands, all local root on the node unless marked CP:
 | `shapebox user node-upgrade-authorize --origin HTTPS --state-dir PATH [--ca-file PATH] --node N --class ii --target-artifacts FILE --review-sha256 HEX --request KEY` | CP, platform administrator | The [client and opt-in handler](upgrade-issuer-storage.md#requesting-a-reviewed-grant) support class (ii). The issuer rechecks the plan and the unrevoked target policy in the same transaction. The client verifies the signed authorization (execution key, signing domain `linux_node_service_upgrade`, expiry ≤ 30 min). A reviewed replay on the same key and input returns identical bytes. Writes nothing on the node. |
 | `shapebox node upgrade-plan --installed-plan P --config C --release DIR --authorization A --output NEW` | node | Read-only. Verifies the release, the installed chain, the authorization against the installed `runtime-trust.json`, and the drain and stack. Writes a new plan file and prints its digest |
 | `shapebox node upgrade-apply --plan NEW --plan-sha256 HEX` | node | Mutating. Refuses unless `HEX` equals the plan's digest. That digest is the value the operator reviewed, so a plan rewritten after review is refused (the G6 command-hash pattern) |
-| `shapebox node upgrade-apply --recover --plan NEW --plan-sha256 HEX` | node | Mutating. Journal-driven recovery of an interrupted apply (§3.6) |
+| `shapebox node upgrade-apply --recover --plan NEW --plan-sha256 HEX` | node | Proposed general recovery (§3.6). The [available command](../operator/upgrade.md#recover-a-witnessed-swap-after-reboot) takes the original installation plan and independent evidence for one interrupted swap. |
 | `shapebox node upgrade-verify --plan CURRENT` | node | The general chain check is planned. The [available command](../operator/upgrade.md#verify-an-installed-rollback-after-reboot) requires the original plan, recovery directory and four review digests for a single rollback |
 
 **Why separate commands and not a `service-apply` mode.**
@@ -1583,6 +1583,39 @@ and offline proposal review through `33210d111`. The earlier portable CLI change
 still requires fresh installation. The [M5 track](../decisions-brief.md#m5-track-status-refreshed-6-dec)
 ended with teardown. Its specific same-boot transition does not qualify carrying
 suspended machines through a general upgrade. INS-01 and CKP-09 remain open.
+
+### Restore a witnessed swap on the recovery boot
+
+The [supervised recovery command](../operator/upgrade.md#recover-a-witnessed-swap-after-reboot)
+accepts a new rollback decision for the first interrupted class (ii)
+swap on Linux amd64. The operator's independent intent commitment and
+checkpoint bind the old boot. The decision also binds the new boot.
+The CLI checks both signed releases, the original installation, the
+seven-stage prefix ending in `swapped` and the live files before
+appending `rollback_intent`. It never starts the candidate.
+
+The [recovery observer](../../cmd/control-plane/upgrade_recovery.go)
+runs beside the CLI under the same trusted supervisor. The children
+authenticate the other process and executable on a private inherited
+socket. The control plane reads the database in a new repeatable-read
+transaction for each request. It checks the original grant and issuer
+head, node certificate, cordon, absence of allocations and any accepted
+qualification. A change of generation must void the grant for that reason.
+The old grant cannot start a second upgrade. The CLI reserves the full
+helper and node startup budgets before changing the journal.
+
+The [writer](../../internal/serviceinstall/upgrade_reboot_receipt_linux.go)
+checks the restored service invocations and the first new heartbeat
+against the previous sequence and epoch. It requires the same accepted
+qualification in later database snapshots before and after the durable
+append. If the last check or output fails, a receipt may already exist.
+Preserve the journal and require a separate readback. The command does
+not admit the node, report a terminal event or retire a marker.
+
+The operator still needs independent custody of the original evidence
+and a trusted process supervisor. The command does not create the
+checkpoint, recover another stage or handle an already started service.
+See the [installed evidence](../reports/upgrade-installed-supervised-recovery-2027-01-02.md).
 
 ### Read back a rollback on the recovery boot
 

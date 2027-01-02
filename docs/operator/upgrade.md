@@ -101,12 +101,90 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   Without the opt-in, receipts omit `network.allow_retry`. A failed IPv6
   probe can still add a field older readers reject (see rollback limits).
 
+### Recover a witnessed swap after reboot
+
+Use this procedure only for the **first** class II attempt interrupted
+at `swapped`, before either candidate service started. It restores the
+previous release. Both service units must have automatic startup disabled
+and must still be unused on the new boot. Keep the node cordoned and
+drained, block competing work, and retain the original installation,
+journal, backups and disks. If any evidence is missing, stop and preserve
+the installation. Do not start either service by hand.
+
+This procedure needs a trusted Linux supervisor on the recovery host.
+The normal CLI and control plane implement the two ends of the exchange.
+They do not supply a supervisor, an independent witness for the interrupted
+upgrade, or a general forward upgrade command.
+
+1. Compare the retained installation plan, the witnessed checkpoint and
+   the operator's separate intent commitment against the interrupted
+   authorization. Check the original and new boot IDs independently.
+   Keep the original `launch-reboot`, `launch-owner` and `launch-intent`
+   directories together under the protected recovery directory.
+2. Verify the publisher and both Linux amd64 release packages independently.
+   In the protected release directory, provide `publisher.pem` and
+   `shapebox-VERSION-linux-amd64` with each of the suffixes
+   `.manifest.json`, `.manifest.sig` and `.tar.gz` for both versions.
+   Use single-link files owned by root with mode 0600. The publisher ID
+   hashes the public key's DER SubjectPublicKeyInfo. The source manifest
+   digest covers the canonical manifest of the previous release.
+3. Approve a fresh rollback for this boot. The decision digest covers
+   the ASCII string `shapebox/ins01-reboot-rollback/v1`, one zero byte,
+   then the checkpoint digest, operator intent digest, upgrade plan digest,
+   previous boot ID and current boot ID in order, without separators or
+   a trailing newline. Use lowercase hexadecimal digests and canonical
+   boot IDs. A matching digest does not replace the operator's review.
+4. Have the supervisor create one unnamed Unix stream socket pair.
+   Start the reviewed control plane and CLI as direct root children.
+   Give each its own endpoint on descriptor 3 and close the supervisor's
+   copies. Keep the supervisor alive through the entire operation.
+   Use root-owned, single-link executables with mode 0555 or 0755.
+   Pin each peer's executable digest from the independent release review.
+
+These are the arguments for the two supervised children. Running them
+as separate shell commands cannot supply the shared parent and socket.
+
+```sh
+control-plane --config "$control_config" \
+  --upgrade-recovery-observer-fd=3 \
+  --upgrade-recovery-authorization-sha256 "$authorization_sha256" \
+  --upgrade-recovery-cli-sha256 "$cli_sha256"
+
+shapebox node upgrade-apply --recover \
+  --plan "$original_install_plan" --recovery-dir "$recovery_dir" \
+  --releases "$release_dir" --schema "$schema" \
+  --checkpoint-sha256 "$checkpoint_sha256" \
+  --operator-intent-sha256 "$operator_intent_sha256" \
+  --decision-sha256 "$decision_sha256" --publisher-sha256 "$publisher_id" \
+  --source-manifest-sha256 "$source_manifest_sha256" \
+  --control-plane-sha256 "$control_plane_sha256" --observer-fd 3
+```
+
+Use the regular control-plane configuration with split database roles
+and TLS. The observer cannot be combined with the launch observer,
+historical recovery or development loopback. Start the CLI as soon as the
+control plane is healthy. It has at most five minutes, bounded by the
+original grant and node certificate. The helper and node need at least
+four minutes of available budget before the rollback intent is written.
+
+Require both a successful CLI exit and one complete JSON receipt with
+`Outcome` equal to `rolled_back`. Retain the exact receipt without the
+output newline and check its digest against the journal. Keep the node
+out of service until [independent verification](#verify-an-installed-rollback-after-reboot)
+and the normal admission review have completed. A missing reply or a
+failed exit can still leave a durable record. Preserve it for inspection.
+Do not rerun the write, clear the reservation or uncordon the node on
+the strength of the receipt alone.
+
+See the [installed results](../reports/upgrade-installed-supervised-recovery-2027-01-02.md).
+
 ### Verify an installed rollback after reboot
 
 Use `shapebox node upgrade-verify` as root on the recovered Linux node
 during the same boot that restored both services. The ordinary CLI can
 check the first class II attempt interrupted at `swapped` with disabled
-startup and a witnessed checkpoint. It cannot perform the recovery.
+startup and a witnessed checkpoint. Verification is read-only. For the
+write path see [supervised recovery](#recover-a-witnessed-swap-after-reboot).
 
 Keep competing upgrades, service changes and maintenance excluded.
 Use the original installation plan and the existing recovery directory
