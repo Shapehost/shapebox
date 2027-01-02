@@ -147,6 +147,8 @@ plane, start services, change the journal or clear the reservation.
 `ready=not_claimed` leaves admission to the control plane. If verification
 fails, preserve all records and keep the node out of service for review.
 See the [installed verification results](../reports/upgrade-installed-reboot-verification-2027-01-02.md).
+The [control-plane test](../reports/upgrade-installed-recovery-qualification-2027-01-02.md)
+shows how the accepted qualification changed across a real guest reboot.
 
 ### Check the local supervisor channel
 
