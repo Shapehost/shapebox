@@ -11,7 +11,14 @@ import (
 // Use the accepted qualification and registration from this launch.
 // A later Ready row on its own cannot identify the first restart.
 func (v *ins01FixtureReadings) forwardBound(pin ins01QualificationPin, first ins01QualificationSample, out upgradegrant.Terminal) bool {
-	if v == nil || v.Forward == nil || v.Forward.Report != "unreported" || !out.Valid() || !ins01ExpectedPin(out.Receipt) {
+	return v.forwardBoundStatus(pin, first, out, "unreported")
+}
+
+func (v *ins01FixtureReadings) forwardBoundStatus(pin ins01QualificationPin, first ins01QualificationSample, out upgradegrant.Terminal, want string) bool {
+	if v == nil || v.Forward == nil || v.Forward.Report != want || !out.Valid() || !ins01ExpectedPin(out.Receipt) {
+		return false
+	}
+	if want != "unreported" && (want != "reported" || v.Forward.Capability != "terminal" || out.Outcome != "completed") {
 		return false
 	}
 	r, h := pin.reg, pin.head
@@ -46,7 +53,8 @@ func (v *ins01FixtureReadings) forwardBound(pin ins01QualificationPin, first ins
 	default:
 		return false
 	}
-	if b.Sequence == r.Sequence && !b.Heartbeat.Equal(first.heartbeat) || b.Sequence > r.Sequence && !b.Heartbeat.After(first.heartbeat) {
+	if b.Sequence == r.Sequence && !b.Heartbeat.Equal(first.heartbeat) || b.Sequence > r.Sequence && !b.Heartbeat.After(first.heartbeat) ||
+		want == "reported" && !b.Heartbeat.After(first.accepted.Time) {
 		return false
 	}
 	runtime := v.Runtime

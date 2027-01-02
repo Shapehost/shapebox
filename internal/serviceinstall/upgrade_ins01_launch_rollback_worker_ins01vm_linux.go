@@ -1,4 +1,4 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01rollback
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && (ins01rollback || (ins01fleet && ins01report && !ins01interrupt))
 
 package serviceinstall
 

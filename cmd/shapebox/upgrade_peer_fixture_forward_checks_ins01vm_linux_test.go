@@ -88,6 +88,23 @@ func TestINS01PeerForwardFleet(t *testing.T) {
 	if !observed.forwardBound(pin, first, out) {
 		t.Fatal("valid later heartbeat")
 	}
+	settled := observed
+	settled.Forward = &ins01FixtureOutcome{Capability: "terminal", Report: "reported"}
+	if !settled.forwardBoundStatus(pin, first, out, "reported") || settled.forwardBound(pin, first, out) ||
+		observed.forwardBoundStatus(pin, first, out, "reported") {
+		t.Fatal("settled and unsettled inventory must stay distinct")
+	}
+	settled.After = raw(b)
+	if settled.forwardBoundStatus(pin, first, out, "reported") {
+		t.Fatal("pending sequence accepted as settled")
+	}
+	settled.After = raw(later)
+	for _, status := range []string{"absent", "pending"} {
+		settled.Forward.Capability = status
+		if settled.forwardBoundStatus(pin, first, out, "reported") {
+			t.Fatal("settled without a terminal advertisement")
+		}
+	}
 	for name, change := range map[string]func(*ins01FixtureSnapshot){
 		"older qualification": func(q *ins01FixtureSnapshot) { q.Qualification = a.Qualification },
 		"not the same read":   func(q *ins01FixtureSnapshot) { q.Accepted = q.Accepted.Add(-time.Second) },

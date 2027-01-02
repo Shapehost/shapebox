@@ -148,6 +148,10 @@ func ins01ParentSocket(ctx context.Context, fd int) (*net.UnixConn, error) {
 	if fd != 3 && fd != 4 {
 		return nil, errINS01Peer
 	}
+	return ins01SupervisorConn(ctx, fd)
+}
+
+func ins01SupervisorConn(ctx context.Context, fd int) (*net.UnixConn, error) {
 	f := os.NewFile(uintptr(fd), "ins01-control")
 	if f == nil {
 		return nil, errINS01Peer
@@ -273,6 +277,13 @@ func ins01RunCoordinator(t *testing.T, action string) {
 	if unix.Fstat(3, &cp) != nil || unix.Fstat(4, &supervisor) != nil || cp.Dev == supervisor.Dev && cp.Ino == supervisor.Ino {
 		t.Fatal("coordinator requires separate descriptors")
 	}
+	report, err := ins01ReportSocket(ctx, action, cp, supervisor)
+	if err != nil {
+		t.Fatal("coordinator report channel unavailable")
+	}
+	if report != nil {
+		defer report.Close()
+	}
 	control, err := ins01ParentSocket(ctx, 4)
 	if err != nil {
 		t.Fatal("coordinator supervisor unavailable")
@@ -288,6 +299,7 @@ func ins01RunCoordinator(t *testing.T, action string) {
 		t.Fatal("coordinator link refused")
 	}
 	defer l.close()
+	l.report = report
 	err = l.withDashboard(ctx, func(step context.Context) error {
 		actor, err := l.bootstrap(step, control)
 		if err != nil || l.approveLogin(step) != nil || ins01Send(control, struct{ Login string }{actor}) != nil {

@@ -316,6 +316,24 @@ The service loop does not call this method. No confirmation is cached,
 the marker stays in place and the installer still requires independent
 confirmation before retirement. No result grants Ready.
 
+### Installed first report and retry
+
+The [2 January rehearsal](../reports/upgrade-installed-reporting-2027-01-02.md)
+used an isolated control plane and an installed supervisor. The
+[test listener](../../internal/httpapi/upgrade_report_ins01vm_linux.go)
+registered one observation over an inherited socket, separate from the
+startup observer. The supervisor pinned the first qualified heartbeat,
+certificate, installation, generation, issuer head and terminal report.
+The [storage comparison](../../internal/machines/upgrade_report_inspection.go)
+uses the original capabilities of a later accepted node heartbeat and
+requires the supervisor's live inspection. This test path allows up to
+eight seconds including heartbeat storage. Mismatched certificates cannot
+claim the inspection. Retries wait for a later heartbeat after the first
+inspection finishes and can only confirm a stored receipt.
+
+The ordinary readback path retains its one-second budget. The standard
+control-plane executable does not register either path on its own.
+
 ### Completion receipt checks
 
 The private [version 1 completion body](../../internal/upgradegrant/receipt.go)
