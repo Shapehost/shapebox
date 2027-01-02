@@ -85,11 +85,12 @@ func isolatedUpgradeUnits(raw []byte) bool {
 		delete(remaining, name)
 		want := map[string]string{
 			"Id": name, "Names": name, "LoadState": "loaded", "UnitFileState": "disabled",
-			"FragmentPath": unitPath(name), "DropInPaths": "", "ControlPID": "0", "Job": "",
+			"FragmentPath": unitPath(nodeUnitName), "DropInPaths": "", "ControlPID": "0", "Job": "",
 			"TriggeredBy": "", "RequiredBy": "", "RequisiteOf": "", "WantedBy": "", "BoundBy": "",
 			"UpheldBy": "", "PartOf": "", "ConsistsOf": "", "OnSuccessOf": "", "OnFailureOf": "",
 		}
 		if name == helperUnitName {
+			want["FragmentPath"] = unitPath(helperUnitName)
 			want["RequiredBy"] = nodeUnitName
 		}
 		if !maps.Equal(got, want) {

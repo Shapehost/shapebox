@@ -85,6 +85,8 @@ func TestUpgradeStartupManager(t *testing.T) {
 	for _, edit := range [][2]string{
 		{"UnitFileState=disabled", "UnitFileState=enabled"}, {"LoadState=loaded", "LoadState=masked"},
 		{"Names=" + nodeUnitName, "Names=" + nodeUnitName + " alias.service"},
+		{"FragmentPath=" + unitPath(nodeUnitName), "FragmentPath=" + unitPath(helperUnitName)},
+		{"FragmentPath=" + unitPath(helperUnitName), "FragmentPath=" + unitPath(nodeUnitName)},
 		{"FragmentPath=/etc", "FragmentPath=/run"}, {"DropInPaths=", "DropInPaths=override.conf"},
 		{"ControlPID=0", "ControlPID=17"}, {"Job=", "Job=12"}, {"TriggeredBy=", "TriggeredBy=other.timer"},
 		{"RequiredBy=", "RequiredBy=other.service"}, {"RequisiteOf=", "RequisiteOf=other.service"},
