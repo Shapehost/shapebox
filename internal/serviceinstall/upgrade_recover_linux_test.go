@@ -41,6 +41,24 @@ func TestRecoveryWindow(t *testing.T) {
 	}
 }
 
+func TestRecoveryBound(t *testing.T) {
+	now := time.Now().UTC()
+	at := func(seconds int) time.Time { return now.Add(time.Duration(seconds) * time.Second) }
+	for _, tc := range []struct{ caller, grant, cert, want int }{
+		{300, 270, 320, 270}, {300, 330, 270, 270}, {260, 360, 390, 260}, {300, 239, 300, 239},
+	} {
+		parent, cancel := context.WithDeadline(t.Context(), at(tc.caller))
+		ctx, stop := boundRecovery(parent, at(tc.grant), at(tc.cert))
+		end, ok := ctx.Deadline()
+		window := recoveryWindow(ctx, at(tc.grant), at(tc.cert), now)
+		cancel()
+		stop()
+		if !ok || !end.Equal(at(tc.want)) || window != (tc.want >= 240) {
+			t.Fatal("wrong recovery limit", tc, end, window)
+		}
+	}
+}
+
 func TestRecoveryObservationBinding(t *testing.T) {
 	now := time.Now().UTC()
 	p := rebootHealthPins{Node: strings.Repeat("a", 32), Schema: "public", InstallSHA256: hash([]byte("install")), IssuerHeadSHA256: hash([]byte("issuer")), SourceGeneration: hash([]byte("generation")), Certificate: [32]byte{5}, CertificateExpires: now.Add(time.Hour)}

@@ -38,12 +38,17 @@ func (r *rebootReview) restart(ctx context.Context) ([]byte, string) {
 	}
 	generation := helper.generation.Generation.SHA256()
 	var health rebootHealth
+	var accepted rebootHealthRow
 	awaitStartup := func(step context.Context, invocation string, check func(context.Context) error) error {
 		if !fresh(invocation) || invocation == helper.invocation || r.agent.held != nil {
 			return ErrRecoveryRequired
 		}
 		r.pins.Generation, r.pins.BootID, r.pins.NodeInvocation, r.pins.RecoveredAt = generation, r.order.BootID, invocation, r.recovered
-		observed, err := waitRebootHealth(step, r.pins, c.Baseline, check, r.read)
+		observed, err := waitRebootHealth(step, r.pins, c.Baseline, check, func(sample context.Context) (rebootHealthRow, error) {
+			row, err := r.read(sample)
+			accepted = row
+			return row, err
+		})
 		if err != nil {
 			return ErrRecoveryRequired
 		}
@@ -81,7 +86,7 @@ func (r *rebootReview) restart(ctx context.Context) ([]byte, string) {
 	if !ok {
 		return nil, "reboot-receipt-evidence"
 	}
-	return r.publish(ctx, raw, check)
+	return r.publish(ctx, raw, check, accepted)
 }
 
 func (r *rebootReview) buildReceipt(health rebootHealth, units runningUpgradeUnits, at time.Time) ([]byte, bool) {
@@ -113,11 +118,35 @@ func (r *rebootReview) buildReceipt(health rebootHealth, units runningUpgradeUni
 	return raw, err == nil && ok && reflect.DeepEqual(parsed, receipt)
 }
 
-func (r *rebootReview) publish(ctx context.Context, raw []byte, check func(context.Context) error) ([]byte, string) {
+// A live observer alone cannot prove that the node stayed cordoned and
+// drained. Require a later database snapshot of the same accepted startup
+// on each side of the append. Do not retry a refused or missing sample.
+func (r *rebootReview) confirmAcceptance(ctx context.Context, accepted *rebootHealthRow) error {
+	if upgradeReviewExpired(ctx) || accepted == nil || r.read == nil {
+		return ErrRecoveryRequired
+	}
+	fresh, err := r.read(ctx)
+	if err != nil || upgradeReviewExpired(ctx) || !fresh.at.After(accepted.at) {
+		return ErrRecoveryRequired
+	}
+	done, err := fresh.check(r.pins, r.checkpoint.Baseline, accepted)
+	want := *accepted
+	want.at = fresh.at
+	if err != nil || !done || !reflect.DeepEqual(fresh, want) || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	*accepted = fresh
+	return nil
+}
+
+func (r *rebootReview) publish(ctx context.Context, raw []byte, check func(context.Context) error, accepted rebootHealthRow) ([]byte, string) {
 	data, dir := r.roots.data, r.journal.attempts[0]
 	expected, err := scanUpgradeRecords(data)
 	if err != nil || !reflect.DeepEqual(expected, r.journal) || check(ctx) != nil {
 		return nil, "reboot-receipt-guard"
+	}
+	if r.confirmAcceptance(ctx, &accepted) != nil {
+		return nil, "reboot-receipt-before"
 	}
 	written, marker, err := appendClosedRecord(ctx, r.stage, expected, dir, "receipt.json", raw, true, nil, check, (*os.File).Sync)
 	if err != nil || marker != nil || written != expected || !recoveryJournalExtends(data.Name(), r.journal, written) || check(ctx) != nil {
@@ -134,6 +163,9 @@ func (r *rebootReview) publish(ctx context.Context, raw []byte, check func(conte
 		agent.Ino != r.checkpoint.Agent.Ino || agent.Dev != r.checkpoint.Agent.Dev ||
 		!sameRecoveryJournal(actual, expected, data.Name(), agent) || check(ctx) != nil {
 		return nil, "reboot-receipt-readback"
+	}
+	if r.confirmAcceptance(ctx, &accepted) != nil || check(ctx) != nil {
+		return nil, "reboot-receipt-after"
 	}
 	return raw, ""
 }

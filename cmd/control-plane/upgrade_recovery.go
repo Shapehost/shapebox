@@ -53,14 +53,20 @@ func (f recoveryObserverFlags) valid(launch, historical bool) bool {
 // ledger and startup verified the normal node authority and TLS listeners.
 // A disconnected installer cannot interfere with the node's normal service.
 func (f recoveryObserverFlags) start(parent context.Context, db *sql.DB, p *rebootpeer.Peer) func() {
-	ctx, cancel := context.WithTimeout(parent, 7*time.Minute)
+	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer p.Close()
-		stream, err := p.Authenticate(ctx, f.cli, true)
+		// Waiting for the installer cannot consume its five-minute budget.
+		// Keep the total observer lifetime bounded to seven minutes.
+		hello, stop := context.WithTimeout(ctx, 90*time.Second)
+		stream, err := p.Authenticate(hello, f.cli, true)
+		stop()
 		if err == nil {
-			_ = machines.ServeRebootObservation(ctx, db, stream, f.authorization, p.Live)
+			session, end := context.WithTimeout(ctx, 330*time.Second)
+			defer end()
+			_ = machines.ServeRebootObservation(session, db, stream, f.authorization, p.Live)
 		}
 	}()
 	return func() { cancel(); <-done }

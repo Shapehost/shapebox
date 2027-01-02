@@ -204,13 +204,31 @@ func TestUpgradeRecoverMissingDependencies(t *testing.T) {
 }
 
 type recoveryRefusedOutput struct {
-	err   error
-	calls int
-	got   string
+	err    error
+	calls  int
+	got    string
+	cancel context.CancelFunc
 }
 
 func (w *recoveryRefusedOutput) Write(p []byte) (int, error) {
 	w.calls++
 	w.got = string(p)
+	if w.cancel != nil {
+		w.cancel()
+		return len(p), nil
+	}
 	return len(p) - 1, w.err
+}
+
+func TestUpgradeRecoverCanceledOutput(t *testing.T) {
+	args, _ := upgradeRecoverFixture()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := &recoveryRefusedOutput{cancel: cancel}
+	err := runUpgradeRecover(ctx, args, w, func(context.Context, serviceinstall.RebootRecovery) ([]byte, error) {
+		return []byte("receipt"), nil
+	})
+	if !errors.Is(err, context.Canceled) || w.calls != 1 || w.got != "receipt\n" {
+		t.Fatal("canceled output succeeded or retried", err, w.calls)
+	}
 }

@@ -83,5 +83,7 @@ func runUpgradeRecover(parent context.Context, args []string, out io.Writer, rec
 	if n, err := out.Write(result); err != nil || n != len(result) {
 		return errors.New("could not write upgrade recovery receipt")
 	}
-	return nil
+	// The supervisor must require a successful exit as well as a complete
+	// receipt. A cancellation during output must not become success.
+	return ctx.Err()
 }

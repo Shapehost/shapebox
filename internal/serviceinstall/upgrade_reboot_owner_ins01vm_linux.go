@@ -110,6 +110,8 @@ func INS01RecoverReboot(ctx context.Context, db *sql.DB, schema string, q INS01R
 	if !ok {
 		return nil, "reboot-history"
 	}
+	ctx, stop := boundRecovery(ctx, plan.Authorization.Payload.ExpiresAt, p.CertificateExpires)
+	defer stop()
 	full, err := scanUpgradeJournal(data, nil)
 	if err != nil || !ins01InterruptJournal(full, journal, data.Name(), c.Agent) {
 		return nil, "reboot-publication-state"

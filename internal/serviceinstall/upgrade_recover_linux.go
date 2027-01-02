@@ -20,7 +20,11 @@ func recoverReboot(ctx context.Context, req RebootRecovery, observer *os.File) (
 		return nil, recoveryRefusal("supervisor")
 	}
 	var v rebootReadback
+	var expire context.CancelFunc
 	defer func() {
+		if expire != nil {
+			defer expire()
+		}
 		releaseErr := v.release()
 		live := peer.Live()
 		if peer.Close() != nil || releaseErr != nil || !live || upgradeReviewExpired(ctx) {
@@ -68,6 +72,7 @@ func recoverReboot(ctx context.Context, req RebootRecovery, observer *os.File) (
 	if err != nil || !sameRecoveryJournal(full, journal, data.Name(), c.Agent) {
 		return nil, recoveryRefusal("publication state")
 	}
+	ctx, expire = boundRecovery(ctx, plan.Authorization.Payload.ExpiresAt, p.CertificateExpires)
 	if !recoveryWindow(ctx, plan.Authorization.Payload.ExpiresAt, p.CertificateExpires, time.Now()) {
 		return nil, recoveryRefusal("remaining grant window")
 	}
@@ -100,6 +105,15 @@ func recoverReboot(ctx context.Context, req RebootRecovery, observer *os.File) (
 		return nil, recoveryRefusal("final custody")
 	}
 	return raw, nil
+}
+
+// A shorter authenticated window may still fit the entire service budget.
+// Never extend the supervisor's deadline.
+func boundRecovery(ctx context.Context, grant, certificate time.Time) (context.Context, context.CancelFunc) {
+	if certificate.Before(grant) {
+		grant = certificate
+	}
+	return context.WithDeadline(ctx, grant)
 }
 
 // The signed grant is evidence of the original swap. It does not authorize

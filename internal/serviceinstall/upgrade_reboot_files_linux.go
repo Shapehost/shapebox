@@ -53,7 +53,10 @@ func (r *rebootReview) restore(ctx context.Context) string {
 		}
 		return nil
 	}
-	if guard(ctx) != nil || r.unchanged(ctx) != nil {
+	// Reviewing both releases and backing files may have consumed the
+	// service budget. Recheck admission immediately before the first append.
+	if guard(ctx) != nil || r.unchanged(ctx) != nil || r.drained(ctx) != nil ||
+		!recoveryWindow(ctx, r.plan.Authorization.Payload.ExpiresAt, r.proof.CertificateExpires, time.Now()) {
 		return "reboot-intent-guard"
 	}
 	next, err := recordRollbackIntent(ctx, r.stage, r.journal, r.proof, r.plan, guard, (*os.File).Sync)
