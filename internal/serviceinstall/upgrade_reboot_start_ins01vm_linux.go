@@ -165,12 +165,13 @@ func startINS01RebootHelper(ctx context.Context, in *ins01RebootStartInput) (res
 	if err != nil || h.fleet.held || h.holder == (upgradeHelperProcess{}) || !live(ctx) || h.guard(ctx) != nil {
 		return nil, ErrRecoveryRequired
 	}
-	in.Why = "reboot-helper-generation"
+	in.Why = "reboot-helper-observation"
 	first, err := observeINS01RebootHelper(ctx, proof.Installed, h.stopped)
 	if err != nil || !h.matchesHelper(first, last) || h.guard(ctx) != nil || !live(ctx) {
 		return nil, ErrRecoveryRequired
 	}
 	g, err := runningHelperGeneration(ctx, first.process.pid)
+	in.Why = "reboot-helper-generation"
 	if err != nil || compareRebootGeneration(proof, plan, g, h.boot, first.device, first.inode) != nil || h.guard(ctx) != nil || !live(ctx) {
 		return nil, ErrRecoveryRequired
 	}
@@ -193,7 +194,8 @@ func (h *ins01RebootHelper) matchesHelper(s ins01RebootHelperSample, now uint64)
 		s.process.digest == h.proof.Installed.Agent.SHA256 && s.process.executable == h.source &&
 		s.helper.ServiceState == helper && s.helper.control == helperMemoryCgroup && s.helper.validInvocation() && s.helper.invocation == h.invocation &&
 		s.helper.started >= h.from && s.helper.changed <= now && s.device == h.stopped.device && s.inode != 0 &&
-		s.totalMemory == h.proof.Host.MemoryTotalBytes
+		s.totalMemory > 0 && s.totalMemory == h.stopped.totalMemory &&
+		validateMemoryBudget(h.proof.Installed, s.totalMemory) == nil
 }
 
 func (h *ins01RebootHelper) recheckStopped(ctx context.Context) error {

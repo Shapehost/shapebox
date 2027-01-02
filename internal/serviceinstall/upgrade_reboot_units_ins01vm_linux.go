@@ -21,6 +21,7 @@ type ins01RebootStopped struct {
 	installation string
 	boot         string
 	device       uint64
+	totalMemory  uint64
 	node, helper upgradeUnitObservation
 	groups       [5]uint64
 }
@@ -119,6 +120,12 @@ func observeINS01RebootStopped(ctx context.Context, installed Plan, bootID strin
 			return zero, ErrRecoveryRequired
 		}
 		out := ins01RebootStopped{root: cgroups, installation: installed.Digest, boot: boot, device: uint64(root.Dev)}
+		memory, memoryErr := boundedMemoryRead("/proc/meminfo")
+		total, totalErr := memoryTotal(memory)
+		if memoryErr != nil || totalErr != nil || validateMemoryBudget(installed, total) != nil {
+			return zero, ErrRecoveryRequired
+		}
+		out.totalMemory = total
 		for _, unit := range []struct {
 			name string
 			dst  *upgradeUnitObservation

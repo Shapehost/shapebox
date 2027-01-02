@@ -91,7 +91,7 @@ func ins01RebootSampleFixture(t *testing.T) (*ins01RebootHelper, ins01RebootHelp
 	active.MainPID = proc.pid
 	unit := upgradeUnitObservation{ServiceState: active, control: helperMemoryCgroup, changed: 120, started: 110, invocation: "0123456789abcdef0123456789abcdef"}
 	sample := ins01RebootHelperSample{node: upgradeUnitObservation{ServiceState: node}, helper: unit, process: proc, boot: hiBootB, device: proof.Generation.CgroupDevice, inode: proof.Generation.CgroupInode, totalMemory: proof.Host.MemoryTotalBytes}
-	h := &ins01RebootHelper{proof: proof, plan: plan, boot: hiBootB, source: source, stopped: ins01RebootStopped{node: sample.node, device: sample.device}, holder: proc, invocation: unit.invocation, sample: sample, from: 100, ready: true, nodeFrom: 190, nodeReturned: 210}
+	h := &ins01RebootHelper{proof: proof, plan: plan, boot: hiBootB, source: source, stopped: ins01RebootStopped{node: sample.node, device: sample.device, totalMemory: sample.totalMemory}, holder: proc, invocation: unit.invocation, sample: sample, from: 100, ready: true, nodeFrom: 190, nodeReturned: 210}
 	h.nodeUsed.Store(true)
 	node.ActiveState, node.SubState, node.MainPID = "active", "running", 124
 	u := runningUpgradeUnits{node: upgradeUnitObservation{ServiceState: node, control: nodeMemoryCgroup, changed: 201, started: 200, invocation: "abcdef0123456789abcdef0123456789"}, helper: unit, process: proc,
@@ -191,5 +191,23 @@ func TestINS01RebootRunningSample(t *testing.T) {
 				t.Fatal("incorrect first-node sample")
 			}
 		})
+	}
+}
+
+func TestINS01RebootMemoryObservation(t *testing.T) {
+	h, sample, _ := ins01RebootSampleFixture(t)
+	historical := h.proof.Host.MemoryTotalBytes
+	sample.totalMemory += 8192
+	h.stopped.totalMemory = sample.totalMemory
+	if !h.matchesHelper(sample, 130) || h.proof.Host.MemoryTotalBytes != historical {
+		t.Fatal("new boot memory must preserve historical authority")
+	}
+	sample.totalMemory++
+	if h.matchesHelper(sample, 130) {
+		t.Fatal("memory changed within the recovery boot")
+	}
+	sample.totalMemory, h.stopped.totalMemory = 0, 0
+	if h.matchesHelper(sample, 130) {
+		t.Fatal("zero memory")
 	}
 }
