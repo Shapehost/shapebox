@@ -43,10 +43,16 @@ func TestUpgradeQualification(t *testing.T) {
 			if _, err := n.store.SetNodeMaintenanceMode(ctx, "admin", node, NodeMaintenanceTransition{From: NodeModeActive, To: NodeModeCordoned}); err != nil {
 				t.Fatal(err)
 			}
-			read(false) // The first heartbeat carried no service invocation.
+			if q := read(true).UpgradeQualification; q.Invocation != "" || q.Sequence != 1 {
+				t.Fatal("invented startup observation")
+			}
 			post := func(seq int64, generation string) {
 				t.Helper()
-				raw, err := json.Marshal(map[string]string{"host_generation_sha256": generation, "service_invocation_id": invocation})
+				caps := map[string]string{"host_generation_sha256": generation}
+				if seq == 2 {
+					caps["service_invocation_id"] = invocation
+				}
+				raw, err := json.Marshal(caps)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -63,8 +69,11 @@ func TestUpgradeQualification(t *testing.T) {
 			}
 			post(3, n.pin.GenerationSHA256)
 			q.Sequence++
-			if *read(true).UpgradeQualification != q {
-				t.Fatal("later heartbeat changed the acceptance")
+			q.Invocation = ""
+			later := read(true).UpgradeQualification
+			doc, err := json.Marshal(later)
+			if *later != q || err != nil || bytes.Contains(doc, []byte("service_invocation_id")) {
+				t.Fatal("later heartbeat changed the acceptance or retained an old invocation")
 			}
 			if role == "owner" {
 				testQualificationRefusals(t, db, n)
@@ -106,7 +115,7 @@ func testQualificationRefusals(t *testing.T, db *sql.DB, n enrolledTeardownNode)
 		"new epoch":                "UPDATE nodes SET qualification_epoch=qualification_epoch+1",
 		"wrong generation":         "UPDATE nodes SET reported_generation=repeat('8',64)",
 		"wrong capabilities":       "UPDATE nodes SET capabilities=jsonb_set(capabilities,'{host_generation_sha256}',to_jsonb(repeat('5',64)))",
-		"missing invocation":       "UPDATE nodes SET capabilities=capabilities-'service_invocation_id'",
+		"null invocation":          `UPDATE nodes SET capabilities=capabilities||'{"service_invocation_id":null}'::jsonb`,
 		"conflicting invocation":   `UPDATE nodes SET capabilities=capabilities||'{"ServiceInvocationID":null}'::jsonb`,
 		"pending marker":           `UPDATE nodes SET capabilities=capabilities||'{"service_upgrade":null}'::jsonb`,
 		"coordination in progress": "UPDATE nodes SET upgrade_heartbeat=decode(repeat('ab',49),'hex')",

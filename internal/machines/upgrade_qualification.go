@@ -11,12 +11,12 @@ import (
 )
 
 // UpgradeQualification is a point-in-time comparison for a separately
-// witnessed recovery. Sequence and invocation describe the latest heartbeat.
+// witnessed recovery. Sequence and any invocation describe the latest heartbeat.
 // The acceptance binds the node, generation, epoch and qualification digest.
 // It cannot by itself attest to a service restart or grant admission.
 type UpgradeQualification struct {
 	Sequence         int64     `json:"heartbeat_sequence"`
-	Invocation       string    `json:"service_invocation_id"`
+	Invocation       string    `json:"service_invocation_id,omitempty"`
 	Epoch            int64     `json:"epoch"`
 	GenerationSHA256 string    `json:"generation_sha256"`
 	ReceiptSHA256    string    `json:"receipt_sha256"`
@@ -63,7 +63,7 @@ func readUpgradeQualification(ctx context.Context, tx *sql.Tx, p NodeMaintenance
 	if err != nil {
 		return nil, err
 	}
-	generation, invocation, valid := upgradegrant.ParseRollbackCapabilities(caps)
+	generation, invocation, valid := upgradegrant.ParseQualificationCapabilities(caps)
 	if !valid || generation != q.GenerationSHA256 {
 		return nil, nil
 	}

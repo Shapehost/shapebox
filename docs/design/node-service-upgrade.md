@@ -1615,9 +1615,11 @@ used by the issuer and maintenance mutations stays unchanged. Within the
 same repeatable-read snapshot, the projection binds the current node,
 heartbeat, certificate, challenge and epoch, checks the qualification
 receipt and verifies one corresponding audit row and its hash. This
-check does not verify the entire audit chain. The current service
-invocation is a heartbeat observation, separate from the historical
-acceptance. A matching digest alone cannot prove recovery.
+check does not verify the entire audit chain. The service invocation
+appears only if the latest heartbeat supplies it. Once a later heartbeat
+omits it, the plan retains the current qualification without repeating
+the old invocation. Rollback confirmation still requires the actual
+restart heartbeat. A matching digest alone cannot prove recovery.
 
 The general chain check in
 §3.7, recovery of other interruptions and upgrade execution are still

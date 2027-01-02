@@ -119,9 +119,12 @@ accepted qualification for the restored generation. Each value must be
 
 For the qualification digest, have a platform administrator read the
 [maintenance plan](#maintenance-plan) using a trusted control-plane
-profile. Compare the node, generation, epoch and service invocation
-against the recovery observations. The heartbeat sequence may advance
-after recovery. It must not be earlier than the sequence in the receipt.
+profile. Compare the node, generation and epoch against the recovery
+observations. The heartbeat sequence may advance after recovery. It must
+not be earlier than the sequence in the receipt. At the recovery sequence
+require the reported invocation to match the witnessed node start. Later
+heartbeats normally omit it. Use the independent record of the first
+heartbeat and the local service checks to verify that start.
 Use `upgrade_qualification.receipt_sha256` for `--qualification-sha256`.
 This is the digest of the qualification, separate from the local rollback
 receipt supplied to `--receipt-sha256`. Stop if the field is missing,
@@ -204,8 +207,10 @@ shapebox user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PRO
 
 For a fully cordoned, drained node with a current heartbeat, Ready
 inventory and no upgrade blockers, the plan can include
-`upgrade_qualification`. Its `heartbeat_sequence` and
-`service_invocation_id` describe the latest observation. The accepted
+`upgrade_qualification`. Its `heartbeat_sequence` describes the latest
+observation. An enrolled node includes `service_invocation_id` on its
+first marker-free startup heartbeat only. The plan never carries this
+value forward to a later heartbeat. The accepted
 qualification supplies `epoch`, `generation_sha256`, `receipt_sha256`,
 `accepted_at` and `valid_until`. The control plane checks the current
 certificate, the receipt and one matching acceptance event. It omits
