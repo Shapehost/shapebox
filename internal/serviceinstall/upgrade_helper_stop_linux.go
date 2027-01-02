@@ -147,7 +147,7 @@ func stopBeforeSwap(ctx context.Context, freezer *upgradeFreezerPin, original up
 	// Recheck the exact prefix up to dispatch. The append routines take
 	// over snapshot verification as soon as the first record is created.
 	h.check = func(step context.Context) error {
-		if check(step) != nil || !in.stage.intact() {
+		if check(step) != nil || !in.stage.intact() || checkDisabledUpgrade(step) != nil {
 			return ErrRecoveryRequired
 		}
 		if !dispatched {

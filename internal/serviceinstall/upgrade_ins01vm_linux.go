@@ -24,6 +24,9 @@ func CheckINS01VMHelper(ctx context.Context, p Plan, agent, generation string) (
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	read := func() (runningUpgradeUnits, string) {
+		if p.Config.Installer.EnableService || checkDisabledUpgrade(ctx) != nil {
+			return runningUpgradeUnits{}, "startup"
+		}
 		if requireCurrentUnits(ctx, p, showUpgradeReload) != nil {
 			return runningUpgradeUnits{}, "unit-files"
 		}

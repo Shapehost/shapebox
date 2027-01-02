@@ -209,6 +209,11 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	if err != nil || d.in.protected(step) != nil {
 		return zero, "launch-bind"
 	}
+	// Check both services before the ordinary or rollback owner can
+	// consume the one-use reservation. The installer checks again.
+	if checkDisabledUpgrade(step) != nil {
+		return zero, "launch-startup"
+	}
 	t := &ins01LaunchTimeline{draft: d, root: owner, pin: pin, archive: archive, trust: d.in.trustDigest(r.installation.NodeCA.SHA256)}
 	s := &ins01LaunchSession{timeline: t, relay: relay, issue: links.Issue, first: make(chan struct{}), barrier: &ins01SupervisorBarrier{arrived: make(chan struct{}), measured: make(chan struct{})}}
 	if INS01RollbackPair {

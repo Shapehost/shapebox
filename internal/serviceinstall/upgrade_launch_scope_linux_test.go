@@ -22,6 +22,11 @@ func launchScopeBootFixture(t *testing.T, forwarding bool, boot string) (reviewe
 
 func launchScopeRecoveryFixture(t *testing.T, forwarding bool, boot string, writer bool) (reviewed, plan, observation string, forward time.Time) {
 	t.Helper()
+	return launchScopeStartupFixture(t, forwarding, boot, writer, false)
+}
+
+func launchScopeStartupFixture(t *testing.T, forwarding bool, boot string, writer, enabled bool) (reviewed, plan, observation string, forward time.Time) {
+	t.Helper()
 	f := newUpgradeFixture(t)
 	if writer {
 		f.e.Compat.Record.HelperStartWritesState = true
@@ -33,6 +38,10 @@ func launchScopeRecoveryFixture(t *testing.T, forwarding bool, boot string, writ
 	p := &f.e.Installed
 	p.NodeCA.SHA256 = hash([]byte(admissionFixtureCA))
 	p.Config.ResourceEnvelope = false
+	p.Config.Installer.EnableService = enabled
+	if enabled {
+		p.HelperPreflight.SHA256 = hash(upgradeJSON(t, p.Config.Installer))
+	}
 	p.Snapshot.DataDevice = 7
 	if forwarding {
 		p.Config.ManagedIPv4Forwarding = true
@@ -54,6 +63,21 @@ func launchScopeRecoveryFixture(t *testing.T, forwarding bool, boot string, writ
 	}
 	plan = string(upgradeJSON(t, upgradeJournalPlan{1, f.b, auth}))
 	return hash([]byte(plan)), plan, string(upgradeJSON(t, f.e)), now.Add(time.Minute)
+}
+
+func TestInstalledLaunchRefusesAutostart(t *testing.T) {
+	for _, forwarding := range []bool{false, true} {
+		reviewed, plan, observation, forward := launchScopeStartupFixture(t, forwarding, hiBootA, false, true)
+		var e upgradePlanEvidence
+		journalOK(t, decode([]byte(observation), &e))
+		o := stageObserver{reviewed: reviewed, evidence: e}
+		if !e.Installed.Config.Installer.EnableService || !o.acceptsProposal(plan, e.NodeID, time.Now()) {
+			t.Fatal("enabled fixture must be a valid signed proposal")
+		}
+		if got, err := installedLaunchScope(reviewed, plan, observation, forward); err != ErrRecoveryRequired || got != (upgradeLaunchScope{}) {
+			t.Fatal("derived an installed launch from an enabled installation")
+		}
+	}
 }
 
 func TestWriterReviewDoesNotAllowInstalledLaunch(t *testing.T) {

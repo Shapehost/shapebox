@@ -28,7 +28,7 @@ func (h *freezeHandoff) publishIntent(ctx context.Context, roots *upgradeService
 	if h.certificate == [32]byte{} || len(h.nodeCA) > nodepki.MaxPEMBytes || hash(h.nodeCA) != evidence.Installed.NodeCA.SHA256 || timer.sample().IsZero() || parent.Name() != data.Name()+"/service-upgrade-backups" || !rollbackRootMatches(parent, parent.Name()) || !rollbackRootMatches(h.opt, "/opt") || !in.pins.matches(evidence) || in.pins.manifestSHA256 == b.ManifestSHA256 {
 		return fail()
 	}
-	if !in.support.allows(in.pins, evidence, plan) {
+	if !in.support.allows(in.pins, evidence, plan) || evidence.Installed.Config.Installer.EnableService || checkDisabledUpgrade(ctx) != nil {
 		return fail()
 	}
 	if !in.pins.sourceWithoutCompat && (in.stageClock == nil || !h.rollback.eligible(in.pins, evidence, plan)) {
@@ -107,7 +107,7 @@ func (h *freezeHandoff) publishIntent(ctx context.Context, roots *upgradeService
 	}
 	stable := func(step context.Context) error {
 		now, e := observeRunningUpgrade(step, evidence.Installed, helper.digest)
-		if e != nil || now != live || check(step) != nil {
+		if e != nil || now != live || checkDisabledUpgrade(step) != nil || check(step) != nil {
 			return ErrRecoveryRequired
 		}
 		_, _, e = files.confirm(step, forms)

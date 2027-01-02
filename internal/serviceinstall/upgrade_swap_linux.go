@@ -31,11 +31,11 @@ func applyUpgradeSwap(ctx context.Context, roots *upgradeServiceRoots, files upg
 		replacements[path] = upgradeBackupFile{body: string(body), mode: 0644}
 	}
 	stopped, err := observeRollbackUnits(ctx, installed)
-	if err != nil || stopped.bootID != proof.Generation.BootID {
+	if err != nil || stopped.bootID != proof.Generation.BootID || installed.Config.Installer.EnableService || checkDisabledUpgrade(ctx) != nil {
 		return zero, nil, rollbackUnits{}, ErrRecoveryRequired
 	}
 	stable := func(step context.Context) error {
-		if !in.stage.intact() || check(step) != nil {
+		if !in.stage.intact() || check(step) != nil || checkDisabledUpgrade(step) != nil {
 			return ErrRecoveryRequired
 		}
 		current, e := observeRollbackUnits(step, installed)
