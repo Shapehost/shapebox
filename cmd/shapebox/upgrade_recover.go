@@ -27,10 +27,10 @@ func nodeUpgradeRecover(args []string, out io.Writer) error {
 
 func runUpgradeRecover(parent context.Context, args []string, out io.Writer, recover func(context.Context, serviceinstall.RebootRecovery) ([]byte, error)) error {
 	var req serviceinstall.RebootRecovery
-	var observer string
+	var observer, plan, dir, releases string
 	var recovering bool
 	fields := map[string]*string{
-		"--plan": &req.PlanPath, "--recovery-dir": &req.RecoveryDir, "--releases": &req.ReleasesDir, "--schema": &req.Schema,
+		"--plan": &plan, "--recovery-dir": &dir, "--releases": &releases, "--schema": &req.Schema,
 		"--checkpoint-sha256": &req.CheckpointSHA256, "--operator-intent-sha256": &req.OperatorIntentSHA256,
 		"--decision-sha256": &req.DecisionSHA256, "--publisher-sha256": &req.PublisherSHA256,
 		"--source-manifest-sha256": &req.SourceManifestSHA256, "--control-plane-sha256": &req.ControlPlaneSHA256,
@@ -58,6 +58,7 @@ func runUpgradeRecover(parent context.Context, args []string, out io.Writer, rec
 		}
 		*dst = value
 	}
+	req.PlanPath, req.RecoveryDir, req.ReleasesDir = plan, dir, releases
 	if !recovering || observer != "3" || !req.Valid() || parent == nil || out == nil || recover == nil {
 		return errUpgradeRecoverUsage
 	}

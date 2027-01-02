@@ -78,7 +78,11 @@ func (v *rebootReadback) lockOrigin(ctx context.Context, planPath, recoveryDir s
 	if err != nil {
 		return nil, nil, verificationRefusal("original plan")
 	}
-	checkpoints, err := v.archive(recoveryDir, "launch-reboot")
+	root, err := v.directory(recoveryDir)
+	if err != nil {
+		return nil, nil, verificationRefusal("recovery root")
+	}
+	checkpoints, err := v.archive(root.Name(), "launch-reboot")
 	if err != nil {
 		return nil, nil, verificationRefusal("checkpoint directory")
 	}
@@ -88,7 +92,7 @@ func (v *rebootReadback) lockOrigin(ctx context.Context, planPath, recoveryDir s
 	}
 	// Neither the owner slot nor its separate intent archive may be recreated.
 	// Take the existing owner's lock before DATA and the service directories.
-	owner, err := v.archive(recoveryDir, "launch-owner")
+	owner, err := v.archive(root.Name(), "launch-owner")
 	if err != nil {
 		return nil, nil, verificationRefusal("service owner")
 	}
@@ -97,12 +101,13 @@ func (v *rebootReadback) lockOrigin(ctx context.Context, planPath, recoveryDir s
 		return nil, nil, verificationRefusal("owner lock")
 	}
 	v.close = append(v.close, func() error { return unix.Close(fd) })
-	intent, err := v.archive(recoveryDir, "launch-intent")
+	intent, err := v.archive(root.Name(), "launch-intent")
 	if err != nil {
 		return nil, nil, verificationRefusal("intent archive")
 	}
 	retained := func() bool {
-		return time.Now().Before(r.proof.CertificateExpires) && r.unchanged(parentDir, checkpoints, owner, intent, planPath, fd)
+		return time.Now().Before(r.proof.CertificateExpires) && rollbackRootMatches(root, recoveryDir) &&
+			r.unchanged(parentDir, checkpoints, owner, intent, planPath, fd)
 	}
 	if upgradeReviewExpired(ctx) || !retained() {
 		return nil, nil, verificationRefusal("operator intent")
