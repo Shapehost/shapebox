@@ -46,7 +46,10 @@ func INS01RecoverReboot(ctx context.Context, db *sql.DB, schema string, q INS01R
 	if upgradeReviewExpired(ctx) || !q.valid() || db == nil || schema == "" || os.Geteuid() != 0 || !INS01EligiblePair || INS01RollbackPair {
 		return nil, "reboot-request"
 	}
-	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
+	// Allow one minute for verification, restore and readback in addition
+	// to the helper's minute and the node's three-minute qualification.
+	// The certificate deadline below still bounds the entire recovery.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	if err != nil || boot != q.BootID {

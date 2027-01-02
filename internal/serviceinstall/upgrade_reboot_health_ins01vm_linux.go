@@ -269,11 +269,13 @@ func readINS01RebootHealth(ctx context.Context, db *sql.DB, p INS01RebootHealthP
 	if upgradeReviewExpired(ctx) || db == nil || p.binding() == "" || !time.Now().Before(p.CertificateExpires) || protect == nil {
 		return zero, ErrRecoveryRequired
 	}
-	step, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if protect(step) != nil {
+	// Reobserving the installed units includes file and process checks. Give
+	// those the enclosing recovery deadline, keeping the SQL snapshot short.
+	if protect(ctx) != nil || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
+	step, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	tx, err := db.BeginTx(step, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return zero, ErrRecoveryRequired
@@ -283,7 +285,10 @@ func readINS01RebootHealth(ctx context.Context, db *sql.DB, p INS01RebootHealthP
 	err = tx.QueryRowContext(step, ins01RebootHealthQuery, p.Schema, p.Node, p.Certificate[:], p.CertificateExpires, p.InstallSHA256, p.IssuerHeadSHA256).
 		Scan(&r.at, &r.heartbeat, &r.sequence, &r.epoch, &r.generation, &r.invocation, &r.capabilities,
 			&r.challenge, &r.digest, &r.issued, &r.expires, &r.accepted, &r.valid, &r.receipt, &count)
-	if err != nil || count != 1 || tx.Commit() != nil || protect(step) != nil || upgradeReviewExpired(step) {
+	if err != nil || count != 1 || tx.Commit() != nil || upgradeReviewExpired(step) {
+		return zero, ErrRecoveryRequired
+	}
+	if protect(ctx) != nil || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	return r, nil

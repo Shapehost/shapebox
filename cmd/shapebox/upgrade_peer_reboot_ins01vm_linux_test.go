@@ -29,7 +29,7 @@ func TestINS01VMReboot(t *testing.T) {
 		!ins01PeerProgram(ins01Installed, ins01LaunchAction) {
 		t.Fatal("reboot-guest")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 160*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 310*time.Second)
 	defer cancel()
 	control, err := ins01ParentSocket(ctx, 3)
 	if err != nil {

@@ -21,7 +21,7 @@ func (r *rebootReview) restart(ctx context.Context) ([]byte, string) {
 	}
 	helper, err := startINS01RebootHelper(ctx, &in)
 	if err != nil {
-		return nil, "reboot-helper-" + in.Why
+		return nil, in.Why
 	}
 	c := r.checkpoint
 	fresh := func(id string) bool {

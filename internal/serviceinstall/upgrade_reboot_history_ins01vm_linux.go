@@ -3,6 +3,7 @@
 package serviceinstall
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"maps"
@@ -32,13 +33,24 @@ func (q INS01RebootOrder) valid() bool {
 	return q.Decision == hash([]byte(domain+q.Checkpoint+q.OperatorIntent+q.Plan+q.PreviousBootID+q.BootID))
 }
 
+// The witness includes a plan, the public historical observation and every
+// file stamp. Its constituent documents have independent bounds. Keep the
+// smaller, single-record journal limit unchanged.
+func canonicalRebootDocument(raw []byte, limit int, dst any) bool {
+	if len(raw) == 0 || len(raw) > limit || decode(raw, dst) != nil {
+		return false
+	}
+	b, err := json.Marshal(dst)
+	return err == nil && bytes.Equal(raw, b)
+}
+
 func (q INS01RebootOrder) read(dir *os.File, now time.Time) (rebootCheckpoint, upgradeHistoricalProof, ownerAttemptRecord, error) {
 	var c rebootCheckpoint
 	var p upgradeHistoricalProof
 	var a ownerAttemptRecord
 	raw, _, err := readRebootEntry(dir, rebootFile, rebootLimit)
-	if err != nil || !q.valid() || hash(raw) != q.Checkpoint || !canonicalUpgradeRecord(string(raw), &c) ||
-		!canonicalUpgradeRecord(c.Historical, &p) || !canonicalUpgradeRecord(c.Owner, &a) ||
+	if err != nil || !q.valid() || hash(raw) != q.Checkpoint || !canonicalRebootDocument(raw, rebootLimit, &c) ||
+		!canonicalRebootDocument([]byte(c.Historical), 128<<10, &p) || !canonicalUpgradeRecord(c.Owner, &a) ||
 		!c.matches(q, p, a, now) {
 		return rebootCheckpoint{}, upgradeHistoricalProof{}, ownerAttemptRecord{}, ErrRecoveryRequired
 	}

@@ -3,7 +3,10 @@
 package serviceinstall
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +36,23 @@ func TestINS01RebootOrder(t *testing.T) {
 	stop()
 	if got, why := INS01RecoverReboot(ctx, nil, "", q); got != nil || why != "reboot-request" {
 		t.Fatal("invalid review reached installed guest")
+	}
+}
+
+func TestINS01RebootCanonicalDocument(t *testing.T) {
+	type observation struct{ Plan string }
+	in := observation{Plan: strings.Repeat("x", maxJSON)}
+	raw, err := json.Marshal(in)
+	var got observation
+	if err != nil || canonicalUpgradeRecord(string(raw), &got) || !canonicalRebootDocument(raw, len(raw), &got) || got != in {
+		t.Fatal("larger public witness must parse separately from a journal entry")
+	}
+	if canonicalRebootDocument(raw, len(raw)-1, &got) {
+		t.Fatal("over limit")
+	}
+	for _, bad := range [][]byte{nil, append(bytes.Clone(raw), ' '), append(bytes.Clone(raw), raw...), []byte(`{"Plan":"a","Plan":"a"}`), []byte(`{"Plan":"a","extra":0}`), []byte(`{"plan":"a"}`)} {
+		if canonicalRebootDocument(bad, rebootLimit, &got) {
+			t.Fatal("noncanonical witness")
+		}
 	}
 }
