@@ -45,7 +45,7 @@ func TestINS01PeerPairSelection(t *testing.T) {
 
 func TestINS01PeerExclusiveAction(t *testing.T) {
 	rollback := serviceinstall.INS01RollbackPair
-	for name, want := range map[string]bool{"peer-login-v1": !rollback, "peer-coordinate-v1": !rollback && !ins01InterruptMode, "peer-interrupt-v1": ins01InterruptMode && ins01LaunchAction == "peer-interrupt-v1", "peer-crash-v1": ins01InterruptMode && ins01LaunchAction == "peer-crash-v1", "peer-rollback-v1": rollback, "": false, "peer-rollback": false} {
+	for name, want := range map[string]bool{"peer-login-v1": !rollback, "peer-coordinate-v1": !rollback && !ins01InterruptMode, "peer-interrupt-v1": ins01InterruptMode && ins01LaunchAction == "peer-interrupt-v1", "peer-crash-v1": ins01InterruptMode && ins01LaunchAction == "peer-crash-v1", "peer-reboot-v1": ins01InterruptMode && ins01LaunchAction == "peer-reboot-v1", "peer-rollback-v1": rollback, "": false, "peer-rollback": false} {
 		if ins01AllowedAction(name) != want {
 			t.Fatal("action crossed release pair")
 		}
