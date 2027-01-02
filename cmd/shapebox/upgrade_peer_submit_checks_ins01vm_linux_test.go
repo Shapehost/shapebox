@@ -117,10 +117,10 @@ func TestINS01PeerIntentCustody(t *testing.T) {
 			// occupied-owner reads instead of one confirmation read.
 			challenges := 6
 			if ins01ReportChallenges != 0 {
-				if ins01InterruptMode || ins01ReportChallenges != 6 {
+				if ins01InterruptMode || (ins01ReportChallenges != 6 && ins01ReportChallenges != 10) {
 					t.Fatal("unexpected report challenges")
 				}
-				challenges += 6
+				challenges += ins01ReportChallenges
 			}
 			if ins01InterruptMode {
 				challenges = 8

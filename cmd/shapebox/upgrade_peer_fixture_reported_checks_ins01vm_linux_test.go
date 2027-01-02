@@ -25,7 +25,7 @@ func TestINS01PeerReportBound(t *testing.T) {
 		Report: upgradegrant.Terminal{Plan: r.Pending.Plan, Authorization: r.Pending.Authorization,
 			Receipt: ins01Digest([]byte("receipt")), Outcome: "completed"},
 	}
-	if !ins01ReportBound(o, pin, first) || ins01ReportBound(o, pin, samples[0]) || ins01ReportChallenges != 6 {
+	if !ins01ReportBound(o, pin, first) || ins01ReportBound(o, pin, samples[0]) || ins01ReportChallenges != 6+ins01RetireChallenges {
 		t.Fatal("report must be bound to the first qualified target")
 	}
 	other := ins01Digest([]byte("different"))

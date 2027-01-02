@@ -28,22 +28,34 @@ type INS01ReportEvidence struct{ Envelope, Receipt []byte }
 type INS01ReportInspection func(context.Context, []byte, func(context.Context, INS01ReportEvidence) error) error
 type INS01ReportExchange func(context.Context, INS01ReportArm, INS01ReportInspection) error
 
+// Only the separately tagged retirement entry point supplies this hook.
+// Pin its independent history before any external report exchange.
+type ins01ReportRetirement interface {
+	pin(context.Context, *ins01ForwardReportReview, INS01ReportArm) error
+	finish(context.Context, *ins01ForwardReportReview, INS01ReportArm) string
+}
+
 type ins01ForwardReporter struct {
 	ins01ForwardFleet
-	exchange  INS01ReportExchange
-	completed bool
+	exchange   INS01ReportExchange
+	retirement ins01ReportRetirement
+	completed  bool
 }
 
 // INS01LaunchReporting leaves the terminal marker in place. The exchange
 // must use the node's actual authenticated heartbeat and acknowledge only
 // after its synchronous installation inspection and CP commit both finish.
 func INS01LaunchReporting(ctx context.Context, in INS01LaunchInput, exchange INS01ReportExchange) (upgradegrant.Terminal, INS01ForwardRuntimeReport, string) {
+	return ins01LaunchReporting(ctx, in, exchange, nil)
+}
+
+func ins01LaunchReporting(ctx context.Context, in INS01LaunchInput, exchange INS01ReportExchange, retirement ins01ReportRetirement) (upgradegrant.Terminal, INS01ForwardRuntimeReport, string) {
 	var zero upgradegrant.Terminal
 	var none INS01ForwardRuntimeReport
 	if exchange == nil || in.recorder != nil || in.interruption != nil || INS01RollbackPair {
 		return zero, none, "report-request"
 	}
-	f := &ins01ForwardReporter{exchange: exchange}
+	f := &ins01ForwardReporter{exchange: exchange, retirement: retirement}
 	in.recorder = f
 	out, why := INS01Launch(ctx, in)
 	if why != "" {
@@ -121,11 +133,19 @@ func (f *ins01ForwardReporter) complete(ctx context.Context, s *ins01LaunchSessi
 	}
 	arm := INS01ReportArm{Node: d.scope.node, Fingerprint: hex.EncodeToString(d.in.enrolled[:]), Generation: f.reg.Generation,
 		Head: head, Report: out, FirstSequence: f.reg.Sequence}
+	if f.retirement != nil && f.retirement.pin(ctx, r, arm) != nil {
+		return "retire-pin"
+	}
 	if err := ins01ReportExchangeOnce(ctx, arm, f.exchange, r.inspect, r.fresh); err != nil {
 		return "report-exchange"
 	}
 	if !r.fresh(ctx) {
 		return "report-final"
+	}
+	if f.retirement != nil {
+		if refusal := f.retirement.finish(ctx, r, arm); refusal != "" {
+			return refusal
+		}
 	}
 	f.completed = true
 	return ""

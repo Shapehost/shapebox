@@ -99,7 +99,7 @@ go test -race -count=1 -tags 'integration ins01vm ins01cycle ins01eligible ins01
 rehearsal covers the forward inventory and duplicate-runtime checks on
 one test fixture. A later [interruption after swap](upgrade-installed-interruption-2026-12-31.md)
 confirmed the stopped state. Subsequent installed tests verified
-[recovery after a controlled reboot](upgrade-installed-reboot-recovery-2027-01-02.md)
-and [completion reporting and retry](upgrade-installed-reporting-2027-01-02.md).
-The earlier intermittent refusals, marker retirement and supported
-operator tooling remain open.
+[recovery after a controlled reboot](upgrade-installed-reboot-recovery-2027-01-02.md),
+[completion reporting and retry](upgrade-installed-reporting-2027-01-02.md)
+and [supervised marker retirement](upgrade-installed-marker-retirement-2027-01-02.md).
+The earlier intermittent refusals and supported operator tooling remain open.

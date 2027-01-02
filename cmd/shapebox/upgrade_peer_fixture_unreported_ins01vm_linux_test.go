@@ -12,6 +12,7 @@ import (
 )
 
 const ins01ExpectedReport = "unreported"
+const ins01ReportOffset = 0
 
 func (w *ins01QualificationWitness) launchForwardFixture(ctx context.Context, in serviceinstall.INS01LaunchInput) (upgradegrant.Terminal, ins01FixtureRuntime, string) {
 	return serviceinstall.INS01LaunchFleet(ctx, in)

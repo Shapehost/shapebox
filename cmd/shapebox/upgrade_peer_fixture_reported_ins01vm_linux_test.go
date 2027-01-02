@@ -19,20 +19,29 @@ const ins01ExpectedReport = "reported"
 
 // Re-read protected intent when preparing the snapshot and before and
 // after the live inspection. Each read is bracketed by two challenges.
-const ins01ReportChallenges = 2 * 3
+const ins01ReportChallenges = 2*3 + ins01RetireChallenges
 
 // Open before any child or other peer. The supervisor supplies a dedicated
 // unnamed pair. The startup observer and parent remain on their own sockets.
-func ins01ReportSocket(ctx context.Context, action string, cp, supervisor unix.Stat_t) (*net.UnixConn, error) {
+func ins01ReportSocket(ctx context.Context, action string, cp, supervisor unix.Stat_t) (*net.UnixConn, *net.UnixConn, error) {
 	if action != ins01LaunchAction {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var stat unix.Stat_t
 	if unix.Fstat(5, &stat) != nil || stat.Dev == cp.Dev && stat.Ino == cp.Ino ||
 		stat.Dev == supervisor.Dev && stat.Ino == supervisor.Ino {
-		return nil, errINS01Peer
+		return nil, nil, errINS01Peer
 	}
-	return ins01SupervisorConn(ctx, 5)
+	// Validate the inherited descriptor before FileConn can reuse a missing fd.
+	readback, err := ins01ReadbackSocket(ctx, cp, supervisor, stat)
+	if err != nil {
+		return nil, nil, errINS01Peer
+	}
+	report, err := ins01SupervisorConn(ctx, 5)
+	if err != nil && readback != nil {
+		readback.Close()
+	}
+	return report, readback, err
 }
 
 func ins01ReportBound(o machines.UpgradeReportObservation, pin ins01QualificationPin, first ins01QualificationSample) bool {
@@ -43,18 +52,15 @@ func ins01ReportBound(o machines.UpgradeReportObservation, pin ins01Qualificatio
 		first.fresh(pin) && first.accepted.Valid && first.valid.Valid
 }
 
-func (w *ins01QualificationWitness) launchForwardFixture(ctx context.Context, in serviceinstall.INS01LaunchInput) (upgradegrant.Terminal, ins01FixtureRuntime, string) {
-	if w.peer.link == nil || w.peer.link.report == nil {
-		return upgradegrant.Terminal{}, ins01FixtureRuntime{}, "owner-report-channel"
-	}
-	return serviceinstall.INS01LaunchReporting(ctx, in, w.exchangeReport)
+func (w *ins01QualificationWitness) reportPermitted(ctx context.Context, obs machines.UpgradeReportObservation) bool {
+	pin, first := w.peer.qualification.Load(), w.qualified.Load()
+	return w.accepted.Load() && w.peer.claimed.Load() && pin != nil && first != nil &&
+		ins01ReportBound(obs, *pin, *first) && w.guard.proof(ctx) == nil && w.approval.operatorActive(ctx, w.db)
 }
 
 func (w *ins01QualificationWitness) exchangeReport(ctx context.Context, arm serviceinstall.INS01ReportArm, inspect serviceinstall.INS01ReportInspection) error {
-	pin, first := w.peer.qualification.Load(), w.qualified.Load()
 	obs := machines.UpgradeReportObservation(arm)
-	if !w.accepted.Load() || !w.peer.claimed.Load() || pin == nil || first == nil || inspect == nil ||
-		!ins01ReportBound(obs, *pin, *first) || w.guard.proof(ctx) != nil || !w.approval.operatorActive(ctx, w.db) {
+	if inspect == nil || !w.reportPermitted(ctx, obs) {
 		return errINS01Peer
 	}
 	ack, err := machines.SendINS01ReportInspection(ctx, w.peer.link.report, obs, func(step context.Context, raw []byte, commit func(context.Context, string, []byte, []byte) error) error {
@@ -63,7 +69,7 @@ func (w *ins01QualificationWitness) exchangeReport(ctx context.Context, arm serv
 			return commit(locked, digest, evidence.Envelope, evidence.Receipt)
 		})
 	})
-	if err != nil || !ack.Matches(obs.Node, obs.Report) || w.guard.proof(ctx) != nil || !w.approval.operatorActive(ctx, w.db) {
+	if err != nil || !ack.Matches(obs.Node, obs.Report) || !w.reportPermitted(ctx, obs) {
 		return errINS01Peer
 	}
 	return ctx.Err()
@@ -77,7 +83,7 @@ const ins01ReportedOutcomeSQL = `SELECT (n.capabilities->'service_upgrade')::tex
  WHERE n.id=$1 AND o.install_receipt_sha256=decode($2,'hex') AND o.sequence=1
  AND n.last_sequence=$3 AND n.reported_generation=$4 AND n.upgrade_heartbeat IS NULL
  AND o.void_reason='generation_changed' AND o.voided_at BETWEEN $5 AND n.last_heartbeat_at
- AND o.expired_at IS NULL AND o.reported_at BETWEEN n.last_heartbeat_at AND $6
+ AND o.expired_at IS NULL AND ` + ins01ReportedTimeSQL + `
  AND o.authorization_state='voided' AND o.report_sha256=decode($7,'hex') AND sha256(o.receipt)=o.report_sha256
  AND (SELECT count(*)=1 AND count(*) FILTER (WHERE a.actor_kind='node' AND a.actor_id=n.id AND a.target_id=n.id
  AND a.authn_method='node_mtls' AND a.node_cert_fingerprint=n.cert_fingerprint AND a.outcome='succeeded'

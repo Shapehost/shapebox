@@ -11,6 +11,6 @@ import (
 
 const ins01ReportChallenges = 0
 
-func ins01ReportSocket(context.Context, string, unix.Stat_t, unix.Stat_t) (*net.UnixConn, error) {
-	return nil, nil
+func ins01ReportSocket(context.Context, string, unix.Stat_t, unix.Stat_t) (*net.UnixConn, *net.UnixConn, error) {
+	return nil, nil, nil
 }

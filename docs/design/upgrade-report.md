@@ -334,6 +334,21 @@ inspection finishes and can only confirm a stored receipt.
 The ordinary readback path retains its one-second budget. The standard
 control-plane executable does not register either path on its own.
 
+### Supervised retirement after a retry
+
+A [second installation](../reports/upgrade-installed-marker-retirement-2027-01-02.md)
+added `ins01retire` to the reporting fixture. The supervisor retained
+the signed history and authorization across both heartbeats. On the
+exact next authenticated retry after first acceptance, the control plane
+confirmed the stored outcome and answered a fresh challenge on a separate
+inherited socket. The supervisor waited up to 75 seconds. It had 15
+seconds from readback to consume the acknowledgement once, check both
+running services and retire the marker under the installation locks.
+
+The retry still advertised the marker. The following heartbeat omitted
+it. The receipt, audit event and authorization state were unchanged.
+The signed service loop and the ordinary readback path are unchanged.
+
 ### Completion receipt checks
 
 The private [version 1 completion body](../../internal/upgradegrant/receipt.go)
