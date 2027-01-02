@@ -457,7 +457,7 @@ func (h *ins01RebootHelper) reobserve(ctx context.Context, expected runningUpgra
 	step, cancel := context.WithDeadline(ctx, h.nodeUntil)
 	defer cancel()
 	h.Why = "reboot-node-reobserve-mount"
-	mount, err := observeINS01RebootDataMount(step, expected.process, h.proof.Installed, h.boot)
+	mount, err := observeRebootDataMount(step, expected.process, h.proof.Installed, h.boot)
 	if err != nil || mount != h.sample.dataMount {
 		return ErrRecoveryRequired
 	}
@@ -517,7 +517,7 @@ func (h *ins01RebootHelper) reobserve(ctx context.Context, expected runningUpgra
 		return ErrRecoveryRequired
 	}
 	h.Why = "reboot-node-reobserve-mount-readback"
-	again, err := observeINS01RebootDataMount(step, expected.process, h.proof.Installed, h.boot)
+	again, err := observeRebootDataMount(step, expected.process, h.proof.Installed, h.boot)
 	if err != nil || again != mount || h.guard(step) != nil {
 		return ErrRecoveryRequired
 	}

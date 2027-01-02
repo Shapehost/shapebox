@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"maps"
 	"os"
 	"time"
@@ -16,67 +15,16 @@ import (
 // launch ticket. Its digest must leave the guest before shutdown and be
 // supplied independently on the next boot together with the operator pin.
 // Do not persist the node key, enrollment document, login or session.
-const (
-	rebootDirectory = "/root/ins01vm/launch-reboot"
-	rebootFile      = "swapped.json"
-	rebootLimit     = 384 << 10
-)
-
-type rebootFilePins struct {
-	Backups, Live  [5]upgradeJournalStamp
-	Config         upgradeJournalStamp
-	Parents        [3]upgradeJournalStamp
-	Source, Target [2]upgradeJournalStamp
-}
+const rebootDirectory = "/root/ins01vm/launch-reboot"
 
 func rebootFiles(f observedFilePins) rebootFilePins {
 	return rebootFilePins{f.backups, f.live, f.config, f.releases.parents, f.releases.installed, f.releases.target}
-}
-
-type rebootCheckpoint struct {
-	Version                          int
-	Stop                             INS01Interrupted
-	Historical, Trust, Owner, Issuer string
-	OwnerStamp                       upgradeJournalStamp
-	Intent                           reservedUpgradeIntent
-	Times                            [7]time.Time
-	Stamps                           map[string]upgradeJournalStamp
-	Files                            rebootFilePins
-	Agent, Identity                  upgradeJournalStamp
-	IdentitySHA256                   string
-	Certificate                      [32]byte
-	InitialPlan, Preflight           string
-	PreviousHelper, PreviousNode     string
-	Baseline                         INS01RebootBaseline
 }
 
 func (c *rebootCheckpoint) healthPins(p upgradeHistoricalProof, schema string) INS01RebootHealthPins {
 	return INS01RebootHealthPins{Node: p.NodeID, Schema: schema, InstallSHA256: p.HeadReceiptSHA256,
 		IssuerHeadSHA256: hash([]byte(c.Issuer)), SourceGeneration: p.Generation.SHA256(), HelperSHA256: ins01CycleAgent,
 		Certificate: c.Certificate, CertificateExpires: p.CertificateExpires}
-}
-
-func readRebootEntry(dir *os.File, name string, max int64) ([]byte, retirementStamp, error) {
-	var raw []byte
-	d, ok := ownerDirectoryStamp(dir)
-	if !ok || !rollbackRootMatches(dir, dir.Name()) {
-		return nil, retirementStamp{}, ErrRecoveryRequired
-	}
-	st, err := readPrivateEntry(dir, d.Dev, name, false, max, func(f *os.File, size int64) error {
-		if size < 1 || size > max {
-			return ErrRecoveryRequired
-		}
-		var err error
-		raw, err = io.ReadAll(io.LimitReader(f, size+1))
-		if err != nil || int64(len(raw)) != size {
-			return ErrRecoveryRequired
-		}
-		return nil
-	})
-	if err != nil || !rollbackRootMatches(dir, dir.Name()) {
-		return nil, retirementStamp{}, ErrRecoveryRequired
-	}
-	return raw, st, nil
 }
 
 func writeRebootEntry(ctx context.Context, dir *os.File, name string, raw []byte, limit int64) error {

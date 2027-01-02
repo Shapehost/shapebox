@@ -1,0 +1,185 @@
+package serviceinstall
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/fsidentity"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
+)
+
+// Close references in reverse acquisition order. A lost pin or late
+// close failure invalidates the entire result, including after a good scan.
+type rebootReadback struct {
+	close []func() error
+}
+
+func (v *rebootReadback) directory(name string) (*os.File, error) {
+	d, err := openVerificationDirectory(name)
+	if err == nil {
+		v.close = append(v.close, d.Close)
+	}
+	return d, err
+}
+
+func (v *rebootReadback) release() error {
+	var failure error
+	for i := len(v.close) - 1; i >= 0; i-- {
+		if v.close[i]() != nil {
+			failure = ErrRecoveryRequired
+		}
+	}
+	v.close = nil
+	return failure
+}
+
+func verificationRefusal(stage string) error {
+	return fmt.Errorf("upgrade verification refused at %s: %w", stage, ErrRecoveryRequired)
+}
+
+func checkRebootRollback(parent context.Context, planPath, recoveryDir string, want RebootVerification) (result VerifiedReboot, failure error) {
+	if os.Geteuid() != 0 || os.Getuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
+		return VerifiedReboot{}, errors.New("installed reboot verification requires root")
+	}
+	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
+	defer cancel()
+	var v rebootReadback
+	defer func() {
+		if v.release() != nil || ctx.Err() != nil {
+			result, failure = VerifiedReboot{}, verificationRefusal("release")
+		}
+	}()
+	parentDir, err := v.directory(filepath.Dir(planPath))
+	if err != nil {
+		return VerifiedReboot{}, verificationRefusal("original plan")
+	}
+	checkpoints, err := v.directory(filepath.Join(recoveryDir, "launch-reboot"))
+	if err != nil {
+		return VerifiedReboot{}, verificationRefusal("checkpoint directory")
+	}
+	r, err := readRebootOrigin(ctx, parentDir, checkpoints, planPath, want)
+	if err != nil {
+		return VerifiedReboot{}, verificationRefusal("original checkpoint")
+	}
+	// Neither the owner slot nor its separate intent archive may be recreated.
+	// Take the existing owner's lock before DATA and the service directories.
+	owner, err := v.directory(filepath.Join(recoveryDir, "launch-owner"))
+	if err != nil {
+		return VerifiedReboot{}, verificationRefusal("service owner")
+	}
+	fd, err := lockUpgradeServiceOwner(owner, upgradeOwnerPin{dir: r.owner.Directory, file: r.owner.Lock})
+	if err != nil {
+		return VerifiedReboot{}, verificationRefusal("owner lock")
+	}
+	v.close = append(v.close, func() error { return unix.Close(fd) })
+	intent, err := v.directory(filepath.Join(recoveryDir, "launch-intent"))
+	if err != nil {
+		return VerifiedReboot{}, verificationRefusal("intent archive")
+	}
+	retained := func() bool {
+		return time.Now().Before(r.proof.CertificateExpires) && r.unchanged(parentDir, checkpoints, owner, intent, planPath, fd)
+	}
+	if upgradeReviewExpired(ctx) || !retained() {
+		return VerifiedReboot{}, verificationRefusal("operator intent")
+	}
+	return v.verifyInstallation(ctx, r, want, retained)
+}
+
+func (v *rebootReadback) verifyInstallation(ctx context.Context, r *rebootOrigin, want RebootVerification, retained func() bool) (VerifiedReboot, error) {
+	var zero VerifiedReboot
+	data, err := v.directory(r.proof.Host.DataDir)
+	if err != nil || unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return zero, verificationRefusal("installation lock")
+	}
+	stamp, err := lockedUpgradeDataStamp(data)
+	uuid, uerr := fsidentity.XFSUUID(int(data.Fd()))
+	if err != nil || uerr != nil || uuid != r.owner.Data.FilesystemUUID || stamp.Ino != r.owner.Data.DataInode || stamp.Dev != r.owner.Data.DataDevice {
+		return zero, verificationRefusal("installation identity")
+	}
+	files := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
+	agent, err := files.open(data, "service-agent", true)
+	if err != nil {
+		return zero, verificationRefusal("agent directory")
+	}
+	v.close = append(v.close, agent.Close)
+	state := restoredObserverState{data: data, agent: agent}
+	var dirs observationRoots
+	for _, item := range []struct {
+		name string
+		dir  **os.File
+	}{{"/opt", &dirs.opt}, {TeardownUnitDir, &dirs.units}, {configRoot, &dirs.config}} {
+		if *item.dir, err = v.directory(item.name); err != nil {
+			return zero, verificationRefusal("service directories")
+		}
+	}
+	roots, err := lockUpgradeServiceRoots(data, dirs.units, dirs.config, TeardownUnitDir, configRoot)
+	if err != nil {
+		return zero, verificationRefusal("service locks")
+	}
+	v.close = append(v.close, roots.units.held.Close, roots.config.held.Close)
+	refs, err := holdUpgradeUnits(ctx, openUpgradeBus)
+	if err != nil {
+		return zero, verificationRefusal("service references")
+	}
+	v.close = append(v.close, refs.release)
+	guard := func(step context.Context) error {
+		if upgradeReviewExpired(step) || !retained() || !roots.intact() || !dirs.intact() || !state.intact(r.proof) ||
+			!rollbackSelectorClear(upgradegrant.ReadRollbackSelector) || refs.check(step) != nil || upgradeReviewExpired(step) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	if guard(ctx) != nil {
+		return zero, verificationRefusal("held installation")
+	}
+	before, err := scanUpgradeJournal(data, nil)
+	if err != nil {
+		return zero, verificationRefusal("journal scan")
+	}
+	plan, receipt, err := verifyRebootJournal(before, r.checkpoint, r.proof, want)
+	if err != nil {
+		return zero, verificationRefusal("signed history")
+	}
+	if receipt.BootID != r.decision.BootID || receipt.DecisionSHA256 != r.decision.Decision || receipt.Binding.PlanSHA256 != r.decision.Plan {
+		return zero, verificationRefusal("recovery decision")
+	}
+	// Observe identical original paths, records and release files across the
+	// health check. Reopen the backup name on both sides, never a cached view.
+	scan := func() (upgradeFormScan, interruptedReleaseStamps, error) {
+		files, err := dirs.openForms(data, r.decision.Plan, false)
+		if err != nil {
+			return upgradeFormScan{}, interruptedReleaseStamps{}, ErrRecoveryRequired
+		}
+		forms, err := files.scan(ctx)
+		if files.backups.Close() != nil || err != nil {
+			return upgradeFormScan{}, interruptedReleaseStamps{}, ErrRecoveryRequired
+		}
+		releases, err := dirs.scanRelease(ctx, r.proof.Installed.Agent.SHA256, r.decision.Plan, before, true)
+		if err != nil || verifyRebootFiles(r.proof, plan, r.checkpoint, receipt, before.records[before.attempts[0]], forms, releases) != nil || guard(ctx) != nil {
+			return upgradeFormScan{}, interruptedReleaseStamps{}, ErrRecoveryRequired
+		}
+		return forms, releases, nil
+	}
+	forms, releases, err := scan()
+	if err != nil {
+		return zero, verificationRefusal("restored files")
+	}
+	if verifyRebootRunning(ctx, r.proof, plan, receipt, forms.files[1][configRoot+"/preflight.json"].body, releases.installed[1], guard) != nil {
+		return zero, verificationRefusal("running services")
+	}
+	current, again, err := scan()
+	if err != nil || again != releases || !reflect.DeepEqual(forms, current) {
+		return zero, verificationRefusal("file continuity")
+	}
+	after, err := scanUpgradeJournal(data, nil)
+	if err != nil || !reflect.DeepEqual(before, after) || checkDisabledUpgrade(ctx) != nil || guard(ctx) != nil {
+		return zero, verificationRefusal("journal continuity")
+	}
+	return verifiedReboot(receipt, want), nil
+}

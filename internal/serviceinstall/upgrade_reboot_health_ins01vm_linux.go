@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
-	"math"
 	"regexp"
 	"time"
 
@@ -28,11 +27,7 @@ type INS01RebootHealthPins struct {
 
 // INS01RebootBaseline is captured before reboot while admission is closed.
 // Retain these exact fields with the independently retained checkpoint.
-type INS01RebootBaseline struct {
-	Sequence, Epoch                   int64
-	HeartbeatAt, CapturedAt           time.Time
-	CapabilitiesSHA256, BindingSHA256 string
-}
+type INS01RebootBaseline = rebootBaseline
 
 // INS01RebootHealth records a fresh installed POST and accepted restricted
 // qualification. It does not settle a terminal report or reopen admission.
@@ -68,12 +63,8 @@ func (p INS01RebootHealthPins) fresh() bool {
 		p.RecoveredAt.Before(p.CertificateExpires)
 }
 
-func (b INS01RebootBaseline) valid(p INS01RebootHealthPins) bool {
-	return b.Sequence > 0 && b.Sequence < math.MaxInt64 && b.Epoch > 0 && b.Epoch < math.MaxInt64 &&
-		!b.HeartbeatAt.IsZero() && b.HeartbeatAt.Location() == time.UTC && b.CapturedAt.Location() == time.UTC &&
-		!b.CapturedAt.Before(b.HeartbeatAt) && b.CapturedAt.Before(b.HeartbeatAt.Add(2*time.Minute)) &&
-		b.CapturedAt.Before(p.CertificateExpires) && validHash(b.CapabilitiesSHA256) &&
-		b.BindingSHA256 != "" && b.BindingSHA256 == p.binding()
+func (b rebootBaseline) valid(p INS01RebootHealthPins) bool {
+	return b.within(p.CertificateExpires) && b.BindingSHA256 == p.binding()
 }
 
 type ins01RebootHealthRow struct {
