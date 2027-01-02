@@ -277,12 +277,15 @@ func ins01RunCoordinator(t *testing.T, action string) {
 	if unix.Fstat(3, &cp) != nil || unix.Fstat(4, &supervisor) != nil || cp.Dev == supervisor.Dev && cp.Ino == supervisor.Ino {
 		t.Fatal("coordinator requires separate descriptors")
 	}
-	report, err := ins01ReportSocket(ctx, action, cp, supervisor)
+	report, readback, err := ins01ReportSocket(ctx, action, cp, supervisor)
 	if err != nil {
 		t.Fatal("coordinator report channel unavailable")
 	}
 	if report != nil {
 		defer report.Close()
+	}
+	if readback != nil {
+		defer readback.Close()
 	}
 	control, err := ins01ParentSocket(ctx, 4)
 	if err != nil {
@@ -299,7 +302,7 @@ func ins01RunCoordinator(t *testing.T, action string) {
 		t.Fatal("coordinator link refused")
 	}
 	defer l.close()
-	l.report = report
+	l.report, l.readback = report, readback
 	err = l.withDashboard(ctx, func(step context.Context) error {
 		actor, err := l.bootstrap(step, control)
 		if err != nil || l.approveLogin(step) != nil || ins01Send(control, struct{ Login string }{actor}) != nil {

@@ -160,12 +160,13 @@ func ins01ExchangePin(ctx context.Context, side, local, path string, review bool
 }
 
 type ins01Link struct {
-	local   *ins01Peer
-	peer    *ins01Remote
-	channel *tls.Conn
-	report  *net.UnixConn
-	public  ins01Public
-	issued  atomic.Bool
+	local    *ins01Peer
+	peer     *ins01Remote
+	channel  *tls.Conn
+	report   *net.UnixConn
+	readback *net.UnixConn
+	public   ins01Public
+	issued   atomic.Bool
 }
 
 func (l *ins01Link) close() {

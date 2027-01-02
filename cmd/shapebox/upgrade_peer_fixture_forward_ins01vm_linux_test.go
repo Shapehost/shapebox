@@ -84,6 +84,9 @@ func (w *ins01QualificationWitness) forwardLaunch(ctx context.Context, in servic
 	}
 	var status string
 	after, err := reader.read(ctx, "after", pin.reg.Generation, func(step context.Context, tx *sql.Tx, q ins01FixtureSnapshot) bool {
+		if ins01ReportOffset != 0 && (q.Sequence <= pin.reg.Sequence || q.Sequence-pin.reg.Sequence != ins01ReportOffset) {
+			return false
+		}
 		var advertised string
 		if err := ins01ForwardOutcomeRow(step, tx, q, first.heartbeat, out).Scan(&advertised); err != nil {
 			return false
