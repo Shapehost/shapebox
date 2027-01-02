@@ -118,8 +118,11 @@ with autostart disabled. The observer had time to persist the checkpoint.
 Abrupt power loss, automatic startup and interrupted recovery at other
 stages require separate evidence. The test uses an isolated issuer, a
 test-only entry point and direct read-only control-plane observations.
-The node's qualification succeeded under maintenance. Final delivery and
-settlement of the rollback report remain unverified.
+The node's qualification succeeded under maintenance. Under the
+[reporting contract](../design/node-service-upgrade.md#37-receipt-cp-report-and-chain),
+an interruption before stage 11 publishes no pending marker. This receipt
+records a local rollback. It does not prove grant expiry or final reporting
+for an upgrade that reaches the reporting stage.
 
 [INS-01](../security/findings-register.md#ins-01) remains open for
 supported operator commands and general recovery. Control-plane upgrades
