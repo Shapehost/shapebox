@@ -191,7 +191,7 @@ func TestINS01RebootHealthWait(t *testing.T) {
 				}
 				return nil
 			}
-			got, err := waitINS01RebootHealth(ctx, pins, b, guard, func(context.Context) (ins01RebootHealthRow, error) {
+			got, err := waitRebootHealth(ctx, pins, b, guard, func(context.Context) (ins01RebootHealthRow, error) {
 				reads++
 				if name == "read_failure" {
 					return ins01RebootHealthRow{}, ErrRecoveryRequired

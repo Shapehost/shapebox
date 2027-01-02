@@ -5,7 +5,6 @@ package serviceinstall
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"reflect"
 	"time"
 
@@ -111,19 +110,7 @@ func ins01InterruptObservation(d *ins01LaunchDraft, o *stageObserver, trust stri
 }
 
 func ins01InterruptPrefix(j *upgradeJournalSnapshot, proof upgradeHistoricalProof, reviewed, plan, last string) bool {
-	dir := "0001-" + reviewed
-	if j == nil || len(j.attempts) != 1 || j.attempts[0] != dir || len(j.records) != 1 {
-		return false
-	}
-	records := j.records[dir]
-	if len(records) != 8 || records["plan.json"] != plan || records["swapped.json"] == "" || hash([]byte(records["swapped.json"])) != last {
-		return false
-	}
-	prior := upgradeReplayHistory{InstallReceiptSHA256: proof.HeadReceiptSHA256, Attempts: []upgradeReplayAttempt{}, PendingResolved: true}
-	tail := upgradeInterruptedTail{NodeID: proof.NodeID, Reviewed: reviewed, Directory: dir, Proof: proof, Records: records,
-		Exhaustive: true, Reopen: upgradeMarkerAbsent, Pending: upgradeMarkerAbsent}
-	disposition, err := classifyUpgradeInterruption(prior, tail)
-	return err == nil && disposition == upgradeInspectBackups
+	return swappedRecoveryPrefix(j, proof, reviewed, plan, last)
 }
 
 // The reservation path deliberately excludes file callbacks. Reacquire the
@@ -224,13 +211,5 @@ func (trial *ins01SwappedTrial) interruptFiles(ctx context.Context, r occupiedUp
 // and the absence of pending reports and health acknowledgements. Compare
 // its two additional directory stamps separately from the compact observer.
 func ins01InterruptJournal(full, observed *upgradeJournalSnapshot, data string, agent upgradeJournalStamp) bool {
-	state, stage := data+"/service-agent", data+"/"+terminalStageName
-	if full == nil || observed == nil || agent.Ino == 0 || full.stamps[state] != agent || full.stamps[stage].Ino == 0 {
-		return false
-	}
-	compact := *full
-	compact.stamps = maps.Clone(full.stamps)
-	delete(compact.stamps, state)
-	delete(compact.stamps, stage)
-	return reflect.DeepEqual(&compact, observed)
+	return sameRecoveryJournal(full, observed, data, agent)
 }

@@ -1,5 +1,3 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01interrupt && ins01reboot && !ins01rollback && !ins01fleet && !ins01crash
-
 package serviceinstall
 
 import (
@@ -11,12 +9,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const ins01RebootUnusedProperties = ",ExecMainExitTimestampMonotonic,ActiveEnterTimestampMonotonic,ActiveExitTimestampMonotonic,ExecMainCode,ExecMainStatus"
+const rebootUnusedProperties = ",ExecMainExitTimestampMonotonic,ActiveEnterTimestampMonotonic,ActiveExitTimestampMonotonic,ExecMainCode,ExecMainStatus"
 
 // These are observations of the new boot, not replacements for the old
 // stopped-unit evidence. The caller must retain fresh unit references and
 // exclude service changes before and throughout recovery.
-type ins01RebootStopped struct {
+type rebootStopped struct {
 	root         *os.File
 	installation string
 	boot         string
@@ -31,7 +29,7 @@ type ins01RebootStopped struct {
 // to be initialized inside that exact call. Both samples have already
 // proved zero start, exit and restart history and no invocation or job.
 // All other fields, including the boot and cgroup identities, must match.
-func (s ins01RebootStopped) matchesReload(after ins01RebootStopped, start, end uint64) bool {
+func (s rebootStopped) matchesReload(after rebootStopped, start, end uint64) bool {
 	if start == 0 || end < start || s.node.changed > start || s.helper.changed > start {
 		return false
 	}
@@ -45,22 +43,22 @@ func (s ins01RebootStopped) matchesReload(after ins01RebootStopped, start, end u
 	return s == after
 }
 
-func showINS01RebootUnusedUnit(ctx context.Context, name string) ([]byte, error) {
+func showRebootUnusedUnit(ctx context.Context, name string) ([]byte, error) {
 	if name != nodeUnitName && name != helperUnitName {
 		return nil, ErrRecoveryRequired
 	}
-	return command(ctx, "/usr/bin/systemctl", "show", name, "--all", "--no-pager", "--property="+runningServiceProperties(name)+ins01RebootUnusedProperties)
+	return command(ctx, "/usr/bin/systemctl", "show", name, "--all", "--no-pager", "--property="+runningServiceProperties(name)+rebootUnusedProperties)
 }
 
 // An unused unit may have a zero state-change time. Require the actual
 // start/exit/invocation fields to be empty instead of fabricating a stop.
 // Keep the full effective service policy and canonical property checks.
-func parseINS01RebootUnusedUnit(raw []byte, name string, installed Plan) (upgradeUnitObservation, error) {
+func parseRebootUnusedUnit(raw []byte, name string, installed Plan) (upgradeUnitObservation, error) {
 	var zero upgradeUnitObservation
 	if name != nodeUnitName && name != helperUnitName || installed.Forwarding != nil || len(raw) == 0 || len(raw) > 4096 || raw[len(raw)-1] != '\n' {
 		return zero, ErrRecoveryRequired
 	}
-	properties := runningServiceProperties(name) + ins01RebootUnusedProperties
+	properties := runningServiceProperties(name) + rebootUnusedProperties
 	values := make(map[string]string)
 	for line := range strings.SplitSeq(string(raw[:len(raw)-1]), "\n") {
 		key, value, ok := strings.Cut(line, "=")
@@ -105,8 +103,8 @@ func parseINS01RebootUnusedUnit(raw []byte, name string, installed Plan) (upgrad
 	return u, nil
 }
 
-func observeINS01RebootStopped(ctx context.Context, installed Plan, bootID string, cgroups *os.File) (ins01RebootStopped, error) {
-	var zero ins01RebootStopped
+func observeRebootStopped(ctx context.Context, installed Plan, bootID string, cgroups *os.File) (rebootStopped, error) {
+	var zero rebootStopped
 	if upgradeReviewExpired(ctx) || !bootPattern.MatchString(bootID) || installed.Forwarding != nil || installed.Config.ResourceEnvelope ||
 		installed.Config.Installer.EnableService || !stoppedUpgradeRoot(cgroups) || checkDisabledUpgrade(ctx) != nil {
 		return zero, ErrRecoveryRequired
@@ -115,12 +113,12 @@ func observeINS01RebootStopped(ctx context.Context, installed Plan, bootID strin
 	if unix.Fstat(int(cgroups.Fd()), &root) != nil || root.Dev == 0 {
 		return zero, ErrRecoveryRequired
 	}
-	read := func() (ins01RebootStopped, error) {
+	read := func() (rebootStopped, error) {
 		boot, err := smallText("/proc/sys/kernel/random/boot_id")
 		if err != nil || boot != bootID || upgradeReviewExpired(ctx) || !stoppedUpgradeRoot(cgroups) {
 			return zero, ErrRecoveryRequired
 		}
-		out := ins01RebootStopped{root: cgroups, installation: installed.Digest, boot: boot, device: uint64(root.Dev)}
+		out := rebootStopped{root: cgroups, installation: installed.Digest, boot: boot, device: uint64(root.Dev)}
 		memory, memoryErr := boundedMemoryRead("/proc/meminfo")
 		total, totalErr := memoryTotal(memory)
 		if memoryErr != nil || totalErr != nil || validateMemoryBudget(installed, total) != nil {
@@ -131,11 +129,11 @@ func observeINS01RebootStopped(ctx context.Context, installed Plan, bootID strin
 			name string
 			dst  *upgradeUnitObservation
 		}{{nodeUnitName, &out.node}, {helperUnitName, &out.helper}} {
-			raw, err := showINS01RebootUnusedUnit(ctx, unit.name)
+			raw, err := showRebootUnusedUnit(ctx, unit.name)
 			if err != nil {
 				return zero, ErrRecoveryRequired
 			}
-			*unit.dst, err = parseINS01RebootUnusedUnit(raw, unit.name, installed)
+			*unit.dst, err = parseRebootUnusedUnit(raw, unit.name, installed)
 			if err != nil {
 				return zero, ErrRecoveryRequired
 			}
@@ -159,7 +157,7 @@ func observeINS01RebootStopped(ctx context.Context, installed Plan, bootID strin
 	return first, nil
 }
 
-type ins01RebootHelperSample struct {
+type rebootHelperSample struct {
 	node, helper               upgradeUnitObservation
 	process                    upgradeHelperProcess
 	boot                       string
@@ -169,7 +167,7 @@ type ins01RebootHelperSample struct {
 
 // Retain the original root and system.slice identities while proving the
 // never-started node has no cgroup. The running helper is checked separately.
-func (s ins01RebootStopped) nodeAbsent() bool {
+func (s rebootStopped) nodeAbsent() bool {
 	if s.root == nil || !stoppedUpgradeRoot(s.root) || s.device == 0 || s.groups[0] == 0 || s.groups[1] == 0 {
 		return false
 	}
@@ -190,21 +188,21 @@ func (s ins01RebootStopped) nodeAbsent() bool {
 		stoppedGroupDir(st, s.device) && st.Ino == s.groups[1] && st.Gid == 0 && stoppedUpgradeRoot(s.root)
 }
 
-func observeINS01RebootHelper(ctx context.Context, installed Plan, stopped ins01RebootStopped) (ins01RebootHelperSample, error) {
-	var zero ins01RebootHelperSample
+func observeRebootHelper(ctx context.Context, installed Plan, stopped rebootStopped) (rebootHelperSample, error) {
+	var zero rebootHelperSample
 	if upgradeReviewExpired(ctx) || installed.Digest != stopped.installation || installed.Forwarding != nil || !stopped.nodeAbsent() {
 		return zero, ErrRecoveryRequired
 	}
-	read := func() (ins01RebootHelperSample, error) {
+	read := func() (rebootHelperSample, error) {
 		boot, err := smallText("/proc/sys/kernel/random/boot_id")
 		if err != nil || boot != stopped.boot || upgradeReviewExpired(ctx) || !stopped.nodeAbsent() {
 			return zero, ErrRecoveryRequired
 		}
-		raw, err := showINS01RebootUnusedUnit(ctx, nodeUnitName)
+		raw, err := showRebootUnusedUnit(ctx, nodeUnitName)
 		if err != nil {
 			return zero, ErrRecoveryRequired
 		}
-		node, err := parseINS01RebootUnusedUnit(raw, nodeUnitName, installed)
+		node, err := parseRebootUnusedUnit(raw, nodeUnitName, installed)
 		if err != nil || node != stopped.node {
 			return zero, ErrRecoveryRequired
 		}
@@ -248,7 +246,7 @@ func observeINS01RebootHelper(ctx context.Context, installed Plan, stopped ins01
 		if err != nil || groupErr != nil || dev != stopped.device || ino == 0 || !stopped.nodeAbsent() || upgradeReviewExpired(ctx) {
 			return zero, ErrRecoveryRequired
 		}
-		return ins01RebootHelperSample{node: node, helper: helper, process: proc, boot: boot, device: dev, inode: ino, totalMemory: total, dataMount: mount}, nil
+		return rebootHelperSample{node: node, helper: helper, process: proc, boot: boot, device: dev, inode: ino, totalMemory: total, dataMount: mount}, nil
 	}
 	first, err := read()
 	if err != nil {

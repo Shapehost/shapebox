@@ -1,5 +1,3 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01interrupt && ins01reboot && !ins01rollback && !ins01fleet && !ins01crash
-
 package serviceinstall
 
 import (
@@ -7,7 +5,7 @@ import (
 	"testing"
 )
 
-func ins01RebootStartFixture(t *testing.T) (upgradeHistoricalProof, upgradeJournalPlan) {
+func rebootStartFixture(t *testing.T) (upgradeHistoricalProof, upgradeJournalPlan) {
 	t.Helper()
 	f := newUpgradeFixture(t)
 	f.e.Installed.Config.ResourceEnvelope = false
@@ -21,38 +19,38 @@ func ins01RebootStartFixture(t *testing.T) (upgradeHistoricalProof, upgradeJourn
 		t.Fatal("invalid fixture authority")
 	}
 	proof, plan := upgradeHistoricalProof{f.e, f.now}, upgradeJournalPlan{1, f.b, auth}
-	if !ins01RebootSourceAuthority(proof, plan) {
+	if !rebootSourceAuthority(proof, plan) {
 		t.Fatal("fixture source rejected")
 	}
 	return proof, plan
 }
 
-func TestINS01RebootStartSingleUse(t *testing.T) {
-	var input ins01RebootStartInput
-	if got, err := startINS01RebootHelper(t.Context(), &input); err != ErrRecoveryRequired || got != nil || !input.used.Load() || input.Why == "" {
+func TestRebootStartSingleUse(t *testing.T) {
+	var input rebootStartInput
+	if got, err := startRebootHelper(t.Context(), &input); err != ErrRecoveryRequired || got != nil || !input.used.Load() || input.Why == "" {
 		t.Fatal("invalid helper start did not consume the attempt")
 	}
 	why := input.Why
-	if got, err := startINS01RebootHelper(t.Context(), &input); err != ErrRecoveryRequired || got != nil || input.Why != why {
+	if got, err := startRebootHelper(t.Context(), &input); err != ErrRecoveryRequired || got != nil || input.Why != why {
 		t.Fatal("helper retry changed the failed attempt")
 	}
-	var helper ins01RebootHelper
+	var helper rebootHelper
 	called := false
-	before := func(context.Context, *ins01RebootHelper) error { called = true; return nil }
+	before := func(context.Context, *rebootHelper) error { called = true; return nil }
 	await := func(context.Context, string, func(context.Context) error) error { called = true; return nil }
-	if got, err := startINS01RebootNode(t.Context(), &helper, before, await); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || !helper.nodeUsed.Load() || !helper.failed || called {
+	if got, err := startRebootNode(t.Context(), &helper, before, await); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || !helper.nodeUsed.Load() || !helper.failed || called {
 		t.Fatal("invalid node start did not fail before the callback")
 	}
 	if helper.Why != "reboot-node-input" {
 		t.Fatalf("node failure phase: %q", helper.Why)
 	}
-	if got, err := startINS01RebootNode(t.Context(), &helper, before, await); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || called {
+	if got, err := startRebootNode(t.Context(), &helper, before, await); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || called {
 		t.Fatal("node retry entered the callback")
 	}
 	if helper.Why != "reboot-node-input" {
 		t.Fatal("node retry lost the original failure phase")
 	}
-	var lost ins01RebootHelper
+	var lost rebootHelper
 	if lost.reobserve(t.Context(), runningUpgradeUnits{}) != ErrRecoveryRequired || !lost.failed {
 		t.Fatal("failed reobservation was not permanent")
 	}
@@ -61,10 +59,10 @@ func TestINS01RebootStartSingleUse(t *testing.T) {
 	}
 }
 
-func TestINS01RebootStartAuthority(t *testing.T) {
+func TestRebootStartAuthority(t *testing.T) {
 	for _, name := range []string{"source", "signature", "generation", "plan_version", "intent_expired", "target", "forwarding", "resource_envelope", "writes_state", "floor"} {
 		t.Run(name, func(t *testing.T) {
-			proof, plan := ins01RebootStartFixture(t)
+			proof, plan := rebootStartFixture(t)
 			switch name {
 			case "signature":
 				plan.Authorization.Signature = ""
@@ -85,23 +83,23 @@ func TestINS01RebootStartAuthority(t *testing.T) {
 			case "floor":
 				proof.DataFloor = "v9.9.9"
 			}
-			if ins01RebootSourceAuthority(proof, plan) != (name == "source") {
+			if rebootSourceAuthority(proof, plan) != (name == "source") {
 				t.Fatal("incorrect cold-start authority")
 			}
 		})
 	}
 }
 
-func ins01RebootSampleFixture(t *testing.T) (*ins01RebootHelper, ins01RebootHelperSample, runningUpgradeUnits) {
+func rebootSampleFixture(t *testing.T) (*rebootHelper, rebootHelperSample, runningUpgradeUnits) {
 	t.Helper()
-	proof, plan := ins01RebootStartFixture(t)
+	proof, plan := rebootStartFixture(t)
 	source := upgradeJournalStamp{Dev: 1, Ino: 2, Size: 3}
 	proc := upgradeHelperProcess{pid: 123, start: 5, executable: source, digest: proof.Generation.HelperSHA256}
 	node, active, _ := expectedStoppedUnits(proof.Installed)
 	active.MainPID = proc.pid
 	unit := upgradeUnitObservation{ServiceState: active, control: helperMemoryCgroup, changed: 120, started: 110, invocation: "0123456789abcdef0123456789abcdef"}
-	sample := ins01RebootHelperSample{node: upgradeUnitObservation{ServiceState: node}, helper: unit, process: proc, boot: hiBootB, device: proof.Generation.CgroupDevice, inode: proof.Generation.CgroupInode, totalMemory: proof.Host.MemoryTotalBytes, dataMount: rebootDataMount{100, 4, 101}}
-	h := &ins01RebootHelper{proof: proof, plan: plan, boot: hiBootB, source: source, stopped: ins01RebootStopped{node: sample.node, device: sample.device, totalMemory: sample.totalMemory}, holder: proc, invocation: unit.invocation, sample: sample, from: 100, ready: true, nodeFrom: 190, nodeReturned: 210}
+	sample := rebootHelperSample{node: upgradeUnitObservation{ServiceState: node}, helper: unit, process: proc, boot: hiBootB, device: proof.Generation.CgroupDevice, inode: proof.Generation.CgroupInode, totalMemory: proof.Host.MemoryTotalBytes, dataMount: rebootDataMount{100, 4, 101}}
+	h := &rebootHelper{proof: proof, plan: plan, boot: hiBootB, source: source, stopped: rebootStopped{node: sample.node, device: sample.device, totalMemory: sample.totalMemory}, holder: proc, invocation: unit.invocation, sample: sample, from: 100, ready: true, nodeFrom: 190, nodeReturned: 210}
 	h.nodeUsed.Store(true)
 	node.ActiveState, node.SubState, node.MainPID = "active", "running", 124
 	u := runningUpgradeUnits{node: upgradeUnitObservation{ServiceState: node, control: nodeMemoryCgroup, changed: 201, started: 200, invocation: "abcdef0123456789abcdef0123456789"}, helper: unit, process: proc,
@@ -112,10 +110,10 @@ func ins01RebootSampleFixture(t *testing.T) (*ins01RebootHelper, ins01RebootHelp
 	return h, sample, u
 }
 
-func TestINS01RebootHelperSample(t *testing.T) {
+func TestRebootHelperSample(t *testing.T) {
 	for _, name := range []string{"exact", "boot", "node_started", "process", "executable", "candidate", "invocation", "early", "late", "device", "inode", "memory", "mount", "namespace", "missing_mount", "missing_namespace", "active", "group", "failed"} {
 		t.Run(name, func(t *testing.T) {
-			h, sample, _ := ins01RebootSampleFixture(t)
+			h, sample, _ := rebootSampleFixture(t)
 			switch name {
 			case "boot":
 				sample.boot = h.proof.Generation.BootID
@@ -163,8 +161,8 @@ func TestINS01RebootHelperSample(t *testing.T) {
 	}
 }
 
-func TestINS01RebootStartingInvocation(t *testing.T) {
-	h, _, u := ins01RebootSampleFixture(t)
+func TestRebootStartingInvocation(t *testing.T) {
+	h, _, u := rebootSampleFixture(t)
 	// Before exec, only the manager's observation is available. It can
 	// pin the wait, but must never count as a verified running process.
 	first := runningUpgradeUnits{bootID: u.bootID, node: u.node, helper: u.helper}
@@ -188,10 +186,10 @@ func TestINS01RebootStartingInvocation(t *testing.T) {
 	}
 }
 
-func TestINS01RebootRunningSample(t *testing.T) {
+func TestRebootRunningSample(t *testing.T) {
 	for _, name := range []string{"exact", "boot", "helper", "helper_process", "node_pid", "node_start", "node_executable", "candidate", "invocation", "early", "late", "device", "inode", "node_group", "supervisor_group", "forwarding", "active", "control", "unstarted", "failed"} {
 		t.Run(name, func(t *testing.T) {
-			h, _, u := ins01RebootSampleFixture(t)
+			h, _, u := rebootSampleFixture(t)
 			switch name {
 			case "boot":
 				u.bootID = h.proof.Generation.BootID
@@ -242,8 +240,8 @@ func TestINS01RebootRunningSample(t *testing.T) {
 	}
 }
 
-func TestINS01RebootMemoryObservation(t *testing.T) {
-	h, sample, _ := ins01RebootSampleFixture(t)
+func TestRebootMemoryObservation(t *testing.T) {
+	h, sample, _ := rebootSampleFixture(t)
 	historical := h.proof.Host.MemoryTotalBytes
 	sample.totalMemory += 8192
 	h.stopped.totalMemory = sample.totalMemory

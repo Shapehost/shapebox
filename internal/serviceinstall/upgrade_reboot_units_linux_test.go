@@ -1,5 +1,3 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01interrupt && ins01reboot && !ins01rollback && !ins01fleet && !ins01crash
-
 package serviceinstall
 
 import (
@@ -7,8 +5,8 @@ import (
 	"testing"
 )
 
-func TestINS01RebootReloadContinuity(t *testing.T) {
-	before := ins01RebootStopped{installation: "source", boot: "second", device: 12, groups: [5]uint64{1, 2}}
+func TestRebootReloadContinuity(t *testing.T) {
+	before := rebootStopped{installation: "source", boot: "second", device: 12, groups: [5]uint64{1, 2}}
 	after := before
 	after.node.changed, after.helper.changed = 40, 50
 	if !before.matchesReload(before, 40, 50) || !before.matchesReload(after, 40, 50) ||
@@ -25,14 +23,14 @@ func TestINS01RebootReloadContinuity(t *testing.T) {
 	if after.matchesReload(changed, 51, 52) {
 		t.Fatal("existing change stamp replaced")
 	}
-	for _, mutate := range []func(*ins01RebootStopped){
-		func(s *ins01RebootStopped) { s.boot = "other" },
-		func(s *ins01RebootStopped) { s.installation = "other" },
-		func(s *ins01RebootStopped) { s.device++ },
-		func(s *ins01RebootStopped) { s.groups[1]++ },
-		func(s *ins01RebootStopped) { s.node.started = 45 },
-		func(s *ins01RebootStopped) { s.helper.invocation = "new" },
-		func(s *ins01RebootStopped) { s.helper.ActiveState = "active" },
+	for _, mutate := range []func(*rebootStopped){
+		func(s *rebootStopped) { s.boot = "other" },
+		func(s *rebootStopped) { s.installation = "other" },
+		func(s *rebootStopped) { s.device++ },
+		func(s *rebootStopped) { s.groups[1]++ },
+		func(s *rebootStopped) { s.node.started = 45 },
+		func(s *rebootStopped) { s.helper.invocation = "new" },
+		func(s *rebootStopped) { s.helper.ActiveState = "active" },
 	} {
 		changed = after
 		mutate(&changed)
@@ -42,7 +40,7 @@ func TestINS01RebootReloadContinuity(t *testing.T) {
 	}
 }
 
-func ins01RebootUnusedFixture(name, state, changed string) string {
+func rebootUnusedFixture(name, state, changed string) string {
 	policy := nodePolicyFixture
 	if name == helperUnitName {
 		policy = helperPolicyFixture
@@ -53,15 +51,15 @@ func ins01RebootUnusedFixture(name, state, changed string) string {
 		"ExecMainExitTimestampMonotonic=0\nActiveEnterTimestampMonotonic=0\nActiveExitTimestampMonotonic=0\nExecMainCode=0\nExecMainStatus=0\n"
 }
 
-func TestINS01RebootUnusedUnits(t *testing.T) {
+func TestRebootUnusedUnits(t *testing.T) {
 	for _, name := range []string{nodeUnitName, helperUnitName} {
 		for _, state := range []string{"enabled", "disabled"} {
 			for _, changed := range []string{"0", "100"} {
 				t.Run(name+"/"+state+"/"+changed, func(t *testing.T) {
 					var p Plan
 					p.Config.Installer.EnableService = state == "enabled"
-					raw := ins01RebootUnusedFixture(name, state, changed)
-					got, err := parseINS01RebootUnusedUnit([]byte(raw), name, p)
+					raw := rebootUnusedFixture(name, state, changed)
+					got, err := parseRebootUnusedUnit([]byte(raw), name, p)
 					if err != nil || got.MainPID != 0 || got.control != "" || got.invocation != "" || got.started != 0 || (got.changed == 0) != (changed == "0") {
 						t.Fatal("lost actual never-started state", got, err)
 					}
@@ -71,15 +69,15 @@ func TestINS01RebootUnusedUnits(t *testing.T) {
 	}
 }
 
-func TestINS01RebootUnusedUnitRefusals(t *testing.T) {
+func TestRebootUnusedUnitRefusals(t *testing.T) {
 	for _, name := range []string{nodeUnitName, helperUnitName} {
 		t.Run(name, func(t *testing.T) {
 			var p Plan
 			p.Config.Installer.EnableService = true
-			raw := ins01RebootUnusedFixture(name, "enabled", "0")
+			raw := rebootUnusedFixture(name, "enabled", "0")
 			reject := func(label, input string) {
 				t.Helper()
-				if got, err := parseINS01RebootUnusedUnit([]byte(input), name, p); err != ErrRecoveryRequired || got != (upgradeUnitObservation{}) {
+				if got, err := parseRebootUnusedUnit([]byte(input), name, p); err != ErrRecoveryRequired || got != (upgradeUnitObservation{}) {
 					t.Fatalf("accepted %s: %+v %v", label, got, err)
 				}
 			}

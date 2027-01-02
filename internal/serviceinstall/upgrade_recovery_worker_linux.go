@@ -1,5 +1,3 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch
-
 package serviceinstall
 
 import (
@@ -16,14 +14,14 @@ import (
 // active agent replaces its retention record even when no work is pending.
 // A new flock here would leave a gap between reconstruction and review.
 // The lifetime lock file belongs to the node until it actually stops.
-type ins01WorkerHold struct {
+type recoveryWorkerHold struct {
 	file            *os.File
 	state           restoredObserverState
 	dev, ino, mount uint64
 	lost            atomic.Bool
 }
 
-func (h *ins01WorkerHold) retain(ctx context.Context, state restoredObserverState, cycle *os.File) error {
+func (h *recoveryWorkerHold) retain(ctx context.Context, state restoredObserverState, cycle *os.File) error {
 	if h == nil || h.file != nil || h.lost.Load() || upgradeReviewExpired(ctx) || state.data == nil || state.agent == nil || cycle == nil {
 		return ErrRecoveryRequired
 	}
@@ -45,7 +43,7 @@ func (h *ins01WorkerHold) retain(ctx context.Context, state restoredObserverStat
 	return nil
 }
 
-func (h *ins01WorkerHold) close() error {
+func (h *recoveryWorkerHold) close() error {
 	if h.file == nil {
 		return nil
 	}
@@ -58,7 +56,7 @@ func (h *ins01WorkerHold) close() error {
 // Check the original open description, the borrowed state and the live
 // name. This is only an exclusion check. The installer separately compares
 // complete journal stamps around its observations and authorized writes.
-func (h *ins01WorkerHold) intact(ctx context.Context) bool {
+func (h *recoveryWorkerHold) intact(ctx context.Context) bool {
 	if h == nil || h.lost.Load() || h.file == nil || h.state.data == nil || upgradeReviewExpired(ctx) {
 		return false
 	}

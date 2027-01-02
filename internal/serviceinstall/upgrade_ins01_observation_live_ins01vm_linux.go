@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"maps"
 	"reflect"
 	"time"
 
@@ -165,27 +164,7 @@ func (o *ins01ForwardObserver) check(ctx context.Context, confirmed bool) bool {
 // Existing bytes and identities remain immutable. Only the active attempt's
 // directory may change its stamp when the writer appends a linked suffix.
 func ins01ObservationExtends(root string, before, after *upgradeJournalSnapshot) bool {
-	if before == nil || after == nil || len(before.attempts) != 1 || !reflect.DeepEqual(before.attempts, after.attempts) ||
-		!maps.Equal(before.install, after.install) {
-		return false
-	}
-	dir := before.attempts[0]
-	active := root + "/service-upgrade/" + dir
-	if before.stamps[active].Ino == 0 {
-		return false
-	}
-	for path, old := range before.stamps {
-		seen, ok := after.stamps[path]
-		if !ok || seen.Dev != old.Dev || seen.Ino != old.Ino || path != active && seen != old {
-			return false
-		}
-	}
-	for name, raw := range before.records[dir] {
-		if after.records[dir][name] != raw {
-			return false
-		}
-	}
-	return true
+	return recoveryJournalExtends(root, before, after)
 }
 
 func (o *ins01ForwardObserver) readFiles(ctx context.Context, first bool) bool {
