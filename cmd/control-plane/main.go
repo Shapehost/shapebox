@@ -410,6 +410,11 @@ func run() error {
 			return errors.New("upgrade observation unavailable")
 		}
 		defer stopObserver()
+		stopInspection, err := startInstalledReportInspection(stopCtx, rawDashboard)
+		if err != nil {
+			return errors.New("installed report inspection unavailable")
+		}
+		defer stopInspection()
 	}
 	stopMaintenance := startControlPlaneMaintenance(stopCtx, *historicalRecovery, func(ctx context.Context) {
 		maintainExecPrivacy(ctx, machineStore, observability.observeLoop)

@@ -148,6 +148,12 @@ func (f *upgradeSettlementCase) check(t *testing.T, state string) {
 	if err := matchCompletedUpgradeRetry(f.ctx, f.db, f.node, f.leaf, r.Head.InstallSHA256, r.Head.PublicKey, r.Report); err != nil {
 		t.Fatal("retry after lost response", err)
 	}
+	f.checkRetainedReport(t, state)
+}
+
+func (f *upgradeSettlementCase) checkRetainedReport(t *testing.T, state string) {
+	t.Helper()
+	r := f.review
 	var ok bool
 	err := f.db.QueryRowContext(f.ctx, `SELECT reported_at IS NOT NULL AND receipt=$1 AND report_sha256=sha256($1::bytea)
  AND authorization_state=$2 FROM node_upgrade_outcomes WHERE node_id=$3 AND sequence=1`, r.Receipt, state, f.node).Scan(&ok)

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -18,6 +19,11 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
+type upgradeSettlementCheck struct {
+	budget  time.Duration
+	confirm func(context.Context, *x509.Certificate, enrollment.Node, int64, []byte) (upgradegrant.SettlementAck, error)
+}
+
 // EnableUpgradeSettlementReadback pins one installation before serving on
 // the final TLS handler. The caller must independently verify the node,
 // installation receipt and execution public key. An HTTP request cannot
@@ -32,15 +38,22 @@ func EnableUpgradeSettlementReadback(handler http.Handler, node, install, public
 	if err != nil {
 		return err
 	}
+	return h.registerUpgradeSettlement(node, upgradeSettlementCheck{time.Second, reader.Confirm})
+}
+
+func (h *Handler) registerUpgradeSettlement(node string, check upgradeSettlementCheck) error {
+	if check.budget <= 0 || check.budget > 8*time.Second || check.confirm == nil {
+		return machines.ErrInvalid
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.upgradeSettlements[node] != nil {
+	if _, exists := h.upgradeSettlements[node]; exists {
 		return machines.ErrConflict
 	}
 	if h.upgradeSettlements == nil {
-		h.upgradeSettlements = make(map[string]*machines.UpgradeSettlementReader)
+		h.upgradeSettlements = make(map[string]upgradeSettlementCheck)
 	}
-	h.upgradeSettlements[node] = reader
+	h.upgradeSettlements[node] = check
 	return nil
 }
 
@@ -383,19 +396,20 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	// Budget only the optional comparison. A slow heartbeat still gets its
 	// full request lifetime and never waits an extra second for readback.
-	until := time.Now().Add(time.Second)
+	started := time.Now()
 	node, err := h.enrollment.Heartbeat(r.Context(), r.TLS.PeerCertificates[0], input.Sequence, input.Capabilities)
 	if err != nil {
 		nodeError(w, err)
 		return
 	}
 	h.mu.Lock()
-	reader := h.upgradeSettlements[node.ID]
+	check, registered := h.upgradeSettlements[node.ID]
 	h.mu.Unlock()
-	if reader != nil && r.URL.Path == "/v1/nodes/heartbeat" && r.URL.RawPath == "" && time.Now().Before(until) {
+	until := started.Add(check.budget)
+	if registered && r.URL.Path == "/v1/nodes/heartbeat" && r.URL.RawPath == "" && time.Now().Before(until) {
 		step, cancel := context.WithDeadline(r.Context(), until)
 		defer cancel()
-		ack, err := reader.Confirm(step, r.TLS.PeerCertificates[0], node, input.Sequence, input.Capabilities)
+		ack, err := check.confirm(step, r.TLS.PeerCertificates[0], node, input.Sequence, input.Capabilities)
 		if err == nil && step.Err() == nil && time.Now().Before(until) && ack.Node == node.ID {
 			writeJSON(w, 200, struct {
 				enrollment.Node

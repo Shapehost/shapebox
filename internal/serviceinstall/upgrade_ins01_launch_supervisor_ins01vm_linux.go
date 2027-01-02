@@ -21,6 +21,12 @@ type ins01ForwardRecorder interface {
 	target(context.Context, *ins01LaunchDraft, upgradegrant.Terminal) error
 }
 
+// Only an explicitly selected report rehearsal extends the observation
+// beyond the joined installer. Ordinary fleet recording stops at target.
+type ins01ForwardCompletion interface {
+	complete(context.Context, *ins01LaunchSession, upgradegrant.Terminal) string
+}
+
 // Only the separately tagged interruption trial withholds an acknowledgement.
 // Its verdict is separate from the terminal that an ordinary launch needs.
 type ins01InterruptProbe interface {
@@ -270,6 +276,11 @@ func (d *ins01LaunchDraft) run(ctx context.Context, r ins01LaunchRequest, in INS
 	}
 	if in.recorder != nil && in.recorder.target(step, d, terminal) != nil {
 		return zero, "launch-fleet-target"
+	}
+	if report, ok := in.recorder.(ins01ForwardCompletion); ok {
+		if refusal := report.complete(step, s, terminal); refusal != "" {
+			return zero, refusal
+		}
 	}
 	return terminal, ""
 }
