@@ -1,0 +1,195 @@
+//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01interrupt && ins01reboot && !ins01rollback && !ins01fleet && !ins01crash
+
+package serviceinstall
+
+import (
+	"context"
+	"testing"
+)
+
+func ins01RebootStartFixture(t *testing.T) (upgradeHistoricalProof, upgradeJournalPlan) {
+	t.Helper()
+	f := newUpgradeFixture(t)
+	f.e.Installed.Config.ResourceEnvelope = false
+	f.e.Installed = sealFixture(f.e.Installed)
+	f.b.FromPlanSHA256 = f.e.Installed.Digest
+	f.e.Generation.ResourceEnvelope = nil
+	f.b.GenerationSHA256 = f.e.Generation.SHA256()
+	f.a.GenerationSHA256 = f.b.GenerationSHA256
+	var auth upgradeAuthorization
+	if !canonicalUpgradeRecord(string(f.sign(t)), &auth) {
+		t.Fatal("invalid fixture authority")
+	}
+	proof, plan := upgradeHistoricalProof{f.e, f.now}, upgradeJournalPlan{1, f.b, auth}
+	if !ins01RebootSourceAuthority(proof, plan) {
+		t.Fatal("fixture source rejected")
+	}
+	return proof, plan
+}
+
+func TestINS01RebootStartSingleUse(t *testing.T) {
+	var input ins01RebootStartInput
+	if got, err := startINS01RebootHelper(t.Context(), &input); err != ErrRecoveryRequired || got != nil || !input.used.Load() || input.Why == "" {
+		t.Fatal("invalid helper start did not consume the attempt")
+	}
+	why := input.Why
+	if got, err := startINS01RebootHelper(t.Context(), &input); err != ErrRecoveryRequired || got != nil || input.Why != why {
+		t.Fatal("helper retry changed the failed attempt")
+	}
+	var helper ins01RebootHelper
+	called := false
+	before := func(context.Context, *ins01RebootHelper) error { called = true; return nil }
+	if got, err := startINS01RebootNode(t.Context(), &helper, before); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || !helper.nodeUsed.Load() || !helper.failed || called {
+		t.Fatal("invalid node start did not fail before the callback")
+	}
+	if got, err := startINS01RebootNode(t.Context(), &helper, before); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || called {
+		t.Fatal("node retry entered the callback")
+	}
+	var lost ins01RebootHelper
+	if lost.reobserve(t.Context(), runningUpgradeUnits{}) != ErrRecoveryRequired || !lost.failed {
+		t.Fatal("failed reobservation was not permanent")
+	}
+}
+
+func TestINS01RebootStartAuthority(t *testing.T) {
+	for _, name := range []string{"source", "signature", "generation", "plan_version", "intent_expired", "target", "forwarding", "resource_envelope", "writes_state", "floor"} {
+		t.Run(name, func(t *testing.T) {
+			proof, plan := ins01RebootStartFixture(t)
+			switch name {
+			case "signature":
+				plan.Authorization.Signature = ""
+			case "generation":
+				plan.Binding.GenerationSHA256 = hash([]byte("other"))
+			case "plan_version":
+				plan.Version++
+			case "intent_expired":
+				proof.IntentTime = plan.Authorization.Payload.ExpiresAt
+			case "target":
+				plan.Binding.TargetAgentSHA256 = proof.Generation.HelperSHA256
+			case "forwarding":
+				proof.Installed.Forwarding = &ForwardingPlan{}
+			case "resource_envelope":
+				proof.Installed.Config.ResourceEnvelope = true
+			case "writes_state":
+				proof.Compat.Record.HelperStartWritesState = true
+			case "floor":
+				proof.DataFloor = "v9.9.9"
+			}
+			if ins01RebootSourceAuthority(proof, plan) != (name == "source") {
+				t.Fatal("incorrect cold-start authority")
+			}
+		})
+	}
+}
+
+func ins01RebootSampleFixture(t *testing.T) (*ins01RebootHelper, ins01RebootHelperSample, runningUpgradeUnits) {
+	t.Helper()
+	proof, plan := ins01RebootStartFixture(t)
+	source := upgradeJournalStamp{Dev: 1, Ino: 2, Size: 3}
+	proc := upgradeHelperProcess{pid: 123, start: 5, executable: source, digest: proof.Generation.HelperSHA256}
+	node, active, _ := expectedStoppedUnits(proof.Installed)
+	active.MainPID = proc.pid
+	unit := upgradeUnitObservation{ServiceState: active, control: helperMemoryCgroup, changed: 120, started: 110, invocation: "0123456789abcdef0123456789abcdef"}
+	sample := ins01RebootHelperSample{node: upgradeUnitObservation{ServiceState: node}, helper: unit, process: proc, boot: hiBootB, device: proof.Generation.CgroupDevice, inode: proof.Generation.CgroupInode, totalMemory: proof.Host.MemoryTotalBytes}
+	h := &ins01RebootHelper{proof: proof, plan: plan, boot: hiBootB, source: source, stopped: ins01RebootStopped{node: sample.node, device: sample.device}, holder: proc, invocation: unit.invocation, sample: sample, from: 100, ready: true, nodeFrom: 190, nodeReturned: 210}
+	h.nodeUsed.Store(true)
+	node.ActiveState, node.SubState, node.MainPID = "active", "running", 124
+	u := runningUpgradeUnits{node: upgradeUnitObservation{ServiceState: node, control: nodeMemoryCgroup, changed: 201, started: 200, invocation: "abcdef0123456789abcdef0123456789"}, helper: unit, process: proc,
+		nodeProcess: upgradeHelperProcess{pid: 124, start: 8, executable: source, digest: proof.Generation.HelperSHA256}, bootID: hiBootB, cgroupDevice: sample.device, cgroupInode: sample.inode, nodeInode: 80, supervisorInode: 81}
+	if !h.matchesHelper(sample, 130) || !h.matchesRunning(u) {
+		t.Fatal("valid repeated-number new-boot fixture refused")
+	}
+	return h, sample, u
+}
+
+func TestINS01RebootHelperSample(t *testing.T) {
+	for _, name := range []string{"exact", "boot", "node_started", "process", "executable", "candidate", "invocation", "early", "late", "device", "inode", "memory", "active", "group", "failed"} {
+		t.Run(name, func(t *testing.T) {
+			h, sample, _ := ins01RebootSampleFixture(t)
+			switch name {
+			case "boot":
+				sample.boot = h.proof.Generation.BootID
+			case "node_started":
+				sample.node.started = 1
+			case "process":
+				sample.process.start++
+			case "executable":
+				sample.process.executable.Ino++
+			case "candidate":
+				sample.process.digest = h.plan.Binding.TargetAgentSHA256
+			case "invocation":
+				sample.helper.invocation = "abcdef0123456789abcdef0123456789"
+			case "early":
+				sample.helper.started = h.from - 1
+			case "late":
+				sample.helper.changed = 131
+			case "device":
+				sample.device++
+			case "inode":
+				sample.inode = 0
+			case "memory":
+				sample.totalMemory++
+			case "active":
+				sample.helper.ActiveState = "activating"
+			case "group":
+				sample.helper.control += "/supervisor"
+			case "failed":
+				h.failed = true
+			}
+			if h.matchesHelper(sample, 130) != (name == "exact") {
+				t.Fatal("incorrect first-helper sample")
+			}
+		})
+	}
+}
+
+func TestINS01RebootRunningSample(t *testing.T) {
+	for _, name := range []string{"exact", "boot", "helper", "helper_process", "node_pid", "node_start", "node_executable", "candidate", "invocation", "early", "late", "device", "inode", "node_group", "supervisor_group", "forwarding", "active", "control", "unstarted", "failed"} {
+		t.Run(name, func(t *testing.T) {
+			h, _, u := ins01RebootSampleFixture(t)
+			switch name {
+			case "boot":
+				u.bootID = h.proof.Generation.BootID
+			case "helper":
+				u.helper.invocation = u.node.invocation
+			case "helper_process":
+				u.process.start++
+			case "node_pid":
+				u.nodeProcess.pid++
+			case "node_start":
+				u.nodeProcess.start = u.process.start
+			case "node_executable":
+				u.nodeProcess.executable.Ino++
+			case "candidate":
+				u.nodeProcess.digest = h.plan.Binding.TargetAgentSHA256
+			case "invocation":
+				u.node.invocation = h.invocation
+			case "early":
+				u.node.started = h.nodeFrom - 1
+			case "late":
+				u.node.changed = h.nodeReturned + 1
+			case "device":
+				u.cgroupDevice++
+			case "inode":
+				u.cgroupInode++
+			case "node_group":
+				u.nodeInode = 0
+			case "supervisor_group":
+				u.supervisorInode = 0
+			case "forwarding":
+				u.forwarding.changed = 1
+			case "active":
+				u.node.ActiveState = "failed"
+			case "control":
+				u.node.control += "/child"
+			case "unstarted":
+				h.nodeUsed.Store(false)
+			case "failed":
+				h.failed = true
+			}
+			if h.matchesRunning(u) != (name == "exact") {
+				t.Fatal("incorrect first-node sample")
+			}
+		})
+	}
+}
