@@ -4,7 +4,9 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"log"
 	"net"
 	"net/http"
@@ -52,11 +54,28 @@ func StartINS01ReportInspection(parent context.Context, handler http.Handler, co
 }
 
 type ins01ReportCheck struct {
-	ctx     context.Context
-	conn    *net.UnixConn
-	stream  *machines.INS01ReportStream
-	reader  *machines.UpgradeSettlementReader
-	claimed atomic.Bool
+	ctx    context.Context
+	conn   *net.UnixConn
+	stream *machines.INS01ReportStream
+	reader *machines.UpgradeSettlementReader
+	first  atomic.Int64
+	done   atomic.Bool
+}
+
+// Reject a different (even concurrently valid) certificate before claiming
+// the single inspection. No retry can read through an in-flight post-check.
+func (s *ins01ReportCheck) admit(leaf *x509.Certificate, pin machines.UpgradeReportObservation, seq int64) (first, ok bool) {
+	if leaf == nil || len(leaf.Raw) == 0 || seq <= pin.FirstSequence {
+		return false, false
+	}
+	fp := sha256.Sum256(leaf.Raw)
+	if hex.EncodeToString(fp[:]) != pin.Fingerprint {
+		return false, false
+	}
+	if s.first.CompareAndSwap(0, seq) {
+		return true, true
+	}
+	return false, s.done.Load() && seq > s.first.Load()
 }
 
 // The first matching heartbeat invokes the inspector exactly once. A
@@ -66,10 +85,14 @@ func (s *ins01ReportCheck) confirm(ctx context.Context, leaf *x509.Certificate, 
 	var zero upgradegrant.SettlementAck
 	pin := s.stream.Observation()
 	terminal, generation, _, ok := upgradegrant.ParseTerminalCapabilities(raw)
-	if !ok || node.ID != pin.Node || generation != pin.Generation || terminal != pin.Report || seq <= pin.FirstSequence || s.ctx.Err() != nil {
+	if !ok || node.ID != pin.Node || generation != pin.Generation || terminal != pin.Report || ctx.Err() != nil || s.ctx.Err() != nil {
 		return zero, machines.ErrConflict
 	}
-	if !s.claimed.CompareAndSwap(false, true) {
+	first, ok := s.admit(leaf, pin, seq)
+	if !ok {
+		return zero, machines.ErrConflict
+	}
+	if !first {
 		ack, err := s.reader.Confirm(ctx, leaf, node, seq, raw)
 		if err != nil || !ack.Matches(pin.Node, pin.Report) || ctx.Err() != nil || s.ctx.Err() != nil {
 			return zero, machines.ErrConflict
@@ -77,6 +100,7 @@ func (s *ins01ReportCheck) confirm(ctx context.Context, leaf *x509.Certificate, 
 		log.Printf("INS01 matched retained report sequence=%d receipt=%s", seq, ack.Report.Receipt)
 		return ack, nil
 	}
+	defer s.done.Store(true)
 	defer s.conn.Close()
 	ack, err := s.reader.ConfirmInspected(ctx, leaf, node, seq, raw, pin, s.stream.Inspect)
 	if err != nil || !ack.Matches(pin.Node, pin.Report) || s.stream.Finish(ctx, ack) != nil || ctx.Err() != nil || s.ctx.Err() != nil {
