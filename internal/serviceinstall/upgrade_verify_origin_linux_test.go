@@ -103,6 +103,19 @@ func TestVerifyRebootOrigin(t *testing.T) {
 	}
 }
 
+func TestVerifyRebootArchivePath(t *testing.T) {
+	var v rebootReadback
+	for _, pair := range [][2]string{
+		{"relative", "launch-reboot"}, {"/a/../b", "launch-owner"},
+		{"/a", ".."}, {"/a", "child/launch-intent"}, {"/a", "/"},
+		{strings.Repeat("/a", 2047), "launch-reboot"},
+	} {
+		if dir, err := v.archive(pair[0], pair[1]); dir != nil || !errors.Is(err, ErrRecoveryRequired) || len(v.close) != 0 {
+			t.Fatal("accepted invalid recovery path")
+		}
+	}
+}
+
 func TestVerifyRebootRelease(t *testing.T) {
 	var order []int
 	var r rebootReadback

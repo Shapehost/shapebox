@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
+	"github.com/shapehost/shapebox/internal/hostpath"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
@@ -26,6 +27,14 @@ func (v *rebootReadback) directory(name string) (*os.File, error) {
 		v.close = append(v.close, d.Close)
 	}
 	return d, err
+}
+
+func (v *rebootReadback) archive(root, name string) (*os.File, error) {
+	dir, err := hostpath.Join(root, name)
+	if err != nil || len(dir) > 4095 {
+		return nil, ErrRecoveryRequired
+	}
+	return v.directory(dir)
 }
 
 func (v *rebootReadback) release() error {
@@ -59,7 +68,7 @@ func checkRebootRollback(parent context.Context, planPath, recoveryDir string, w
 	if err != nil {
 		return VerifiedReboot{}, verificationRefusal("original plan")
 	}
-	checkpoints, err := v.directory(filepath.Join(recoveryDir, "launch-reboot"))
+	checkpoints, err := v.archive(recoveryDir, "launch-reboot")
 	if err != nil {
 		return VerifiedReboot{}, verificationRefusal("checkpoint directory")
 	}
@@ -69,7 +78,7 @@ func checkRebootRollback(parent context.Context, planPath, recoveryDir string, w
 	}
 	// Neither the owner slot nor its separate intent archive may be recreated.
 	// Take the existing owner's lock before DATA and the service directories.
-	owner, err := v.directory(filepath.Join(recoveryDir, "launch-owner"))
+	owner, err := v.archive(recoveryDir, "launch-owner")
 	if err != nil {
 		return VerifiedReboot{}, verificationRefusal("service owner")
 	}
@@ -78,7 +87,7 @@ func checkRebootRollback(parent context.Context, planPath, recoveryDir string, w
 		return VerifiedReboot{}, verificationRefusal("owner lock")
 	}
 	v.close = append(v.close, func() error { return unix.Close(fd) })
-	intent, err := v.directory(filepath.Join(recoveryDir, "launch-intent"))
+	intent, err := v.archive(recoveryDir, "launch-intent")
 	if err != nil {
 		return VerifiedReboot{}, verificationRefusal("intent archive")
 	}
