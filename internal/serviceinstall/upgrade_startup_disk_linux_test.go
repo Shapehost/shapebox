@@ -139,7 +139,7 @@ func TestUpgradeStartupDisk(t *testing.T) {
 			t.Fatal("ignored startup change during manager check")
 		}
 	})
-	for _, name := range []string{"stable", "new-entry", "removed-entry", "replaced-wants", "changed-wants", "new-dependency", "new-drop-in", "replaced-root", "closed-dependency"} {
+	for _, name := range []string{"stable", "new-entry", "removed-entry", "replaced-wants", "changed-wants", "new-dependency", "new-drop-in", "replaced-root", "closed-dependency", "closed-watch"} {
 		t.Run("changed/"+name, func(t *testing.T) {
 			base := rootFixture(t)
 			root := filepath.Join(base, "system")
@@ -172,6 +172,8 @@ func TestUpgradeStartupDisk(t *testing.T) {
 				journalOK(t, os.MkdirAll(wants, 0755))
 			case "closed-dependency":
 				journalOK(t, pin.dependencies[0].dir.Close())
+			case "closed-watch":
+				journalOK(t, pin.changes.Close())
 			}
 			if pin.intact() != (name == "stable") {
 				t.Fatal("changed disk observation accepted")

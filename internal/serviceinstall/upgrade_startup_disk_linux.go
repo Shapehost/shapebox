@@ -40,6 +40,7 @@ type upgradeStartupDiskPin struct {
 	root         *os.File
 	expected     string
 	stamp        upgradeJournalStamp
+	changes      *os.File
 	dependencies []upgradeStartupDependency
 }
 
@@ -69,13 +70,29 @@ func pinUpgradeStartupDisk(root *os.File, expected string) (*upgradeStartupDiskP
 	if unix.Fstat(int(root.Fd()), &st) != nil || st.Uid != 0 || st.Gid != 0 || st.Nlink == 0 {
 		return nil, ErrRecoveryRequired
 	}
-	p := &upgradeStartupDiskPin{root: root, expected: expected, stamp: interruptedStamp(st)}
+	notify, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	p := &upgradeStartupDiskPin{root: root, expected: expected, stamp: interruptedStamp(st), changes: os.NewFile(uintptr(notify), "startup changes")}
 	ready := false
 	defer func() {
 		if !ready {
 			p.close()
 		}
 	}()
+	// A temporary link can be both created and removed in one timestamp
+	// tick. Retain every event until the end of the observation, including
+	// watch loss and overflow. Refuse aliases to a previously watched inode.
+	watch := func(path string) bool {
+		const events = unix.IN_ATTRIB | unix.IN_CREATE | unix.IN_MODIFY | unix.IN_DELETE |
+			unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_MOVE_SELF | unix.IN_DELETE_SELF
+		_, err := unix.InotifyAddWatch(notify, path, events|unix.IN_ONLYDIR|unix.IN_DONT_FOLLOW|unix.IN_MASK_CREATE)
+		return err == nil
+	}
+	if !watch(expected) || !rollbackRootMatches(root, expected) {
+		return nil, ErrRecoveryRequired
+	}
 	// Use a fresh directory description, never the caller's current offset.
 	fd, err := interruptedOpen(int(root.Fd()), ".", unix.O_DIRECTORY)
 	if err != nil {
@@ -105,7 +122,7 @@ func pinUpgradeStartupDisk(root *os.File, expected string) (*upgradeStartupDiskP
 		var ok bool
 		d.stamp, ok = d.observe(root)
 		p.dependencies = append(p.dependencies, d)
-		if !ok || !d.absent() {
+		if !ok || !watch(d.dir.Name()) || !d.absent() {
 			return nil, ErrRecoveryRequired
 		}
 	}
@@ -155,11 +172,20 @@ func (p *upgradeStartupDiskPin) intact() bool {
 			return false
 		}
 	}
-	return rollbackRootMatches(p.root, p.expected) && unix.Fstat(int(p.root.Fd()), &st) == nil && interruptedStamp(st) == p.stamp
+	if !rollbackRootMatches(p.root, p.expected) || unix.Fstat(int(p.root.Fd()), &st) != nil || interruptedStamp(st) != p.stamp ||
+		p.changes == nil || p.changes.Fd() == ^uintptr(0) {
+		return false
+	}
+	seen := []unix.PollFd{{Fd: int32(p.changes.Fd()), Events: unix.POLLIN}}
+	n, err := unix.Poll(seen, 0)
+	return err == nil && n == 0 && seen[0].Revents == 0
 }
 
 func (p *upgradeStartupDiskPin) close() error {
 	var result error
+	if p.changes.Close() != nil {
+		result = ErrRecoveryRequired
+	}
 	for _, d := range p.dependencies {
 		if d.dir.Close() != nil {
 			result = ErrRecoveryRequired
