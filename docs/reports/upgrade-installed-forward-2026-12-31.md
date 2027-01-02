@@ -71,6 +71,8 @@ The reason for the earlier refusal remains unresolved. A separate
 [installed rollback](upgrade-installed-rollback-2026-12-31.md) restored
 the source before admission reopened. A
 [second forward upgrade](upgrade-installed-forward-inventory-2026-12-31.md)
-passed the fleet and process checks. Repeatability, recovery after
-interruption, forward control-plane settlement and supported operator
-tooling still need separate evidence. See the [open finding](../security/findings-register.md#ins-01).
+passed the fleet and process checks. Later installations exercised
+[recovery after an abrupt guest reset](upgrade-installed-abrupt-reset-2027-01-02.md)
+and [completion reporting with marker retirement](upgrade-installed-marker-retirement-2027-01-02.md).
+The earlier refusal and supported operator tooling remain
+[open](../security/findings-register.md#ins-01).

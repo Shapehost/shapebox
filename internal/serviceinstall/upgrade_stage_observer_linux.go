@@ -165,7 +165,18 @@ func (o *stageObserver) observeFiles(ctx context.Context, stage string, current 
 	if o.roots == nil {
 		return true
 	}
-	return !upgradeReviewExpired(ctx) && o.roots.intact() && o.scanFiles(ctx, stage, current) && o.roots.intact() && !upgradeReviewExpired(ctx)
+	if upgradeReviewExpired(ctx) || !o.roots.intact() || o.evidence.Installed.Config.Installer.EnableService {
+		return false
+	}
+	// Each installed observer independently checks the on-disk links,
+	// including after intent custody. The writer also checks the manager.
+	switch stage {
+	case "plan", "intent", "helper_stopped", "swap_intent", "swapped":
+		if checkUpgradeStartupDiskAt(o.roots.units, TeardownUnitDir, nil) != nil {
+			return false
+		}
+	}
+	return o.scanFiles(ctx, stage, current) && o.roots.intact() && !upgradeReviewExpired(ctx)
 }
 
 func (o *stageObserver) scanFiles(ctx context.Context, stage string, current *upgradeJournalSnapshot) bool {

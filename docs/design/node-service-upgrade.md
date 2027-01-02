@@ -1584,6 +1584,33 @@ still requires fresh installation. The [M5 track](../decisions-brief.md#m5-track
 ended with teardown. Its specific same-boot transition does not qualify carrying
 suspended machines through a general upgrade. INS-01 and CKP-09 remain open.
 
+### Startup during an interrupted swap
+
+The installed class (ii) rehearsal only accepts plans with automatic
+startup disabled. A service can still be started by another unit. The
+[manager check](../../internal/serviceinstall/upgrade_startup_manager_linux.go)
+requires both unit files to be disabled and both loaded units to be free
+of unexpected dependencies, aliases, drop-ins and jobs. The node's
+requirement on its own helper is expected.
+
+The [disk check](../../internal/serviceinstall/upgrade_startup_disk_linux.go)
+also inspects `/etc/systemd/system` before systemd has reloaded changes.
+It refuses matching drop-ins and entries for either service in direct
+`.wants`, `.requires` or `.upholds` directories. It holds the directories
+and watches for changes across the manager query. Unreadable state,
+lost watches and inventories above 1,024 entries or 64 dependency
+directories refuse the attempt. The caller still needs exclusive
+control over other writers, manual starts and other unit search paths.
+
+The [installed test](../reports/upgrade-installed-abrupt-reset-2027-01-02.md)
+refused a newly added startup link before reserving an attempt. In a
+clean installation, after a witnessed `swapped` checkpoint and an
+abrupt guest reset, neither service ran until rollback. The observer
+matched the original disks, the 18 file records and the operator's
+intent before approving recovery on the new boot. Installations with
+enabled units and interruptions before the checkpoint remain outside
+the tested path.
+
 ### U0–U5 transitions and evidence
 
 U numbers identify delivery slices. The numbered stages in §3.4 are the durable

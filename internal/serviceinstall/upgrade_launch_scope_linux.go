@@ -34,7 +34,10 @@ func deriveInstalledScope(reviewed, plan, observation string, forward time.Time,
 		return zero, ErrRecoveryRequired
 	}
 	raw, err := json.Marshal(e)
-	if err != nil || string(raw) != observation || !o.acceptsProposal(plan, e.NodeID, time.Now()) {
+	// The installed pair has no boot interlock. A systemd-enabled service
+	// could start the candidate on the next boot before recovery runs.
+	if err != nil || string(raw) != observation || e.Installed.Config.Installer.EnableService ||
+		!o.acceptsProposal(plan, e.NodeID, time.Now()) {
 		return zero, ErrRecoveryRequired
 	}
 	if intent == (writerIntentPermit{}) {

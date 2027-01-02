@@ -40,7 +40,7 @@ func observeActivatingHelper(ctx context.Context, pid int, digest, bootID string
 			return activatingHelper{}, ErrRecoveryRequired
 		}
 		s, err := parseActivatingHelper(raw, pid)
-		if err != nil {
+		if err != nil || s.unit.UnitFileState != "disabled" {
 			return activatingHelper{}, ErrRecoveryRequired
 		}
 		job, err := command(ctx, "/usr/bin/systemctl", "show", s.job, "--all", "--no-pager", "--property=Id,Unit,JobType,State")

@@ -5,10 +5,6 @@ import "context"
 // Refuse to replace conflicting queued jobs. Compatible jobs can still merge,
 // and other writers can act after dispatch, so the upgrade still needs its
 // independent exclusivity check.
-func runUpgradeUnitJob(ctx context.Context, action, unit string) error {
-	return dispatchUpgradeUnitJob(ctx, action, unit, runBoundedServiceCommand)
-}
-
 func dispatchUpgradeUnitJob(ctx context.Context, action, unit string, run func(context.Context, string, ...string) ([]byte, error)) error {
 	if run == nil || upgradeReviewExpired(ctx) || (unit != nodeUnitName && unit != helperUnitName) {
 		return ErrRecoveryRequired

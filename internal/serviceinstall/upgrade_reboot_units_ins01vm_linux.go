@@ -109,7 +109,8 @@ func parseINS01RebootUnusedUnit(raw []byte, name string, installed Plan) (upgrad
 
 func observeINS01RebootStopped(ctx context.Context, installed Plan, bootID string, cgroups *os.File) (ins01RebootStopped, error) {
 	var zero ins01RebootStopped
-	if upgradeReviewExpired(ctx) || !bootPattern.MatchString(bootID) || installed.Forwarding != nil || installed.Config.ResourceEnvelope || !stoppedUpgradeRoot(cgroups) {
+	if upgradeReviewExpired(ctx) || !bootPattern.MatchString(bootID) || installed.Forwarding != nil || installed.Config.ResourceEnvelope ||
+		installed.Config.Installer.EnableService || !stoppedUpgradeRoot(cgroups) || checkDisabledUpgrade(ctx) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	var root unix.Stat_t

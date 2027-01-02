@@ -210,7 +210,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		}
 		p := e.Installed
 		var err error
-		if requireCurrentUnits(step, p, showUpgradeReload) != nil {
+		if p.Config.Installer.EnableService || checkDisabledUpgrade(step) != nil || requireCurrentUnits(step, p, showUpgradeReload) != nil {
 			return none, ErrRecoveryRequired
 		}
 		live, err = observeRunningUpgrade(step, p, p.Agent.SHA256)
