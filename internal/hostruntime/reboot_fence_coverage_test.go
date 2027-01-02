@@ -18,7 +18,7 @@ import (
 // A new lock primitive anywhere in the module fails the guard until it either
 // applies the fence or is classified here.
 var nonOwnerLockSites = map[string]string{
-	"internal/serviceinstall/upgrade_verify_reboot_linux.go:rebootReadback.verifyInstallation":                    "read-only verifier excludes installers on the pinned DATA directory, no owner workspace writes",
+	"internal/serviceinstall/upgrade_verify_reboot_linux.go:rebootReadback.lockInstallation":                      "exclusive service installation DATA lock for recovery and readback, outside owner workspaces",
 	"internal/serviceinstall/upgrade_owner_lease_linux.go:lockUpgradeServiceOwner":                                "supervisor and diagnostic exclusion on the same pre-existing service-owner.lock, no owner workspace writes",
 	"internal/serviceinstall/upgrade_genesis_ins01vm_linux.go:probeINS01VMData":                                   "disposable installation DATA contention and release probe, no owner workspace writes",
 	"internal/serviceinstall/upgrade_cycle_ins01vm_linux.go:ins01VMFirst.inspectCycle":                            "disposable VM inspection of the pinned service-agent directory across one exec cycle, no owner workspace writes",

@@ -29,6 +29,9 @@ func run(args []string, out io.Writer) error {
 	if len(args) >= 2 && args[0] == "node" && args[1] == "upgrade-verify" {
 		return nodeUpgradeVerify(args[2:], out)
 	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "upgrade-apply" {
+		return nodeUpgradeRecover(args[2:], out)
+	}
 	if len(args) >= 2 && args[0] == "node" && args[1] == "upgrade-supervisor-check" {
 		return upgradeSupervisorCheck(args[2:], out)
 	}

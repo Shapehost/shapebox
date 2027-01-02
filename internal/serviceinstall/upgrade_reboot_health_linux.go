@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
-	"regexp"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
@@ -30,10 +30,8 @@ type rebootHealth struct {
 	Generation, NodeInvocation, QualificationSHA256 string
 }
 
-var rebootSchema = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
-
 func (p rebootHealthPins) binding() string {
-	if !upgradeID.MatchString(p.Node) || !rebootSchema.MatchString(p.Schema) ||
+	if !upgradeID.MatchString(p.Node) || !machines.ValidRebootSchema(p.Schema) ||
 		!validHash(p.InstallSHA256) || !validHash(p.IssuerHeadSHA256) || !validHash(p.SourceGeneration) ||
 		p.Certificate == ([32]byte{}) || p.CertificateExpires.IsZero() || p.CertificateExpires.Location() != time.UTC {
 		return ""

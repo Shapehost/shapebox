@@ -38,6 +38,7 @@ import (
 	"github.com/shapehost/shapebox/internal/previewgateway"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 	"github.com/shapehost/shapebox/internal/previewrelay"
+	"github.com/shapehost/shapebox/internal/rebootpeer"
 	"github.com/shapehost/shapebox/internal/securityepoch"
 	"github.com/shapehost/shapebox/internal/telemetry"
 	"github.com/shapehost/shapebox/internal/terminalrelay"
@@ -79,9 +80,27 @@ func run() error {
 		observerRequested = true
 		return nil
 	})
+	var recovery recoveryObserverFlags
+	recovery.register(flag.CommandLine)
 	flag.Parse()
+	if !recovery.valid(observerRequested, *historicalRecovery) {
+		return errRebootObserver
+	}
 	if *path == "" || flag.NArg() != 0 {
 		return errors.New("use --config with a configuration file")
+	}
+	var recoveryPeer *rebootpeer.Peer
+	if recovery.requested {
+		var err error
+		recoveryPeer, err = recovery.inherit()
+		if err != nil {
+			return errRebootObserver
+		}
+		defer func() {
+			if recoveryPeer != nil {
+				recoveryPeer.Close()
+			}
+		}()
 	}
 	var observer *net.UnixConn
 	if observerRequested {
@@ -108,6 +127,9 @@ func run() error {
 	cfg, err := config.Load(*path)
 	if err != nil {
 		return config.RedactLoadError(err, "invalid configuration")
+	}
+	if recoveryPeer != nil && (!cfg.RoleSplit() || cfg.DevLoopback) {
+		return errRebootObserver
 	}
 	review, err := loadCustomerReview(cfg, customerFile, customerDigest)
 	if err != nil {
@@ -401,6 +423,14 @@ func run() error {
 	defer server.Close()
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if recoveryPeer != nil {
+		if nodeStore == nil || nodeRoots == nil || executionSigner == nil || dashboardCert == nil {
+			return errRebootObserver
+		}
+		stopRecovery := recovery.start(stopCtx, db, recoveryPeer)
+		recoveryPeer = nil // the observation goroutine now owns it
+		defer stopRecovery()
+	}
 	if observer != nil {
 		if cfg.DevLoopback || nodeStore == nil || nodeRoots == nil || executionSigner == nil || dashboardCert == nil {
 			return errors.New("upgrade observation requires node authority and dashboard TLS")

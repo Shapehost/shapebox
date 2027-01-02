@@ -50,14 +50,22 @@ func readVerificationPlan(parent *os.File, name, expected string) (upgradeJourna
 	return stamp, nil
 }
 
+// The only independent records available before restoration. The receipt
+// and qualification are outputs of the restart, never inputs to it.
+type rebootOriginPins struct{ CheckpointSHA256, OperatorIntentSHA256 string }
+
+func (p rebootOriginPins) valid() bool {
+	return independentRebootPins(p.CheckpointSHA256, p.OperatorIntentSHA256)
+}
+
 // Authenticate the complete checkpoint before using any embedded path.
 // Its signed historical grant is then replayed against the original intent
 // time. Neither that grant nor the digest creates a new approval.
-func decodeRebootOrigin(raw []byte, want RebootVerification, boot string, at time.Time) (*rebootOrigin, error) {
+func decodeRebootOrigin(raw []byte, want rebootOriginPins, boot string, at time.Time) (*rebootOrigin, error) {
 	var c rebootCheckpoint
 	var proof upgradeHistoricalProof
 	var owner ownerAttemptRecord
-	if !want.Valid() || len(raw) > rebootLimit || hash(raw) != want.CheckpointSHA256 ||
+	if !want.valid() || len(raw) > rebootLimit || hash(raw) != want.CheckpointSHA256 ||
 		!canonicalRebootDocument(raw, rebootLimit, &c) || !canonicalRebootDocument([]byte(c.Historical), 128<<10, &proof) ||
 		!canonicalUpgradeRecord(c.Owner, &owner) || !c.Baseline.within(proof.CertificateExpires) ||
 		c.Baseline.CapturedAt.Before(c.Times[6]) || c.Baseline.CapturedAt.After(at) ||
@@ -79,7 +87,7 @@ func decodeRebootOrigin(raw []byte, want RebootVerification, boot string, at tim
 	return &rebootOrigin{checkpoint: c, proof: proof, owner: owner, decision: q}, nil
 }
 
-func readRebootOrigin(ctx context.Context, planParent, checkpoints *os.File, path string, want RebootVerification) (*rebootOrigin, error) {
+func readRebootOrigin(ctx context.Context, planParent, checkpoints *os.File, path string, want rebootOriginPins) (*rebootOrigin, error) {
 	if upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}

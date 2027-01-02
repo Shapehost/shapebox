@@ -38,7 +38,7 @@ func TestVerifyRebootOrigin(t *testing.T) {
 	c.OwnerStamp = upgradeJournalStamp{Dev: 1, Ino: 3}
 	c.Owner = string(scope.ownerRecord(c.Trust, upgradeJournalStamp{Dev: 1, Ino: 1}, upgradeJournalStamp{Dev: 1, Ino: 2}, c.OwnerStamp))
 	c.Intent = reservedUpgradeIntent{1, f.e.NodeID, c.Stop.Plan, hash(scope.admissionTicket(c.Trust)), scope.observation, hash([]byte(c.Historical)), f.now}
-	want := RebootVerification{ReceiptSHA256: hash([]byte("receipt")), QualificationSHA256: hash([]byte("health")), OperatorIntentSHA256: hash([]byte("intent"))}
+	want := rebootOriginPins{OperatorIntentSHA256: hash([]byte("intent"))}
 	for _, fault := range []string{"exact", "missing", "size", "trailing", "pin", "owner", "intent", "empty", "history", "original", "config", "time", "expired", "boot", "capabilities", "binding", "epoch", "sequence", "old", "last", "signal", "invocation"} {
 		t.Run(fault, func(t *testing.T) {
 			candidate, pins, boot, at := c, want, hiBootB, f.now.Add(20*time.Second)

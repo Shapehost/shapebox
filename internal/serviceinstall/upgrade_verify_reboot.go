@@ -2,7 +2,6 @@ package serviceinstall
 
 import (
 	"context"
-	"strings"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
@@ -15,14 +14,7 @@ type RebootVerification struct {
 
 // Valid rejects missing, noncanonical or reused pins before any host access.
 func (v RebootVerification) Valid() bool {
-	seen := make(map[string]bool, 4)
-	for _, pin := range [...]string{v.CheckpointSHA256, v.OperatorIntentSHA256, v.ReceiptSHA256, v.QualificationSHA256} {
-		if len(pin) != 64 || !validHash(pin) || pin == strings.Repeat("0", 64) || seen[pin] {
-			return false
-		}
-		seen[pin] = true
-	}
-	return true
+	return independentRebootPins(v.CheckpointSHA256, v.OperatorIntentSHA256, v.ReceiptSHA256, v.QualificationSHA256)
 }
 
 // VerifiedReboot describes a local comparison. This result is neither a

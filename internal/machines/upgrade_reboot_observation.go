@@ -22,10 +22,14 @@ type RebootObservationScope struct {
 
 var rebootObservationSchema = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
+// ValidRebootSchema restricts both endpoints to one named application schema.
+func ValidRebootSchema(schema string) bool {
+	return rebootObservationSchema.MatchString(schema) && !strings.HasPrefix(schema, "pg_") && schema != "information_schema"
+}
+
 // Valid checks structure only. The supervisor authenticates the pins.
 func (s RebootObservationScope) Valid() bool {
-	return commandID.MatchString(s.Node) && rebootObservationSchema.MatchString(s.Schema) &&
-		!strings.HasPrefix(s.Schema, "pg_") && s.Schema != "information_schema" &&
+	return commandID.MatchString(s.Node) && ValidRebootSchema(s.Schema) &&
 		commandHash.MatchString(s.InstallSHA256) && commandHash.MatchString(s.IssuerHeadSHA256) &&
 		commandHash.MatchString(s.AuthorizationSHA256) && commandHash.MatchString(s.SourceGeneration) &&
 		s.Certificate != [32]byte{} && !s.CertificateExpires.IsZero() && s.CertificateExpires.Location() == time.UTC

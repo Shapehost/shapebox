@@ -4,7 +4,6 @@ package serviceinstall
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"os"
 	"reflect"
@@ -38,26 +37,9 @@ func (c rebootCheckpoint) matches(q INS01RebootOrder, p upgradeHistoricalProof, 
 }
 
 func (c rebootCheckpoint) verifyJournal(j *upgradeJournalSnapshot, p upgradeHistoricalProof) (upgradeJournalPlan, bool) {
-	var plan upgradeJournalPlan
-	if j == nil || !maps.Equal(c.Stamps, j.stamps) || len(j.attempts) != 1 || j.attempts[0] != "0001-"+c.Stop.Plan {
-		return plan, false
-	}
-	raw := j.records[j.attempts[0]]["plan.json"]
-	if hash([]byte(raw)) != c.Stop.Plan || !canonicalUpgradeRecord(raw, &plan) || plan.Version != 1 ||
-		!ins01InterruptPrefix(j, p, c.Stop.Plan, raw, c.Stop.LastStage) || activeRollbackPredecessor(p, 7) != "swapped" {
-		return upgradeJournalPlan{}, false
-	}
-	b := plan.Binding
-	auth, err := json.Marshal(plan.Authorization)
-	if err != nil || b.AuthorizationSHA256 != c.Stop.Authorization || b.GenerationSHA256 != c.Stop.Generation ||
-		b.ManifestSHA256 != ins01LaunchTarget || b.TargetAgentSHA256 != ins01LaunchAgent || b.TargetAgentSize != c.Files.Target[1].Size ||
-		validateUpgradePlanAuthority(b, auth, p.upgradePlanEvidence, p.IntentTime) != nil {
-		return upgradeJournalPlan{}, false
-	}
-	genesis := initialUpgradeIssuerHead(p.NodeID, p.HeadReceiptSHA256)
-	head := upgradeIssuerHead{1, hash([]byte(c.Issuer))}
-	if verifyUpgradeIssuerHistory(p.NodeID, p.HeadReceiptSHA256, p.RuntimeTrust, genesis, head, []string{c.Issuer},
-		upgradeConsumption{b.AuthorizationSHA256: plan.Authorization.Payload.ID}) != nil {
+	plan, ok := c.swappedJournal(j, p)
+	if !ok || p.Installed.Agent.SHA256 != ins01CycleAgent ||
+		plan.Binding.ManifestSHA256 != ins01LaunchTarget || plan.Binding.TargetAgentSHA256 != ins01LaunchAgent {
 		return upgradeJournalPlan{}, false
 	}
 	return plan, true
