@@ -121,8 +121,10 @@ go test -count=1 -run '^TestOwnerLock(sApplyRebootRecoveryFence|Guard.*)$' ./int
 
 This proves one witnessed interruption followed by a controlled reboot
 with autostart disabled. The observer had time to persist the checkpoint.
-Abrupt power loss, automatic startup and interrupted recovery at other
-stages require separate evidence. The test uses an isolated issuer, a
+A [later test](upgrade-installed-abrupt-reset-2027-01-02.md) reset the
+guest without a clean shutdown after that checkpoint. Host power loss,
+enabled startup and recovery at other stages still require evidence.
+The controlled reboot used an isolated issuer, a
 test-only entry point and direct read-only control-plane observations.
 The node's qualification succeeded under maintenance. Under the
 [reporting contract](../design/node-service-upgrade.md#37-receipt-cp-report-and-chain),

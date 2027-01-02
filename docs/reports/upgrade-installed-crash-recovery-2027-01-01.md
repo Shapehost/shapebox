@@ -106,10 +106,12 @@ operational evidence contains no exported private signing keys.
 This establishes one controlled, same-boot recovery after a witnessed
 installer exit at `swapped`. A [later controlled reboot](upgrade-installed-reboot-recovery-2027-01-02.md)
 verified the same boundary across boots with autostart disabled.
-Abrupt power loss remains untested. The terminal report was still unreported to the
-control plane at the sampled boundary. Ordinary production receipt
-validation continues to accept its existing seven- and nine-stage forms;
-this eight-stage crash rehearsal requires its explicit test build tags.
+An [abrupt guest reset](upgrade-installed-abrupt-reset-2027-01-02.md)
+also passed with a persisted checkpoint. Host power loss remains untested.
+The early interruption preceded the pending heartbeat, so the rollback
+receipt stayed local. Ordinary receipt validation continues to accept
+its existing seven- and nine-stage forms. This eight-stage crash
+rehearsal requires its explicit test build tags.
 
 [INS-01](../security/findings-register.md#ins-01) therefore remains partial
 for supported operator commands, general recovery, final report delivery
