@@ -1620,6 +1620,8 @@ appears only if the latest heartbeat supplies it. Once a later heartbeat
 omits it, the plan retains the current qualification without repeating
 the old invocation. Rollback confirmation still requires the actual
 restart heartbeat. A matching digest alone cannot prove recovery.
+The [installed qualification test](../reports/upgrade-installed-recovery-qualification-2027-01-02.md)
+compared the source and restored observations at epochs 1 and 2.
 
 The general chain check in
 §3.7, recovery of other interruptions and upgrade execution are still
