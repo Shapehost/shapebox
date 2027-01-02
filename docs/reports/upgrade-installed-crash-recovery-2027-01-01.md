@@ -104,8 +104,9 @@ operational evidence contains no exported private signing keys.
 ## Remaining INS-01 scope
 
 This establishes one controlled, same-boot recovery after a witnessed
-installer exit at `swapped`. It does not establish recovery across a host
-power loss or reboot. The terminal report was still unreported to the
+installer exit at `swapped`. A [later controlled reboot](upgrade-installed-reboot-recovery-2027-01-02.md)
+verified the same boundary across boots with autostart disabled.
+Abrupt power loss remains untested. The terminal report was still unreported to the
 control plane at the sampled boundary. Ordinary production receipt
 validation continues to accept its existing seven- and nine-stage forms;
 this eight-stage crash rehearsal requires its explicit test build tags.
