@@ -101,6 +101,40 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   Without the opt-in, receipts omit `network.allow_retry`. A failed IPv6
   probe can still add a field older readers reject (see rollback limits).
 
+### Verify an installed rollback after reboot
+
+Use `shapebox node upgrade-verify` as root on the recovered Linux node
+during the same boot that restored both services. The ordinary CLI can
+check the first class II attempt interrupted at `swapped` with disabled
+startup and a witnessed checkpoint. It cannot perform the recovery.
+
+Keep competing upgrades, service changes and maintenance excluded.
+Use the original installation plan and the existing recovery directory
+containing `launch-reboot`, `launch-owner` and `launch-intent`. Obtain
+all four SHA-256 digests independently of the files being checked.
+Use the pre-reset checkpoint witness, the operator's archived commitment
+to the intent, the captured terminal receipt and the control plane's
+accepted qualification for the restored generation. Each value must be
+64 lowercase hexadecimal characters.
+
+```sh
+shapebox node upgrade-verify \
+  --plan "$original_install_plan" --recovery-dir "$recovery_dir" \
+  --checkpoint-sha256 "$checkpoint_sha256" \
+  --operator-intent-sha256 "$operator_intent_sha256" \
+  --receipt-sha256 "$receipt_sha256" \
+  --qualification-sha256 "$qualification_sha256"
+```
+
+A successful check prints one JSON record with `outcome=rolled_back`,
+eight journal stages and the heartbeat sequence recorded at recovery.
+Later heartbeats can advance without changing that result. The command
+checks the local records and live services. It does not query the control
+plane, start services, change the journal or clear the reservation.
+`ready=not_claimed` leaves admission to the control plane. If verification
+fails, preserve all records and keep the node out of service for review.
+See the [installed verification results](../reports/upgrade-installed-reboot-verification-2027-01-02.md).
+
 ### Check the local supervisor channel
 
 On Linux, root can rehearse the launcher before scheduling an upgrade.

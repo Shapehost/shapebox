@@ -610,7 +610,7 @@ New commands, all local root on the node unless marked CP:
 | `shapebox node upgrade-plan --installed-plan P --config C --release DIR --authorization A --output NEW` | node | Read-only. Verifies the release, the installed chain, the authorization against the installed `runtime-trust.json`, and the drain and stack. Writes a new plan file and prints its digest |
 | `shapebox node upgrade-apply --plan NEW --plan-sha256 HEX` | node | Mutating. Refuses unless `HEX` equals the plan's digest. That digest is the value the operator reviewed, so a plan rewritten after review is refused (the G6 command-hash pattern) |
 | `shapebox node upgrade-apply --recover --plan NEW --plan-sha256 HEX` | node | Mutating. Journal-driven recovery of an interrupted apply (§3.6) |
-| `shapebox node upgrade-verify --plan CURRENT` | node | Read-only. Verifies the whole chain and the live health. This is the replay equivalent for an upgraded installation |
+| `shapebox node upgrade-verify --plan CURRENT` | node | The general chain check is planned. The [available command](../operator/upgrade.md#verify-an-installed-rollback-after-reboot) requires the original plan, recovery directory and four review digests for a single rollback |
 
 **Why separate commands and not a `service-apply` mode.**
 
@@ -894,7 +894,7 @@ reports it (§3.7). Service health is not enrollment, qualification or Ready
 
 | Command | Behaviour after this design |
 |---|---|
-| `service-apply --plan ORIGINAL` | Under the DATA and unit directory locks, a `service-upgrade/` directory blocks fresh installation and replay with `ErrUpgradedInstallation`. Preserve the records. The planned `upgrade-verify` command remains unavailable |
+| `service-apply --plan ORIGINAL` | Under the DATA and unit directory locks, a `service-upgrade/` directory blocks fresh installation and replay with `ErrUpgradedInstallation`. Preserve the records. The [existing verifier](#read-back-a-rollback-on-the-recovery-boot) only covers a first witnessed rollback on its recovery boot |
 | `host-stack-sanction --plan` | Takes the newest `target` plan. Its checks (installed profile equals the plan pin) are unchanged |
 | `network-recover` | Unchanged, same boot. It reads the forwarding config, which an upgrade does not change |
 | r4 teardown (frozen, `TEARDOWN_SHA` pinned) | **Refuses** an upgraded installation: it sees an unexpected `service-upgrade/` and a second release. This is correct and fail-closed. Teardown of upgraded installs is a follow-up (§5.3) |
@@ -1583,6 +1583,34 @@ and offline proposal review through `33210d111`. The earlier portable CLI change
 still requires fresh installation. The [M5 track](../decisions-brief.md#m5-track-status-refreshed-6-dec)
 ended with teardown. Its specific same-boot transition does not qualify carrying
 suspended machines through a general upgrade. INS-01 and CKP-09 remain open.
+
+### Read back a rollback on the recovery boot
+
+The [ordinary Linux CLI](../operator/upgrade.md#verify-an-installed-rollback-after-reboot)
+can verify a single recovered class (ii) swap on amd64. It takes the
+original installation plan and four independent digests. The checkpoint
+binds the installed plan, the previous boot, the reserved owner and the
+interrupted stage. The command recomputes the recovery decision against
+the running boot and the operator's prior commitment. It checks the
+historical authorization at the original intent time. That check grants
+no permission to use the authorization again.
+
+The verifier holds the existing owner and installation locks. It reads
+the installation and upgrade journals, the restored files, backups and
+both release executables. It checks disabled startup and verifies the
+running processes, mount and restored generation against the receipt.
+It requires two identical journal scans around the live checks. A
+heartbeat can update the agent directory during observation. If only
+that directory's metadata changes on the same device and inode, the
+verifier can repeat the live checks once under the original locks and
+deadline. Any journal change or a second unstable observation refuses
+verification.
+
+The [installed test](../reports/upgrade-installed-reboot-verification-2027-01-02.md)
+also checked the accepted qualification independently at the control
+plane. The local command does not query it. The general chain check in
+§3.7, recovery of other interruptions and upgrade execution are still
+outside this command.
 
 ### Startup during an interrupted swap
 

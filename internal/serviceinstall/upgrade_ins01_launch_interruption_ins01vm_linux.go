@@ -12,12 +12,7 @@ import (
 
 // INS01Interrupted describes a stopped, occupied installation. This
 // diagnosis conveys no authority to resume a journal or admit work.
-type INS01Interrupted struct {
-	Plan, Authorization, Generation, LastStage string
-	Stage                                      string
-	Count                                      int
-	Signal                                     int `json:",omitempty"`
-}
+type INS01Interrupted = rebootSwapStop
 
 // The stage observer visits guarded under its mutex. The direct parent
 // consumes the result after Wait and after joining both exchanges.
@@ -72,10 +67,6 @@ func (trial *ins01SwappedTrial) validObservation() bool {
 		return !trial.attempted && trial.observation.Signal == 0
 	}
 	return trial.attempted && trial.observation.Signal == int(syscall.SIGKILL)
-}
-
-func (r INS01Interrupted) valid() bool {
-	return (r.Signal == 0 || r.Signal == int(syscall.SIGKILL)) && r.Stage == "swapped" && r.Count == 7 && validHash(r.Plan) && validHash(r.Authorization) && validHash(r.Generation) && validHash(r.LastStage)
 }
 
 // A boundary guard at seven stages can only follow the parent's synced

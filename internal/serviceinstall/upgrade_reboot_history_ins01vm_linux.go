@@ -3,7 +3,6 @@
 package serviceinstall
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"maps"
@@ -13,38 +12,14 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/release"
-	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // INS01RebootOrder comes from the independent VM operator after inspecting
 // the powered-off installation. The occupied intent commitment comes from
 // the separate operator disk, never from a guest-supplied path.
-type INS01RebootOrder struct {
-	Checkpoint, OperatorIntent, Plan, PreviousBootID, BootID, Decision string
-}
+type INS01RebootOrder = rebootDecision
 
-func (q INS01RebootOrder) valid() bool {
-	if !validHash(q.Checkpoint) || !validHash(q.OperatorIntent) || !validHash(q.Plan) || !validHash(q.Decision) ||
-		q.Checkpoint == q.OperatorIntent || q.Checkpoint == q.Plan || q.Plan == q.OperatorIntent ||
-		!bootPattern.MatchString(q.PreviousBootID) || !bootPattern.MatchString(q.BootID) || q.PreviousBootID == q.BootID {
-		return false
-	}
-	const domain = "shapebox/ins01-reboot-rollback/v1\x00"
-	return q.Decision == hash([]byte(domain+q.Checkpoint+q.OperatorIntent+q.Plan+q.PreviousBootID+q.BootID))
-}
-
-// The witness includes a plan, the public historical observation and every
-// file stamp. Its constituent documents have independent bounds. Keep the
-// smaller, single-record journal limit unchanged.
-func canonicalRebootDocument(raw []byte, limit int, dst any) bool {
-	if len(raw) == 0 || len(raw) > limit || decode(raw, dst) != nil {
-		return false
-	}
-	b, err := json.Marshal(dst)
-	return err == nil && bytes.Equal(raw, b)
-}
-
-func (q INS01RebootOrder) read(dir *os.File, now time.Time) (rebootCheckpoint, upgradeHistoricalProof, ownerAttemptRecord, error) {
+func (q rebootDecision) read(dir *os.File, now time.Time) (rebootCheckpoint, upgradeHistoricalProof, ownerAttemptRecord, error) {
 	var c rebootCheckpoint
 	var p upgradeHistoricalProof
 	var a ownerAttemptRecord
@@ -57,46 +32,9 @@ func (q INS01RebootOrder) read(dir *os.File, now time.Time) (rebootCheckpoint, u
 	return c, p, a, nil
 }
 
-// Reproduce the original owner's exact bytes using the historical clock.
-// Do not call installedLaunchScope here: an expired launch must stay expired.
 func (c rebootCheckpoint) matches(q INS01RebootOrder, p upgradeHistoricalProof, a ownerAttemptRecord, now time.Time) bool {
-	if c.Version != 1 || !c.Stop.valid() || c.Stop.Signal != 9 || c.Stop.Plan != q.Plan || c.Stop.Generation != p.Generation.SHA256() ||
-		c.Certificate == ([32]byte{}) || !validHash(c.IdentitySHA256) || !validHash(c.Trust) ||
-		!upgradegrant.ValidServiceInvocation(c.PreviousHelper) || !upgradegrant.ValidServiceInvocation(c.PreviousNode) || c.PreviousHelper == c.PreviousNode ||
-		p.Generation.BootID != q.PreviousBootID || p.Host.DataIdentity().BootID != q.PreviousBootID || p.Host.DataDir != ins01InstallerData ||
-		p.Installed.Forwarding != nil || p.Installed.Config.ResourceEnvelope || p.Installed.Agent.SHA256 != ins01CycleAgent ||
-		p.Generation.HelperSHA256 != ins01CycleAgent || p.IntentTime != c.Times[0] || !now.Before(p.CertificateExpires) || len(p.Consumed) != 0 ||
-		!a.Forward.Add(upgradeCleanupGrace).Equal(a.Until) || c.OwnerStamp.Dev != a.Slot.Dev || c.OwnerStamp.Ino != a.Slot.Ino {
-		return false
-	}
-	for i, stamp := range c.Times {
-		if stamp.IsZero() || stamp.Location() != time.UTC || stamp.After(now) || !stamp.Before(a.Forward) || i > 0 && stamp.Before(c.Times[i-1]) {
-			return false
-		}
-	}
-	raw, err := json.Marshal(p.upgradePlanEvidence)
-	if err != nil {
-		return false
-	}
-	scope := upgradeLaunchScope{reviewed: q.Plan, boot: q.PreviousBootID, installation: p.Installed.Digest, node: p.NodeID,
-		generation: c.Stop.Generation, dataDir: ins01InstallerData, observation: hash(raw), data: p.Host.DataIdentity(), forward: a.Forward, until: a.Until}
-	units := installationUnits(p.Installed)
-	if copy(scope.units[:], units) != len(units) || c.Owner != string(scope.ownerRecord(c.Trust, a.Directory, a.Lock, a.Slot)) {
-		return false
-	}
-	return c.Intent == (reservedUpgradeIntent{1, p.NodeID, q.Plan, a.Admission, scope.observation, hash([]byte(c.Historical)), p.IntentTime})
-}
-
-func (c rebootCheckpoint) matchesIntent(dir *os.File, q INS01RebootOrder) bool {
-	if !q.valid() || c.Stop.Plan != q.Plan {
-		return false
-	}
-	raw, st, err := readRebootEntry(dir, q.Plan+".intent", reservedIntentLimit)
-	var record reservedUpgradeIntent
-	slot := ownerAttempt{stamp: c.OwnerStamp, raw: c.Owner}
-	archive := upgradeIntentArchive{owner: slot.commitment()}
-	return err == nil && validHash(archive.owner) && canonicalUpgradeRecord(string(raw), &record) && record == c.Intent &&
-		archive.commitment(raw, st) == q.OperatorIntent
+	return p.Host.DataDir == ins01InstallerData && p.Installed.Agent.SHA256 == ins01CycleAgent &&
+		c.matchesOrigin(q, p, a, now)
 }
 
 func (c rebootCheckpoint) verifyJournal(j *upgradeJournalSnapshot, p upgradeHistoricalProof) (upgradeJournalPlan, bool) {

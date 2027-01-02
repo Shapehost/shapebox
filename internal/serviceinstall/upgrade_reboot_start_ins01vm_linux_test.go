@@ -100,7 +100,7 @@ func ins01RebootSampleFixture(t *testing.T) (*ins01RebootHelper, ins01RebootHelp
 	node, active, _ := expectedStoppedUnits(proof.Installed)
 	active.MainPID = proc.pid
 	unit := upgradeUnitObservation{ServiceState: active, control: helperMemoryCgroup, changed: 120, started: 110, invocation: "0123456789abcdef0123456789abcdef"}
-	sample := ins01RebootHelperSample{node: upgradeUnitObservation{ServiceState: node}, helper: unit, process: proc, boot: hiBootB, device: proof.Generation.CgroupDevice, inode: proof.Generation.CgroupInode, totalMemory: proof.Host.MemoryTotalBytes, dataMount: ins01RebootDataMount{100, 4, 101}}
+	sample := ins01RebootHelperSample{node: upgradeUnitObservation{ServiceState: node}, helper: unit, process: proc, boot: hiBootB, device: proof.Generation.CgroupDevice, inode: proof.Generation.CgroupInode, totalMemory: proof.Host.MemoryTotalBytes, dataMount: rebootDataMount{100, 4, 101}}
 	h := &ins01RebootHelper{proof: proof, plan: plan, boot: hiBootB, source: source, stopped: ins01RebootStopped{node: sample.node, device: sample.device, totalMemory: sample.totalMemory}, holder: proc, invocation: unit.invocation, sample: sample, from: 100, ready: true, nodeFrom: 190, nodeReturned: 210}
 	h.nodeUsed.Store(true)
 	node.ActiveState, node.SubState, node.MainPID = "active", "running", 124

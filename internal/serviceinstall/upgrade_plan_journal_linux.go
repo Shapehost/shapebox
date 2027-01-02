@@ -195,6 +195,25 @@ type upgradeJournalSnapshot struct {
 	remaining int64
 }
 
+// The live agent atomically persists its identity on heartbeat. Only its
+// directory's ctime and size may differ across requests. The caller pins
+// the same directory throughout. All journal records, stamps and any
+// report marker must remain exact. Planning still requires full equality.
+func sameJournalAcrossHeartbeat(before, after *upgradeJournalSnapshot, state string) bool {
+	if before == nil || after == nil || !strings.HasSuffix(state, "/service-agent") {
+		return false
+	}
+	a, ok := before.stamps[state]
+	b, other := after.stamps[state]
+	if !ok || !other || a.Dev == 0 || a.Ino == 0 || a.Dev != b.Dev || a.Ino != b.Ino {
+		return false
+	}
+	copy := *after
+	copy.stamps = maps.Clone(after.stamps)
+	copy.stamps[state] = a
+	return reflect.DeepEqual(before, &copy)
+}
+
 func scanUpgradeRecords(data *os.File) (*upgradeJournalSnapshot, error) {
 	s := &upgradeJournalSnapshot{
 		records:   make(map[string]map[string]string),

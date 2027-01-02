@@ -8,8 +8,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"maps"
-	"reflect"
 	"slices"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -55,30 +53,11 @@ func (r *ins01ForwardReportReview) fresh(ctx context.Context) bool {
 	}
 	report := upgradeReport(r.terminal)
 	after, err := scanUpgradeJournal(r.data, &report)
-	if err != nil || !ins01SameReportJournal(r.journal, after, r.marker.state.Name()) || !cleanUpgradeStart(r.marker.state) || !r.guard(ctx) {
+	if err != nil || !sameJournalAcrossHeartbeat(r.journal, after, r.marker.state.Name()) || !cleanUpgradeStart(r.marker.state) || !r.guard(ctx) {
 		r.lost.Store(true)
 		return false
 	}
 	return true
-}
-
-// Across heartbeat requests only identity persistence may change this
-// directory's ctime and size. Its retained inode, the terminal marker and
-// every other journal stamp remain exact. The synchronous production
-// inspector takes its own full stamps and does not apply this exception.
-func ins01SameReportJournal(before, after *upgradeJournalSnapshot, state string) bool {
-	if before == nil || after == nil || state == "" {
-		return false
-	}
-	a, ok := before.stamps[state]
-	b, other := after.stamps[state]
-	if !ok || !other || a.Dev == 0 || a.Ino == 0 || a.Dev != b.Dev || a.Ino != b.Ino {
-		return false
-	}
-	copy := *after
-	copy.stamps = maps.Clone(after.stamps)
-	copy.stamps[state] = a
-	return reflect.DeepEqual(before, &copy)
 }
 
 func (r *ins01ForwardReportReview) running(ctx context.Context, plan Plan, digest string) (runningUpgradeUnits, error) {
