@@ -25,6 +25,25 @@ type ins01RebootStopped struct {
 	groups       [5]uint64
 }
 
+// A freshly loaded, unused unit can have no state-change time until
+// systemd coldplugs it during daemon-reload. Only permit an unset stamp
+// to be initialized inside that exact call. Both samples have already
+// proved zero start, exit and restart history and no invocation or job.
+// All other fields, including the boot and cgroup identities, must match.
+func (s ins01RebootStopped) matchesReload(after ins01RebootStopped, start, end uint64) bool {
+	if start == 0 || end < start || s.node.changed > start || s.helper.changed > start {
+		return false
+	}
+	initialize := func(old *upgradeUnitObservation, current upgradeUnitObservation) {
+		if old.changed == 0 && current.changed >= start && current.changed <= end {
+			old.changed = current.changed
+		}
+	}
+	initialize(&s.node, after.node)
+	initialize(&s.helper, after.helper)
+	return s == after
+}
+
 func showINS01RebootUnusedUnit(ctx context.Context, name string) ([]byte, error) {
 	if name != nodeUnitName && name != helperUnitName {
 		return nil, ErrRecoveryRequired

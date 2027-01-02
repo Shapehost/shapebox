@@ -7,6 +7,41 @@ import (
 	"testing"
 )
 
+func TestINS01RebootReloadContinuity(t *testing.T) {
+	before := ins01RebootStopped{installation: "source", boot: "second", device: 12, groups: [5]uint64{1, 2}}
+	after := before
+	after.node.changed, after.helper.changed = 40, 50
+	if !before.matchesReload(before, 40, 50) || !before.matchesReload(after, 40, 50) ||
+		!after.matchesReload(after, 51, 52) || before.node.changed != 0 || before.helper.changed != 0 {
+		t.Fatal("expected a stable sample or first timestamps during reload")
+	}
+	if before.matchesReload(after, 41, 50) || before.matchesReload(after, 40, 49) ||
+		before.matchesReload(before, 0, 40) || before.matchesReload(before, 41, 40) ||
+		after.matchesReload(before, 51, 52) || after.matchesReload(after, 49, 52) {
+		t.Fatal("unobserved or reversed transition")
+	}
+	changed := after
+	changed.node.changed = 51
+	if after.matchesReload(changed, 51, 52) {
+		t.Fatal("existing change stamp replaced")
+	}
+	for _, mutate := range []func(*ins01RebootStopped){
+		func(s *ins01RebootStopped) { s.boot = "other" },
+		func(s *ins01RebootStopped) { s.installation = "other" },
+		func(s *ins01RebootStopped) { s.device++ },
+		func(s *ins01RebootStopped) { s.groups[1]++ },
+		func(s *ins01RebootStopped) { s.node.started = 45 },
+		func(s *ins01RebootStopped) { s.helper.invocation = "new" },
+		func(s *ins01RebootStopped) { s.helper.ActiveState = "active" },
+	} {
+		changed = after
+		mutate(&changed)
+		if before.matchesReload(changed, 40, 50) {
+			t.Fatal("unrelated change accepted")
+		}
+	}
+}
+
 func ins01RebootUnusedFixture(name, state, changed string) string {
 	policy := nodePolicyFixture
 	if name == helperUnitName {

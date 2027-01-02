@@ -106,12 +106,33 @@ func (r *rebootReview) restore(ctx context.Context) string {
 			return "reboot-verify-units"
 		}
 	}
-	if prefix(ctx) != nil || manager.reload(ctx) != nil {
+	if prefix(ctx) != nil {
+		return "reboot-pre-reload"
+	}
+	start, err := nodeHealthUsec()
+	if err != nil || manager.reload(ctx) != nil {
 		return "reboot-reload"
 	}
-	if requireCurrentUnits(ctx, r.proof.Installed, manager.showReload) != nil || prefix(ctx) != nil ||
-		!r.releases(ctx, true) || prefix(ctx) != nil {
-		return "reboot-reload-readback"
+	end, err := nodeHealthUsec()
+	if err != nil || r.unchanged(ctx) != nil {
+		return "reboot-reload-custody"
+	}
+	if requireCurrentUnits(ctx, r.proof.Installed, manager.showReload) != nil {
+		return "reboot-reload-stale"
+	}
+	after, err := observeINS01RebootStopped(ctx, r.proof.Installed, r.order.BootID, r.dirs.root)
+	if err != nil {
+		return "reboot-reload-unused"
+	}
+	if !r.stopped.matchesReload(after, start, end) {
+		return "reboot-reload-continuity"
+	}
+	r.stopped = after
+	if prefix(ctx) != nil {
+		return "reboot-reload-prefix"
+	}
+	if !r.releases(ctx, true) || prefix(ctx) != nil {
+		return "reboot-reload-release"
 	}
 	return ""
 }
