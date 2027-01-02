@@ -410,7 +410,7 @@ func run() error {
 			return errors.New("upgrade observation unavailable")
 		}
 		defer stopObserver()
-		stopInspection, err := startInstalledReportInspection(stopCtx, rawDashboard)
+		stopInspection, err := startInstalledReportInspection(stopCtx, rawDashboard, observer)
 		if err != nil {
 			return errors.New("installed report inspection unavailable")
 		}

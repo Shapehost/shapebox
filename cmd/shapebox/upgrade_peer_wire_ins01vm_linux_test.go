@@ -163,6 +163,7 @@ type ins01Link struct {
 	local   *ins01Peer
 	peer    *ins01Remote
 	channel *tls.Conn
+	report  *net.UnixConn
 	public  ins01Public
 	issued  atomic.Bool
 }

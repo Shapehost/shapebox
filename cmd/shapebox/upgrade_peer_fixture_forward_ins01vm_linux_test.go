@@ -74,7 +74,7 @@ func (w *ins01QualificationWitness) forwardLaunch(ctx context.Context, in servic
 	if err != nil {
 		return zero, "owner-inventory-before"
 	}
-	out, runtime, why := serviceinstall.INS01LaunchFleet(ctx, in)
+	out, runtime, why := w.launchForwardFixture(ctx, in)
 	if why != "" {
 		return zero, why
 	}
@@ -85,7 +85,7 @@ func (w *ins01QualificationWitness) forwardLaunch(ctx context.Context, in servic
 	var status string
 	after, err := reader.read(ctx, "after", pin.reg.Generation, func(step context.Context, tx *sql.Tx, q ins01FixtureSnapshot) bool {
 		var advertised string
-		if err := tx.QueryRowContext(step, ins01ForwardOutcomeSQL, q.Node, q.Install, q.Sequence, q.Generation, first.heartbeat, q.At).Scan(&advertised); err != nil {
+		if err := ins01ForwardOutcomeRow(step, tx, q, first.heartbeat, out).Scan(&advertised); err != nil {
 			return false
 		}
 		status = ins01ForwardCapability([]byte(advertised), out, q.Sequence == pin.reg.Sequence)
@@ -94,8 +94,8 @@ func (w *ins01QualificationWitness) forwardLaunch(ctx context.Context, in servic
 	if err != nil {
 		return zero, "owner-inventory-after"
 	}
-	readings := &ins01FixtureReadings{Before: before, After: after, Runtime: runtime, Forward: &ins01FixtureOutcome{Capability: status, Report: "unreported"}}
-	if !readings.forwardBound(*pin, *first, out) || !ins01HealthActive(ctx) {
+	readings := &ins01FixtureReadings{Before: before, After: after, Runtime: runtime, Forward: &ins01FixtureOutcome{Capability: status, Report: ins01ExpectedReport}}
+	if !readings.forwardBoundStatus(*pin, *first, out, ins01ExpectedReport) || !ins01HealthActive(ctx) {
 		return zero, "owner-inventory-pair"
 	}
 	return ins01ParentResult{Terminal: out, fixture: readings}, ""

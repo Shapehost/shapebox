@@ -125,6 +125,34 @@ func (v ins01ForwardCase) encode(t *testing.T) (ins01ForwardFiles, ins01ForwardP
 	}
 }
 
+func TestINS01CompareForwardReported(t *testing.T) {
+	v := ins01ComparisonFixture()
+	v.b.Sequence++
+	v.b.Heartbeat = v.b.At.Add(-time.Second)
+	v.runtime.Control = ins01FixtureOutcome{Capability: "terminal", Report: "reported"}
+	f, p := v.encode(t)
+	got, err := ins01CompareForwardStatus(f, p, true)
+	if err != nil || got.Report != "reported" || got.Capability != "terminal" || got.InstalledAcceptance != "not_assessed" {
+		t.Fatal("terminal comparison")
+	}
+	if _, err := ins01CompareForward(f, p); err == nil {
+		t.Fatal("reported supplied as pending")
+	}
+	for name, change := range map[string]func(*ins01ForwardCase){
+		"first sequence": func(v *ins01ForwardCase) { v.b.Sequence-- },
+		"too early":      func(v *ins01ForwardCase) { v.b.Heartbeat = v.b.Accepted },
+		"pending":        func(v *ins01ForwardCase) { v.runtime.Control.Capability = "pending" },
+		"unreported":     func(v *ins01ForwardCase) { v.runtime.Control.Report = "unreported" },
+	} {
+		bad := v
+		change(&bad)
+		f, p := bad.encode(t)
+		if _, err := ins01CompareForwardStatus(f, p, true); err == nil {
+			t.Fatal("accepted", name)
+		}
+	}
+}
+
 func TestINS01CompareForward(t *testing.T) {
 	f, p := ins01ComparisonFixture().encode(t)
 	want := ins01ForwardComparison{Version: 1, Comparison: "consistent", InstalledAcceptance: "not_assessed",

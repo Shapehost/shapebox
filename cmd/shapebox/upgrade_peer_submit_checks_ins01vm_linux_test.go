@@ -116,6 +116,12 @@ func TestINS01PeerIntentCustody(t *testing.T) {
 			// before and after the read. The interrupted trial performs two
 			// occupied-owner reads instead of one confirmation read.
 			challenges := 6
+			if ins01ReportChallenges != 0 {
+				if ins01InterruptMode || ins01ReportChallenges != 6 {
+					t.Fatal("unexpected report challenges")
+				}
+				challenges += 6
+			}
 			if ins01InterruptMode {
 				challenges = 8
 				if ins01LaunchAction == "peer-crash-v1" {

@@ -4,10 +4,11 @@ package main
 
 import (
 	"context"
+	"net"
 	"net/http"
 )
 
 // Ordinary binaries never register a first-settlement inspector.
-func startInstalledReportInspection(context.Context, http.Handler) (func(), error) {
+func startInstalledReportInspection(context.Context, http.Handler, *net.UnixConn) (func(), error) {
 	return func() {}, nil
 }
