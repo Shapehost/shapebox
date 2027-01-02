@@ -17,7 +17,14 @@ func ins01ChildFailure(stage string) bool {
 		"child-pins", "child-trust", "child-continuity", "child-health", "child-freeze",
 		"child-dirs", "child-open", "child-bind", "child-inherited", "child-exclusive",
 		"child-worker", "child-preflight", "child-lock", "child-stage", "child-barrier", "child-close",
-		"child-window", "child-qualification", "child-publication":
+		"child-window", "child-qualification", "child-publication",
+		"child-stop-agent-lock", "child-stop-agent-read", "child-stop-append", "child-stop-authority",
+		"child-stop-canceled", "child-stop-cgroup", "child-stop-clock", "child-stop-confirm",
+		"child-stop-control", "child-stop-early", "child-stop-first", "child-stop-helper",
+		"child-stop-identity", "child-stop-job", "child-stop-memory", "child-stop-pin",
+		"child-stop-process", "child-stop-properties", "child-stop-recheck", "child-stop-record",
+		"child-stop-reopen", "child-stop-services", "child-stop-staged", "child-stop-stamps",
+		"child-stop-timeout", "child-stop-timer", "child-stop-transition", "child-stop-units":
 		return true
 	}
 	return false

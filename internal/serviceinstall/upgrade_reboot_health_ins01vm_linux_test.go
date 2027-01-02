@@ -46,6 +46,54 @@ func ins01RebootHealthFixture(t *testing.T) (INS01RebootHealthPins, INS01RebootB
 	return p, b, before, q
 }
 
+func TestINS01RebootHealthPublication(t *testing.T) {
+	pins, base, _, q := ins01RebootHealthFixture(t)
+	for _, name := range []string{"ok", "stale", "changed", "failed", "expired", "posted", "canceled", "new_sequence", "other_heartbeat"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r := &rebootReview{pins: pins}
+			r.checkpoint.Baseline = base
+			calls := 0
+			r.read = func(context.Context) (rebootHealthRow, error) {
+				calls++
+				next := q
+				next.at = q.at.Add(time.Duration(calls) * time.Second)
+				if calls == 2 {
+					switch name {
+					case "stale":
+						next.at = q.at.Add(time.Second)
+					case "changed":
+						next.valid.Time = q.valid.Time.Add(time.Minute)
+					case "failed":
+						return rebootHealthRow{}, ErrRecoveryRequired
+					case "expired":
+						next.valid.Time = next.at
+					case "posted":
+						next.digest, next.receipt = "", nil
+						next.accepted, next.valid = sql.NullTime{}, sql.NullTime{}
+					case "canceled":
+						cancel()
+					case "new_sequence":
+						next.sequence++
+					case "other_heartbeat":
+						next.heartbeat = q.heartbeat.Add(time.Microsecond)
+					}
+				}
+				return next, nil
+			}
+			observed := q
+			if r.confirmAcceptance(ctx, &observed) != nil || !observed.at.Equal(q.at.Add(time.Second)) {
+				t.Fatal("fresh first read refused")
+			}
+			err := r.confirmAcceptance(ctx, &observed)
+			if calls != 2 || (err == nil) != (name == "ok") || err != nil && !observed.at.Equal(q.at.Add(time.Second)) {
+				t.Fatal("incorrect or repeated final read", calls, err)
+			}
+		})
+	}
+}
+
 func TestINS01RebootHealthBaseline(t *testing.T) {
 	p, b, before, _ := ins01RebootHealthFixture(t)
 	if !p.fresh() || !b.valid(p) || !before.baseline(p, b) {
@@ -191,7 +239,7 @@ func TestINS01RebootHealthWait(t *testing.T) {
 				}
 				return nil
 			}
-			got, err := waitINS01RebootHealth(ctx, pins, b, guard, func(context.Context) (ins01RebootHealthRow, error) {
+			got, err := waitRebootHealth(ctx, pins, b, guard, func(context.Context) (ins01RebootHealthRow, error) {
 				reads++
 				if name == "read_failure" {
 					return ins01RebootHealthRow{}, ErrRecoveryRequired

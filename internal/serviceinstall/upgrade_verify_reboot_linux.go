@@ -64,52 +64,75 @@ func checkRebootRollback(parent context.Context, planPath, recoveryDir string, w
 			result, failure = VerifiedReboot{}, verificationRefusal("release")
 		}
 	}()
+	origin, retained, err := v.lockOrigin(ctx, planPath, recoveryDir, rebootOriginPins{want.CheckpointSHA256, want.OperatorIntentSHA256})
+	if err != nil {
+		return VerifiedReboot{}, err
+	}
+	return v.verifyInstallation(ctx, origin, want, retained)
+}
+
+// Lock the original owner before DATA or service directories. Both the
+// source-only recovery and subsequent verifier retain exactly these files.
+func (v *rebootReadback) lockOrigin(ctx context.Context, planPath, recoveryDir string, want rebootOriginPins) (*rebootOrigin, func() bool, error) {
 	parentDir, err := v.directory(filepath.Dir(planPath))
 	if err != nil {
-		return VerifiedReboot{}, verificationRefusal("original plan")
+		return nil, nil, verificationRefusal("original plan")
 	}
-	checkpoints, err := v.archive(recoveryDir, "launch-reboot")
+	root, err := v.directory(recoveryDir)
 	if err != nil {
-		return VerifiedReboot{}, verificationRefusal("checkpoint directory")
+		return nil, nil, verificationRefusal("recovery root")
+	}
+	checkpoints, err := v.archive(root.Name(), "launch-reboot")
+	if err != nil {
+		return nil, nil, verificationRefusal("checkpoint directory")
 	}
 	r, err := readRebootOrigin(ctx, parentDir, checkpoints, planPath, want)
 	if err != nil {
-		return VerifiedReboot{}, verificationRefusal("original checkpoint")
+		return nil, nil, verificationRefusal("original checkpoint")
 	}
 	// Neither the owner slot nor its separate intent archive may be recreated.
 	// Take the existing owner's lock before DATA and the service directories.
-	owner, err := v.archive(recoveryDir, "launch-owner")
+	owner, err := v.archive(root.Name(), "launch-owner")
 	if err != nil {
-		return VerifiedReboot{}, verificationRefusal("service owner")
+		return nil, nil, verificationRefusal("service owner")
 	}
 	fd, err := lockUpgradeServiceOwner(owner, upgradeOwnerPin{dir: r.owner.Directory, file: r.owner.Lock})
 	if err != nil {
-		return VerifiedReboot{}, verificationRefusal("owner lock")
+		return nil, nil, verificationRefusal("owner lock")
 	}
 	v.close = append(v.close, func() error { return unix.Close(fd) })
-	intent, err := v.archive(recoveryDir, "launch-intent")
+	intent, err := v.archive(root.Name(), "launch-intent")
 	if err != nil {
-		return VerifiedReboot{}, verificationRefusal("intent archive")
+		return nil, nil, verificationRefusal("intent archive")
 	}
 	retained := func() bool {
-		return time.Now().Before(r.proof.CertificateExpires) && r.unchanged(parentDir, checkpoints, owner, intent, planPath, fd)
+		return time.Now().Before(r.proof.CertificateExpires) && rollbackRootMatches(root, recoveryDir) &&
+			r.unchanged(parentDir, checkpoints, owner, intent, planPath, fd)
 	}
 	if upgradeReviewExpired(ctx) || !retained() {
-		return VerifiedReboot{}, verificationRefusal("operator intent")
+		return nil, nil, verificationRefusal("operator intent")
 	}
-	return v.verifyInstallation(ctx, r, want, retained)
+	return r, retained, nil
 }
 
-func (v *rebootReadback) verifyInstallation(ctx context.Context, r *rebootOrigin, want RebootVerification, retained func() bool) (VerifiedReboot, error) {
-	var zero VerifiedReboot
+func (v *rebootReadback) lockInstallation(r *rebootOrigin) (*os.File, error) {
 	data, err := v.directory(r.proof.Host.DataDir)
 	if err != nil || unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
-		return zero, verificationRefusal("installation lock")
+		return nil, verificationRefusal("installation lock")
 	}
 	stamp, err := lockedUpgradeDataStamp(data)
 	uuid, uerr := fsidentity.XFSUUID(int(data.Fd()))
 	if err != nil || uerr != nil || uuid != r.owner.Data.FilesystemUUID || stamp.Ino != r.owner.Data.DataInode || stamp.Dev != r.owner.Data.DataDevice {
-		return zero, verificationRefusal("installation identity")
+		return nil, verificationRefusal("installation identity")
+	}
+	return data, nil
+}
+
+func (v *rebootReadback) verifyInstallation(ctx context.Context, r *rebootOrigin, want RebootVerification, retained func() bool) (VerifiedReboot, error) {
+	var zero VerifiedReboot
+	data, err := v.lockInstallation(r)
+	if err != nil {
+		return zero, err
 	}
 	files := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
 	agent, err := files.open(data, "service-agent", true)

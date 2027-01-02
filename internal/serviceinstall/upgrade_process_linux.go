@@ -76,7 +76,7 @@ func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (
 	}
 	o, err := readForwardUnits(ctx, installed, showForwardUpgradeUnit)
 	if err != nil {
-		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		return stoppedUpgradeUnits{}, refuseAdmission(ctx, "child-stop-units")
 	}
 	if o.bootID, err = smallText("/proc/sys/kernel/random/boot_id"); err != nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
@@ -103,11 +103,11 @@ func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (
 	defer releases.Close()
 	o.process, err = observeUpgradeHelper(ctx, int(releases.Fd()), o.helper.MainPID, digest)
 	if err != nil {
-		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		return stoppedUpgradeUnits{}, refuseAdmission(ctx, "child-stop-process")
 	}
 	confirmed, err := confirmForwardUnits(ctx, installed, o, showForwardUpgradeUnit)
 	if err != nil || pinActiveHelper(ctx, confirmed.helper) != nil {
-		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		return stoppedUpgradeUnits{}, refuseAdmission(ctx, "child-stop-pin")
 	}
 	return confirmed, nil
 }
@@ -116,8 +116,11 @@ func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (
 // transition to invalidate the observations made before the hash.
 func confirmForwardUnits(ctx context.Context, installed Plan, before stoppedUpgradeUnits, show func(context.Context, string) ([]byte, error)) (stoppedUpgradeUnits, error) {
 	after, err := readForwardUnits(ctx, installed, show)
-	if err != nil || after.node != before.node || after.helper != before.helper || after.forwarding != before.forwarding {
-		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	if err != nil {
+		return stoppedUpgradeUnits{}, refuseAdmission(ctx, "child-stop-confirm")
+	}
+	if after.node != before.node || after.helper != before.helper || after.forwarding != before.forwarding {
+		return stoppedUpgradeUnits{}, stoppedDrift(ctx, before, after)
 	}
 	return before, nil
 }

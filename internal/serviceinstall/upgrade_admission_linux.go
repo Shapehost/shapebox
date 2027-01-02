@@ -62,28 +62,32 @@ func (h *freezeHandoff) prepareAdmission(ctx context.Context, roots *upgradeServ
 	check := func(step context.Context) error {
 		frozen, e := control.observe(step, false)
 		if e != nil || frozen || !in.stage.intact() {
-			return ErrRecoveryRequired
+			return refuseAdmission(step, "child-stop-control")
 		}
 		if !recording {
 			current, e := stagedAdmission(data, before, proof, plan)
 			if e != nil || !reflect.DeepEqual(current, staged) {
-				return ErrRecoveryRequired
+				return refuseAdmission(step, "child-stop-staged")
 			}
 		}
 		if identity := agent.identity; identity != nil {
 			fresh, e := lockedReopenIdentity(step, data, pins, agent.lock)
 			if e != nil {
-				return ErrRecoveryRequired
+				return refuseAdmission(step, "child-stop-reopen")
 			}
 			defer fresh.close()
 			if fresh.stateStamp != identity.stateStamp || fresh.fileStamp != identity.fileStamp {
-				return ErrRecoveryRequired
+				return refuseAdmission(step, "child-stop-stamps")
 			}
 		}
 		if timer.sample().IsZero() {
-			return ErrRecoveryRequired
+			return refuseAdmission(step, "child-stop-timer")
 		}
-		return timer.check(step, plan.Authorization.Payload.ExpiresAt, proof.CertificateExpires)
+		if err := timer.check(step, plan.Authorization.Payload.ExpiresAt, proof.CertificateExpires); err != nil {
+			refuseAdmission(step, "child-stop-timer")
+			return err
+		}
+		return nil
 	}
 	prepared.stop = admissionStop{
 		before: func(step context.Context) (runningUpgradeUnits, error) {
@@ -97,13 +101,13 @@ func (h *freezeHandoff) prepareAdmission(ctx context.Context, roots *upgradeServ
 			var e error
 			agent.identity, agent.lock, e = pinReopenIdentity(step, data, pins)
 			if e != nil || stable(step) != nil {
-				return ErrRecoveryRequired
+				return refuseAdmission(step, "child-stop-identity")
 			}
 			identity, lock := agent.identity, agent.lock
 			recording = true
 			advanced, e := recordAdmissionClosed(step, in.stage, staged, proof, plan, stable, lock.syncAdmission(identity.state, (*os.File).Sync))
 			if e != nil {
-				return ErrRecoveryRequired
+				return refuseAdmission(step, "child-stop-append")
 			}
 			prefix, e := captureFreezePrefix(data, pins.pending.Plan)
 			if e != nil || prefix.journal.stamps[identity.state.Name()] != identity.stateStamp {

@@ -21,12 +21,6 @@ func rebootFiles(f observedFilePins) rebootFilePins {
 	return rebootFilePins{f.backups, f.live, f.config, f.releases.parents, f.releases.installed, f.releases.target}
 }
 
-func (c *rebootCheckpoint) healthPins(p upgradeHistoricalProof, schema string) INS01RebootHealthPins {
-	return INS01RebootHealthPins{Node: p.NodeID, Schema: schema, InstallSHA256: p.HeadReceiptSHA256,
-		IssuerHeadSHA256: hash([]byte(c.Issuer)), SourceGeneration: p.Generation.SHA256(), HelperSHA256: ins01CycleAgent,
-		Certificate: c.Certificate, CertificateExpires: p.CertificateExpires}
-}
-
 func writeRebootEntry(ctx context.Context, dir *os.File, name string, raw []byte, limit int64) error {
 	if len(raw) == 0 || int64(len(raw)) > limit || !rollbackRootMatches(dir, dir.Name()) {
 		return ErrRecoveryRequired
@@ -68,7 +62,8 @@ func INS01CheckpointAtSwap(ctx context.Context, in INS01LaunchInput, approved fu
 		defer o.mu.Unlock()
 		slot, record := *t.slot.Load(), *t.record.Load()
 		proof, ok := ins01InterruptObservation(d, o, t.trust, record)
-		if !ok || !d.source.helper.validInvocation() || !d.source.node.validInvocation() || d.source.bootID != proof.Generation.BootID {
+		if !ok || proof.Installed.Agent.SHA256 != ins01CycleAgent || proof.Generation.HelperSHA256 != ins01CycleAgent ||
+			!d.source.helper.validInvocation() || !d.source.node.validInvocation() || d.source.bootID != proof.Generation.BootID {
 			return "reboot-history"
 		}
 		guard := func(step context.Context) error {

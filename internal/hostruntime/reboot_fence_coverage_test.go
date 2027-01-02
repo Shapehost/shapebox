@@ -18,7 +18,7 @@ import (
 // A new lock primitive anywhere in the module fails the guard until it either
 // applies the fence or is classified here.
 var nonOwnerLockSites = map[string]string{
-	"internal/serviceinstall/upgrade_verify_reboot_linux.go:rebootReadback.verifyInstallation":                    "read-only verifier excludes installers on the pinned DATA directory, no owner workspace writes",
+	"internal/serviceinstall/upgrade_verify_reboot_linux.go:rebootReadback.lockInstallation":                      "exclusive service installation DATA lock for recovery and readback, outside owner workspaces",
 	"internal/serviceinstall/upgrade_owner_lease_linux.go:lockUpgradeServiceOwner":                                "supervisor and diagnostic exclusion on the same pre-existing service-owner.lock, no owner workspace writes",
 	"internal/serviceinstall/upgrade_genesis_ins01vm_linux.go:probeINS01VMData":                                   "disposable installation DATA contention and release probe, no owner workspace writes",
 	"internal/serviceinstall/upgrade_cycle_ins01vm_linux.go:ins01VMFirst.inspectCycle":                            "disposable VM inspection of the pinned service-agent directory across one exec cycle, no owner workspace writes",
@@ -26,7 +26,7 @@ var nonOwnerLockSites = map[string]string{
 	"internal/serviceinstall/upgrade_ins01_launch_generation_ins01vm_linux.go:ins01GenerationPin.read":            "disposable VM health-directory lock serializes generation observations, outside owner workspaces",
 	"internal/serviceinstall/upgrade_ins01_launch_rollback_worker_ins01vm_linux.go:ins01SettlementWorker.acquire": "disposable VM settlement holds the pinned service-agent directory to exclude exec cycles, outside owner workspaces",
 	"internal/serviceinstall/upgrade_ins01_recovery_owner_ins01vm_linux.go:ins01CrashWorker":                      "disposable VM recovery holds the pinned service-agent directory across controlled node startup, outside owner workspaces",
-	"internal/serviceinstall/upgrade_reboot_owner_ins01vm_linux.go:rebootReview.withFiles":                        "fresh boot recovery excludes workers on the pinned service-agent directory, outside owner workspaces",
+	"internal/serviceinstall/upgrade_reboot_owner_linux.go:rebootReview.withFiles":                                "fresh boot recovery excludes workers on the pinned service-agent directory, outside owner workspaces",
 	"internal/hostruntime/fleet_handoff_linux.go:FleetHandoff.ClaimFleet":                                         "installer handoff of the existing host-global fleet identity lease, no workspace access",
 	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":                                       "independent rollback confirmation digest directory outside installation DATA and owner workspaces",
 	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":                                        "independent inventory custodian digest directory outside installation DATA and owner workspaces",
@@ -98,7 +98,8 @@ var singleLockCalls = map[string]string{
 	"internal/serviceinstall/upgrade_ins01_launch_generation_ins01vm_linux.go:ins01GenerationPin.read":            "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/serviceinstall/upgrade_ins01_launch_rollback_worker_ins01vm_linux.go:ins01SettlementWorker.acquire": "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/serviceinstall/upgrade_ins01_recovery_owner_ins01vm_linux.go:ins01CrashWorker":                      "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
-	"internal/serviceinstall/upgrade_reboot_owner_ins01vm_linux.go:rebootReview.withFiles":                        "unix.Flock(int(state.agent.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/serviceinstall/upgrade_reboot_owner_linux.go:rebootReview.withFiles":                                "unix.Flock(int(state.agent.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/serviceinstall/upgrade_verify_reboot_linux.go:rebootReadback.lockInstallation":                      "unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/hostruntime/fleet_handoff_linux.go:FleetHandoff.ClaimFleet":                                         "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":                                       "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":                                        "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
@@ -320,7 +321,8 @@ func moduleLockSources(t *testing.T) []lockSource {
 			return err
 		}
 		s := string(raw)
-		if !strings.Contains(s, "Flock") && !strings.Contains(s, "SYS_F") && !strings.Contains(s, "FcntlInt") && !strings.Contains(s, "persistentLock") && !strings.Contains(s, "lockTrustStageDirectory") {
+		if !strings.Contains(s, "Flock") && !strings.Contains(s, "SYS_F") && !strings.Contains(s, "FcntlInt") && !strings.Contains(s, "persistentLock") && !strings.Contains(s, "lockTrustStageDirectory") &&
+			!strings.Contains(s, "RebootFleet") && !strings.Contains(s, "rebootFleetReady") {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
@@ -394,7 +396,8 @@ func TestOwnerLockGuardPinsClassifiedCalls(t *testing.T) {
 		{"internal/serviceinstall/upgrade_ins01_launch_generation_ins01vm_linux.go", "(ins01GenerationPin) read", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/serviceinstall/upgrade_ins01_launch_rollback_worker_ins01vm_linux.go", "(*ins01SettlementWorker) acquire", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/serviceinstall/upgrade_ins01_recovery_owner_ins01vm_linux.go", "ins01CrashWorker", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
-		{"internal/serviceinstall/upgrade_reboot_owner_ins01vm_linux.go", "(*rebootReview) withFiles", "unix.Flock(int(state.agent.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
+		{"internal/serviceinstall/upgrade_reboot_owner_linux.go", "(*rebootReview) withFiles", "unix.Flock(int(state.agent.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
+		{"internal/serviceinstall/upgrade_verify_reboot_linux.go", "(*rebootReadback) lockInstallation", "unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/nodeteardown/apply_linux.go", "(*applier) lockConfiguration", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/machines/preview_customer_operator_config_linux.go", "openCustomerReview", "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)"},
 		{"internal/nodeclient/trust_stage.go", "lockTrustStageDirectory", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},

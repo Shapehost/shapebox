@@ -2,8 +2,45 @@ package serviceinstall
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 )
+
+// Only the installed rehearsal attaches a trace. Record the innermost
+// refusal once, before the stop deadline is canceled. Neither the decision
+// nor the error returned to the caller depends on the trace.
+type admissionTraceKey struct{}
+type admissionTrace struct{ first atomic.Pointer[string] }
+
+func refuseAdmission(ctx context.Context, point string) error {
+	if ctx != nil {
+		if t, _ := ctx.Value(admissionTraceKey{}).(*admissionTrace); t != nil {
+			switch ctx.Err() {
+			case context.DeadlineExceeded:
+				point = "child-stop-timeout"
+			case context.Canceled:
+				point = "child-stop-canceled"
+			}
+			t.first.CompareAndSwap(nil, &point)
+		}
+	}
+	return ErrRecoveryRequired
+}
+
+func stoppedDrift(ctx context.Context, first, next stoppedUpgradeUnits) error {
+	switch {
+	case first.node.control != next.node.control:
+		return refuseAdmission(ctx, "child-stop-cgroup")
+	case first.node != next.node:
+		return refuseAdmission(ctx, "child-stop-transition")
+	case first.helper != next.helper || first.forwarding != next.forwarding || first.process != next.process || first.bootID != next.bootID:
+		return refuseAdmission(ctx, "child-stop-helper")
+	case first.nodeMemory != next.nodeMemory:
+		return refuseAdmission(ctx, "child-stop-properties")
+	default:
+		return refuseAdmission(ctx, "child-stop-memory")
+	}
+}
 
 type admissionStop struct {
 	before func(context.Context) (runningUpgradeUnits, error)
@@ -54,32 +91,56 @@ func (h admissionStop) run(ctx context.Context, proof upgradeHistoricalProof, or
 	defer cancel()
 	from, err := h.clock()
 	if err != nil || from == 0 || live.node.changed > from || live.helper.changed > from || live.forwarding.changed > from ||
-		upgradeReviewExpired(ctx) || h.stop(ctx) != nil || !owned(ctx) {
-		return zero, ErrRecoveryRequired
+		upgradeReviewExpired(ctx) {
+		return zero, refuseAdmission(ctx, "child-stop-clock")
+	}
+	if h.stop(ctx) != nil {
+		return zero, refuseAdmission(ctx, "child-stop-job")
+	}
+	if !owned(ctx) {
+		return zero, refuseAdmission(ctx, "child-stop-authority")
 	}
 	first, err := h.after(ctx)
-	if err != nil || !first.validServices(installed, original.pid) || !first.sameStartHelper(live) || first.node.changed < from {
-		return zero, ErrRecoveryRequired
+	if err != nil {
+		return zero, refuseAdmission(ctx, "child-stop-first")
+	}
+	if !first.validServices(installed, original.pid) {
+		return zero, refuseAdmission(ctx, "child-stop-services")
+	}
+	if !first.sameStartHelper(live) {
+		return zero, refuseAdmission(ctx, "child-stop-helper")
+	}
+	if first.node.changed < from {
+		return zero, refuseAdmission(ctx, "child-stop-early")
 	}
 	until, err := h.clock()
-	if err != nil || until < first.node.changed || until-from >= uint64(budget/time.Microsecond) || !owned(ctx) {
-		return zero, ErrRecoveryRequired
+	if err != nil || until < first.node.changed || until-from >= uint64(budget/time.Microsecond) {
+		return zero, refuseAdmission(ctx, "child-stop-clock")
+	}
+	if !owned(ctx) {
+		return zero, refuseAdmission(ctx, "child-stop-authority")
 	}
 
 	// Keep the helper and forwarding observations fixed through publication.
 	// Only the volatile memory counters may differ between stopped samples.
 	stable := func(step context.Context) error {
 		if upgradeReviewExpired(step) || !owned(ctx) {
-			return ErrRecoveryRequired
+			return refuseAdmission(step, "child-stop-authority")
 		}
 		next, err := h.after(ctx)
-		if err != nil || !next.sameStoppedStart(first, proof.Host.MemoryTotalBytes) || !owned(ctx) || upgradeReviewExpired(step) {
-			return ErrRecoveryRequired
+		if err != nil {
+			return refuseAdmission(ctx, "child-stop-recheck")
+		}
+		if !next.sameStoppedStart(first, proof.Host.MemoryTotalBytes) {
+			return stoppedDrift(ctx, first, next)
+		}
+		if !owned(ctx) || upgradeReviewExpired(step) {
+			return refuseAdmission(step, "child-stop-authority")
 		}
 		return nil
 	}
 	if stable(ctx) != nil || h.record(ctx, stable) != nil || stable(ctx) != nil {
-		return zero, ErrRecoveryRequired
+		return zero, refuseAdmission(ctx, "child-stop-record")
 	}
 	return first, nil
 }

@@ -13,7 +13,7 @@ import (
 // Exercise the same kernel credential checks and chained frames as the
 // two rehearsal processes. The malformed cases must not echo any input.
 func TestINS01ExchangeRefusal(t *testing.T) {
-	for _, mode := range []string{"stage", "wrong-plan", "extra-fields", "unknown", "response", "before-start"} {
+	for _, mode := range []string{"stage", "stop", "wrong-plan", "extra-fields", "unknown", "response", "before-start"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, a, b := ins01TestRelays(t)
 			ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
@@ -38,11 +38,14 @@ func TestINS01ExchangeRefusal(t *testing.T) {
 				done <- err
 			}()
 			q := ins01LaunchChallenge{Role: "child-pins", Reviewed: reviewed}
+			if mode == "stop" {
+				q.Role = "child-stop-cgroup"
+			}
 			var local error
 			switch mode {
 			case "extra-fields", "unknown":
 				if mode == "unknown" {
-					q.Role = "child-private-content"
+					q.Role = "child-stop-private-content"
 				} else {
 					q.Node = "extra"
 				}
@@ -65,8 +68,8 @@ func TestINS01ExchangeRefusal(t *testing.T) {
 				t.Fatal("fixture did not deliver the unexpected positive response")
 			}
 			expected := "launch-requests"
-			if mode == "stage" {
-				expected = "launch-child-pins"
+			if mode == "stage" || mode == "stop" {
+				expected = "launch-" + q.Role
 				if !s.failed.Load() {
 					t.Fatal("child refusal failed to revoke session")
 				}

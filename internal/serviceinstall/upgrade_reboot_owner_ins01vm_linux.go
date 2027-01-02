@@ -6,37 +6,12 @@ import (
 	"context"
 	"database/sql"
 	"os"
-	"reflect"
 	"sync/atomic"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
-	"github.com/shapehost/shapebox/internal/hostruntime"
-	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
-
-type rebootReview struct {
-	order             INS01RebootOrder
-	checkpoint        rebootCheckpoint
-	proof             upgradeHistoricalProof
-	plan              upgradeJournalPlan
-	db                *sql.DB
-	pins              INS01RebootHealthPins
-	dirs              ins01LaunchRoots
-	roots             *upgradeServiceRoots
-	stage             *terminalStage
-	files             upgradeFormFiles
-	journal           *upgradeJournalSnapshot
-	initial           upgradeInitialInstall
-	fleet             *hostruntime.FleetHandoff
-	refs              *upgradeUnitRefs
-	stopped           ins01RebootStopped
-	agent             *upgradeAgentLock
-	held              func(context.Context) error
-	recovered, intent time.Time
-	forms             upgradeFormScan
-}
 
 // INS01RecoverReboot is only linked into the installed guest test. The
 // previous authority is evidence, never authority to restart the candidate.
@@ -120,7 +95,7 @@ func INS01RecoverReboot(ctx context.Context, db *sql.DB, schema string, q INS01R
 		return nil, "reboot-unit-references"
 	}
 	defer closeChecked(refs.release)
-	stopped, err := observeINS01RebootStopped(ctx, p.Installed, boot, dirs.root)
+	stopped, err := observeRebootStopped(ctx, p.Installed, boot, dirs.root)
 	if err != nil {
 		return nil, "reboot-units"
 	}
@@ -135,6 +110,8 @@ func INS01RecoverReboot(ctx context.Context, db *sql.DB, schema string, q INS01R
 	if !ok {
 		return nil, "reboot-history"
 	}
+	ctx, stop := boundRecovery(ctx, plan.Authorization.Payload.ExpiresAt, p.CertificateExpires)
+	defer stop()
 	full, err := scanUpgradeJournal(data, nil)
 	if err != nil || !ins01InterruptJournal(full, journal, data.Name(), c.Agent) {
 		return nil, "reboot-publication-state"
@@ -142,94 +119,11 @@ func INS01RecoverReboot(ctx context.Context, db *sql.DB, schema string, q INS01R
 	if !owned() || !roots.intact() || refs.check(ctx) != nil {
 		return nil, "reboot-custody"
 	}
-	r := &rebootReview{order: q, checkpoint: c, proof: p, plan: plan, db: db, pins: c.healthPins(p, schema), dirs: dirs, roots: roots,
+	r := &rebootReview{order: q, checkpoint: c, proof: p, plan: plan, sourceManifest: ins01CycleManifest, pins: c.healthPins(p, schema), dirs: dirs, roots: roots,
 		journal: journal, refs: refs, stopped: stopped, initial: upgradeInitialInstall{Plan: c.InitialPlan, HelperPreflight: c.Preflight}}
+	r.connected = func(step context.Context) bool { return !upgradeReviewExpired(step) }
+	r.read = func(step context.Context) (rebootHealthRow, error) {
+		return readINS01RebootHealth(step, db, r.pins, r.held)
+	}
 	return r.withFiles(ctx, owned)
-}
-
-func (r *rebootReview) withFiles(ctx context.Context, owned func() bool) (out []byte, why string) {
-	closer := func(fn func() error) {
-		if fn() != nil && why == "" {
-			out, why = nil, "reboot-file-release"
-		}
-	}
-	data, c := r.roots.data, r.checkpoint
-	scratch := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
-	work, err := scratch.open(data, terminalStageName, true)
-	if err != nil {
-		return nil, "reboot-stage-directory"
-	}
-	defer closer(work.Close)
-	r.stage, err = pinTerminalStage(data, work)
-	if err != nil {
-		return nil, "reboot-stage"
-	}
-	r.files, err = r.dirs.forms.openForms(data, r.order.Plan, false)
-	if err != nil {
-		return nil, "reboot-forms"
-	}
-	defer closer(r.files.backups.Close)
-	// Keep an independent worker exclusion while the node lifetime lock
-	// must pass to the source process. Both descriptors die on reboot.
-	state := r.dirs.state
-	var worker ins01WorkerHold
-	if unix.Flock(int(state.agent.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil || worker.retain(ctx, state, state.agent) != nil {
-		return nil, "reboot-worker"
-	}
-	defer closer(worker.close)
-	r.agent, err = pinUpgradeAgentLock(state.agent)
-	if err != nil {
-		return nil, "reboot-agent-lock"
-	}
-	defer closer(func() error {
-		if r.agent.held != nil {
-			return r.agent.close()
-		}
-		return nil
-	})
-	if !r.agent.matches(state.agent) || !r.identityIntact() || !owned() {
-		return nil, "reboot-identity"
-	}
-	r.fleet, err = hostruntime.INS01RebootFleet(r.proof.Installed.Config.Runtime.Capacity)
-	if err != nil {
-		return nil, "reboot-fleet-lock"
-	}
-	defer closer(r.fleet.Close)
-	r.held = func(step context.Context) error {
-		if upgradeReviewExpired(step) || !owned() || !r.fleet.Intact() || !worker.intact(step) || !r.stage.intact() ||
-			!r.roots.intact() || !r.dirs.holds(r.proof.Installed) || !r.dirs.state.intact(r.proof) ||
-			!rollbackSelectorClear(upgradegrant.ReadRollbackSelector) || r.refs.check(step) != nil ||
-			r.agent.held != nil && (!r.agent.matches(state.agent) || !r.identityIntact()) {
-			return ErrRecoveryRequired
-		}
-		return nil
-	}
-	if r.idle(ctx) != nil || CheckINS01RebootDrained(ctx, r.db, r.pins, c.Baseline, r.held) != nil {
-		return nil, "reboot-drain"
-	}
-	r.recovered = time.Now().UTC()
-	if r.recovered.Before(c.Times[6]) || !r.recovered.Before(r.proof.CertificateExpires) {
-		return nil, "reboot-clock"
-	}
-	if why := r.restore(ctx); why != "" {
-		return nil, why
-	}
-	return r.restart(ctx)
-}
-
-func (r *rebootReview) identityIntact() bool {
-	id, err := r.dirs.state.identityPin()
-	c := r.checkpoint
-	return err == nil && id == (observerIdentity{c.Agent, c.Identity, c.IdentitySHA256})
-}
-
-func (r *rebootReview) idle(ctx context.Context) error {
-	if r.agent.held == nil || r.held(ctx) != nil {
-		return ErrRecoveryRequired
-	}
-	sample, err := observeINS01RebootStopped(ctx, r.proof.Installed, r.order.BootID, r.dirs.root)
-	if err != nil || !reflect.DeepEqual(sample, r.stopped) || r.held(ctx) != nil {
-		return ErrRecoveryRequired
-	}
-	return nil
 }

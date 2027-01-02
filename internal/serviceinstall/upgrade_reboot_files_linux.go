@@ -1,5 +1,3 @@
-//go:build linux && integration && ins01vm && ins01cycle && ins01eligible && ins01launch && ins01interrupt && ins01reboot && !ins01crash && !ins01rollback && !ins01fleet
-
 package serviceinstall
 
 import (
@@ -13,7 +11,7 @@ import (
 // The release files and all saved forms retain their original identities.
 // Rehash both executables before the first append and after restoration.
 func (r *rebootReview) releases(ctx context.Context, verify bool) bool {
-	now, err := r.dirs.forms.scanRelease(ctx, ins01CycleAgent, r.order.Plan, r.journal, verify)
+	now, err := r.dirs.forms.scanRelease(ctx, r.proof.Installed.Agent.SHA256, r.order.Plan, r.journal, verify)
 	f := r.checkpoint.Files
 	return err == nil && now.targetPresent && now.parents == f.Parents && now.installed == f.Source && now.target == f.Target
 }
@@ -31,7 +29,7 @@ func (r *rebootReview) unchanged(ctx context.Context) error {
 
 // No rollback_intent is appended until both restored and candidate forms
 // can be accounted for. After the append, never attempt to convert another
-// partial or interrupted form into this test's success case.
+// partial or interrupted form into a successful rollback.
 func (r *rebootReview) restore(ctx context.Context) string {
 	before, err := r.files.scan(ctx)
 	if err != nil || !r.releases(ctx, true) || r.idle(ctx) != nil {
@@ -55,7 +53,10 @@ func (r *rebootReview) restore(ctx context.Context) string {
 		}
 		return nil
 	}
-	if guard(ctx) != nil || r.unchanged(ctx) != nil {
+	// Reviewing both releases and backing files may have consumed the
+	// service budget. Recheck admission immediately before the first append.
+	if guard(ctx) != nil || r.unchanged(ctx) != nil || r.drained(ctx) != nil ||
+		!recoveryWindow(ctx, r.plan.Authorization.Payload.ExpiresAt, r.proof.CertificateExpires, time.Now()) {
 		return "reboot-intent-guard"
 	}
 	next, err := recordRollbackIntent(ctx, r.stage, r.journal, r.proof, r.plan, guard, (*os.File).Sync)
@@ -79,7 +80,11 @@ func (r *rebootReview) restore(ctx context.Context) string {
 		}
 		return nil
 	}
-	restored, err := restoreUpgradeFiles(ctx, r.roots, r.files, swapped, r.order.Plan, prefix, (*os.File).Sync)
+	planDigest := hash([]byte(records["plan.json"]))
+	if planDigest != r.order.Plan {
+		return "reboot-plan-changed"
+	}
+	restored, err := restoreUpgradeFiles(ctx, r.roots, r.files, swapped, planDigest, prefix, (*os.File).Sync)
 	if err != nil || !maps.Equal(restored.files[1], swapped.files[0]) || !maps.Equal(restored.stamps[0], swapped.stamps[0]) ||
 		restored.dirs[0] != swapped.dirs[0] || prefix(ctx) != nil {
 		return "reboot-restore"
@@ -120,7 +125,7 @@ func (r *rebootReview) restore(ctx context.Context) string {
 	if requireCurrentUnits(ctx, r.proof.Installed, manager.showReload) != nil {
 		return "reboot-reload-stale"
 	}
-	after, err := observeINS01RebootStopped(ctx, r.proof.Installed, r.order.BootID, r.dirs.root)
+	after, err := observeRebootStopped(ctx, r.proof.Installed, r.order.BootID, r.dirs.root)
 	if err != nil {
 		return "reboot-reload-unused"
 	}
