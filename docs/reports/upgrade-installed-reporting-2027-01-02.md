@@ -81,5 +81,6 @@ Qualification is checked separately.
 The [reboot rollback](upgrade-installed-reboot-recovery-2027-01-02.md)
 occurs before the pending heartbeat. Its local `rolled_back` receipt
 is outside this completion protocol. [INS-01](../security/findings-register.md#ins-01)
-remains open for supported operator commands, general recovery, startup
-protection and safe marker retirement.
+remains open for supported operator commands, general recovery and startup
+protection. A [separate run](upgrade-installed-marker-retirement-2027-01-02.md) verified
+supervised marker retirement on a fresh installation.
