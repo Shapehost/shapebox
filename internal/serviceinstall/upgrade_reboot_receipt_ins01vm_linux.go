@@ -39,9 +39,17 @@ func (r *rebootReview) restart(ctx context.Context) ([]byte, string) {
 		return nil
 	}
 	units, err := startINS01RebootNode(ctx, helper, before)
-	if err != nil || !fresh(units.node.invocation) || units.helper.invocation != helper.invocation ||
-		units.node.invocation == helper.invocation || r.agent.held != nil {
-		return nil, "reboot-node"
+	if err != nil {
+		return nil, helper.Why
+	}
+	if !fresh(units.node.invocation) {
+		return nil, "reboot-node-fresh-invocation"
+	}
+	if units.helper.invocation != helper.invocation || units.node.invocation == helper.invocation {
+		return nil, "reboot-node-paired-invocation"
+	}
+	if r.agent.held != nil {
+		return nil, "reboot-node-exclusion"
 	}
 	generation := helper.generation.Generation.SHA256()
 	r.pins.Generation, r.pins.BootID, r.pins.NodeInvocation, r.pins.RecoveredAt = generation, r.order.BootID, units.node.invocation, r.recovered
@@ -55,6 +63,9 @@ func (r *rebootReview) restart(ctx context.Context) ([]byte, string) {
 	if err != nil || health.Generation != generation || health.NodeInvocation != units.node.invocation || health.Sequence != c.Baseline.Sequence+1 ||
 		health.Epoch != c.Baseline.Epoch+1 || health.HeartbeatAt.Before(r.intent) || health.AcceptedAt.Before(health.HeartbeatAt) ||
 		health.CheckedAt.Before(health.AcceptedAt) {
+		if helper.Why != "" {
+			return nil, helper.Why
+		}
 		return nil, "reboot-qualification"
 	}
 	if check(ctx) != nil || r.unchanged(ctx) != nil || !r.releases(ctx, true) || check(ctx) != nil {

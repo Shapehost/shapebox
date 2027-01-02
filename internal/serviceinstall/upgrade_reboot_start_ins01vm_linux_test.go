@@ -42,12 +42,21 @@ func TestINS01RebootStartSingleUse(t *testing.T) {
 	if got, err := startINS01RebootNode(t.Context(), &helper, before); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || !helper.nodeUsed.Load() || !helper.failed || called {
 		t.Fatal("invalid node start did not fail before the callback")
 	}
+	if helper.Why != "reboot-node-input" {
+		t.Fatalf("node failure phase: %q", helper.Why)
+	}
 	if got, err := startINS01RebootNode(t.Context(), &helper, before); err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) || called {
 		t.Fatal("node retry entered the callback")
+	}
+	if helper.Why != "reboot-node-input" {
+		t.Fatal("node retry lost the original failure phase")
 	}
 	var lost ins01RebootHelper
 	if lost.reobserve(t.Context(), runningUpgradeUnits{}) != ErrRecoveryRequired || !lost.failed {
 		t.Fatal("failed reobservation was not permanent")
+	}
+	if lost.Why != "reboot-node-reobserve-match-state" || lost.reobserve(t.Context(), runningUpgradeUnits{}) != ErrRecoveryRequired || lost.Why != "reboot-node-reobserve-match-state" {
+		t.Fatal("reobservation lost the original failure phase")
 	}
 }
 
@@ -199,6 +208,9 @@ func TestINS01RebootRunningSample(t *testing.T) {
 			}
 			if h.matchesRunning(u) != (name == "exact") {
 				t.Fatal("incorrect first-node sample")
+			}
+			if name != "exact" && h.runningMismatch(u) == "unknown" {
+				t.Fatal("missing node mismatch diagnostic")
 			}
 		})
 	}

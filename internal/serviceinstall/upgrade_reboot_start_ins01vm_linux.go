@@ -50,6 +50,7 @@ type ins01RebootHelper struct {
 	from                   uint64
 	nodeFrom, nodeReturned uint64
 	nodeUntil              time.Time
+	Why                    string
 	ready, failed          bool
 	nodeUsed               atomic.Bool
 }
@@ -253,7 +254,12 @@ func startINS01RebootNode(ctx context.Context, h *ins01RebootHelper, beforeDispa
 			h.failed = true
 		}
 	}()
-	if beforeDispatch == nil || !h.ready || h.recheckStopped(ctx) != nil {
+	h.Why = "reboot-node-input"
+	if beforeDispatch == nil || !h.ready {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-stopped"
+	if h.recheckStopped(ctx) != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
 	h.nodeUntil = time.Now().Add(180 * time.Second)
@@ -262,23 +268,50 @@ func startINS01RebootNode(ctx context.Context, h *ins01RebootHelper, beforeDispa
 	}
 	step, cancel := context.WithDeadline(ctx, h.nodeUntil)
 	defer cancel()
-	if beforeDispatch(step, h) != nil || h.recheckStopped(step) != nil {
+	h.Why = "reboot-node-prepare"
+	if beforeDispatch(step, h) != nil {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-prepared-readback"
+	if h.recheckStopped(step) != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
 	var err error
+	h.Why = "reboot-node-dispatch-clock"
 	h.nodeFrom, err = nodeHealthUsec()
-	if err != nil || h.nodeFrom < h.sample.helper.changed || h.guard(step) != nil ||
-		runUpgradeUnitJob(step, "start", nodeUnitName) != nil {
+	if err != nil || h.nodeFrom < h.sample.helper.changed {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
+	h.Why = "reboot-node-dispatch-guard"
+	if h.guard(step) != nil {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-dispatch"
+	if runUpgradeUnitJob(step, "start", nodeUnitName) != nil {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-return-clock"
 	h.nodeReturned, err = nodeHealthUsec()
-	if err != nil || h.nodeReturned < h.nodeFrom || h.guard(step) != nil {
+	if err != nil || h.nodeReturned < h.nodeFrom {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
+	h.Why = "reboot-node-return-guard"
+	if h.guard(step) != nil {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-observation"
 	units, err = observeRunningUpgrade(step, h.proof.Installed, h.proof.Installed.Agent.SHA256)
-	if err != nil || !h.matchesRunning(units) || h.reobserve(step, units) != nil {
+	if err != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
+	if !h.matchesRunning(units) {
+		h.Why = "reboot-node-match-" + h.runningMismatch(units)
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	if h.reobserve(step, units) != nil {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	h.Why = ""
 	return units, nil
 }
 
@@ -298,10 +331,69 @@ func (h *ins01RebootHelper) matchesRunning(u runningUpgradeUnits) bool {
 		u.nodeProcess.executable == h.source && u.forwarding == (upgradeUnitObservation{})
 }
 
+// Diagnostic only: matchesRunning remains the acceptance decision. Report
+// field names/categories, never process details or serialized evidence.
+func (h *ins01RebootHelper) runningMismatch(u runningUpgradeUnits) string {
+	if h == nil || h.failed || !h.ready || !h.nodeUsed.Load() {
+		return "state"
+	}
+	if h.nodeFrom == 0 || h.nodeReturned < h.nodeFrom {
+		return "dispatch-window"
+	}
+	if u.bootID != h.boot {
+		return "boot"
+	}
+	for _, pair := range []struct {
+		name      string
+		got, want any
+	}{
+		{"helper", u.helper, h.sample.helper},
+		{"helper-process", u.process, h.sample.process},
+	} {
+		a, b := reflect.ValueOf(pair.got), reflect.ValueOf(pair.want)
+		for i := 0; i < a.NumField(); i++ {
+			// Equal also permits comparison of these private fields.
+			if !a.Field(i).Equal(b.Field(i)) {
+				return pair.name + "-" + a.Type().Field(i).Name
+			}
+		}
+	}
+	if u.cgroupDevice != h.sample.device || u.cgroupInode != h.sample.inode || u.nodeInode == 0 || u.supervisorInode == 0 {
+		return "cgroup"
+	}
+	node, _, _ := expectedStoppedUnits(h.proof.Installed)
+	node.ActiveState, node.SubState, node.MainPID = "active", "running", u.node.MainPID
+	if u.node.ServiceState != node || u.node.control != nodeMemoryCgroup {
+		return "node-unit"
+	}
+	if !u.node.validInvocation() || u.node.invocation == h.invocation {
+		return "node-invocation"
+	}
+	if u.node.started < h.nodeFrom {
+		return "node-started"
+	}
+	if u.node.changed > h.nodeReturned {
+		return "node-changed"
+	}
+	if !u.nodeProcess.pinned() || u.nodeProcess.pid != u.node.MainPID || u.nodeProcess.pid == u.process.pid {
+		return "node-process"
+	}
+	if u.nodeProcess.start <= u.process.start {
+		return "node-process-start"
+	}
+	if u.nodeProcess.digest != h.proof.Installed.Agent.SHA256 || u.nodeProcess.executable != h.source {
+		return "node-executable"
+	}
+	if u.forwarding != (upgradeUnitObservation{}) {
+		return "forwarding"
+	}
+	return "unknown"
+}
+
 // Repeat after qualification and around final evidence publication. A later
 // identical-looking invocation cannot heal an observation lost earlier.
 func (h *ins01RebootHelper) reobserve(ctx context.Context, expected runningUpgradeUnits) (failure error) {
-	if h == nil {
+	if h == nil || h.failed {
 		return ErrRecoveryRequired
 	}
 	defer func() {
@@ -309,31 +401,85 @@ func (h *ins01RebootHelper) reobserve(ctx context.Context, expected runningUpgra
 			h.failed = true
 		}
 	}()
-	if !h.matchesRunning(expected) || h.nodeUntil.IsZero() || !time.Now().Before(h.nodeUntil) || h.guard(ctx) != nil {
+	if !h.matchesRunning(expected) {
+		h.Why = "reboot-node-reobserve-match-" + h.runningMismatch(expected)
+		return ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-reobserve-deadline"
+	if h.nodeUntil.IsZero() || !time.Now().Before(h.nodeUntil) {
+		return ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-reobserve-guard"
+	if h.guard(ctx) != nil {
 		return ErrRecoveryRequired
 	}
 	step, cancel := context.WithDeadline(ctx, h.nodeUntil)
 	defer cancel()
+	h.Why = "reboot-node-reobserve-mount"
 	mount, err := observeINS01RebootDataMount(step, expected.process, h.proof.Installed, h.boot)
 	if err != nil || mount != h.sample.dataMount {
 		return ErrRecoveryRequired
 	}
-	reader := runningReportReview{observe: observeRunningUpgrade, generation: runningHelperGeneration}
+	observations := 0
+	reader := runningReportReview{
+		observe: func(c context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
+			phase := "first"
+			if observations != 0 {
+				phase = "last"
+			}
+			observations++
+			h.Why = "reboot-node-reobserve-" + phase + "-observation"
+			u, err := observeRunningUpgrade(c, installed, digest)
+			if err == nil {
+				h.Why = "reboot-node-reobserve-" + phase + "-comparison"
+			}
+			return u, err
+		},
+		generation: func(c context.Context, pid int) (hostruntime.GenerationObservation, error) {
+			h.Why = "reboot-node-reobserve-generation-probe"
+			g, err := runningHelperGeneration(c, pid)
+			if err == nil {
+				h.Why = "reboot-node-reobserve-generation-validity"
+			}
+			return g, err
+		},
+	}
+	h.Why = "reboot-node-reobserve-processes"
 	got, err := reader.compareProcesses(step, h.proof.Installed, h.boot, h.source,
 		func(g hostruntime.GenerationObservation) bool {
+			h.Why = "reboot-node-reobserve-generation-comparison"
 			return reflect.DeepEqual(g, h.generation) && compareRebootGenerationAtMount(h.proof, h.plan, g, h.boot, expected.cgroupDevice, expected.cgroupInode, h.preflight, mount.id) == nil
 		}, func(current runningUpgradeUnits) error {
-			if current != expected || !h.matchesRunning(current) || h.guard(step) != nil {
+			h.Why = "reboot-node-reobserve-current-comparison"
+			if current != expected {
+				return ErrRecoveryRequired
+			}
+			if !h.matchesRunning(current) {
+				h.Why = "reboot-node-reobserve-current-" + h.runningMismatch(current)
+				return ErrRecoveryRequired
+			}
+			h.Why = "reboot-node-reobserve-current-guard"
+			if h.guard(step) != nil {
 				return ErrRecoveryRequired
 			}
 			return nil
 		})
-	if err != nil || got != h.generation.SHA256 || h.guard(step) != nil || !time.Now().Before(h.nodeUntil) {
+	if err != nil {
 		return ErrRecoveryRequired
 	}
+	h.Why = "reboot-node-reobserve-digest"
+	if got != h.generation.SHA256 {
+		return ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-reobserve-final-guard"
+	if h.guard(step) != nil || !time.Now().Before(h.nodeUntil) {
+		return ErrRecoveryRequired
+	}
+	h.Why = "reboot-node-reobserve-mount-readback"
 	again, err := observeINS01RebootDataMount(step, expected.process, h.proof.Installed, h.boot)
 	if err != nil || again != mount || h.guard(step) != nil {
 		return ErrRecoveryRequired
 	}
+	h.Why = ""
 	return nil
 }
