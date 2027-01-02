@@ -171,10 +171,28 @@ func startINS01RebootHelper(ctx context.Context, in *ins01RebootStartInput) (res
 		return nil, ErrRecoveryRequired
 	}
 	g, err := runningHelperGeneration(ctx, first.process.pid)
-	in.Why = "reboot-helper-generation"
-	if err != nil || compareRebootGeneration(proof, plan, g, h.boot, first.device, first.inode) != nil || h.guard(ctx) != nil || !live(ctx) {
+	in.Why = "reboot-helper-generation-probe"
+	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
+	in.Why = "reboot-helper-generation-compare"
+	if compareRebootGeneration(proof, plan, g, h.boot, first.device, first.inode) != nil {
+		want := proof.Generation
+		want.BootID, want.CgroupDevice, want.CgroupInode = h.boot, first.device, first.inode
+		a, b := reflect.ValueOf(want), reflect.ValueOf(g.Generation)
+		for i := 0; i < a.NumField(); i++ {
+			if !reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
+				in.Why += "-" + a.Type().Field(i).Name
+				break
+			}
+		}
+		return nil, ErrRecoveryRequired
+	}
+	in.Why = "reboot-helper-generation-guard"
+	if h.guard(ctx) != nil || !live(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	in.Why = "reboot-helper-generation-readback"
 	second, err := observeINS01RebootHelper(ctx, proof.Installed, h.stopped)
 	if err != nil || second != first || h.guard(ctx) != nil || !live(ctx) {
 		return nil, ErrRecoveryRequired
